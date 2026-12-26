@@ -9,7 +9,7 @@ teardown, so the menu didn't open. Why isn't known.
 `openMenu(_:showing:)` (by title) and `openMenu(_:showing:named:)` (for an
 item found another way) open a menu and wait for an item, and open the menu
 again, up to three times, when the item isn't there. If the app has quit,
-they fail at once with "the app quit while opening <menu>", since another
+they fail at once with "the app quit while opening View" (with the menu's name), since another
 try can't help. The helpers (`ensureForeground`, `menuItem`, `openMenu`,
 `closeMenus`) are an extension of `GanymedeUITestCase`, so every macOS UI
 test has them.
