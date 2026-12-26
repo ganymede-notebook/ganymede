@@ -7435,6 +7435,10 @@ describe('API Reference in the browser (#1178)', () => {
     // The pane's controller reaches the app in an effect after the pane shows;
     // its keys and commands need it, so wait for the toolbar's status line.
     await waitFor(() => expect(document.querySelector('.status-short')).not.toBeNull());
+    // The status line can show before the effects that follow it have run,
+    // among them the one that adds the app's keydown listener for the shown
+    // notebook; a key pressed before then is dropped (#1353, as #1459).
+    await act(async () => {});
   };
   const frames = () => screen.queryAllByTitle('API Reference') as HTMLIFrameElement[];
   const send = (data: unknown, source: unknown = frameWindow, origin = window.location.origin) =>
@@ -7680,9 +7684,7 @@ describe('API Reference in the browser (#1178)', () => {
       it('and the palette’s row says Show over the reference, and shows it', async () => {
         await start();
         fireEvent.keyDown(window, ctrlAlt);
-        // The inspector can take over a second to show on a busy CI runner
-        // (877df11 on 2026-12-26 missed the default 1 s by 19 ms).
-        await waitFor(() => expect(variables()).toBeInTheDocument(), { timeout: 3000 });
+        await waitFor(() => expect(variables()).toBeInTheDocument());
         await opened();
         expect(await window.ganymede!.command('command-palette')).toBe(true);
         await userEvent.type(await screen.findByRole('combobox', { name: 'Command' }), 'Inspector');
