@@ -167,7 +167,8 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
             kernelDisplayName: "TypeScript (cdp-kernel, node)"
         )
         openMachine(remote)
-        sidebarFile("ios-offline.ipynb").tap()
+        // The sidebar shows a notebook without its extension.
+        sidebarFile("ios-offline").tap()
         waitForNotebookOpen(timeout: 30)
         waitForTextInWebView("ios-offline-cell", timeout: 25)
 
