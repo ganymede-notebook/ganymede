@@ -839,6 +839,36 @@ final class MenuBarDiscoveryTests: XCTestCase {
         XCTAssertEqual(unwanted, .notStale(jobPID: 5001))
     }
 
+    /// Only a true boolean, with a start time to tell the new server by,
+    /// says the server can restart in place (ganymede#1308).
+    func testTheLookupReadsWhetherTheServerCanRestartInPlace() throws {
+        let (probe, job) = try staleSetup(jobPID: 5001)
+        let discovery = MenuBarServerDiscovery(probe: probe, jobProbe: job)
+        func restarts(_ extra: [String: Any]) throws -> Bool? {
+            try writeInfo(
+                pid: 5001, port: 62026, rootDir: "/Users/me", token: "old", version: "0.20.0",
+                extra: extra)
+            return discovery.staleBackgroundServer(in: directory, wantsKernelProviders: false)
+                .stale?.restartsInPlace
+        }
+        XCTAssertEqual(try restarts([:]), false)
+        XCTAssertEqual(try restarts(["restart_in_place": false, "ganymede_started": "s1"]), false)
+        XCTAssertEqual(try restarts(["restart_in_place": 1, "ganymede_started": "s1"]), false)
+        XCTAssertEqual(try restarts(["restart_in_place": "true", "ganymede_started": "s1"]), false)
+        XCTAssertEqual(try restarts(["restart_in_place": true]), false)
+        XCTAssertEqual(try restarts(["restart_in_place": true, "ganymede_started": "s1"]), true)
+
+        XCTAssertEqual(discovery.serverStart(pid: 5001, in: directory), .running(started: "s1"))
+        // A current server's start time comes with the check.
+        try writeInfo(
+            pid: 5001, port: 62026, rootDir: "/Users/me", token: "old", version: "0.21.0",
+            extra: ["ganymede_started": "s2"])
+        XCTAssertEqual(
+            discovery.staleBackgroundServer(in: directory, wantsKernelProviders: false),
+            .notStale(jobPID: 5001, started: "s2"))
+        XCTAssertEqual(discovery.serverStart(pid: 7000, in: directory), .gone)
+    }
+
     func testALookupThatCouldntAskLaunchdIsUnknownNotNotStale() throws {
         let (probe, _) = try staleSetup(jobPID: 5001)
         let job = FakeJobProbe(state: .unknown)

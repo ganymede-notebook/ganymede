@@ -116,8 +116,9 @@ The app turns that socket on: it writes `[kernel_providers] enabled =
 true` (with `reserve` for its kernel names in a signed build) to
 `ganymede.toml` when you turn the background server on, or, where it is
 already on, when the app starts or hears of the change. A server running
-without the setting restarts, at once with no kernels running and after
-asking otherwise; after **Later**, the kernels appear at its next restart
+without the setting restarts: in place, keeping its kernels, when it can,
+else fully, at once with nothing to lose and after asking otherwise; after
+**Later**, the kernels appear at its next restart
 (**Restart Server** in the menu bar). Nothing is written while the server
 is off, though the setting stays if turning it on fails. `enabled =
 false` keeps the in-app kernels off the background server; with `enabled
@@ -132,6 +133,19 @@ hand-run `ganymede serve` reads the same file and opens the socket too.
 > the latest release, where the app doesn't write `[kernel_providers]`:
 > add `[kernel_providers]` with `enabled = true` yourself and restart the
 > background server. The next version adds the `reserve` entries.
+
+After an app update the app restarts an out-of-date server. With no kernel
+or terminal on it, it restarts fully. Otherwise, a server that can [restart
+in place](kernels.md#restart-the-server-and-keep-kernels) does, keeping its
+kernels: it waits while one is busy, and asks first when terminals would end
+or a kernel can't be kept. A server from a release before restart in place
+that has a kernel or terminal gets a question naming them, then a full
+restart.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, where an update always restarts the server fully and
+> doesn't ask about terminals.
 
 The menu bar item is a persistent standalone helper (`GanymedeMenuBar.app`,
 `com.ganymede-server.Ganymede.menubar` LaunchAgent), on by default and

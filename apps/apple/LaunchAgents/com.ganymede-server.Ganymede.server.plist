@@ -7,7 +7,9 @@
 	<key>BundleProgram</key>
 	<string>Contents/Helpers/ganymede</string>
 	<!-- ganymede serve expands ~/ for --log-file (0700 dir, 0600 file);
-	     launchd does not expand ~ in StandardOutPath/StandardErrorPath. -->
+	     launchd does not expand ~ in StandardOutPath/StandardErrorPath.
+	     A restart in place (after an app update) keeps the arguments the
+	     running server was started with until the next full restart. -->
 	<key>ProgramArguments</key>
 	<array>
 		<string>ganymede</string>

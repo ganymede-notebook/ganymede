@@ -622,6 +622,15 @@ final class MCPSettingsController {
     @ObservationIgnored private var gate = BackgroundServerRestartGate()
     /// Restarts run one at a time, in the order asked for.
     @ObservationIgnored private var restartTask: Task<Void, Never>?
+    /// A restart in place waits its turn. It isn't in `gate`, since it may
+    /// be refused and so can't cover a full restart asked for meanwhile.
+    @ObservationIgnored private var inPlaceQueued = false
+    static let notBackError = "The background server didn’t come back within 60 seconds of restarting. "
+        + "See ~/Library/Logs/Ganymede/server.log."
+    /// Stays until the next restart or status change: launchd starts the
+    /// server again at once, so a check would clear it before it is seen.
+    static let lostError = "The background server ended while restarting. Its kernels were lost. "
+        + "See ~/Library/Logs/Ganymede/server.log."
 
     init(
         choiceRecorded: Bool,
@@ -656,6 +665,12 @@ final class MCPSettingsController {
     /// enabled and there is no restart to have failed.
     func clearRestartError() {
         restartError = nil
+    }
+
+    /// Clears the error of a server that didn't come back in time, once it
+    /// has (ganymede#1308). Any other error stays.
+    func clearNotBackError() {
+        if restartError == Self.notBackError { restartError = nil }
     }
 
     /// Restarts the background server, if it is enabled, since it reads the
@@ -694,6 +709,45 @@ final class MCPSettingsController {
                 skipped: { continuation.resume(returning: false) })
             if !queued { continuation.resume(returning: false) }
         }
+    }
+
+    /// Restarts the background server in place (ganymede#1308), in the same
+    /// queue as the full restarts. `stillNeeded` is asked when its turn comes,
+    /// then `perform` makes the request and waits for the server. `finished`
+    /// runs as `restartBackgroundServer`'s does when the server restarted,
+    /// ended or didn't come back; the last two set `restartError` unless the
+    /// server was turned off meanwhile. `.covered`, without asking, when the
+    /// server isn't enabled or a restart already waits.
+    func restartInPlace(
+        stillNeeded: @escaping @MainActor () async -> Bool,
+        perform: @escaping @MainActor () async -> RestartInPlaceOutcome,
+        finished: @escaping @MainActor (Bool) -> Void = { _ in }
+    ) async -> RestartInPlaceOutcome {
+        guard backgroundStatus() == .enabled, !gate.queued, !inPlaceQueued else { return .covered }
+        inPlaceQueued = true
+        let previous = restartTask
+        let restart = Task { [weak self] () -> RestartInPlaceOutcome in
+            await previous?.value
+            self?.inPlaceQueued = false
+            guard await stillNeeded() else { return .skipped }
+            let outcome = await perform()
+            if let self, outcome == .restarted || outcome == .notBack || outcome == .lost {
+                finished(true)
+                // Turned off during the wait: nothing failed.
+                guard self.backgroundStatus() == .enabled else {
+                    self.restartError = nil
+                    return outcome
+                }
+                self.restartError = switch outcome {
+                case .notBack: Self.notBackError
+                case .lost: Self.lostError
+                default: nil
+                }
+            }
+            return outcome
+        }
+        restartTask = Task { _ = await restart.value }
+        return await restart.value
     }
 
     /// Queues one restart behind the ones asked for before. `skipped` runs
