@@ -107,6 +107,26 @@ test('a cell with a top-level await ends like any other cell', async ({ page }) 
   await waitForIdle(page, 30_000);
   await expect(figures(after)).toHaveCount(0);
   await expect(figures(interrupted)).toHaveCount(1);
+
+  // A callback that fails doesn't hide why the cell itself ended.
+  await runCell(
+    page,
+    9,
+    'def broken():',
+    '    raise RuntimeError("broken callback")',
+    'events.register("post_execute", broken)',
+    'await asyncio.sleep(0)',
+  );
+  const both = await runCell(page, 10, 'await asyncio.sleep(0)', 'raise ValueError("real bug")');
+  await expect(output(both, 'ValueError: real bug')).toBeVisible({ timeout: 30_000 });
+  await waitForIdle(page, 30_000);
+  const stopped = await runCell(page, 11, 'print("waiting")', 'await asyncio.sleep(60)');
+  await expect(output(stopped, 'waiting')).toBeVisible({ timeout: 30_000 });
+  await page.locator('.toolbar').getByRole('button', { name: 'Interrupt', exact: true }).click();
+  const error = output(stopped, 'KeyboardInterrupt');
+  await expect(error).toBeVisible({ timeout: 10_000 });
+  // With the cell's own traceback, not the callback's.
+  await expect(error).not.toContainText('raise RuntimeError');
 });
 
 // Without `SharedArrayBuffer` the kernel runs in the Comlink Worker.

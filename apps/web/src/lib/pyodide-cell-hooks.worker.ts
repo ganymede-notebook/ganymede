@@ -25,8 +25,15 @@ def _ganymede_setup_cell_hooks():
             result = await cell
             return result
         finally:
+            # A callback that fails shows its own error here, and would take
+            # the place of the cell's: the kernel reports the last one.
+            failed = shell._last_traceback
+            value = getattr(sys, "last_value", None)
             shell.events.trigger("post_execute")
             shell.events.trigger("post_run_cell", result)
+            if failed is not None:
+                shell._last_traceback = failed
+                sys.last_value = value
 
     @functools.wraps(run_cell_async)
     def run_cell_async_for_caller(*args, **kwargs):
