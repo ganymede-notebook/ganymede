@@ -3,18 +3,22 @@
 #![cfg(feature = "gateway")]
 
 use async_trait::async_trait;
+use futures::{SinkExt, StreamExt};
+use ganymede_kernel_host::protocol::{content::ExecuteRequest, ws::v1, Channel, Message};
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelTransport, Kernelspec, KernelspecSource, LaunchOptions,
-    LaunchedKernel, Provisioner, TransportFactory,
+    LaunchedKernel, Provisioner, TransportFactory, TransportSink,
 };
 use ganymede_server::config::Config;
 use ganymede_server::serve::{run_with, Startup};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as TMsg};
 
 struct App;
 
@@ -178,6 +182,284 @@ async fn kernels_run_on_the_gateway() {
     assert_eq!(code, 204);
     let (_, on_remote) = call(&remote, "r", "GET", "/api/kernels", None).await;
     assert_eq!(on_remote.as_array().unwrap().len(), 0, "{on_remote}");
+
+    stop_local.send(()).await.unwrap();
+    stop_remote.send(()).await.unwrap();
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+/// A kernel's channels websocket, v1 framing.
+async fn channels(addr: &str, token: &str, kernel_id: &str, session_id: &str) -> Socket {
+    let mut req = format!("ws://{addr}/api/kernels/{kernel_id}/channels?session_id={session_id}")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("Sec-WebSocket-Protocol", v1::SUBPROTOCOL.parse().unwrap());
+    req.headers_mut()
+        .insert("Authorization", format!("token {token}").parse().unwrap());
+    tokio_tungstenite::connect_async(req).await.unwrap().0
+}
+
+async fn next_message(ws: &mut Socket) -> (Channel, Message) {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .expect("a message in time")
+            .unwrap()
+            .unwrap();
+        if let TMsg::Binary(b) = frame {
+            return v1::decode(&b).unwrap();
+        }
+    }
+}
+
+/// Reads until the `execute_reply` to `request`. No other request's reply
+/// may arrive on the way.
+async fn own_reply(ws: &mut Socket, request: &Message) {
+    loop {
+        let (channel, msg) = next_message(ws).await;
+        if channel == Channel::Shell && msg.msg_type() == "execute_reply" {
+            assert_eq!(msg.parent_id(), Some(request.msg_id()));
+            return;
+        }
+    }
+}
+
+/// The front server sends all its clients' messages to the gateway on one
+/// connection, after a `kernel_info_request` of its own, each client with
+/// its own `header.session` (#1337).
+#[tokio::test(flavor = "multi_thread")]
+async fn each_client_behind_a_gateway_gets_its_replies() {
+    let root = tempfile::tempdir().unwrap();
+    let (remote, stop_remote) =
+        serve(config(root.path(), "remote", "r"), Some(Arc::new(App))).await;
+    let mut cfg = config(root.path(), "local", "t");
+    cfg.gateway_url = Some(format!("http://{remote}/"));
+    cfg.gateway_token = Some("r".into());
+    let (local, stop_local) = serve(cfg, None).await;
+
+    // The gateway's kernelspecs arrive once the first refresh has run.
+    let mut kernel = (0, Value::Null);
+    for _ in 0..100 {
+        let body = Some(json!({"name": "local"}));
+        kernel = call(&local, "t", "POST", "/api/kernels", body).await;
+        if kernel.0 == 201 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(kernel.0, 201, "{}", kernel.1);
+    let id = kernel.1["id"].as_str().unwrap();
+
+    let mut a = channels(&local, "t", id, "tab-a").await;
+    let mut b = channels(&local, "t", id, "tab-b").await;
+    // A connection that has sent nothing gets every reply, so the front
+    // must have read from both before either runs a cell.
+    for (ws, session) in [(&mut a, "sess-a"), (&mut b, "sess-b")] {
+        let info = Message::new("kernel_info_request", session, "u", &json!({}));
+        let frame = v1::encode(Channel::Shell, &info).unwrap();
+        ws.send(TMsg::Binary(frame.into())).await.unwrap();
+        // `b` may get `a`'s reply first.
+        while next_message(ws).await.1.parent_id() != Some(info.msg_id()) {}
+    }
+    // Twice: the other's reply from the first round would be queued ahead
+    // of a client's own from the second.
+    for _ in 0..2 {
+        let mut sent = Vec::new();
+        for (ws, session) in [(&mut a, "sess-a"), (&mut b, "sess-b")] {
+            let exec = Message::new("execute_request", session, "u", &ExecuteRequest::new("hi"));
+            let frame = v1::encode(Channel::Shell, &exec).unwrap();
+            ws.send(TMsg::Binary(frame.into())).await.unwrap();
+            sent.push(exec);
+        }
+        own_reply(&mut a, &sent[0]).await;
+        own_reply(&mut b, &sent[1]).await;
+    }
+
+    stop_local.send(()).await.unwrap();
+    stop_remote.send(()).await.unwrap();
+}
+
+/// [`App`], with kernels that have a host API client. It counts the
+/// `create_subshell_request`s that reach them: a server asks for one before
+/// it opens its host comm.
+#[derive(Default)]
+struct HostApp {
+    subshells: Arc<AtomicUsize>,
+}
+
+struct CountSubshells(Arc<dyn TransportSink>, Arc<AtomicUsize>);
+
+#[async_trait]
+impl TransportSink for CountSubshells {
+    async fn send(&self, channel: Channel, msg: Message) -> ganymede_kernel_host::Result<()> {
+        if msg.msg_type() == "create_subshell_request" {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+        self.0.send(channel, msg).await
+    }
+    async fn heartbeat(&self, timeout: Duration) -> ganymede_kernel_host::Result<bool> {
+        self.0.heartbeat(timeout).await
+    }
+    async fn close(&self) {
+        self.0.close().await
+    }
+}
+
+#[async_trait]
+impl TransportFactory for HostApp {
+    async fn connect(&self, _: &LaunchedKernel) -> ganymede_kernel_host::Result<KernelTransport> {
+        let (mut host, side) = in_process_pair(256);
+        FakeKernel::spawn_with_host(side, ReplyOrder::IdleThenReply);
+        host.sink = Arc::new(CountSubshells(host.sink, self.subshells.clone()));
+        Ok(host)
+    }
+}
+
+/// Sends a request and returns its shell reply and what the cell printed.
+/// With `until`, reads on until the printed text contains it: the host's
+/// answer comes after the cell ends.
+async fn request(
+    ws: &mut Socket,
+    msg_type: &str,
+    content: Value,
+    until: Option<&str>,
+) -> (Value, String) {
+    let msg = Message::new(msg_type, "sess-a", "u", &content);
+    let frame = v1::encode(Channel::Shell, &msg).unwrap();
+    ws.send(TMsg::Binary(frame.into())).await.unwrap();
+    let (mut reply, mut printed) = (None, String::new());
+    loop {
+        if let Some(reply) = &reply {
+            if until.is_none_or(|u| printed.contains(u) && printed.ends_with('\n')) {
+                return (Value::clone(reply), printed);
+            }
+        }
+        let (channel, got) = next_message(ws).await;
+        if got.parent_id() != Some(msg.msg_id()) {
+            continue;
+        }
+        if channel == Channel::Shell {
+            reply = Some(got.content);
+        } else if got.msg_type() == "stream" {
+            printed.push_str(got.content["text"].as_str().unwrap());
+        }
+    }
+}
+
+async fn run_cell(ws: &mut Socket, code: &str, until: Option<&str>) -> String {
+    let content = serde_json::to_value(ExecuteRequest::new(code)).unwrap();
+    request(ws, "execute_request", content, until).await.1
+}
+
+/// The kernel's host calls are answered by the gateway, which runs it, not
+/// by the server in front: that one would read this machine's notebooks
+/// for code on the other (#1337).
+async fn assert_the_gateway_answers(front: &str, kernel_id: &str) {
+    // The comm opens once a server's boot has ended.
+    for _ in 0..200 {
+        let path = format!("/api/kernels/{kernel_id}");
+        let (_, model) = call(front, "t", "GET", &path, None).await;
+        if model["execution_state"] == "idle" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut ws = channels(front, "t", kernel_id, "tab-a").await;
+    let mut hello = String::new();
+    for _ in 0..200 {
+        hello = run_cell(&mut ws, "host-hello", Some("\n")).await;
+        if hello != "no host\n" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(hello, "no host\n", "the gateway's comm");
+
+    // A comm from the front would be asked for within milliseconds of its
+    // boot; give it a second to show up before the calls.
+    let mut comms = 0;
+    for _ in 0..50 {
+        let content = json!({"target_name": "ganymede.host.v1"});
+        let (reply, _) = request(&mut ws, "comm_info_request", content, None).await;
+        comms = reply["comms"].as_object().unwrap().len();
+        if comms > 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let list = run_cell(&mut ws, "host notebooks.list {}", Some("host ")).await;
+    assert!(list.contains("REMOTE.ipynb"), "{list}");
+    assert!(!list.contains("LAPTOP.ipynb"), "{list}");
+    let read = r#"host notebooks.read {"path":"LAPTOP.ipynb"}"#;
+    let read = run_cell(&mut ws, read, Some("host ")).await;
+    assert!(read.contains(r#""error""#), "{read}");
+    assert!(!read.contains("laptop secret"), "{read}");
+    assert_eq!(comms, 1, "one host comm, the gateway's");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gateway_alone_answers_its_kernels_host_calls() {
+    let remote_root = tempfile::tempdir().unwrap();
+    let front_root = tempfile::tempdir().unwrap();
+    for (root, name, source) in [
+        (&remote_root, "REMOTE.ipynb", "remote"),
+        (&front_root, "LAPTOP.ipynb", "laptop secret"),
+    ] {
+        let nb = json!({"cells": [{"cell_type": "markdown", "id": "a", "metadata": {},
+                                   "source": source}],
+                        "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+        std::fs::write(root.path().join(name), nb.to_string()).unwrap();
+    }
+    let subshells = Arc::new(AtomicUsize::new(0));
+    let app = Arc::new(App);
+    let (remote, stop_remote) = serve_with(
+        config(remote_root.path(), "remote", "r"),
+        Startup {
+            kernelspecs: Some(app.clone() as _),
+            provisioner: Some(app as _),
+            transports: Some(Arc::new(HostApp {
+                subshells: subshells.clone(),
+            }) as _),
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut cfg = config(front_root.path(), "local", "t");
+    cfg.gateway_url = Some(format!("http://{remote}/"));
+    cfg.gateway_token = Some("r".into());
+    let (local, stop_local) = serve(cfg, None).await;
+
+    // The gateway's kernelspecs arrive once the first refresh has run.
+    let mut kernel = (0, Value::Null);
+    for _ in 0..100 {
+        let body = Some(json!({"name": "local"}));
+        kernel = call(&local, "t", "POST", "/api/kernels", body).await;
+        if kernel.0 == 201 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(kernel.0, 201, "{}", kernel.1);
+    let id = kernel.1["id"].as_str().unwrap();
+    assert_the_gateway_answers(&local, id).await;
+    assert_eq!(
+        subshells.load(Ordering::SeqCst),
+        1,
+        "only the gateway asked"
+    );
+
+    let restart = format!("/api/kernels/{id}/restart");
+    let (code, body) = call(&local, "t", "POST", &restart, None).await;
+    assert_eq!(code, 200, "{body}");
+    assert_the_gateway_answers(&local, id).await;
+    assert_eq!(
+        subshells.load(Ordering::SeqCst),
+        2,
+        "one for each boot there"
+    );
 
     stop_local.send(()).await.unwrap();
     stop_remote.send(()).await.unwrap();

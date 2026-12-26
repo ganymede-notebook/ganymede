@@ -223,11 +223,10 @@ notebook usually runs unchanged on all of them.
 | `cdp-node-deno`   | Node with a `Deno` namespace | Running a notebook written for Deno on Node.                                                                      |
 | `cdp-bun`         | Bun                          | Bun's globals and fast installs. A busy cell's interrupt restarts Bun and loses state.                            |
 | `cdp-workerd`     | workerd                      | Workers' `fetch`, `Request`, `caches`, timers and `crypto`. No file system. Interrupting a busy cell restarts it. |
-| `cdp-celld`       | celld                        | Deprecated (celld is archived): use `cdp-workerd`. Behaves as workerd.                                            |
 | the in-app kernel | a browser Worker             | No server needed. See below.                                                                                      |
 
 Node and Deno run cells as a module: top-level `const` stays constant,
-and interrupt keeps state. On Bun, workerd, celld and the in-app kernel,
+and interrupt keeps state. On Bun, workerd and the in-app kernel,
 top-level declarations become `globalThis` properties, and a busy cell's
 interrupt restarts the runtime.
 
@@ -254,8 +253,8 @@ without the earlier cells' state.
 ## Interrupt and errors
 
 **Kernel > Interrupt** stops the running cell. On Node and Deno it keeps
-the kernel's variables; on Bun, workerd, celld and a busy cell in the
-app, the runtime restarts and the state is gone.
+the kernel's variables; on Bun, workerd and a busy cell in the app, the
+runtime restarts and the state is gone.
 
 When a cell throws, the traceback names cells by execution count and
 points at the line you wrote, TypeScript types included, even for a

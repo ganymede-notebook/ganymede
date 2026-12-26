@@ -388,6 +388,10 @@ impl KernelProcess for RemoteKernel {
         None
     }
 
+    fn is_remote(&self) -> bool {
+        true
+    }
+
     async fn interrupt(&self) -> Result<()> {
         let req = self
             .inner

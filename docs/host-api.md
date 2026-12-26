@@ -162,6 +162,16 @@ behind a [kernel server](kernels.md) (`gateway_url`) is launched by the
 remote server, so the local one opens no host comm for it. If the remote
 is Ganymede, it answers with its own grants.
 
+A server also drops a client's `comm_open` of `ganymede.host.v1`, so
+another server using it as a gateway can't take a kernel's calls.
+
+> [!NOTE]
+> **Unreleased.** The latest release doesn't drop that `comm_open`, and it
+> tries to open its own host comm on a gateway's kernel. That fails when the
+> gateway is Ganymede's latest release, but can succeed on another kind of
+> server, whose kernel can then read notebooks here under this server's
+> grants.
+
 ### The calls
 
 Every call takes a JSON object and resolves with JSON. Paths are API
@@ -473,9 +483,13 @@ Thomas settled the four open questions on 2026-11-10:
 - **Grants are kept by file id**, so they follow a notebook that moves.
   `ganymede grant --list` and `--revoke` show and remove them, in place
   of editing a file by hand.
-- **Kernels without subshells get no host API.** cdp-kernel and
-  ipykernel 7 have subshells. A second, callback-style way to call
-  waits until a kernel that needs it comes up.
+- **Kernels without subshells get no host API.** cdp-kernel, ipykernel 7
+  and the apps' in-app Python (Pyodide) kernel have subshells. A second,
+  callback-style way to call waits until a kernel that needs it comes up.
+
+  > [!NOTE]
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release, where the in-app Python kernel has no subshells.
 - **A notebook may edit itself** through the `self.*` calls, granted by
   default, as the step after the read calls. Editing other notebooks
   stays for later.
