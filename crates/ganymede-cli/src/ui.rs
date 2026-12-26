@@ -8,7 +8,7 @@
 //! serves the newest install as `--static-dir`, as `ganymede lab` serves
 //! JupyterLab.
 
-use crate::lab::pypi::{agent, https_host, retry, save_checked};
+use crate::lab::pypi::{agent, https_host, retry, save_checked, QUICK_LIMIT};
 use crate::lab::{replace_dir, version_dir, Limits};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
@@ -16,6 +16,7 @@ use ganymede_server::lab::{compare_versions, data_dir};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 /// The SHA-256 of this release's web zip, which release.yml builds first
 /// and passes in (`GANYMEDE_UI_SHA256`) when it builds the release's CLI.
@@ -36,6 +37,8 @@ const ASSET_HOSTS: &[&str] = &[
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
+/// The redirects followed for one download or one look for a release.
+const MAX_REDIRECTS: usize = 5;
 /// The largest archive downloaded. 0.7.0's is about 5 MB.
 const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
 /// The largest `SHA256SUMS` read.
@@ -164,6 +167,8 @@ pub(crate) struct Releases {
     /// Whether a request that fails with a transient error is sent again,
     /// saying so on stderr ([`retry`]). Off for a background check.
     retries: bool,
+    /// The most time [`Releases::redirect_to`] takes over all its requests.
+    time_limit: Option<Duration>,
 }
 
 impl Releases {
@@ -194,6 +199,7 @@ impl Releases {
             hosts,
             agent: agent(),
             retries: true,
+            time_limit: None,
         })
     }
 
@@ -204,6 +210,7 @@ impl Releases {
         let mut releases = Releases::at(base)?;
         releases.agent = crate::lab::pypi::quick_agent();
         releases.retries = false;
+        releases.time_limit = Some(QUICK_LIMIT);
         Ok(releases)
     }
 
@@ -216,18 +223,38 @@ impl Releases {
         format!("{}/{tag}/{file}", self.base)
     }
 
+    /// The first address `url` redirects to that `wanted` accepts, which is
+    /// not requested: `None` when the redirects end somewhere else. There
+    /// is more than one after a repository moves (#1371): GitHub sends the
+    /// old address to the new one, which then answers as usual.
+    pub(crate) fn redirect_to(
+        &self,
+        url: &str,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Option<String>> {
+        follow(url, wanted, self.time_limit, |url, left| {
+            self.location(url, left)
+        })
+    }
+
     /// Where `url` redirects to, without following it: `None` for an
-    /// answer that is not a redirect.
-    pub(crate) fn location(&self, url: &str) -> Result<Option<String>> {
+    /// answer that is not a redirect. The request takes at most `limit`,
+    /// when given.
+    fn location(&self, url: &str, limit: Option<Duration>) -> Result<Option<String>> {
         self.check(url)?;
         let send = || {
-            self.agent
+            let request = self
+                .agent
                 .get(url)
                 .config()
                 .max_redirects(0)
-                .max_redirects_will_error(false)
-                .build()
-                .call()
+                .max_redirects_will_error(false);
+            match limit {
+                Some(limit) => request.timeout_global(Some(limit)),
+                None => request,
+            }
+            .build()
+            .call()
         };
         let resp = if self.retries {
             retry(url, send)
@@ -254,7 +281,7 @@ impl Releases {
     /// ([`retry`]).
     pub(crate) fn get(&self, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
         let mut url = url.to_string();
-        for _ in 0..=5 {
+        for _ in 0..=MAX_REDIRECTS {
             self.check(&url)?;
             let resp = match retry(&url, || {
                 self.agent
@@ -337,6 +364,31 @@ fn default_install(
         }
         None => Ok((latest()?, None)),
     }
+}
+
+/// Follows redirects from `url`, asking `location` where each address leads,
+/// to the first one `wanted` accepts. `None` when an address doesn't
+/// redirect. With a `limit` for the whole search, `location` is told how
+/// much of it is left.
+pub(crate) fn follow(
+    url: &str,
+    wanted: impl Fn(&str) -> bool,
+    limit: Option<Duration>,
+    mut location: impl FnMut(&str, Option<Duration>) -> Result<Option<String>>,
+) -> Result<Option<String>> {
+    let started = Instant::now();
+    let mut at = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let left = limit.map(|limit| limit.saturating_sub(started.elapsed()));
+        if left.is_some_and(|left| left.is_zero()) {
+            bail!("{at}: out of time");
+        }
+        match location(&at, left)? {
+            Some(next) if !wanted(&next) => at = next,
+            end => return Ok(end),
+        }
+    }
+    bail!("{url}: too many redirects")
 }
 
 /// `location` resolved against `base`: absolute as is, or a path on
@@ -485,6 +537,115 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
+
+    /// Follows `hops`, `(address, where it redirects)` pairs, from "start",
+    /// and returns the answer with the addresses asked for.
+    fn followed(hops: &[(&str, &str)]) -> (Result<Option<String>>, Vec<String>) {
+        let mut asked = Vec::new();
+        let found = follow(
+            "start",
+            |to| to.contains("/tag/v"),
+            None,
+            |at, _| {
+                asked.push(at.to_string());
+                Ok(hops
+                    .iter()
+                    .find(|(from, _)| *from == at)
+                    .map(|(_, to)| to.to_string()))
+            },
+        );
+        (found, asked)
+    }
+
+    #[test]
+    fn follows_a_moved_repository_to_its_release() {
+        // As it is: the first redirect names the release.
+        let (found, asked) = followed(&[("start", "old/tag/v1.2.3")]);
+        assert_eq!(found.unwrap().as_deref(), Some("old/tag/v1.2.3"));
+        assert_eq!(asked, ["start"]);
+        // Moved: the first leads to the new address. The release's own
+        // page is never asked for.
+        let (found, asked) = followed(&[("start", "new/latest"), ("new/latest", "new/tag/v1.2.3")]);
+        assert_eq!(found.unwrap().as_deref(), Some("new/tag/v1.2.3"));
+        assert_eq!(asked, ["start", "new/latest"]);
+        // No release: GitHub leads to the list of releases, a plain page.
+        let (found, asked) = followed(&[("start", "new/latest"), ("new/latest", "new/releases")]);
+        assert_eq!(found.unwrap(), None);
+        assert_eq!(asked, ["start", "new/latest", "new/releases"]);
+        // A loop ends.
+        let (found, asked) = followed(&[("start", "start")]);
+        assert!(found
+            .unwrap_err()
+            .to_string()
+            .contains("too many redirects"));
+        assert_eq!(asked.len(), MAX_REDIRECTS + 1);
+    }
+
+    #[test]
+    fn a_time_limit_covers_every_redirect() {
+        let limit = Duration::from_secs(60);
+        let mut left = Vec::new();
+        let found = follow(
+            "start",
+            |to| to == "end",
+            Some(limit),
+            |at, l| {
+                left.push(l.unwrap());
+                std::thread::sleep(Duration::from_millis(20));
+                Ok(Some(if at == "start" { "next" } else { "end" }.to_string()))
+            },
+        );
+        assert_eq!(found.unwrap().as_deref(), Some("end"));
+        assert_eq!(left.len(), 2);
+        assert!(left[0] <= limit);
+        assert!(left[1] + Duration::from_millis(20) <= left[0], "{left:?}");
+
+        // Used up by the first request: there is no second.
+        let mut asked = 0;
+        let found = follow(
+            "start",
+            |_| false,
+            Some(Duration::from_millis(500)),
+            |_, _| {
+                asked += 1;
+                std::thread::sleep(Duration::from_millis(600));
+                Ok(Some("next".to_string()))
+            },
+        );
+        assert!(found.unwrap_err().to_string().contains("out of time"));
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn a_background_request_stops_at_its_limit() {
+        // Accepts connections and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!(
+            "https://127.0.0.1:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let mut releases = Releases::quiet(&base).unwrap();
+        assert_eq!(releases.time_limit, Some(QUICK_LIMIT));
+        releases.time_limit = Some(Duration::from_millis(200));
+        let started = Instant::now();
+        assert!(releases
+            .redirect_to(&format!("{base}/latest"), |_| true)
+            .is_err());
+        // Well before the ten seconds a connection alone may take.
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_redirect_to_another_host_is_not_asked() {
+        let releases = Releases::at("https://github.com/o/r/releases/download").unwrap();
+        for url in ["https://evil.example/latest", "http://github.com/latest"] {
+            assert!(releases.location(url, None).is_err(), "{url}");
+        }
+        let err = releases
+            .location("https://evil.example/latest", None)
+            .unwrap_err();
+        assert!(err.to_string().contains("is not allowed"), "{err}");
+    }
 
     fn fixture_zip() -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -662,6 +823,7 @@ mod tests {
             hosts: vec!["github.com".into(), ASSET_HOSTS[0].into()],
             agent: agent(),
             retries: true,
+            time_limit: None,
         };
         assert!(r.check(&r.url("0.1.0", "x.zip")).is_ok());
         assert!(r.check("https://objects.githubusercontent.com/a").is_ok());
