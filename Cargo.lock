@@ -1139,6 +1139,7 @@ dependencies = [
  "ganymede-server",
  "hex",
  "reqwest",
+ "rusqlite",
  "rustyline",
  "sentry",
  "serde_json",

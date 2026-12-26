@@ -2,7 +2,10 @@
 //! kernelspecs, start, execute, interrupt, restart and shutdown all go
 //! over the remote server's REST API and websocket.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use ganymede_engine::Engine;
 use ganymede_gateway::Gateway;
 use ganymede_kernel_host::protocol::content::ReplyStatus;
@@ -200,19 +203,4 @@ async fn requests_name_the_gateway_as_a_program() {
         "{head}"
     );
     assert!(!head.contains("authorization:"), "{head}");
-}
-
-/// The Jupyter data dir for this test run's servers: a temp dir, set once
-/// before any of them starts, so their file ids and run records don't go
-/// to the real one.
-fn temp_data_dir() -> std::path::PathBuf {
-    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DATA_DIR
-        .get_or_init(|| {
-            // Kept, not deleted on drop: in use while this binary runs.
-            let dir = tempfile::tempdir().expect("a temp data dir").keep();
-            std::env::set_var("JUPYTER_DATA_DIR", &dir);
-            dir
-        })
-        .clone()
 }

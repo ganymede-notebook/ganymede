@@ -10,7 +10,10 @@
 //! has no `python3` kernelspec (no ipykernel), unless
 //! `GANYMEDE_E2E_KERNELS` lists `python3`.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
 use ganymede_gateway::mount::Machines;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
@@ -633,19 +636,4 @@ async fn a_stock_server_that_refuses_the_password() {
         "{text}"
     );
     assert!(!text.contains("not the password"), "{text}");
-}
-
-/// The Jupyter data dir for this test run's servers: a temp dir, set once
-/// before any of them starts, so their file ids and run records don't go
-/// to the real one.
-fn temp_data_dir() -> std::path::PathBuf {
-    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DATA_DIR
-        .get_or_init(|| {
-            // Kept, not deleted on drop: in use while this binary runs.
-            let dir = tempfile::tempdir().expect("a temp data dir").keep();
-            std::env::set_var("JUPYTER_DATA_DIR", &dir);
-            dir
-        })
-        .clone()
 }

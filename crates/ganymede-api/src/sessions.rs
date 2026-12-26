@@ -518,7 +518,7 @@ fn kernel_path(path: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::kernels::{KernelManagerConfig, StaticKernelspecs, TransportFactory};
     use async_trait::async_trait;

@@ -13,6 +13,13 @@
 //! operation, and with a last wait when the server stops and when the
 //! ledger is dropped.
 //!
+//! **Renamed folders.** A rename queues the move of its records
+//! (`Ledger::queue_move`), and the queue is applied, oldest first, before
+//! anything else the ledger does, until each move is committed.
+//!
+//! **A database deleted or replaced** while the ledger has it open is
+//! noticed at the next use, which opens what is at the path now.
+//!
 //! **Rows left at `running`.** A ledger that records takes an instance id
 //! and holds an exclusive lock on `ganymede_runs/<instance>.lock` beside
 //! the database while it lives, as `room_lock.rs` does for rooms. A
@@ -54,6 +61,9 @@ const CALLER_GONE: &str = "the caller went away";
 pub struct Ledger {
     path: Option<PathBuf>,
     state: Mutex<State>,
+    /// Folder renames whose records haven't moved yet, oldest first. Its
+    /// own lock, so a rename queues one while the database is busy.
+    moves: Mutex<VecDeque<Move>>,
     max_runs: usize,
     busy: Duration,
     backoff: Duration,
@@ -66,12 +76,12 @@ pub struct Ledger {
 #[derive(Default)]
 struct State {
     /// Opened on first use.
-    db: Option<Connection>,
+    db: Option<Open>,
     /// This ledger's instance id and its held lock, from the first record.
     instance: Option<(String, File)>,
-    /// Finishes the database refused, by row, to apply before the next
-    /// operation.
-    pending: VecDeque<(i64, Finished)>,
+    /// Finishes the database refused, by record id, to apply before the
+    /// next operation.
+    pending: VecDeque<(String, Finished)>,
     /// When an operation last gave up on a busy database.
     busy_at: Option<Instant>,
 }
@@ -81,6 +91,7 @@ impl Default for Ledger {
         Ledger {
             path: None,
             state: Mutex::default(),
+            moves: Mutex::default(),
             max_runs: MAX_RUNS,
             busy: BUSY,
             backoff: BACKOFF,
@@ -88,6 +99,36 @@ impl Default for Ledger {
             stopping: AtomicBool::new(false),
         }
     }
+}
+
+/// The open database, and which file it was opened on.
+struct Open {
+    db: Connection,
+    file: Option<FileIdentity>,
+}
+
+/// A file's device and inode on Unix; elsewhere only that there is one.
+type FileIdentity = (u64, u64);
+
+/// Stats `path` without opening it, which would drop SQLite's locks when
+/// closed.
+#[cfg(unix)]
+fn identity(path: &Path) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity(path: &Path) -> Option<FileIdentity> {
+    path.exists().then_some((0, 0))
+}
+
+/// A folder renamed from `old` to `new`, absolute paths, at `at_ms`.
+#[derive(Clone)]
+struct Move {
+    old: PathBuf,
+    new: PathBuf,
+    at_ms: i64,
 }
 
 /// Why the ledger couldn't do something.
@@ -264,7 +305,6 @@ pub(crate) struct RunRecord {
 
 struct OpenRow {
     open: OpenRun,
-    seq: i64,
     started: Instant,
 }
 
@@ -294,9 +334,10 @@ impl RunRecord {
     /// dropped while it waits.
     pub async fn finish(mut self, outcome: Outcome) {
         let Some(row) = self.open.take() else { return };
+        let id = self.id.clone();
         let written = tokio::task::spawn_blocking(move || {
             let finished = Finished::new(outcome, row.started);
-            row.open.0.finish(row.seq, finished);
+            row.open.0.finish(id, finished);
         });
         if let Err(e) = written.await {
             tracing::warn!("run {}: the run ledger's write didn't run: {e}", self.id);
@@ -308,6 +349,7 @@ impl Drop for RunRecord {
     fn drop(&mut self) {
         let Some(row) = self.open.take() else { return };
         let stopped = row.open.0.stopping.load(Ordering::SeqCst);
+        let id = std::mem::take(&mut self.id);
         let write = move || {
             let outcome = Outcome {
                 status: Status::Cancelled,
@@ -317,7 +359,7 @@ impl Drop for RunRecord {
                 copy: None,
             };
             let finished = Finished::new(outcome, row.started);
-            row.open.0.finish(row.seq, finished);
+            row.open.0.finish(id, finished);
         };
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
@@ -461,9 +503,14 @@ impl Ledger {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Run `op` with the database open, after trying any finishes left to
-    /// apply. A failed open is tried again at the next call. A busy database
-    /// is waited for, unless an operation gave up on it just now.
+    fn queued(&self) -> MutexGuard<'_, VecDeque<Move>> {
+        self.moves.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run `op` with the database open, after applying the queued moves and
+    /// trying any finishes left to apply. A failed open is tried again at the
+    /// next call. A busy database is waited for, unless an operation gave up
+    /// on it just now.
     fn with_db<T>(
         &self,
         op: impl FnOnce(&mut Connection, &mut State, &Path) -> Result<T>,
@@ -472,32 +519,52 @@ impl Ledger {
         let mut state = self.lock();
         let gave_up = state.busy_at.is_some_and(|at| at.elapsed() < self.backoff);
         let wait = if gave_up { Duration::ZERO } else { self.busy };
+        // No database, so no records to move.
+        if !path.exists() {
+            self.queued().clear();
+        }
         // Out of the state for as long as `op` needs both.
-        let mut db = match state.db.take() {
-            Some(db) => db,
-            None => match open_db(path, wait) {
-                Ok(db) => {
-                    sweep_or_warn(&db, path, &mut state);
-                    db
-                }
-                Err(e) => {
-                    state.note_busy(&e, wait);
-                    return Err(e);
-                }
-            },
+        let mut open = match connect(&mut state, path, wait) {
+            Ok(open) => open,
+            Err(e) => {
+                state.note_busy(&e, wait);
+                return Err(e);
+            }
         };
         let result = (|| {
-            // Finishes left over don't hold this operation up.
+            let db = &mut open.db;
+            // Neither holds this operation up.
             db.busy_timeout(Duration::ZERO)?;
-            apply_pending(&db, &mut state.pending);
+            if let Err(e) = self.apply_moves(db) {
+                tracing::warn!("run ledger: a renamed folder's records haven't moved yet: {e}");
+            }
+            apply_pending(db, &mut state.pending);
             db.busy_timeout(wait)?;
-            op(&mut db, &mut state, path)
+            op(db, &mut state, path)
         })();
-        state.db = Some(db);
+        match &result {
+            // Anything but a busy database may be this connection's fault:
+            // close it, and open another at the next use.
+            Err(e) if !e.is_busy() => drop(open),
+            _ => state.db = Some(open),
+        }
         if let Err(e) = &result {
             state.note_busy(e, wait);
         }
         result
+    }
+
+    /// Apply the queued moves, oldest first. One stays queued until it is
+    /// committed.
+    fn apply_moves(&self, db: &mut Connection) -> Result<()> {
+        loop {
+            // Only the holder of the state lock takes from the queue.
+            let Some(next) = self.queued().front().cloned() else {
+                return Ok(());
+            };
+            move_roots(db, &next)?;
+            self.queued().pop_front();
+        }
     }
 
     /// The server is about to stop: a run dropped from now on was stopped
@@ -521,55 +588,66 @@ impl Ledger {
         }
     }
 
-    /// Try the finishes left to apply, waiting for a busy database.
+    /// Try what is left to write, waiting for a busy database.
     fn flush(&self) {
-        let mut state = self.lock();
-        let State { db, pending, .. } = &mut *state;
-        let Some(db) = db else { return };
-        if pending.is_empty() {
+        let Some(path) = self.path.as_deref() else {
             return;
-        }
-        if let Err(e) = db.busy_timeout(self.busy) {
-            tracing::warn!("run ledger: {e}");
-        }
-        apply_pending(db, pending);
+        };
+        self.last_try(path, &mut self.lock());
     }
 
-    /// The folder at `old` was renamed to `new`, absolute paths: the records
-    /// of roots at or inside it go with them, as their file ids do. Best
-    /// effort, with a warning. Blocks.
-    pub(crate) fn moved_roots(&self, old: &Path, new: &Path) {
-        // No database, nothing recorded: a rename doesn't make one.
-        if !self.path.as_deref().is_some_and(Path::exists) {
+    /// Apply the queued moves and the finishes left over, opening the
+    /// database if need be, and waiting for a busy one.
+    fn last_try(&self, path: &Path, state: &mut State) {
+        if !path.exists() {
+            self.queued().clear();
+            state.pending.clear();
+        }
+        if self.queued().is_empty() && state.pending.is_empty() {
             return;
         }
-        let moved = self.with_db(|db, _, _| {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let roots: Vec<String> = tx
-                .prepare("SELECT DISTINCT root FROM runs")?
-                .query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for root in roots {
-                // By path components: `proj` isn't above `proj2`.
-                let Ok(rest) = Path::new(&root).strip_prefix(old) else {
-                    continue;
-                };
-                // `join` of an empty path would leave a trailing `/`.
-                let to = if rest.as_os_str().is_empty() {
-                    new.to_path_buf()
-                } else {
-                    new.join(rest)
-                };
-                tx.execute(
-                    "UPDATE runs SET root = ?2 WHERE root = ?1",
-                    params![root, to.to_string_lossy()],
-                )?;
+        let mut open = match connect(state, path, self.busy) {
+            Ok(open) => open,
+            Err(e) => {
+                tracing::warn!("run ledger: the last writes didn't run: {e}");
+                return;
             }
-            tx.commit()?;
-            Ok(())
-        });
-        if let Err(e) = moved {
-            tracing::warn!("run ledger: the records didn't follow a renamed folder: {e}");
+        };
+        if let Err(e) = open.db.busy_timeout(self.busy) {
+            tracing::warn!("run ledger: {e}");
+        }
+        if let Err(e) = self.apply_moves(&mut open.db) {
+            tracing::warn!("run ledger: a renamed folder's records haven't moved: {e}");
+        }
+        apply_pending(&open.db, &mut state.pending);
+        state.db = Some(open);
+    }
+
+    /// The folder at `old` was renamed to `new`, absolute paths: queue the
+    /// move of the records of roots at or inside it, which go with them as
+    /// their file ids do. Doesn't touch the database, so a rename queues its
+    /// move before letting the next one start.
+    pub(crate) fn queue_move(&self, old: PathBuf, new: PathBuf) {
+        if self.path.is_none() {
+            return;
+        }
+        let at_ms = jiff::Timestamp::now().as_millisecond();
+        self.queued().push_back(Move { old, new, at_ms });
+    }
+
+    /// Apply the queued moves now, waiting for a busy database. Those it
+    /// can't apply stay queued, with a warning. Blocks.
+    pub(crate) fn apply_queued_moves(&self) {
+        let Some(path) = self.path.as_deref() else {
+            return;
+        };
+        // No database, nothing recorded: a rename doesn't make one.
+        if !path.exists() {
+            self.queued().clear();
+            return;
+        }
+        if let Err(e) = self.with_db(|db, _, _| self.apply_moves(db)) {
+            tracing::warn!("run ledger: a renamed folder's records haven't moved yet: {e}");
         }
     }
 
@@ -592,11 +670,10 @@ impl Ledger {
     fn insert(open: OpenRun, run: NewRun) -> Option<RunRecord> {
         let id = uuid::Uuid::new_v4().to_string();
         match open.0.try_insert(&id, run) {
-            Ok(seq) => Some(RunRecord {
+            Ok(()) => Some(RunRecord {
                 id,
                 open: Some(OpenRow {
                     open,
-                    seq,
                     started: Instant::now(),
                 }),
             }),
@@ -607,8 +684,14 @@ impl Ledger {
         }
     }
 
-    fn try_insert(&self, id: &str, run: NewRun) -> Result<i64> {
+    fn try_insert(&self, id: &str, run: NewRun) -> Result<()> {
         self.with_db(|db, state, path| {
+            // Its file gone, as with the directory of locks deleted, this
+            // ledger would pass for a dead one.
+            let gone = |(id, _): &(String, File)| !lock_path(path, id).exists();
+            if state.instance.as_ref().is_some_and(gone) {
+                state.instance = None;
+            }
             if state.instance.is_none() {
                 state.instance = Some(take_instance(db, path)?);
             }
@@ -634,7 +717,6 @@ impl Ledger {
                     instance,
                 ],
             )?;
-            let seq = tx.last_insert_rowid();
             // Keep the newest rows of this root; a running one is never
             // pruned.
             tx.execute(
@@ -643,18 +725,19 @@ impl Ledger {
                 params![run.root, i64::try_from(self.max_runs).unwrap_or(i64::MAX)],
             )?;
             tx.commit()?;
-            Ok(seq)
+            Ok(())
         })
     }
 
     /// Write a run's end, whatever its row says now; kept to try again when
-    /// the database refuses.
-    fn finish(&self, seq: i64, finished: Finished) {
-        let written = self.with_db(|db, _, _| Ok(update(db, seq, &finished)?));
+    /// the database refuses. By record id: another database at the path
+    /// numbers its rows afresh.
+    fn finish(&self, id: String, finished: Finished) {
+        let written = self.with_db(|db, _, _| Ok(update(db, &id, &finished)?));
         if let Err(e) = written {
             tracing::warn!("run ledger: a run's end isn't written yet: {e}");
             let mut state = self.lock();
-            state.pending.push_back((seq, finished));
+            state.pending.push_back((id, finished));
             if state.pending.len() > MAX_PENDING {
                 state.pending.pop_front();
             }
@@ -709,8 +792,9 @@ fn page_of(
         args.push(value);
         format!("?{}", args.len())
     };
-    // A file id's runs, whatever its path was; for a path with no id
-    // (deleted), the runs at that path whose own file is gone too.
+    // A file id's runs, whatever its path was. A file with no id has never
+    // run; where there is no file (deleted), the runs at that path whose own
+    // file is gone too.
     let mut gone_only = false;
     match &filter.path {
         Some((key, rel)) => {
@@ -721,6 +805,9 @@ fn page_of(
             match root.ids.get(rel) {
                 Some(id) => sql += &format!(" AND file_id = {}", arg(id.into())),
                 None => {
+                    if !key.is_empty() && Path::new(key).join(rel).symlink_metadata().is_ok() {
+                        return Ok(page);
+                    }
                     gone_only = true;
                     sql += &format!(" AND path = {}", arg(rel.clone().into()));
                 }
@@ -810,22 +897,65 @@ fn delete_in(db: &mut Connection, roots: &[Root], id: &str) -> Result<Deleted> {
 
 impl Drop for Ledger {
     fn drop(&mut self) {
-        let Some(path) = self.path.take() else { return };
-        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
-        // One more try for the finishes the database refused, while the lock
-        // still says this ledger lives.
-        if let Some(db) = &state.db {
-            if let Err(e) = db.busy_timeout(self.busy) {
-                tracing::warn!("run ledger: {e}");
-            }
-            apply_pending(db, &mut state.pending);
-        }
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let mut state = std::mem::take(self.state.get_mut().unwrap_or_else(|e| e.into_inner()));
+        // One more try for what the database refused, while the lock still
+        // says this ledger lives.
+        self.last_try(&path, &mut state);
         if let Some((instance, lock)) = state.instance.take() {
             // Best effort: another ledger's cleanup removes a dead one.
             let _ = std::fs::remove_file(lock_path(&path, &instance));
             drop(lock);
         }
     }
+}
+
+/// The connection to the database now at `path`: the one the ledger has, or
+/// a new one when there is none or it is on a file no longer there.
+fn connect(state: &mut State, path: &Path, busy: Duration) -> Result<Open> {
+    if let Some(open) = state.db.take() {
+        if open.file.is_some() && open.file == identity(path) {
+            return Ok(open);
+        }
+        // Closed before the other is opened.
+        drop(open);
+    }
+    let db = open_db(path, busy)?;
+    sweep_or_warn(&db, path, state);
+    Ok(Open {
+        file: identity(path),
+        db,
+    })
+}
+
+/// Give the records of the roots at or inside `to_move.old` their new root.
+/// Only those begun by then: a new folder at the old path keeps its own.
+fn move_roots(db: &mut Connection, to_move: &Move) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let roots: Vec<String> = tx
+        .prepare("SELECT DISTINCT root FROM runs")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for root in roots {
+        // By path components: `proj` isn't above `proj2`.
+        let Ok(rest) = Path::new(&root).strip_prefix(&to_move.old) else {
+            continue;
+        };
+        // `join` of an empty path would leave a trailing `/`.
+        let to = if rest.as_os_str().is_empty() {
+            to_move.new.clone()
+        } else {
+            to_move.new.join(rest)
+        };
+        tx.execute(
+            "UPDATE runs SET root = ?2 WHERE root = ?1 AND started_ms <= ?3",
+            params![root, to.to_string_lossy(), to_move.at_ms],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 impl State {
@@ -839,9 +969,9 @@ impl State {
     }
 }
 
-fn apply_pending(db: &Connection, pending: &mut VecDeque<(i64, Finished)>) {
-    while let Some((seq, finished)) = pending.front() {
-        if let Err(e) = update(db, *seq, finished) {
+fn apply_pending(db: &Connection, pending: &mut VecDeque<(String, Finished)>) {
+    while let Some((id, finished)) = pending.front() {
+        if let Err(e) = update(db, id, finished) {
             tracing::warn!("run ledger: a run's end still isn't written: {e}");
             break;
         }
@@ -849,13 +979,13 @@ fn apply_pending(db: &Connection, pending: &mut VecDeque<(i64, Finished)>) {
     }
 }
 
-fn update(db: &Connection, seq: i64, f: &Finished) -> rusqlite::Result<()> {
+fn update(db: &Connection, id: &str, f: &Finished) -> rusqlite::Result<()> {
     db.execute(
         "UPDATE runs SET status = ?2, results = ?3, results_omitted = ?4, checks = ?5, \
          checks_omitted = ?6, error = ?7, copy = ?8, finished_ms = ?9, duration_ms = ?10 \
-         WHERE seq = ?1",
+         WHERE id = ?1",
         params![
-            seq,
+            id,
             f.status,
             f.results,
             f.results_omitted,
@@ -1126,7 +1256,7 @@ mod tests {
         assert_eq!(mode(&lock_dir(&db)), 0o700);
         {
             let mut state = ledger.lock();
-            let connection = state.db.as_mut().unwrap();
+            let connection = &mut state.db.as_mut().unwrap().db;
             let tx = connection.transaction().unwrap();
             tx.execute("UPDATE runs SET kernel = 'other'", []).unwrap();
             let journal = db.with_file_name("runs.db-journal");
@@ -1524,12 +1654,12 @@ mod tests {
         let (_dir, db) = temp();
         let ledger = Arc::new(Ledger::at(db.clone()));
         // No database yet: a rename doesn't make one.
-        ledger.moved_roots(Path::new("/t/proj"), Path::new("/t/new"));
+        moved(&ledger, "/t/proj", "/t/new");
         assert!(!db.exists());
         for root in ["/t/proj", "/t/proj/sub", "/t/proj2", "/t", ""] {
             one(&ledger, root, outcome(Status::Ok)).await;
         }
-        ledger.moved_roots(Path::new("/t/proj"), Path::new("/t/new"));
+        moved(&ledger, "/t/proj", "/t/new");
         for (root, count) in [
             ("/t/new", 1),
             ("/t/new/sub", 1),
@@ -1541,5 +1671,195 @@ mod tests {
         ] {
             assert_eq!(all(&ledger, root).len(), count, "{root}");
         }
+    }
+
+    /// A folder rename, as `Collab::rename` reports it.
+    fn moved(ledger: &Ledger, old: &str, new: &str) {
+        ledger.queue_move(old.into(), new.into());
+        ledger.apply_queued_moves();
+    }
+
+    /// Hold the database as another writer does.
+    fn hold(db: &Path) -> Connection {
+        let other = Connection::open(db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        other
+    }
+
+    fn release_in(other: Connection, delay: Duration) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            other.execute_batch("COMMIT").unwrap();
+        })
+    }
+
+    /// `(root, status)` of the row `id`, read past the ledger.
+    fn row(db: &Path, id: &str) -> (String, String) {
+        let db = Connection::open(db).unwrap();
+        db.query_row("SELECT root, status FROM runs WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+    }
+
+    fn waiting_a_second(db: &Path) -> Ledger {
+        let mut ledger = Ledger::at(db.to_path_buf());
+        ledger.busy = Duration::from_secs(1);
+        ledger
+    }
+
+    #[tokio::test]
+    async fn a_move_takes_only_the_rows_begun_before_it() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        let before = one(&ledger, "/t/a", outcome(Status::Ok)).await;
+        ledger.queue_move("/t/a".into(), "/t/b".into());
+        // A new folder at the old path, recorded by another server before
+        // the move is applied.
+        std::thread::sleep(Duration::from_millis(5));
+        let other = Arc::new(Ledger::at(db.clone()));
+        let after = one(&other, "/t/a", outcome(Status::Ok)).await;
+        ledger.apply_queued_moves();
+        assert_eq!(row(&db, &before).0, "/t/b");
+        assert_eq!(row(&db, &after).0, "/t/a");
+        assert!(ledger.queued().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_move_with_no_database_is_forgotten() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        ledger.queue_move("/t/a".into(), "/t/b".into());
+        ledger.apply_queued_moves();
+        assert!(!db.exists() && ledger.queued().is_empty());
+        ledger.queue_move("/t/a".into(), "/t/b".into());
+        one(&ledger, "/t/a", outcome(Status::Ok)).await;
+        assert!(ledger.queued().is_empty());
+        assert_eq!(all(&ledger, "/t/a").len(), 1);
+    }
+
+    /// `settle` and the ledger's drop both wait for a busy database, for a
+    /// run's end and for a rename's move.
+    #[tokio::test]
+    async fn the_last_writes_wait_for_a_busy_database() {
+        for settle in [true, false] {
+            let (_dir, db) = temp();
+            let ledger = Arc::new(waiting_a_second(&db));
+            let record = ledger.begin(new_run("/t/a")).await.unwrap();
+            let id = record.id().to_string();
+            let other = hold(&db);
+            record.finish(outcome(Status::Ok)).await;
+            ledger.queue_move("/t/a".into(), "/t/b".into());
+            // In the backoff: this leaves the connection not waiting.
+            ledger.get(&roots(&["/t/a"]), &id).unwrap();
+            let release = release_in(other, Duration::from_millis(200));
+            if settle {
+                ledger.settle(Duration::from_secs(5)).await;
+                assert_eq!(row(&db, &id), ("/t/b".into(), "ok".into()));
+            } else {
+                assert_eq!(Arc::strong_count(&ledger), 1);
+                drop(ledger);
+                assert_eq!(row(&db, &id), ("/t/b".into(), "ok".into()));
+            }
+            release.join().unwrap();
+        }
+    }
+
+    /// An operation that didn't wait doesn't start the backoff again, or a
+    /// run every few seconds would keep the ledger from ever waiting.
+    #[tokio::test]
+    async fn an_operation_that_did_not_wait_does_not_extend_the_backoff() {
+        let (_dir, db) = temp();
+        let mut ledger = waiting_a_second(&db);
+        ledger.backoff = Duration::from_millis(600);
+        let ledger = Arc::new(ledger);
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        let other = hold(&db);
+        assert!(ledger.begin(new_run("/r")).await.is_none());
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(ledger.begin(new_run("/r")).await.is_none());
+        std::thread::sleep(Duration::from_millis(300));
+        let release = release_in(other, Duration::from_millis(200));
+        assert!(ledger.begin(new_run("/r")).await.is_some());
+        release.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_busy_sweep_is_the_only_wait_of_its_operation() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(waiting_a_second(&db));
+        let id = one(&ledger, "/r", outcome(Status::Ok)).await;
+        let dying = Arc::new(Ledger::at(db.clone()));
+        let dead = dying.begin(new_run("/r")).await.unwrap();
+        drop(dying.lock().instance.take());
+        let other = hold(&db);
+        let started = Instant::now();
+        let deleted = ledger.delete(&roots(&["/r"]), &id);
+        let took = started.elapsed();
+        assert!(deleted.is_err_and(|e| e.is_busy()));
+        assert!(took < Duration::from_millis(1800), "{took:?}");
+        other.execute_batch("COMMIT").unwrap();
+        drop(dead);
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_fails_is_replaced() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db));
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        ledger
+            .lock()
+            .db
+            .as_ref()
+            .unwrap()
+            .db
+            .execute_batch("PRAGMA query_only = ON")
+            .unwrap();
+        assert!(ledger.begin(new_run("/r")).await.is_none());
+        assert!(ledger.begin(new_run("/r")).await.is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_deleted_or_replaced_database_is_opened_again() {
+        let (_dir, db) = temp();
+        let delete = || {
+            for suffix in ["", "-journal", "-wal", "-shm"] {
+                let mut file = db.clone().into_os_string();
+                file.push(suffix);
+                let _ = std::fs::remove_file(file);
+            }
+        };
+        let ids = |ledger: &Ledger| -> Vec<String> {
+            all(ledger, "/r")
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        let in_flight = ledger.begin(new_run("/r")).await.unwrap();
+        delete();
+        let id = one(&ledger, "/r", outcome(Status::Ok)).await;
+        assert_eq!(ids(&ledger), std::slice::from_ref(&id));
+        // The first row of the old file and of the new one share a `seq`.
+        in_flight.finish(outcome(Status::Error)).await;
+        assert_eq!(row(&db, &id).1, "ok");
+        assert_eq!(ids(&ledger), std::slice::from_ref(&id));
+
+        // Another file at the path, made by another server.
+        delete();
+        let other = one(&Arc::new(Ledger::at(db.clone())), "/r", outcome(Status::Ok)).await;
+        let next = one(&ledger, "/r", outcome(Status::Ok)).await;
+        assert_eq!(ids(&Ledger::at(db.clone())), [next, other]);
+
+        // With the locks deleted too, its runs aren't taken for a dead
+        // ledger's.
+        std::fs::remove_dir_all(lock_dir(&db)).unwrap();
+        let running = ledger.begin(new_run("/r")).await.unwrap();
+        let reader = Ledger::at(db.clone());
+        reader
+            .list(&roots(&["/r"]), &Filter::default(), &mut |_, _| true)
+            .unwrap();
+        assert_eq!(row(&db, running.id()).1, "running");
     }
 }

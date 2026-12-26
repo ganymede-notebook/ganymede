@@ -2,9 +2,12 @@
 //! Ganymede server forwards an allowlist of routes to another one (kernels
 //! are in-process fakes), or to a stand-in that records what it was sent.
 
+mod common;
+
 use async_trait::async_trait;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
+use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
 use ganymede_gateway::mount::Machines;
 use ganymede_kernel_host::protocol::{
@@ -2780,19 +2783,4 @@ async fn the_run_records_are_forwarded() {
         ("DELETE", "/api/runs/abc"),
     ];
     assert_eq!(sent, want.map(|(m, u)| (m.to_string(), u.to_string())));
-}
-
-/// The Jupyter data dir for this test run's servers: a temp dir, set once
-/// before any of them starts, so their file ids and run records don't go
-/// to the real one.
-fn temp_data_dir() -> std::path::PathBuf {
-    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DATA_DIR
-        .get_or_init(|| {
-            // Kept, not deleted on drop: in use while this binary runs.
-            let dir = tempfile::tempdir().expect("a temp data dir").keep();
-            std::env::set_var("JUPYTER_DATA_DIR", &dir);
-            dir
-        })
-        .clone()
 }

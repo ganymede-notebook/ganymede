@@ -71,6 +71,8 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 futures.workspace = true
 ganymede-nbformat = { path = "../ganymede-nbformat" }
+# The run ledger's database, in tests/restart.rs.
+rusqlite.workspace = true
 # The developer's Jupyter data dir, in tests/common.
 ganymede-kernel-host = { path = "../ganymede-kernel-host" }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

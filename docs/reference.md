@@ -514,11 +514,17 @@ away from every notebook that doesn't have its own grant.
 `notebooks.run`, matched as `read` is; the default, `[]`, is none. A run
 uses `POST /api/notebooks/run`'s code: a fresh kernel from the
 notebook's own kernelspec, the parameters in `GANYMEDE_PARAMS`, and
-`{ path, status, results, error? }` back, with nothing written. Its
+`{ path, status, results, error? }` back. The notebook isn't written; the
+run, with its parameters and results, is recorded in the
+[run ledger](#run-ledger) unless the call says `record: false`. Its
 kernel gets the intersection of the caller's grant and the run
 notebook's, and no `self.*` calls. Runs nest at most 3 deep, a kernel
 has at most 2 runs in flight (more wait), and cancelling the call shuts
 the run's kernel down.
+
+> [!NOTE]
+> **Unreleased.** The run record is in a build of `main` (HEAD) only; the
+> latest release writes nothing for a run without `save`.
 
 A notebook's own grant replaces these defaults for the keys it sets.
 `ganymede grant` stores it by the notebook's file id, beside the
@@ -1034,7 +1040,7 @@ The copy holds every cell's outputs and the parameters in
 `metadata.ganymede.params`. A failed run is kept too, so the copy shows
 where it stopped: cells the run didn't reach have no outputs. A second run in the same second gets `-2`, `-3`, and
 so on. The source notebook is unchanged. `save` defaults to `false`,
-which writes nothing; any other value is `400`. `runs/` is an ordinary
+which writes no copy; any other value is `400`. `runs/` is an ordinary
 folder: browse, read or delete copies through the contents API, and
 leave it out of a notebook's `[host] read` grant to keep runs out of its
 reads and searches. The host API's `notebooks.run` takes the same
@@ -1088,14 +1094,18 @@ of JSON together are left out, largest first, and named in
 Records are kept by root and file id, so a notebook renamed through the
 server keeps its history, and a server lists only the runs of the roots
 it serves. A folder renamed through the server takes the records of the
-roots at or inside it along. A deleted root's records stay, as a deleted
-notebook's do.
+roots at or inside it along, those of runs begun by then; while the
+database is busy the move waits for the server's next use of the ledger.
+A deleted root's records stay, as a deleted notebook's do. A new file at
+a deleted notebook's path lists none of its runs.
 
 A ledger that can't be opened or written is logged, and the run goes on
 without a `run_id` or with a record still to be written. The server waits
 at most 2 seconds for a busy database, and after giving up doesn't wait
 for the next 10 seconds. An end not yet written is tried again at the next
-use and when the server stops. A stopping server
+use and when the server stops or restarts. A database deleted or replaced
+while the server runs is noticed at the next use, which opens what is at
+the path, or makes it. A stopping server
 waits up to 5 seconds for the records of the runs it cut short.
 [Security](security.md#run-records) covers what is on disk.
 

@@ -127,11 +127,18 @@ Add an `expect` object (the [expect file](reference.md#expected-results))
 and the answer also holds `checks`; a failed check is still `200`.
 
 The notebook is read from its open document when someone has it open,
-so unsaved edits run, and nothing is written. Pass `"save": "copy"` to
+so unsaved edits run, and the notebook isn't written. The run is recorded,
+with its parameters and results, in the
+[run ledger](reference.md#run-ledger), unless the request says
+`"record": false`. Pass `"save": "copy"` to
 keep the executed notebook under `runs/` (and get its path back as
 `copy`; see [Run copies](reference.md#run-copies)).
 [`POST /api/notebooks/run`](reference.md#parameters-and-named-results)
 has the timeout and the errors.
+
+> [!NOTE]
+> **Unreleased.** The run record is in a build of `main` (HEAD) only; the
+> latest release writes nothing for a run without `"save": "copy"`.
 
 ## From a link or a Shortcut
 

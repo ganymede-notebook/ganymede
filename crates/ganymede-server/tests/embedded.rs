@@ -2,7 +2,10 @@
 //! will: no kernelspec dirs, no subprocess, no ZeroMQ. Passes with
 //! `--no-default-features`.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelTransport, Kernelspec, KernelspecSource, LaunchOptions,
@@ -598,19 +601,4 @@ async fn the_update_check_runs_only_when_the_setting_is_on() {
     assert_eq!(on["enabled"], true, "{on}");
     assert_eq!(on["latest"], "99.0.0", "{on}");
     assert_eq!(on["update_available"], true, "{on}");
-}
-
-/// The Jupyter data dir for this test run's servers: a temp dir, set once
-/// before any of them starts, so their file ids and run records don't go
-/// to the real one.
-fn temp_data_dir() -> std::path::PathBuf {
-    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DATA_DIR
-        .get_or_init(|| {
-            // Kept, not deleted on drop: in use while this binary runs.
-            let dir = tempfile::tempdir().expect("a temp data dir").keep();
-            std::env::set_var("JUPYTER_DATA_DIR", &dir);
-            dir
-        })
-        .clone()
 }

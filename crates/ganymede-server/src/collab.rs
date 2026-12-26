@@ -1428,9 +1428,18 @@ impl Collab {
                 tracing::warn!("{e}");
             }
             collab.restamp_others(others).await;
+            // Queued under the move lock, so two renames' moves are in the
+            // order the renames were; written once the locks are dropped.
+            let folder = model.kind == ganymede_contents::ContentType::Directory;
+            if folder {
+                collab.queue_run_move(&runs, &old, &model.path);
+            }
             drop((_saving, _no_saves, _moving));
-            if model.kind == ganymede_contents::ContentType::Directory {
-                collab.moved_run_roots(&runs, &old, &model.path).await;
+            if folder {
+                let written = tokio::task::spawn_blocking(move || runs.apply_queued_moves());
+                if let Err(e) = written.await {
+                    tracing::warn!("run ledger: the records didn't follow a renamed folder: {e}");
+                }
             }
             Ok(model)
         })
@@ -1525,7 +1534,7 @@ impl Collab {
     /// The run records of the roots at or inside the folder `old`, renamed
     /// to `new`, take their new root, as [`Collab::moved_in_other_roots`]
     /// moves their file ids.
-    async fn moved_run_roots(&self, runs: &Arc<crate::ledger::Ledger>, old: &str, new: &str) {
+    fn queue_run_move(&self, runs: &crate::ledger::Ledger, old: &str, new: &str) {
         let (Some((old_mount, old_rel)), Some((new_mount, new_rel))) = (
             self.resolve_mount_or_draining(old),
             self.resolve_mount_or_draining(new),
@@ -1537,11 +1546,7 @@ impl Collab {
         else {
             return;
         };
-        let runs = runs.clone();
-        let moved = tokio::task::spawn_blocking(move || runs.moved_roots(&old_abs, &new_abs));
-        if let Err(e) = moved.await {
-            tracing::warn!("run ledger: the records didn't follow a renamed folder: {e}");
-        }
+        runs.queue_move(old_abs, new_abs);
     }
 
     /// `path` was deleted through this root: the ids, and so the grants,

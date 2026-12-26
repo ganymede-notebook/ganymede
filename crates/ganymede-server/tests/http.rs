@@ -17152,6 +17152,160 @@ mod run_ledger {
         }
     }
 
+    /// Kernels that never answer: their end of each transport is held and
+    /// left unread.
+    #[derive(Default)]
+    struct Silent(std::sync::Mutex<Vec<ganymede_kernel_host::KernelSide>>);
+
+    #[async_trait]
+    impl TransportFactory for Silent {
+        async fn connect(
+            &self,
+            _: &LaunchedKernel,
+        ) -> ganymede_kernel_host::Result<KernelTransport> {
+            let (host, side) = in_process_pair(256);
+            self.0.lock().unwrap().push(side);
+            Ok(host)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_stopped_while_its_kernel_boots_is_cancelled() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        write(root.path(), "a.ipynb", "fake", &[]);
+        let mut silent = state_with(
+            root.path(),
+            Arc::new(FakeProvisioner),
+            Arc::new(Silent::default()),
+        );
+        silent.runs = Arc::new(Ledger::at(data.path().join("runs.db")));
+        let app = build_router(silent);
+        for (method, suffix) in [("DELETE", ""), ("POST", "/restart")] {
+            let request = {
+                let app = app.clone();
+                tokio::spawn(async move { run(&app, json!({"path": "a.ipynb"})).await })
+            };
+            let row = until(&app, "?status=running", |r| r["status"] == "running").await;
+            let mut kernels = Value::Null;
+            for _ in 0..500 {
+                kernels = get(&app, "/api/kernels").await.1;
+                if kernels[0]["id"].is_string() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // Let the run queue for the kernel's boot, ahead of the stop:
+            // nothing outside shows that it has.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let id = kernels[0]["id"].as_str().expect("a kernel");
+            let path = format!("/api/kernels/{id}{suffix}");
+            call(&app, method, &path, None, Some(TOKEN)).await;
+            let (_, ran) = request.await.unwrap();
+            assert_eq!(ran["run_id"], row["id"], "{ran}");
+            let record = record_of(&app, &ran).await;
+            assert_eq!(record["status"], "cancelled", "{method} {record}");
+            assert_eq!(record["error"], "the run's kernel was shut down");
+        }
+    }
+
+    /// A run that already failed for another reason keeps its status when
+    /// its copy can't be saved, and a cancelled one says both.
+    #[tokio::test]
+    async fn a_copy_that_cant_be_saved_keeps_how_the_run_ended() {
+        let s = server();
+        write(s.root.path(), "slow.ipynb", "fake", &["sleep 30000"]);
+        std::fs::write(s.root.path().join("runs"), "").unwrap();
+        let body = json!({"path": "slow.ipynb", "save": "copy", "timeout": 0.5});
+        let (_, ran) = run(&s.app, body).await;
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["status"], "timeout", "{record}");
+
+        let body = json!({"path": "slow.ipynb", "save": "copy"});
+        let (_, request) = running_run(&s.app, body).await;
+        let path = format!("/api/kernels/{}", kernel_id(&s.app).await);
+        call(&s.app, "DELETE", &path, None, Some(TOKEN)).await;
+        let (_, ran) = request.await.unwrap();
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["status"], "cancelled", "{record}");
+        let error = record["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("the run's kernel was shut down; the copy wasn't saved: "),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_page_holds_at_most_500_records() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &[]);
+        run(&s.app, json!({"path": "a.ipynb"})).await;
+        let db = rusqlite::Connection::open(s.data.path().join("runs.db")).unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+             INSERT INTO runs (id, root, file_id, path, source_hash, kernel, caller, params,
+                               status, results, checks_omitted, started_ms, instance)
+             SELECT 'copy' || i, root, file_id, path, source_hash, kernel, caller, params,
+                    status, results, checks_omitted, started_ms, instance FROM runs, n",
+        )
+        .unwrap();
+        let (status, page) = get(&s.app, "/api/runs?limit=1000").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(page["runs"].as_array().unwrap().len(), 500);
+        assert!(page["next"].is_string(), "{}", page["next"]);
+    }
+
+    #[tokio::test]
+    async fn a_new_file_at_a_deleted_notebooks_path_lists_no_runs() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &[]);
+        let (_, ran) = run(&s.app, json!({"path": "a.ipynb"})).await;
+        let (status, _) = call(&s.app, "DELETE", "/api/contents/a.ipynb", None, Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        // Made outside the server, so it has no file id.
+        write(s.root.path(), "a.ipynb", "fake", &[]);
+        assert_eq!(list(&s.app, "?path=a.ipynb").await.len(), 0);
+        std::fs::remove_file(s.root.path().join("a.ipynb")).unwrap();
+        let runs = list(&s.app, "?path=a.ipynb").await;
+        assert_eq!(ids(&runs), [ran["run_id"].as_str().unwrap()]);
+    }
+
+    /// The folder renames are queued while another writer holds the
+    /// database, and applied in order once it lets go.
+    #[tokio::test]
+    async fn folders_renamed_while_the_database_is_busy_keep_their_history() {
+        for (renames, at) in [
+            ([("proj", "b"), ("b", "c")], "c"),
+            ([("proj", "b"), ("b", "proj")], "proj"),
+        ] {
+            let top = tempfile::tempdir().unwrap();
+            let top = top.path().canonicalize().unwrap();
+            let data = tempfile::tempdir().unwrap();
+            let db = data.path().join("runs.db");
+            std::fs::create_dir(top.join("proj")).unwrap();
+            write(&top.join("proj"), "a.ipynb", "fake", &[]);
+            let inner = app_on(&top.join("proj"), db.clone());
+            run(&inner, json!({"path": "a.ipynb"})).await;
+
+            let outer = app_on(&top, db.clone());
+            let other = rusqlite::Connection::open(&db).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            for (from, to) in renames {
+                let path = format!("/api/contents/{from}");
+                let body = Some(json!({"path": to}));
+                let (status, v) = call(&outer, "PATCH", &path, body, Some(TOKEN)).await;
+                assert_eq!(status, StatusCode::OK, "{v}");
+            }
+            other.execute_batch("COMMIT").unwrap();
+            // The next use of the ledger applies them.
+            list(&outer, "").await;
+            let root: String = other
+                .query_row("SELECT root FROM runs", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(std::path::Path::new(&root), top.join(at), "{renames:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_run_whose_kernel_dies_is_an_error() {
         let s = server();

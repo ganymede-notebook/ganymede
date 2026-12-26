@@ -2,7 +2,10 @@
 //! the reason `server shutting down`, before the sockets close. Over a real
 //! server started and stopped the way an embedding app does.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use futures::StreamExt;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
@@ -346,19 +349,4 @@ async fn every_socket_hears_goodbye_though_the_runtime_is_dropped_at_once() {
         }
     }
     assert_eq!(heard, SOCKETS, "sockets that heard 1001 with the reason");
-}
-
-/// The Jupyter data dir for this test run's servers: a temp dir, set once
-/// before any of them starts, so their file ids and run records don't go
-/// to the real one.
-fn temp_data_dir() -> std::path::PathBuf {
-    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DATA_DIR
-        .get_or_init(|| {
-            // Kept, not deleted on drop: in use while this binary runs.
-            let dir = tempfile::tempdir().expect("a temp data dir").keep();
-            std::env::set_var("JUPYTER_DATA_DIR", &dir);
-            dir
-        })
-        .clone()
 }

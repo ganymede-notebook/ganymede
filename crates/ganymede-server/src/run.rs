@@ -80,7 +80,7 @@ pub struct RunBody {
     params: Option<Value>,
     /// Seconds for the whole run.
     timeout: Option<f64>,
-    /// `false` (the default) writes nothing; `"copy"` writes the executed
+    /// `false` (the default) writes no copy; `"copy"` writes the executed
     /// notebook under [`RUNS_DIR`] and answers its path as `copy`.
     save: Option<Value>,
     /// Expected results to check the run's results against (#1161):

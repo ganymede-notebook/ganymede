@@ -2,7 +2,10 @@
 //! a second Ganymede server with in-process kernels).
 #![cfg(feature = "gateway")]
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
 use ganymede_kernel_host::protocol::{content::ExecuteRequest, ws::v1, Channel, Message};
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
@@ -602,19 +605,4 @@ async fn an_unreachable_gateway_still_lists_local_kernels_and_says_why() {
     assert!(!body.contains("secret-base"), "{body}");
 
     stop_local.send(()).await.unwrap();
-}
-
-/// The Jupyter data dir for this test run's servers: a temp dir, set once
-/// before any of them starts, so their file ids and run records don't go
-/// to the real one.
-fn temp_data_dir() -> std::path::PathBuf {
-    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    DATA_DIR
-        .get_or_init(|| {
-            // Kept, not deleted on drop: in use while this binary runs.
-            let dir = tempfile::tempdir().expect("a temp data dir").keep();
-            std::env::set_var("JUPYTER_DATA_DIR", &dir);
-            dir
-        })
-        .clone()
 }

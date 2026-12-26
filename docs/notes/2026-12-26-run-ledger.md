@@ -26,6 +26,18 @@ remove the records. The host API's `runs.list` and `runs.get`, and
   runs it cut short.
 - A rename of a folder moves `runs.root` for the roots at or inside it, by
   path components, as the file ids move.
+- A run stopped while its kernel boots is `cancelled` too: the stop is
+  noted before the boot is told to end, and taken back if refused.
+- A rename queues its records' move under the move lock and writes it
+  after; the ledger applies the queue, oldest first, before anything else,
+  until each move is committed. A move takes only rows begun by then.
+- A restart in place settles the ledger before `exec`, which runs no
+  `Drop`.
+- A connection that fails for another reason than a busy database is
+  closed, and one whose file is gone or replaced is reopened. A run's end
+  is keyed by the record's id, as another file numbers its rows afresh.
+- By path, a file with no id lists nothing; where there is no file, the
+  runs recorded at that path whose own file is gone.
 - A busy database holds one operation for 2 seconds; the next 10 seconds
   don't wait. Retried writes never wait, except as the server stops and as
   the ledger is dropped.

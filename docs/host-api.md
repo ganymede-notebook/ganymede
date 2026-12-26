@@ -241,7 +241,8 @@ HTTP endpoint, so it waits on that contract's first step.
 - The notebook's own kernelspec runs it. A TypeScript notebook can run a
   Python one if the server has a Python kernel.
 - `save` is `false` by default: the run's outputs go nowhere but the
-  result. `"copy"` writes the executed notebook under `runs/` and
+  result, and into the run's record, which keeps the named results.
+  `"copy"` writes the executed notebook under `runs/` and
   returns its path as `copy`
   ([Run copies](reference.md#run-copies)), only when the calling
   notebook may read the notebook it runs as well as run it. Writing back into the

@@ -4,10 +4,11 @@
 
 use async_trait::async_trait;
 use ganymede_kernel_host::protocol::content::ExecuteRequest;
+use ganymede_kernel_host::protocol::{Channel, Message};
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelSession, KernelTransport, Kernelspec, KernelspecSource,
-    LaunchOptions, LaunchedKernel, Provisioner, TransportFactory,
+    LaunchOptions, LaunchedKernel, Provisioner, TransportFactory, TransportSink,
 };
 use ganymede_server::config::Config;
 use ganymede_server::serve::{run_with, LocalHost, RoomLocks, Startup};
@@ -101,19 +102,22 @@ fn records(data: &Path) -> Vec<(String, Option<String>)> {
     rows.map(Result::unwrap).collect()
 }
 
-/// `run_with` records runs in the data dir, and one the stop cuts short is
-/// `cancelled` by the time it returns.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_server_stopped_during_a_run_records_it_as_cancelled() {
-    let (_env, data) = own_data_dir().await;
-    let root = tempfile::tempdir().unwrap();
-    notebook(&root.path().join("slow.ipynb"), "local", "sleep 30000");
+/// `run_with` on `root`, with in-app kernels reached through `transports`:
+/// its task, its address, and what stops it.
+async fn serve(
+    root: &Path,
+    transports: Arc<dyn TransportFactory>,
+) -> (
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+    String,
+    tokio::sync::mpsc::Sender<()>,
+) {
     let cfg = Config {
         port: 0,
         token: Some("t".into()),
-        root_dir: root.path().into(),
-        cookie_secret_file: Some(root.path().join("secret")),
-        notary_dir: Some(root.path().join("notary")),
+        root_dir: root.into(),
+        cookie_secret_file: Some(root.join("secret")),
+        notary_dir: Some(root.join("notary")),
         ..Default::default()
     };
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
@@ -127,29 +131,43 @@ async fn a_server_stopped_during_a_run_records_it_as_cancelled() {
             })),
             stop: Some(stop_rx),
             kernelspecs: Some(app.clone()),
-            provisioner: Some(app.clone()),
-            transports: Some(app),
+            provisioner: Some(app),
+            transports: Some(transports),
             room_locks: RoomLocks::Off,
             ..Default::default()
         },
     ));
     let url = url_rx.await.unwrap();
     let addr = url.trim_start_matches("http://").split('/').next().unwrap();
+    (server, addr.to_string(), stop_tx)
+}
+
+/// Ask for a run of `slow.ipynb`, and wait for its kernel to be busy.
+async fn start_slow_run(addr: &str) -> tokio::task::JoinHandle<(u16, Value)> {
     let request = {
         let addr = addr.to_string();
         let body = json!({"path": "slow.ipynb"});
         tokio::spawn(async move { call(&addr, "POST", "/api/notebooks/run", Some(body)).await })
     };
-    let mut busy = false;
     for _ in 0..500 {
         let (_, kernels) = call(addr, "GET", "/api/kernels", None).await;
-        busy = kernels[0]["execution_state"] == "busy";
-        if busy {
-            break;
+        if kernels[0]["execution_state"] == "busy" {
+            return request;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(busy, "the run's kernel never got busy");
+    panic!("the run's kernel never got busy");
+}
+
+/// `run_with` records runs in the data dir, and one the stop cuts short is
+/// `cancelled` by the time it returns.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_stopped_during_a_run_records_it_as_cancelled() {
+    let (_env, data) = own_data_dir().await;
+    let root = tempfile::tempdir().unwrap();
+    notebook(&root.path().join("slow.ipynb"), "local", "sleep 30000");
+    let (server, addr, stop_tx) = serve(root.path(), Arc::new(App)).await;
+    let request = start_slow_run(&addr).await;
 
     stop_tx.send(()).await.unwrap();
     tokio::time::timeout(Duration::from_secs(30), server)
@@ -157,13 +175,7 @@ async fn a_server_stopped_during_a_run_records_it_as_cancelled() {
         .expect("the server stopped")
         .unwrap()
         .unwrap();
-    assert_eq!(
-        records(data.path()),
-        [(
-            "cancelled".to_string(),
-            Some("the server stopped before the run ended".to_string())
-        )]
-    );
+    assert_eq!(records(data.path()), [stopped()]);
     request.abort();
 }
 
@@ -196,7 +208,7 @@ async fn a_local_hosts_nested_run_is_recorded() {
             .execute(request, Duration::from_secs(10))
             .await
             .expect("executed");
-        if !records(data.path()).is_empty() {
+        if records(data.path()).iter().any(|r| r.0 != "running") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -208,4 +220,138 @@ async fn a_local_hosts_nested_run_is_recorded() {
         "{records:?}"
     );
     host.shutdown().await;
+}
+
+/// `LocalHost::shutdown` with a nested run still going: the run is
+/// recorded as cut short by the stop, also when its call is dropped, and is
+/// written by the time `shutdown` returns.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_local_host_shut_down_during_a_nested_run_records_it_first() {
+    let (_env, data) = own_data_dir().await;
+    let root = tempfile::tempdir().unwrap();
+    notebook(&root.path().join("outer.ipynb"), "absent", "");
+    notebook(&root.path().join("inner.ipynb"), "stuck", "");
+    // A kernel that starts and never answers, so the run stays going.
+    let specs = data.path().join("specs");
+    std::fs::create_dir_all(specs.join("kernels/stuck")).unwrap();
+    let spec = json!({"argv": ["sh", "-c", "exec sleep 600"], "display_name": "Stuck",
+        "language": "none"});
+    std::fs::write(specs.join("kernels/stuck/kernel.json"), spec.to_string()).unwrap();
+    let mut cfg = Config {
+        config_dir: Some(data.path().join("config")),
+        kernelspec_roots: vec![specs],
+        ..Default::default()
+    };
+    cfg.host.run = vec![String::new()];
+    let host = LocalHost::new(&cfg, root.path()).unwrap();
+
+    let (transport, side) = in_process_pair(64);
+    FakeKernel::spawn_with_host(side, ReplyOrder::IdleThenReply);
+    let session = KernelSession::start(transport, None);
+    session.nudge(Duration::from_secs(10)).await.unwrap();
+    let link = host.attach(&session, Some("outer.ipynb".into()));
+    for _ in 0..500 {
+        // Answered at once until the host comm opens; then only when the
+        // run ends.
+        let session = session.clone();
+        let call = tokio::spawn(async move {
+            let call = r#"host notebooks.run {"path": "inner.ipynb"}"#;
+            let request = ExecuteRequest::new(call);
+            session.execute(request, Duration::from_secs(60)).await
+        });
+        while records(data.path()).is_empty() && !call.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if !records(data.path()).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(records(data.path()), [("running".to_string(), None)]);
+
+    // The database is busy as it stops, so the run's end takes a moment.
+    let other = rusqlite::Connection::open(data.path().join("ganymede_runs.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1000));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let mut stopping = std::pin::pin!(host.shutdown());
+    assert!(futures::poll!(stopping.as_mut()).is_pending());
+    // As `ganymede execute` ending: the call is dropped as the host stops.
+    drop(link);
+    stopping.await;
+    assert_eq!(records(data.path()), [stopped()]);
+    release.join().unwrap();
+}
+
+/// The record of a run the server's stop cut short.
+fn stopped() -> (String, Option<String>) {
+    (
+        "cancelled".to_string(),
+        Some("the server stopped before the run ended".to_string()),
+    )
+}
+
+/// An in-app kernel that ignores `shutdown_request`, and says it got one.
+struct Deaf(tokio::sync::mpsc::UnboundedSender<()>);
+
+struct DeafSink(
+    Arc<dyn TransportSink>,
+    tokio::sync::mpsc::UnboundedSender<()>,
+);
+
+#[async_trait]
+impl TransportSink for DeafSink {
+    async fn send(&self, channel: Channel, msg: Message) -> ganymede_kernel_host::Result<()> {
+        if msg.msg_type() == "shutdown_request" {
+            let _ = self.1.send(());
+            return Ok(());
+        }
+        self.0.send(channel, msg).await
+    }
+    async fn heartbeat(&self, timeout: Duration) -> ganymede_kernel_host::Result<bool> {
+        self.0.heartbeat(timeout).await
+    }
+    async fn close(&self) {
+        self.0.close().await
+    }
+}
+
+#[async_trait]
+impl TransportFactory for Deaf {
+    async fn connect(
+        &self,
+        launched: &LaunchedKernel,
+    ) -> ganymede_kernel_host::Result<KernelTransport> {
+        let kernel = App.connect(launched).await?;
+        Ok(KernelTransport {
+            sink: Arc::new(DeafSink(kernel.sink, self.0.clone())),
+            incoming: kernel.incoming,
+        })
+    }
+}
+
+/// A client that goes away while the server is stopping didn't end its
+/// run: the stop did.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_gone_while_the_server_stops_does_not_end_the_run() {
+    let (_env, data) = own_data_dir().await;
+    let root = tempfile::tempdir().unwrap();
+    notebook(&root.path().join("slow.ipynb"), "local", "sleep 30000");
+    let (asked_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let (server, addr, stop) = serve(root.path(), Arc::new(Deaf(asked_tx))).await;
+    let request = start_slow_run(&addr).await;
+
+    stop.send(()).await.unwrap();
+    // Its kernel is asked to shut down, and doesn't: the run is still going.
+    asked.recv().await.expect("a shutdown_request");
+    request.abort();
+    tokio::time::timeout(Duration::from_secs(30), server)
+        .await
+        .expect("the server stopped")
+        .unwrap()
+        .unwrap();
+    assert_eq!(records(data.path()), [stopped()]);
 }

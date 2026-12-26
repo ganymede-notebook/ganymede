@@ -192,6 +192,14 @@ impl Stops {
         }
         ids.push_back(id.to_string());
     }
+
+    /// Take back one note of `id`: what asked for the stop was refused.
+    fn unnote(&self, id: &str) {
+        let mut ids = self.ids.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = ids.iter().rposition(|stopped| stopped == id) {
+            ids.remove(at);
+        }
+    }
 }
 
 /// One kernel the manager owns. `clients` queues every message for each
@@ -467,11 +475,17 @@ impl RunningKernel {
     /// Queue for the lifecycle lock, then tell a boot in progress to let it
     /// go ([`Self::abandon_boot`], whose new value is returned). In that
     /// order, a boot that takes the lock again is behind the caller.
+    ///
+    /// The stop is noted before the boot is told, so whoever sees the boot
+    /// end can tell it was asked for ([`KernelManager::requested_stop`]). A
+    /// caller that is then refused takes the note back; one dropped while
+    /// it waits leaves it, as the boot was ended on request.
     async fn lock_abandoning(&self) -> (u64, tokio::sync::OwnedMutexGuard<()>) {
         // Unconstrained, so that the first poll always queues.
         let lock = tokio::task::unconstrained(self.lifecycle.clone().lock_owned());
         let mut lock = std::pin::pin!(lock);
         let first = futures::poll!(lock.as_mut());
+        self.stops.note(&self.id);
         let since = self.abandon_boot();
         let guard = match first {
             std::task::Poll::Ready(guard) => guard,
@@ -1343,13 +1357,21 @@ impl KernelManager {
         } else {
             kernel.lifecycle.clone().lock_owned().await
         };
-        self.core.ensure_listed(&kernel)?;
-        if !still(&kernel) {
+        let listed = self.core.ensure_listed(&kernel);
+        let holds = listed.is_ok() && still(&kernel);
+        if abandon && !holds {
+            self.core.stops.unnote(id);
+        }
+        listed?;
+        if !holds {
             return Ok(false);
         }
         kernel.log.host(&format!("shutting down {why}"));
-        // Before the session ends, so whoever sees it end can tell.
-        self.core.stops.note(id);
+        // Before the session ends, so whoever sees it end can tell. With
+        // `abandon` it was noted as this queued for the lock.
+        if !abandon {
+            self.core.stops.note(id);
+        }
         let mut ending = self.core.gate.ending(id);
         self.core.kernels.write().unwrap().remove(id);
         self.core.keep_log(&kernel);
@@ -1431,16 +1453,19 @@ impl KernelManager {
         // queues, not once the lock is held, so a shutdown or restart that
         // queues behind this one still stops this one's boot.
         let (since, guard) = kernel.lock_abandoning().await;
-        self.core.ensure_listed(&kernel)?;
+        if let Err(e) = self.core.ensure_listed(&kernel) {
+            self.core.stops.unnote(id);
+            return Err(e);
+        }
         // A shutdown or restart queued meanwhile replaces this one: don't
         // launch a kernel only for its boot to stop at once.
         if *kernel.abandon_boot.borrow() != since {
+            self.core.stops.unnote(id);
             return Err(ApiError::new(
                 409,
                 format!("kernel {id} was shut down or restarted while restarting"),
             ));
         }
-        self.core.stops.note(id);
         // Cleared by the boot below. Dropped before then, as when the
         // client goes away, it is finished by a task of its own.
         let booting = Booting::new(kernel.clone(), self.core.clone(), since, guard);
@@ -2144,5 +2169,73 @@ mod restart_count_tests {
             Duration::ZERO
         ));
         assert!(!idle_longer_than("not a time", now, Duration::ZERO));
+    }
+}
+
+#[cfg(test)]
+mod stop_note_tests {
+    use super::*;
+    use crate::sessions::tests::manager;
+
+    fn notes(m: &KernelManager) -> usize {
+        m.core.stops.ids.lock().unwrap().len()
+    }
+
+    /// The kernel is gone by the time the shutdown or restart holds the
+    /// lock, as when it died: nothing asked for that.
+    #[tokio::test]
+    async fn a_refused_shutdown_or_restart_leaves_no_note() {
+        for restart in [false, true] {
+            let m = manager(None);
+            let id = m.start(None, None).await.unwrap().id;
+            m.wait_started(&id).await.unwrap();
+            let kernel = m.get(&id).unwrap();
+            let held = kernel.lifecycle.clone().lock_owned().await;
+            let refused = {
+                let (m, id) = (m.clone(), id.clone());
+                tokio::spawn(async move {
+                    match restart {
+                        true => m.restart(&id).await.is_err(),
+                        false => m.shutdown(&id).await.is_err(),
+                    }
+                })
+            };
+            while notes(&m) == 0 {
+                tokio::task::yield_now().await;
+            }
+            m.core.kernels.write().unwrap().remove(&id);
+            drop(held);
+            assert!(refused.await.unwrap(), "restart {restart}");
+            assert!(m.requested_stop(&id).is_none(), "restart {restart}");
+        }
+    }
+
+    /// A restart that another one replaces is refused, and only the other's
+    /// note is kept.
+    #[tokio::test]
+    async fn a_superseded_restart_takes_its_note_back() {
+        let m = manager(None);
+        let id = m.start(None, None).await.unwrap().id;
+        m.wait_started(&id).await.unwrap();
+        let kernel = m.get(&id).unwrap();
+        let held = kernel.lifecycle.clone().lock_owned().await;
+        let restart = || {
+            let (m, id) = (m.clone(), id.clone());
+            tokio::spawn(async move { m.restart(&id).await })
+        };
+        // Each notes its stop as it queues for the lock.
+        let first = restart();
+        while notes(&m) < 1 {
+            tokio::task::yield_now().await;
+        }
+        let second = restart();
+        while notes(&m) < 2 {
+            tokio::task::yield_now().await;
+        }
+        drop(held);
+        assert_eq!(first.await.unwrap().unwrap_err().status, 409);
+        second.await.unwrap().unwrap();
+        assert_eq!(notes(&m), 1);
+        m.shutdown(&id).await.unwrap();
     }
 }
