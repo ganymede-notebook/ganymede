@@ -874,7 +874,24 @@ struct NotebookToolbar: ToolbarContent {
     /// toolbar that has them is hidden under native chrome. Its words stay
     /// for the reader who hears the toolbar and in its help; the capsule
     /// shows the icon (#892).
-    private var shareMenu: some View {
+    ///
+    /// Without a notebook it is a dimmed button, not a dimmed menu (#1264):
+    /// the capsule is an `NSSegmentedControl`, and on macOS 27 SwiftUI passes
+    /// a button's `.disabled` on to its segment but not a menu's.
+    @ViewBuilder private var shareMenu: some View {
+        if page.state.hasNotebook {
+            shareItems
+        } else {
+            Button {} label: { Label("Share", systemImage: "square.and.arrow.up") }
+                .labelStyle(.iconOnly)
+                .accessibilityLabel("Share")
+                .accessibilityIdentifier("share-menu")
+                .help("Download, export or publish the notebook")
+                .disabled(true)
+        }
+    }
+
+    private var shareItems: some View {
         Menu {
             Button("Download Notebook…") { page.run("download") }
             Menu("Export As") {
@@ -894,7 +911,6 @@ struct NotebookToolbar: ToolbarContent {
         .accessibilityLabel("Share")
         .accessibilityIdentifier("share-menu")
         .help("Download, export or publish the notebook")
-        .disabled(!page.state.hasNotebook)
     }
 
     /// The rest, in a fixed order. The journal toggle (#724) is first: the

@@ -440,8 +440,8 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
             "type": "notebook", "format": "json",
             "content": notebookJSON(cells: [logCell("x", "y")], metadataExtra: ["ganymede": ["journal": true]]),
         ])
-        try openOnThisMac("journal.ipynb")
-        waitFor(element("journal-view-picker"), timeout: 15)
+        try openOnThisMac("journal.ipynb", waitForRun: false)
+        waitFor(element("journal-view-picker"), timeout: 30)
         key("t", .command)
         XCTAssertTrue(waitUntil(timeout: 10) { self.tabCount == 2 }, "A second tab")
         let row = sidebarRow("rows.csv", in: element("folder-sidebar"))
@@ -542,9 +542,7 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
 
     /// #1200 (#399, #620): the toolbar's Share menu: Download Notebook…,
     /// Export As › Markdown… and Script…, and Publish as Web Page… each open
-    /// with a notebook in front. (With none, the line expects it dimmed; on
-    /// the m4mini it stays enabled and opens, so that half isn't asserted:
-    /// see the dev log.)
+    /// with a notebook in front.
     func testTheShareMenuWorksWithANotebook() throws {
         try putNotebook("share.ipynb", cells: [markdownCell("# Shared"), logCell("x", "y")])
         try openOnThisMac("share.ipynb")
@@ -572,6 +570,28 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         pick(["Export As", "Markdown…"], opens: savePanel, "a save panel")
         pick(["Export As", "Script…"], opens: savePanel, "a save panel")
         pick(["Publish as Web Page…"], opens: { savePanel() || self.pageShows("Publish") }, "its sheet")
+    }
+
+    /// #1264: with the start page in front there is nothing to share, so
+    /// Share is dimmed and a click opens no menu; a notebook enables it.
+    func testTheShareMenuIsOffOnTheStartPage() throws {
+        try putNotebook("share.ipynb", cells: [logCell("x", "y")])
+        launchApp(root: try folderOnThisMac(), windowSize: "1000x700")
+        ensureForeground()
+        let row = sidebarRow("share.ipynb", in: element("folder-sidebar"))
+        waitFor(row, timeout: 25)
+        let share = element("share-menu")
+        waitForDisabled(share, timeout: 15)
+        share.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        // Its own items: File has a Download Notebook… too.
+        let download = share.menuItems["Download Notebook…"].firstMatch
+        XCTAssertFalse(download.waitForExistence(timeout: 2), "A click on the dimmed Share opens nothing")
+        row.click()
+        waitForNotebookOpen(timeout: 30)
+        waitForEnabled(share, timeout: 15)
+        share.click()
+        waitFor(download, timeout: 5)
+        key(.escape)
     }
 
     // MARK: Find

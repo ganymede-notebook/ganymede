@@ -396,8 +396,8 @@ class MacMachineUITestCase: GanymedeUITestCase {
 
     /// Opens `name` (in this test's folder) on This Mac, in `appearance`.
     /// `waitForRun` waits for Run to enable; a journal opening in its
-    /// journal view leaves Run dimmed on macOS 26, so its test waits for
-    /// the view control instead.
+    /// journal view leaves Run dimmed, so its test waits for the view
+    /// control instead.
     func openOnThisMac(
         _ name: String, appearance: String? = nil, windowSize: String = "1000x700",
         keepState: Bool = false, waitForRun: Bool = true
