@@ -1,9 +1,11 @@
 name: Pages
-# The site deploys from main on every merge that touches it. Docs for a
-# feature the latest release doesn't have say so (CLAUDE.md), since
-# install.sh installs the latest release. release.yml also dispatches this
-# workflow after publishing a release; a manual run deploys main, or the
-# given ref.
+# The site deploys from main on every merge that touches it, and once a day.
+# Docs for a feature the latest release doesn't have say so (CLAUDE.md),
+# since install.sh installs the latest release. release.yml also dispatches
+# this workflow after publishing a release, and it can be run by hand. Only
+# runs on main deploy; a run on another branch only builds. There is no input
+# for another ref: its code would run with write access to main's Actions
+# cache.
 on:
   push:
     branches: [main]
@@ -12,12 +14,11 @@ on:
   # rather than the deploy. The READMEs are here for the unreleased-note check.
   pull_request:
     paths: [site/**, docs/**, examples/journals/**, apps/web/docs/**, apps/web/examples/**, apps/web/packages/device/docs/**, README.md, clients/python/README.md, .github/workflows/pages.yml]
+  # Picks up cdp-kernel's reference pages and chart gallery, fetched from its
+  # main. A dispatch from there would need a token with write access here.
+  schedule:
+    - cron: "23 10 * * *"
   workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag, or commit to deploy (default: main)"
-        required: false
-        default: ""
 permissions:
   contents: read
 concurrency:
@@ -38,17 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Pick the ref to build
-        id: ref
-        if: github.event_name != 'pull_request'
-        env:
-          REF: ${{ inputs.ref || github.sha }}
-        run: |
-          echo "Deploying $REF"
-          echo "ref=$REF" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.ref.outputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -91,7 +83,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
