@@ -88,6 +88,10 @@ fn file_name(pid: u32) -> String {
     format!("ganymede-restart-{pid}.json")
 }
 
+fn new_nonce() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 /// Write `state` for this process, replacing a file an earlier one left:
 /// a new file, `0600`, following no symlink.
 fn write(runtime_dir: &Path, pid: u32, state: &State) -> Result<PathBuf> {
@@ -416,7 +420,7 @@ pub(crate) async fn hand_over(
     pipes.extend(over.listener);
     let state = State {
         format: STATE_FORMAT,
-        nonce: uuid::Uuid::new_v4().simple().to_string(),
+        nonce: new_nonce(),
         token: over.token,
         ip: over.ip.to_string(),
         port: over.port,
@@ -463,10 +467,10 @@ pub(crate) async fn hand_over(
 mod tests {
     use super::*;
 
-    fn state(nonce: &str) -> State {
+    fn state() -> State {
         State {
             format: STATE_FORMAT,
-            nonce: nonce.into(),
+            nonce: new_nonce(),
             token: Some("made".into()),
             ip: "127.0.0.1".into(),
             port: 0,
@@ -487,14 +491,14 @@ mod tests {
     fn the_file_is_new_private_and_follows_no_symlink() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = dir.path().join("runtime");
-        let path = write(&runtime, 7, &state("n")).unwrap();
+        let path = write(&runtime, 7, &state()).unwrap();
         assert_eq!(path, runtime.join("ganymede-restart-7.json"));
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(&runtime), 0o700);
 
         // One left behind is replaced, not written into.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
-        write(&runtime, 7, &state("n")).unwrap();
+        write(&runtime, 7, &state()).unwrap();
         assert_eq!(mode(&path), 0o600);
 
         // A symlink in its place is removed; what it named is untouched.
@@ -502,7 +506,7 @@ mod tests {
         std::fs::write(&target, "mine").unwrap();
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        write(&runtime, 7, &state("n")).unwrap();
+        write(&runtime, 7, &state()).unwrap();
         assert!(std::fs::symlink_metadata(&path)
             .unwrap()
             .file_type()
@@ -514,21 +518,23 @@ mod tests {
     fn only_this_restarts_private_file_of_this_format_is_read() {
         let dir = tempfile::tempdir().unwrap();
         let uid = handoff::user_id();
-        let path = write(dir.path(), 7, &state("n")).unwrap();
+        let mine = state();
+        let nonce = mine.nonce.as_str();
+        let path = write(dir.path(), 7, &mine).unwrap();
         let why = |path: &Path, nonce: &str, uid| match read(path, nonce, uid) {
             Ok(_) => panic!("read {}", path.display()),
             Err(e) => format!("{e:#}"),
         };
         assert_eq!(
-            read(&path, "n", uid).unwrap().token.as_deref(),
+            read(&path, nonce, uid).unwrap().token.as_deref(),
             Some("made")
         );
-        assert!(why(&path, "other", uid).contains("another restart"));
-        assert!(why(&path, "n", uid + 1).contains("another user"));
+        assert!(why(&path, &new_nonce(), uid).contains("another restart"));
+        assert!(why(&path, nonce, uid + 1).contains("another user"));
         for bits in [0o640, 0o604, 0o620, 0o602] {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(bits)).unwrap();
             assert!(
-                why(&path, "n", uid).contains("others can use it"),
+                why(&path, nonce, uid).contains("others can use it"),
                 "{bits:o}"
             );
         }
@@ -536,34 +542,39 @@ mod tests {
 
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(why(&link, "n", uid).contains("not a regular file"));
-        assert!(why(dir.path(), "n", uid).contains("not a regular file"));
-        assert!(why(&dir.path().join("none"), "n", uid).contains("can't be read"));
+        assert!(why(&link, nonce, uid).contains("not a regular file"));
+        assert!(why(dir.path(), nonce, uid).contains("not a regular file"));
+        assert!(why(&dir.path().join("none"), nonce, uid).contains("can't be read"));
 
-        let mut other = state("n");
+        let mut other = state();
+        other.nonce = nonce.into();
         other.format = STATE_FORMAT + 1;
         let path = write(dir.path(), 8, &other).unwrap();
-        assert!(why(&path, "n", uid).contains("its format is"));
-        std::fs::write(&path, r#"{"format":1,"nonce":"n","ip":"s3cret"}"#).unwrap();
-        let said = why(&path, "n", uid);
+        assert!(why(&path, nonce, uid).contains("its format is"));
+        let partial = serde_json::json!({"format": STATE_FORMAT, "nonce": nonce, "ip": "s3cret"});
+        std::fs::write(&path, partial.to_string()).unwrap();
+        let said = why(&path, nonce, uid);
         assert!(said.contains("not a state file") && !said.contains("s3cret"));
     }
 
     #[test]
     fn the_file_is_removed_once_read_and_without_the_variable() {
         let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), 7, &state("n")).unwrap();
+        let path = write(dir.path(), 7, &state()).unwrap();
         assert!(resume(None, dir.path(), 7).unwrap().is_none());
         assert!(!path.exists(), "a stale file is removed");
 
-        let path = write(dir.path(), 7, &state("n")).unwrap();
-        let resumed = resume(Some("n".into()), dir.path(), 7).unwrap().unwrap();
+        let left = state();
+        let path = write(dir.path(), 7, &left).unwrap();
+        let resumed = resume(Some(left.nonce.into()), dir.path(), 7)
+            .unwrap()
+            .unwrap();
         assert_eq!(resumed.token(), Some("made"));
         assert!(!path.exists());
 
         // Refused, and gone all the same.
-        let path = write(dir.path(), 7, &state("n")).unwrap();
-        assert!(resume(Some("x".into()), dir.path(), 7).is_err());
+        let path = write(dir.path(), 7, &state()).unwrap();
+        assert!(resume(Some(new_nonce().into()), dir.path(), 7).is_err());
         assert!(!path.exists());
     }
 
@@ -609,10 +620,12 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap();
-        let mut left = state("n");
+        let mut left = state();
         left.kernels = vec![kernel_state(child.id(), &file)];
         write(dir.path(), 7, &left).unwrap();
-        let resumed = resume(Some("n".into()), dir.path(), 7).unwrap().unwrap();
+        let resumed = resume(Some(left.nonce.into()), dir.path(), 7)
+            .unwrap()
+            .unwrap();
         assert!(child.try_wait().unwrap().is_none(), "running until dropped");
         // As when startup fails.
         drop(resumed);
@@ -664,11 +677,13 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let resumed = |kernels| {
-            let mut left = state("n");
+            let mut left = state();
             left.listener = Some(FD);
             left.kernels = kernels;
             write(dir.path(), 7, &left).unwrap();
-            resume(Some("n".into()), dir.path(), 7).unwrap().unwrap()
+            resume(Some(left.nonce.into()), dir.path(), 7)
+                .unwrap()
+                .unwrap()
         };
         let mut kernel = kernel_state(u32::MAX / 2, &dir.path().join("kernel.json"));
         kernel.process.process.stdout = Some(FD);

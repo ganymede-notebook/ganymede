@@ -542,9 +542,9 @@ mod tests {
             "query-",
             "json-",
         ] {
-            assert!(!out.contains(secret), "{secret} in {out}");
+            assert!(!out.contains(secret), "a token is repeated");
         }
-        assert!(out.contains("unexpected argument '--token' found"), "{out}");
+        assert!(out.contains("unexpected argument '--token' found"));
     }
 
     #[test]
