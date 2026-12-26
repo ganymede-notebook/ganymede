@@ -24,6 +24,7 @@ import { PyodideCoincidentKernel } from '@jupyterlite/pyodide-kernel/lib/coincid
 import type { IPyodideWorkerKernel } from '@jupyterlite/pyodide-kernel/lib/tokens';
 import { decodeCoincidentMessage, encodeCoincidentBuffers } from './coincident-buffers';
 import { attachPyodideInspector, type PyodideInspectorRuntime } from './pyodide-inspector';
+import { attachPyodideCellHooks } from './pyodide-cell-hooks.worker';
 import { pyodideInterruptBuffer } from './pyodide-interrupt-buffer';
 import {
   attachPyodideSubshells,
@@ -62,6 +63,7 @@ const proto = PyodideCoincidentKernel.prototype as unknown as {
 attachPyodideInspector(proto);
 // Also before `setInterruptBuffer`: comm parents and interrupting an await (#1277).
 attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
+attachPyodideCellHooks(proto); // `post_execute` after an `await` cell (#1340).
 
 const baseInitGlobals = proto.initGlobals;
 proto.initGlobals = async function (this: PatchedKernelHost, options: InterruptibleWorkerOptions) {
