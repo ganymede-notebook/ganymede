@@ -892,7 +892,9 @@ reject at once rather than announce again).
 A frontend that is killed or suspended sends no `comm_close`, so while
 calls are in flight the kernel sends `{ ping: n }` every 5 s and the app
 answers `{ pong: n }`. A comm that has sent nothing for two pings is
-dropped as if closed. A kernel connects once per `jupyter.comm`:
+dropped as if closed. Python's `ganymede.device()` also pings an open
+link that has no calls waiting and has been quiet for 1 s, and drops it
+when nothing comes within 1 s. A kernel connects once per `jupyter.comm`:
 `connectDevice` from a later cell reuses the link and its target.
 
 A cell awaits the app's answer, so the kernel must read comm messages

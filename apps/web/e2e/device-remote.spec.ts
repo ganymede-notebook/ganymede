@@ -221,6 +221,27 @@ test('a server ipykernel reaches the app through the page', async ({ page }) => 
     (window as unknown as { deviceSent: { method?: string }[] }).deviceSent.map(m => m.method),
   );
   expect(methods).toEqual(['hello', 'clipboard.readText']);
+
+  // Reloading the page closes no comm (#1355): the kernel stays, and the
+  // next `device()` finds the old page silent and links to the new one.
+  await page.reload();
+  await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+  await waitForReady(page);
+  // An app heard from in the last second isn't pinged.
+  await page.waitForTimeout(1100);
+  await run(
+    page,
+    'd = await ganymede.device(timeout=30); ' +
+      'print("reloaded", await d.clipboard.read_text(timeout=5))',
+  );
+  await expect(outputs(page).filter({ hasText: 'reloaded from the app' })).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { deviceSent: { method?: string }[] }).deviceSent.map(m => m.method),
+    ),
+  ).toEqual(['hello', 'clipboard.readText']);
 });
 
 // #1222: a server kernel that keeps asking can be muted from its dialog.

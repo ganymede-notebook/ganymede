@@ -13,6 +13,9 @@
   and the last caller to stop waiting for an announce closes it.
 - A ping is counted unanswered until the app says anything, and two in a
   row drop the link. A cell that blocks the loop can't drop it by itself.
+- A reloaded page sends no `comm_close`, so `ganymede.device()` pings an
+  idle open link and announces again after 1 s of silence (#1355). The
+  wire is unchanged.
 - `pick_date` follows `device.ts`, where a `Date` is an instant. A `date`
   goes out as noon in the kernel's time zone (midnight as `min`, the end
   of the day as `max`), so a nearby device shows the same day.

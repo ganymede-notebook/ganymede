@@ -250,7 +250,13 @@ if device.has("clipboard.readText"):
 `device()` always returns a `Device`. With no app answering within
 `timeout` seconds (5 to begin with), `device.available` is False, `has()`
 is False and every call fails. The wait is shared: a later call that has
-to reconnect waits as long. It changes only when you give `timeout`. So it is in `ganymede execute`, where no page
+to reconnect waits as long. It changes only when you give `timeout`.
+
+A reloaded page leaves the kernel's link open with nobody at the other end.
+So `device()` pings an open link that has no calls waiting and has been
+quiet for a second. With no answer within another second, it drops the link
+and announces again, within `timeout`. A call on a `Device` you already hold
+doesn't ping. So it is in `ganymede execute`, where no page
 shows the notebook:
 
 ```python
