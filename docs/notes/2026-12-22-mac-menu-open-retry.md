@@ -1,28 +1,25 @@
 ## 2026-12-22, Mac UI tests open a menu again when the click opened nothing (#1351)
 
-`MacMachineDeviceAndTerminalUITests.testAnSSHOnlyMachineDimsNewTerminalAndOffersItsSSHTerminal`
-failed in the 2026-12-22 nightly on macOS (6030031): View › Show Terminal
-Panel never appeared. The log shows the File menu closing with two Escapes,
-the click on View, then XCTest's "Unable to monitor event loop", then five
-seconds of looking for the item. The click landed while the app was busy
-and opened no menu; the previous night's run passed the same test.
+`MacAccessibilityAndLayoutUITests.testZenModeInFullScreen` failed in the
+2026-12-25 nightly on macOS (614671b): after a click on View, its Enter Full
+Screen item, found by its `toggleFullScreen:` identifier, never showed. The
+click went through with no warning and the app was still running at
+teardown, so the menu didn't open. Why isn't known.
 
-`MacMachineUITestCase.openMenu(_:showing:)` opens a menu and waits for an
-item, and opens the menu again (up to three times) when the item isn't
-there. The SSH-only test uses it for File and View; other tests keep
-`openMenu(_:)` until they show the same failure.
+`openMenu(_:showing:)` (by title) and `openMenu(_:showing:named:)` (for an
+item found another way) open a menu and wait for an item, and open the menu
+again, up to three times, when the item isn't there. If the app has quit,
+they fail at once with "the app quit while opening <menu>", since another
+try can't help. The helpers (`ensureForeground`, `menuItem`, `openMenu`,
+`closeMenus`) are an extension of `GanymedeUITestCase`, so every macOS UI
+test has them.
 
-On 2026-12-25 the nightly (614671b) failed the same way in
-`MacAccessibilityAndLayoutUITests.testZenModeInFullScreen`: the click on View
-came right after "Unable to monitor event loop", and its Enter Full Screen
-item, found by its `toggleFullScreen:` identifier, never showed.
-`openMenu(_:showing:named:)` takes an item found that way, and the Zen test
-now opens View with it, going into full screen and coming out.
-
-On 2026-12-26 the nightly (824cf5d) failed
-`MacWorkspaceUITests.testQuitInZenModeReopensTheLayout` the same way: View
-opened nothing after the relaunch, so Enter Zen Mode never showed and the test
-read it as Zen mode still on. That class isn't a `MacMachineUITestCase`, so
-the menu helpers (`ensureForeground`, `menuItem`, `openMenu`, `closeMenus`)
-move to an extension of `GanymedeUITestCase`, for every macOS UI test, and
-the test opens View with `openMenu(_:showing:)`.
+Two other failures first read as the same thing were the app crashing as View
+was opened: `MacMachineDeviceAndTerminalUITests.testAnSSHOnlyMachineDimsNewTerminalAndOffersItsSSHTerminal`
+(2026-12-22, 6030031) and `MacWorkspaceUITests.testQuitInZenModeReopensTheLayout`
+(2026-12-26, 824cf5d, and this branch's run at 064a95e). Their crash reports
+were captured a second or two after the click, with
+`+[NSApplication _crashOnException:]` under `-[NSWindow layoutIfNeeded]`, and
+XCTest then logged "Unable to monitor event loop". Those tests use the helper
+too, so a crash there now fails with the message above; the crash itself
+needs its own fix.

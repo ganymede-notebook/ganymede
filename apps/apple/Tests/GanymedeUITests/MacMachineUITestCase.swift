@@ -494,8 +494,9 @@ extension GanymedeUITestCase {
     }
 
     /// Opens `menu` and waits for its `title` item, opening it again if the
-    /// menu didn't show it: a click on the menu bar can land while the app
-    /// is busy (XCTest logs "Unable to monitor event loop") and open nothing.
+    /// menu didn't show it: a click on the menu bar can open no menu while
+    /// the app keeps running (#1351). If the app is gone instead, it fails
+    /// at once and says so, since opening the menu again can't help.
     @discardableResult
     func openMenu(_ menu: String, showing title: String, timeout: TimeInterval = 5) -> XCUIElement {
         openMenu(menu, showing: menuItem(menu, title), named: title, timeout: timeout)
@@ -510,6 +511,10 @@ extension GanymedeUITestCase {
         for _ in 0..<3 {
             openMenu(menu)
             if item.waitForExistence(timeout: timeout) { return item }
+            guard app.state != .notRunning else {
+                XCTFail("the app quit while opening \(menu)")
+                return item
+            }
             closeMenus()
         }
         XCTFail("\(menu) › \(name) never showed")
