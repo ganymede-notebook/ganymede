@@ -162,6 +162,16 @@ behind a [kernel server](kernels.md) (`gateway_url`) is launched by the
 remote server, so the local one opens no host comm for it. If the remote
 is Ganymede, it answers with its own grants.
 
+A server also drops a client's `comm_open` of `ganymede.host.v1`, so
+another server using it as a gateway can't take a kernel's calls.
+
+> [!NOTE]
+> **Unreleased.** The latest release doesn't drop that `comm_open`, and it
+> tries to open its own host comm on a gateway's kernel. That fails when the
+> gateway is Ganymede's latest release, but can succeed on another kind of
+> server, whose kernel can then read notebooks here under this server's
+> grants.
+
 ### The calls
 
 Every call takes a JSON object and resolves with JSON. Paths are API
