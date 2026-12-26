@@ -20,3 +20,7 @@ The host API has `runs.list` and `runs.get`. They answer what
 - A test that reads the log with a thread's own tracing subscriber can pass
   whatever the code logs: a line first hit on another test's thread may be
   cached as of no interest. The new test sets the global default instead.
+- A ledger whose lock file is deleted makes it again under the same instance
+  id. A new id would have left its own running records to be ended by its
+  next sweep.
+- Notebook Access counts `runs.list` and `runs.get` among the reads.

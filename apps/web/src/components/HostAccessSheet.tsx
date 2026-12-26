@@ -27,6 +27,8 @@ const WANT_LABELS: Record<string, string> = {
   'notebooks.search': 'search notebooks',
   'notebooks.results': 'read other notebooks’ results',
   'notebooks.run': 'run other notebooks',
+  'runs.list': 'list past runs',
+  'runs.get': 'read past runs',
   'self.add': 'add cells to itself',
   'self.edit': 'edit its own cells',
   'self.delete': 'delete its own cells',

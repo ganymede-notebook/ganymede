@@ -40,6 +40,13 @@ describe('host grants', () => {
     expect(missingWants([], { path: 'a.ipynb', grant: {}, defaults })).toEqual([]);
   });
 
+  it('counts the run records among the reads', () => {
+    const defaults = { read: [''], edit_self: true, run: [] };
+    const wants = ['runs.list', 'runs.get'];
+    expect(missingWants(wants, { path: 'a.ipynb', grant: {}, defaults })).toEqual([]);
+    expect(missingWants(wants, { path: 'a.ipynb', grant: { read: [] }, defaults })).toEqual(wants);
+  });
+
   it('turns path lists into lines and back, with / for the root', () => {
     expect(pathsText(['', 'journal'])).toBe('/\njournal');
     expect(textPaths(' /journal/ \n\n/\njournal\nreports')).toEqual(['journal', '', 'reports']);

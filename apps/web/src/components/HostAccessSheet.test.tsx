@@ -67,6 +67,13 @@ describe('HostAccessSheet', () => {
     ).toBeInTheDocument();
   });
 
+  it('names a request for past runs', async () => {
+    renderSheet({}, ['runs.list', 'runs.get']);
+    expect(
+      await screen.findByText(/This notebook asks to list past runs, read past runs\./),
+    ).toBeInTheDocument();
+  });
+
   it('keeps the sheet open and says why when saving fails', async () => {
     const { save, onClose } = renderSheet();
     save.mockRejectedValueOnce(new Error('No notebook at "a.ipynb"'));

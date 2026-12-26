@@ -24,7 +24,8 @@
 //! and holds an exclusive lock on `ganymede_runs/<instance>.lock` beside
 //! the database while it lives, as `room_lock.rs` does for rooms. A
 //! `running` row whose instance's lock can be taken, or has no lock file,
-//! belonged to a server that died, and becomes `cancelled`.
+//! belonged to a server that died, and becomes `cancelled`. A ledger whose
+//! own file is deleted makes it again at its next use.
 
 use ganymede_contents::FileIds;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -542,6 +543,9 @@ impl Ledger {
                 tracing::warn!("run ledger: a renamed folder's records haven't moved yet: {e}");
             }
             apply_pending(db, &mut state.pending);
+            if let Err(e) = restore_lock(&mut state, path) {
+                tracing::warn!("run ledger: cannot make its lock file again: {e}");
+            }
             wait_at_most(db, wait)?;
             op(db, &mut state, path)
         })();
@@ -689,12 +693,8 @@ impl Ledger {
 
     fn try_insert(&self, id: &str, run: NewRun) -> Result<()> {
         self.with_db(|db, state, path| {
-            // Its file gone, as with the directory of locks deleted, this
-            // ledger would pass for a dead one.
-            let gone = |(id, _): &(String, File)| !lock_path(path, id).exists();
-            if state.instance.as_ref().is_some_and(gone) {
-                state.instance = None;
-            }
+            // No row goes in under an instance with no lock file.
+            restore_lock(state, path)?;
             if state.instance.is_none() {
                 state.instance = Some(take_instance(db, path)?);
             }
@@ -1122,14 +1122,7 @@ fn take_instance(db: &mut Connection, path: &Path) -> Result<(String, File)> {
     let dir = lock_dir(path);
     crate::server_info::create_private_dir(&dir)?;
     let instance = uuid::Uuid::new_v4().to_string();
-    let lock = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(lock_path(path, &instance))?;
-    lock.try_lock().map_err(|e| match e {
-        TryLockError::Error(e) => e,
-        TryLockError::WouldBlock => std::io::ErrorKind::WouldBlock.into(),
-    })?;
+    let lock = lock_file(&lock_path(path, &instance))?;
     for entry in std::fs::read_dir(&dir)?.flatten() {
         let name = entry.file_name();
         let Some(other) = name.to_str().and_then(|n| n.strip_suffix(".lock")) else {
@@ -1153,6 +1146,40 @@ fn take_instance(db: &mut Connection, path: &Path) -> Result<(String, File)> {
     }
     tx.commit()?;
     Ok((instance, lock))
+}
+
+/// With its lock file gone, as when the directory of locks is deleted, this
+/// ledger would pass for a dead one: make the file again, under the same
+/// instance id, so the runs it has going are still its own.
+fn restore_lock(state: &mut State, path: &Path) -> Result<()> {
+    let Some((instance, lock)) = &mut state.instance else {
+        return Ok(());
+    };
+    let target = lock_path(path, instance);
+    if !matches!(target.try_exists(), Ok(false)) {
+        return Ok(());
+    }
+    crate::server_info::create_private_dir(&lock_dir(path))?;
+    // Locked under another name first: no other ledger sees it unlocked.
+    let new = target.with_extension("new");
+    let file = lock_file(&new)?;
+    if let Err(e) = std::fs::rename(&new, &target) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e.into());
+    }
+    // The old handle, on the deleted file, is dropped here.
+    *lock = file;
+    Ok(())
+}
+
+/// Create the file at `path`, which must not exist, and lock it.
+fn lock_file(path: &Path) -> std::io::Result<File> {
+    let file = OpenOptions::new().create_new(true).write(true).open(path)?;
+    file.try_lock().map_err(|e| match e {
+        TryLockError::Error(e) => e,
+        TryLockError::WouldBlock => std::io::ErrorKind::WouldBlock.into(),
+    })?;
+    Ok(file)
 }
 
 /// End the `running` rows of ledgers that died.
@@ -1892,6 +1919,38 @@ mod tests {
             .unwrap();
         assert!(ledger.begin(new_run("/r")).await.is_none());
         assert!(ledger.begin(new_run("/r")).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_deleted_lock_folder_keeps_the_runs_still_going() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        let going = ledger.begin(new_run("/r")).await.unwrap();
+        let id = going.id().to_string();
+        std::fs::remove_dir_all(lock_dir(&db)).unwrap();
+
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        let status =
+            |ledger: &Ledger| ledger.get(&roots(&["/r"]), &id).unwrap().unwrap()["status"].clone();
+        assert_eq!(status(&ledger), "running");
+        assert_eq!(
+            ledger.delete(&roots(&["/r"]), &id).unwrap(),
+            Deleted::Running
+        );
+        let other = Ledger::at(db.clone());
+        assert_eq!(status(&other), "running");
+        assert_eq!(
+            other.delete(&roots(&["/r"]), &id).unwrap(),
+            Deleted::Running
+        );
+
+        // A read alone makes the lock again too.
+        std::fs::remove_dir_all(lock_dir(&db)).unwrap();
+        assert_eq!(status(&ledger), "running");
+        assert_eq!(status(&Ledger::at(db.clone())), "running");
+
+        going.finish(outcome(Status::Ok)).await;
+        assert_eq!(row(&db, &id).1, "ok");
     }
 
     #[cfg(unix)]

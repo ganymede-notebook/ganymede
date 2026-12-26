@@ -170,6 +170,15 @@ running it, and `list`, `read` and `search` find notebooks to run. The
 [`jupyter` reference](cell-api/jupyter.md#jupyter-host-options) has each
 call.
 
+A notebook can also read [past runs](host-api.md#runs-list-and-runs-get) of
+the notebooks it may read, with their parameters and results:
+`await host!.call("runs.list", { path: "fremont.ipynb" })` answers
+`{ runs, next }`, newest first.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ## Grants
 
 A kernel holds no token. It asks the server, and the server checks what
