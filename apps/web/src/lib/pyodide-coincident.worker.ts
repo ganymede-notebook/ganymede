@@ -25,6 +25,7 @@ import type { IPyodideWorkerKernel } from '@jupyterlite/pyodide-kernel/lib/token
 import { decodeCoincidentMessage, encodeCoincidentBuffers } from './coincident-buffers';
 import { attachPyodideMessages, type MessagesPatchablePrototype } from './pyodide-messages.worker';
 import { attachPyodideInspector, type PyodideInspectorRuntime } from './pyodide-inspector';
+import { pyodideInterruptBuffer } from './pyodide-interrupt-buffer';
 import {
   attachPyodideSubshells,
   type SubshellPatchablePrototype,
@@ -69,7 +70,7 @@ const baseInitGlobals = proto.initGlobals;
 proto.initGlobals = async function (this: PatchedKernelHost, options: InterruptibleWorkerOptions) {
   await baseInitGlobals.call(this, options);
   if (options.interruptBuffer && typeof this._pyodide?.setInterruptBuffer === 'function') {
-    this._pyodide.setInterruptBuffer(options.interruptBuffer);
+    this._pyodide.setInterruptBuffer(pyodideInterruptBuffer(options.interruptBuffer));
   }
   if (typeof this._pyodide?.toPy === 'function') {
     const origToPy = this._pyodide.toPy.bind(this._pyodide);

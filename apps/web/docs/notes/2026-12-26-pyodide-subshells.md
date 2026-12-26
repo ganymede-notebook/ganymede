@@ -43,5 +43,10 @@
   `comm_close` for the first reaches it, which a cell run as the kernel
   starts can beat.
 - Checked in Chromium against real Pyodide, and against a real
-  `ganymede serve` with the test as the kernel provider. WebKit was not
-  run.
+  `ganymede serve` with the test as the kernel provider, and in WebKit.
+- The WebKit run lost an interrupt, as main's nightly had. Pyodide polls
+  the buffer by reading it and then writing 0, so a signal stored between
+  the two is erased. In Node, interrupting `while True: pass` over and
+  over, stock Pyodide lost 100 of 3,471 signals. The Worker now hands
+  Pyodide a view whose write clears only the value it read: none lost of
+  8.9 million.
