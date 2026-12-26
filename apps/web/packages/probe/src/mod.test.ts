@@ -2226,6 +2226,22 @@ describe('learns from the value as it arrived', () => {
     expect(echoed(secret)).not.toContain(secret);
   });
 
+  test('a cookie without its quotes, as encoded as it was', async () => {
+    // `encodeURIComponent` would leave the bracket as it is.
+    const secret = `%28${fresh()}`;
+    routes.set('/quiet', (_, out) => json(out, {}));
+    await probe.fetch(`${base}/quiet`, { headers: { cookie: `sid="${secret}"` } });
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
+  test('a cookie whose quotes are encoded too', async () => {
+    const secret = `s:${fresh()}`;
+    const cookie = `sid=${encodeURIComponent(JSON.stringify(secret))}`;
+    routes.set('/quiet', (_, out) => json(out, {}));
+    await probe.fetch(`${base}/quiet`, { headers: { cookie } });
+    expect(echoed(secret)).not.toContain(secret.slice(2));
+  });
+
   test('the reason of an error', async () => {
     const secret = fresh();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error(`no https://h/?sig=${secret}`));
@@ -2326,6 +2342,25 @@ describe('the other rules of a call', () => {
 });
 
 describe('many secrets', () => {
+  test('of any length are found in one long text', async () => {
+    const module = await anew();
+    const signature = (i: number) => `${i}`.padStart(6, 'x') + 'Zq9'.repeat(230);
+    const lines = Array.from({ length: 1000 }, (_, i) => `https://h.example/f?sig=${signature(i)}`);
+    const started = performance.now();
+    const out = both(module.inspect(lines.join('\n')));
+    text(module.inspect([`said ${lines.map(line => line.slice(24)).join(' ')}`]));
+    expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    expect(out).not.toContain('Zq9');
+  }, 30_000);
+
+  test('a long one that comes back more often than is compared', async () => {
+    const module = await anew();
+    const secret = 'ab'.repeat(200);
+    text(module.inspect({ password: secret }));
+    const out = text(module.inspect([`<${secret.repeat(100)}>`]));
+    expect(out).toContain('"<••••>"');
+  });
+
   test('are hidden in one pass', async () => {
     const module = await anew();
     // As signed URLs and JSON Web Tokens are: many with one start.
@@ -2346,18 +2381,21 @@ describe('many secrets', () => {
   test('that start alike, hold each other or run into each other', async () => {
     const module = await anew();
     const long = 'Ab3'.repeat(100);
-    const secrets = ['abc123', 'abc123def4', '23def4gh', 'c123de', long, `${long}-1`, `${long}-2x`];
+    const starts = ['abc123', 'abc123def4', 'abc123xyz9'];
+    const secrets = [...starts, '23def4gh', 'c123de', long, `${long}-1`, `${long}-2x`];
     for (const password of secrets) text(module.inspect({ password }));
     for (const [said, shown] of [
       ['<abc123>', '<••••>'],
       ['<abc123def>', '<••••f>'],
       ['<abc123def4gh>', '<••••>'],
+      ['<abc123zz>', '<••••zz>'],
       ['<abc12>', '<abc12>'],
       ['abc123 abc123def4', '•••• ••••'],
       [`<${long}>`, '<••••>'],
       [`<${long}-1>`, '<••••>'],
       [`<${long}-2>`, '<••••-2>'],
       [`<${long}-2x>`, '<••••>'],
+      [`<${long}-2x> <${long}-1>`, '<••••> <••••>'],
       [`<${long.slice(0, 260)}>`, `<${long.slice(0, 260)}>`],
     ]) {
       expect(text(module.inspect([said])), said).toContain(`"${shown}"`);

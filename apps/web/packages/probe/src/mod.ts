@@ -435,6 +435,7 @@ function learnHeader(name: string, value: string, request: boolean): void {
       for (const sent of [cookie, unquoted(cookie)]) {
         remember(sent, strong);
         remember(decodePart(sent), strong);
+        remember(unquoted(decodePart(sent)), strong);
       }
     }
   }
@@ -587,6 +588,10 @@ function shortAt(short: Short[], text: string, at: number): string | undefined {
   return found?.secret;
 }
 
+/** Up to these, a long secret is compared at each place where one may start. */
+const MANY_PLACES = 4096;
+const MANY_CHARACTERS = 1 << 22;
+
 type Span = [from: number, to: number, mask: string];
 
 /** Where the remembered secrets are in a text. */
@@ -610,15 +615,24 @@ function rememberedIn(text: string): Span[] {
   }
   if (long.size && text.length > HEAD) {
     const hash = new Rolling(HEAD);
-    const hashes = new Set<number>();
+    const places = new Map<number, number[]>();
     for (let at = 0; at < text.length; at++) {
       const value = hash.take(text, at);
-      if (at + 1 >= HEAD && long.has(value)) hashes.add(value);
+      if (at + 1 < HEAD || !long.has(value)) continue;
+      const known = places.get(value);
+      if (!known) places.set(value, [at + 1 - HEAD]);
+      else if (known.length < MANY_PLACES) known.push(at + 1 - HEAD);
     }
-    for (const value of hashes) {
+    for (const [value, starting] of places) {
       for (const secret of long.get(value)!) {
         run = undefined;
-        for (const from of placesOf(text, secret)) add(from, secret.length);
+        // Mostly a few places. A text that repeats itself may have millions.
+        const few =
+          starting.length < MANY_PLACES && starting.length * secret.length <= MANY_CHARACTERS;
+        const found = few
+          ? starting.filter(from => text.startsWith(secret, from))
+          : placesOf(text, secret);
+        for (const from of found) add(from, secret.length);
       }
     }
   }
