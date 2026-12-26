@@ -354,7 +354,7 @@ Which parts to do first:
 [cdp-kernel](https://cdp-kernel.org) is the reference implementation of
 the run contract, tables, paging and the host client. For Python, [the
 Python client](python-client.md) has the run contract, tables and
-paging. The device client is `@tlockney/ganymede-device/remote` in
+paging, and the apps' in-app Python comes with it. The device client is `@tlockney/ganymede-device/remote` in
 [`apps/web/packages/device`](https://github.com/tlockney/ganymede/tree/main/apps/web/packages/device).
 [Other kernels](kernels.md) lists what a kernel like ipykernel gets
 without them.

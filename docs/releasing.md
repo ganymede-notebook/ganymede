@@ -110,7 +110,9 @@ the first from this repository alone.
      directory with `index.html` at its top, and the license), with a
      `.sha256` beside each. Source maps go to Sentry. It fails unless
      `apps/web/package.json` has the release's version. The zip's SHA-256
-     is an output of the job;
+     is an output of the job. The same job builds the Python client's wheel
+     (`ganymede_client-X.Y.Z-py3-none-any.whl`, from `clients/python` with
+     the hatchling it pins) and its `.sha256`. It is not published to PyPI;
    - the five CLI targets (`build`), each with that SHA-256 compiled in
      as `ganymede ui install`'s default (`GANYMEDE_UI_SHA256`). Each
      binary is checked to report the version (x86_64 macOS under
@@ -128,9 +130,10 @@ the first from this repository alone.
    The `release` job waits for all of them: a round ships everything
    together, and a failed app job holds the release back (below). It
    collects every archive, combines the `.sha256` files into one
-   `SHA256SUMS` (the CLI archives, the web zip and tarball, and
-   `Ganymede-macOS-X.Y.Z.zip` each have a line, in `sha256sum`'s format),
-   attests the build provenance of every archive, and publishes the GitHub
+   `SHA256SUMS` (the CLI archives, the web zip and tarball, the Python
+   wheel, and `Ganymede-macOS-X.Y.Z.zip` each have a line, in
+   `sha256sum`'s format),
+   attests the build provenance of every archive and the wheel, and publishes the GitHub
    Release with the changelog section as notes. It then redeploys the
    site from `main`, and builds the container image
    ([`container/Dockerfile`](../container/Dockerfile)) from the release,
@@ -142,6 +145,7 @@ the first from this repository alone.
 The release's assets are therefore: `ganymede-X.Y.Z-<target>.tar.gz` (`.zip`
 on Windows) and `.sha256` for each target, `GanymedeFFI.xcframework.zip`
 and `.sha256`, `ganymede-ui-X.Y.Z.tar.gz` and `.zip` with `.sha256`,
+`ganymede_client-X.Y.Z-py3-none-any.whl` with `.sha256`,
 `Ganymede-macOS-X.Y.Z.zip` with `.sha256`, `appcast.xml`, and `SHA256SUMS`.
 
 Then check the result:

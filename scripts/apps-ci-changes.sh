@@ -24,7 +24,8 @@
 # ganymede-engine aren't in ganymede-ffi's tree (ci.yml's ffi job fails if
 # either joins it): they change the server e2e and the JupyterLab tests
 # start and the CLI apple-macos bundles and tests, not the XCFramework, so
-# apple-ios skips them. Everything else outside apps/ (docs, the
+# apple-ios skips them. The Python client (clients/python) is bundled
+# with the web app (#1096). Everything else outside apps/ (docs, the
 # site, evals, examples) can't change what these jobs test.
 #
 # On a pull request, actions/checkout checks out the merge commit, so
@@ -126,6 +127,10 @@ while IFS= read -r f; do
     # The Apple apps. web-build reads their resources and Swift sources.
     apps/apple/*.md) web=true ;;
     apps/apple/*) web=true macos=true ;;
+
+    # The web build makes the wheel of the Python client the apps bundle
+    # from these (#1096). Not the macOS jobs: the web ones check it.
+    clients/python/src/* | clients/python/pyproject.toml | clients/python/LICENSE) web=true e2e=true ;;
 
     # Another platform's folder, or other files under apps/: nothing here
     # builds them yet.

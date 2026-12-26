@@ -348,9 +348,18 @@ describe('pyodide-assets', () => {
       'comm',
       'ipywidgets',
       'jupyterlab-widgets',
+      'ganymede-client',
     ]) {
       expect(lock.packages[expected]).toBeDefined();
     }
+    const client = lock.packages['ganymede-client'];
+    expect(client.imports).toEqual(['ganymede']);
+    expect(client.depends).toEqual(['comm']);
+    const local = plan.localWheels.get(`${plan.pyodideSubdir}/${client.file_name}`);
+    expect(sha256Hex(local)).toBe(client.sha256);
+    // Nothing to download or cache for it, and no CDN copy.
+    expect(plan.wheels.map(w => w.key)).not.toContain('ganymede-client');
+    expect(JSON.parse(plan.cdnIndexJson)['ganymede-client']).toBeUndefined();
     expect(lock.packages.scipy).toBeUndefined();
     expect(lock.packages['scikit-learn']).toBeUndefined();
 
@@ -469,6 +478,11 @@ describe('pyodide-assets', () => {
     expect(allJson.nextCalled).toBe(false);
     expect(allJson.headers.get('content-type')).toBe('application/json');
     expect(JSON.parse(allJson.body.toString('utf8')).piplite).toBeDefined();
+
+    const [[clientPath, clientBytes]] = plan.localWheels;
+    const clientWhl = invoke(`/app/pyodide/${clientPath}`);
+    expect(clientWhl.nextCalled).toBe(false);
+    expect(clientWhl.body.equals(clientBytes)).toBe(true);
 
     const pipliteWhl = invoke(`/app/pyodide/${plan.pypiSubdir}/${plan.pipliteWheelFile}`);
     expect(pipliteWhl.nextCalled).toBe(false);

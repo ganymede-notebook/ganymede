@@ -4,10 +4,9 @@
 [kernel protocols](kernel-protocols.md). It reads a run's parameters,
 publishes named results, and shows tables that page through the kernel.
 It runs in ipykernel 7, on Python 3.10 or later, and its one dependency is
-`comm`. It is pure Python, but the Ganymede apps' Python kernel doesn't
-include it yet
-([tlockney/ganymede#1096](https://github.com/tlockney/ganymede/issues/1096)
-has that step).
+`comm`. The Ganymede apps' Python kernel
+([Pyodide](https://ganymede-server.com/docs/ganymede-ui/python)) comes with
+it.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
@@ -15,8 +14,19 @@ has that step).
 
 ## Install
 
-It is not on PyPI, on purpose. Don't `pip install ganymede-client` by
-name. Install it into the kernel's Python from a checkout:
+The Ganymede apps' own Python needs no install: `import ganymede` works
+there, offline, at the app's version.
+
+For another Python, it is not on PyPI, on purpose. Don't `pip install
+ganymede-client` by name. Each release attaches its wheel, with a
+`.sha256` beside it. Install it into the kernel's Python by URL, with the
+release's version in place of both `X.Y.Z`:
+
+```sh
+~/.local/share/venvs/python3/bin/pip install https://github.com/tlockney/ganymede/releases/download/vX.Y.Z/ganymede_client-X.Y.Z-py3-none-any.whl
+```
+
+Or install it from a checkout:
 
 ```sh
 git clone https://github.com/tlockney/ganymede
@@ -32,7 +42,7 @@ pip install "ganymede-client @ git+https://github.com/tlockney/ganymede#subdirec
 ```
 
 `pip wheel --no-deps ./clients/python` builds a wheel, and pip installs a
-wheel from a path or a URL. Releases don't attach one.
+wheel from a path or a URL.
 
 ## Parameters
 
@@ -157,6 +167,5 @@ one, over the `ganymede.table.v1` comm
 
 ## What isn't there
 
-The client has no host API and no device API, and the Ganymede apps'
-Python kernel doesn't bundle it.
-[Known gaps](known-gaps.md#kernels) lists both.
+The client has no host API and no device API.
+[Known gaps](known-gaps.md#kernels) lists this.
