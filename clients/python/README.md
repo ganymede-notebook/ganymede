@@ -16,6 +16,10 @@ ganymede.table(df, title="Crossings")  # a table that pages
 h = await ganymede.host()  # the server, or None
 if h is not None:
     entries = await h.notebooks.list()  # its other notebooks
+
+device = await ganymede.device()  # the app that shows the notebook
+if device.has("ui.confirm"):
+    await device.ui.confirm("Go on?")
 ```
 
 The Ganymede apps' own Python comes with it. For another Python, install a

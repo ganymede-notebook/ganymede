@@ -65,8 +65,10 @@ covers problems with the install itself.
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
   panel itself is untested.
-- [The Python client](python-client.md) has no device API: a Python cell
-  can't ask the app for the device's features
+- [The Python client's device API](python-client.md#the-device-api) has
+  only the methods that need no permission. Streams, handles, permissions
+  and the other on-device namespaces (location, notifications, contacts
+  and so on) are for TypeScript cells in the apps
   ([tlockney/ganymede#1097](https://github.com/tlockney/ganymede/issues/1097)).
 
   > [!NOTE]

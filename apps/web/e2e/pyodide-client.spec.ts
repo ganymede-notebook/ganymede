@@ -15,7 +15,9 @@
 // - not `run_contract_through_the_run_endpoint`: the run endpoint starts
 //   server kernels, and the app sends a run's parameters with the start;
 // - not the host API scenario: it needs a server, so kernel-host-subshells.spec.ts
-//   makes those calls.
+//   makes those calls;
+// - not the device scenario: the page answers it, not the kernel's caller, so
+//   the third test here makes those calls through the app's page.
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { statusLine, useThisBrowser, waitForIdle, waitForReady } from './helpers';
@@ -116,6 +118,72 @@ test('import ganymede works offline, and the app pages and sorts its pandas tabl
   await table.getByTitle('Sort by n', { exact: true }).click();
   await expect(firstCell).toHaveText('2499');
   await expect(footer).toHaveText('Rows 1–50 of 2,500');
+  expect(asked).toEqual([]);
+});
+
+test('a Python cell reaches the device through the page, and waits for a dialog', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  // The app's remote handler, as DeviceBridge answers, recording each call.
+  await page.addInitScript(() => {
+    const sent: string[] = [];
+    Object.assign(window, {
+      deviceSent: sent,
+      webkit: {
+        messageHandlers: {
+          deviceRemote: {
+            async postMessage(m: { method?: string }) {
+              sent.push(m.method ?? '');
+              if (m.method === 'hello') {
+                return {
+                  result: {
+                    platform: 'ipados',
+                    appVersion: 'e2e',
+                    capabilities: ['clipboard.readText', 'ui.confirm', 'location.current'],
+                  },
+                };
+              }
+              if (m.method === 'clipboard.readText') return { result: 'from the app' };
+              // A dialog stays up a while, as a person reads it.
+              await new Promise(done => setTimeout(done, 500));
+              return { result: true };
+            },
+          },
+        },
+      },
+    });
+  });
+  const asked = await offline(page);
+  await page.goto('/');
+  await useThisBrowser(page);
+  await expect(page.getByRole('button', { name: /This browser/ })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'New Notebook' }).first().click();
+  await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+  await waitForReady(page);
+  await statusLine(page).click();
+  await page.getByRole('menuitemradio', { name: 'Python (Pyodide)' }).click();
+  await expect(statusLine(page)).toHaveAccessibleName(/Python \(Pyodide\)/, { timeout: 30_000 });
+
+  const cell = await runCell(
+    page,
+    [
+      'import ganymede',
+      'd = await ganymede.device(timeout=60)',
+      'text = await d.clipboard.read_text(timeout=60)',
+      'ok = await d.ui.confirm("Go ahead?", timeout=60)',
+      'outside = (await __import__("asyncio").gather(d.call("location.current"), return_exceptions=True))[0]',
+      'print("device", d.platform, text, ok, outside.code)',
+    ].join('\n'),
+    0,
+  );
+  await expect(output(cell, 'device ipados from the app True unavailable')).toBeVisible({
+    timeout: 120_000,
+  });
+  // The method outside the remote subset never left the kernel.
+  expect(
+    await page.evaluate(() => (window as unknown as { deviceSent: string[] }).deviceSent),
+  ).toEqual(['hello', 'clipboard.readText', 'ui.confirm']);
   expect(asked).toEqual([]);
 });
 

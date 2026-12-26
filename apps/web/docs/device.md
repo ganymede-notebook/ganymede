@@ -125,6 +125,27 @@ A machine's notebooks never get this device's permission ledger or
 Shortcuts: the ledger keeps notebooks by their absolute path on this
 device, and a machine's paths aren't this device's.
 
+### From Python
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+A Python cell has no `device` global. It asks with the
+[Python client](https://ganymede-server.com/docs/python-client#the-device-api),
+on a server's ipykernel or in the app's own Python:
+
+```python
+import ganymede
+
+device = await ganymede.device()
+text = await device.clipboard.read_text()
+```
+
+The page answers it as it answers `connectDevice`, with the same remote
+subset, the same questions to the person and the same mute. Where this
+page says `connectDevice`, `ganymede.device()` is the same.
+
 ### In a browser
 
 In a browser, the notebook page answers `connectDevice` itself, with web

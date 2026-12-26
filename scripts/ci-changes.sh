@@ -106,6 +106,8 @@ while IFS= read -r f; do
     scripts/apps-ci-changes.sh) code=true ;;
     # The python-client job runs the apps' wheel builder (#1096).
     apps/web/scripts/python-client-wheel.ts) code=true ;;
+    # And checks its list of device methods against this one (#1097).
+    apps/web/packages/device/src/support.ts) code=true ;;
     apps/* | .github/workflows/apps.yml | .github/actions/*) ;;
     crates/ganymede-cli/* | crates/ganymede-engine/*) code=true ;;
     # e2e/ is read by ganymede-cli's tests and validation/ is the

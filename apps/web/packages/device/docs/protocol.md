@@ -834,7 +834,14 @@ Both ends are in this package: the kernel's, `connectDevice` in
 `src/comm.ts` (`@tlockney/ganymede-device/remote`), and the app's,
 `answerDevice` in `src/frontend.ts` (`@tlockney/ganymede-device/frontend`),
 which the notebook page runs for each kernel connection and which posts
-to the bridge's remote handler (below).
+to the bridge's remote handler (below). Python has its own kernel end,
+`ganymede.device()` in
+[`clients/python`](../../../../../clients/python/), which follows this
+section.
+
+> [!NOTE]
+> **Unreleased.** The Python kernel end is available only from a build of
+> `main` (HEAD), not in the latest release.
 
 A kernel that isn't in the app, such as cdp-kernel on Node behind
 Ganymede, reaches the app through the notebook page that shows it:

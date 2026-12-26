@@ -208,8 +208,6 @@ it and publish named results the same way as in other Python kernels;
 shows how, and [the Ganymede client](#the-ganymede-client) does it in one
 call each. The browser web app doesn't offer runs with parameters.
 
-The [device API](device.md) (`device`) is for TypeScript cells only.
-
 ## The Ganymede client
 
 > [!NOTE]
@@ -230,7 +228,18 @@ ganymede.table(df, title="Crossings")  # a table that sorts and pages
 
 `df` is a pandas DataFrame, or any other data `table` takes. The client
 also has `ganymede.host()`
-([the host API](https://ganymede-server.com/docs/python-client#the-host-api)).
+([the host API](https://ganymede-server.com/docs/python-client#the-host-api))
+and `ganymede.device()`
+([the device API](https://ganymede-server.com/docs/python-client#the-device-api)).
+
+The [`device` global](device.md) is for TypeScript cells. A Python cell
+gets the methods that need no permission from `ganymede.device()`:
+
+```python
+device = await ganymede.device()
+if device.available:
+    await device.ui.alert("Done")
+```
 
 ## While a cell is awaiting
 
