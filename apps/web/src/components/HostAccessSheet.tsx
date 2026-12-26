@@ -175,7 +175,7 @@ export function HostAccessSheet({ name, wants, load, save, onClose }: Props) {
           'Read',
           read,
           setRead,
-          'Folders and notebooks it may list, read, search and take results from. / is every notebook; with none, only itself.',
+          'Folders and notebooks it may list, read, search and take results from, and whose past runs it may read, parameters included. / is every notebook; with none, only itself.',
         )}
         {defaults && (
           <section>
