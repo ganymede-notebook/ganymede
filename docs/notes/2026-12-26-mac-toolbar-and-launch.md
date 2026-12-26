@@ -37,4 +37,5 @@
   question. Keep DerivedData and the kernel's Node on the internal disk.
 - The web end-to-end tests for `jupyter.tex` and the 3D plot example are in
   `apps/web/e2e/jupyter-math-plots.spec.ts` (#1335). The plot's HTML loads
-  plotly.js from its CDN, pinned by its hash, so that test needs the network.
+  plotly.js from its CDN, pinned by its hash, so that test runs only with
+  `E2E_NETWORK=1`, in the nightly WebKit run's network step.

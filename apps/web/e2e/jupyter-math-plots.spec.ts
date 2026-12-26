@@ -48,7 +48,12 @@ test('jupyter.tex output is typeset', async ({ page }, testInfo) => {
   await page.screenshot({ path: testInfo.outputPath('tex.png') });
 });
 
+// Its HTML loads plotly.js from the CDN, so the test runs only where
+// E2E_NETWORK=1: web-e2e-webkit.yml sets it on a step of its own that picks this
+// test by title (#1335). The required CI job stays offline.
 test('the 3D plot example draws in its sandboxed frame', async ({ page }, testInfo) => {
+  test.skip(process.env.E2E_NETWORK !== '1', 'needs the network (cdn.plot.ly); set E2E_NETWORK=1');
+  test.setTimeout(180_000);
   await runInNewNotebook(page, SURFACE);
   const frame = page.locator('.jp-OutputArea-output iframe.gn-OutputFrame');
   await expect(frame).toBeVisible({ timeout: 60_000 });
