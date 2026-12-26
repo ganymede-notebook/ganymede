@@ -1,4 +1,4 @@
-## 2026-12-22, Mac UI tests open a menu again when the click opened nothing
+## 2026-12-22, Mac UI tests open a menu again when the click opened nothing (#1351)
 
 `MacMachineDeviceAndTerminalUITests.testAnSSHOnlyMachineDimsNewTerminalAndOffersItsSSHTerminal`
 failed in the 2026-12-22 nightly on macOS (6030031): View › Show Terminal
