@@ -179,7 +179,6 @@ const JSON_END = ',:{}[] \t\r\n"';
  */
 function jsonFields(text: string, names: Set<string>): Credential[] {
   const found: Credential[] = [];
-  const colon = /\s*:/y;
   let done = 0;
   for (const match of text.matchAll(/"([^"\\\n]{1,100})"\s*:\s*/g)) {
     const name = match[1]!;
@@ -196,9 +195,10 @@ function jsonFields(text: string, names: Set<string>): Credential[] {
         for (; end < text.length && text[end] !== '"'; end++) if (text[end] === '\\') end++;
         const value = text.slice(inside, end);
         end++;
-        colon.lastIndex = end;
+        // Spaces between tokens; by hand, as for the values.
+        while (depth && ' \t\r\n'.includes(text[end] ?? '-')) end++;
         // A key of an object inside is not a value.
-        if (!depth || !colon.test(text)) values.push(value);
+        if (!depth || text[end] !== ':') values.push(value);
       } else if (c === '{' || c === '[') {
         depth++;
         end++;
@@ -642,6 +642,14 @@ function size(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** A text on one line. Split, since `\s*\n` as a regex is slow on a long run of spaces. */
+const oneLine = (text: string) =>
+  text
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .join(' ');
+
 /** A table of already scrubbed cells, at most `MAX_ROWS` of them. */
 function table(head: string[], rows: string[][]): Output {
   const shown = rows.slice(0, MAX_ROWS);
@@ -657,7 +665,7 @@ function table(head: string[], rows: string[][]): Output {
       (more ? `<div class="dim">${more}</div>` : ''),
     // A cell is one line of the plain text.
     text:
-      [head, ...shown].map(r => r.map(c => c.replace(/\s*\n\s*/g, ' ')).join(' | ')).join('\n') +
+      [head, ...shown].map(r => r.map(c => oneLine(c)).join(' | ')).join('\n') +
       (more ? `\n${more}` : ''),
   };
 }

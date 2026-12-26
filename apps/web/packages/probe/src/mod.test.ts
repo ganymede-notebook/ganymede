@@ -73,7 +73,9 @@ function listen(log: Seen[]): Promise<[Server, string]> {
         body: Buffer.concat(chunks).toString(),
       };
       log.push(request);
-      (routes.get(req.url!.split('?')[0]!) ?? echo)(request, res);
+      const route = routes.get(req.url!.split('?')[0]!);
+      if (typeof route === 'function') route(request, res);
+      else echo(request, res);
     });
   });
   return new Promise(resolve => {
