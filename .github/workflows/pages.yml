@@ -1,9 +1,9 @@
 name: Pages
-# The site deploys from main on every merge that touches it. Docs for a
-# feature the latest release doesn't have say so (CLAUDE.md), since
-# install.sh installs the latest release. release.yml also dispatches this
-# workflow after publishing a release; a manual run deploys main, or the
-# given ref.
+# The site deploys from main on every merge that touches it, and once a day.
+# Docs for a feature the latest release doesn't have say so (CLAUDE.md),
+# since install.sh installs the latest release. release.yml also dispatches
+# this workflow after publishing a release; a manual run deploys main, or
+# the given ref. The next such merge or daily run replaces another ref.
 on:
   push:
     branches: [main]
@@ -12,6 +12,10 @@ on:
   # rather than the deploy. The READMEs are here for the unreleased-note check.
   pull_request:
     paths: [site/**, docs/**, examples/journals/**, apps/web/docs/**, apps/web/examples/**, apps/web/packages/device/docs/**, README.md, clients/python/README.md, .github/workflows/pages.yml]
+  # Picks up cdp-kernel's reference pages and chart gallery, fetched from its
+  # main. A dispatch from there would need a token with write access here.
+  schedule:
+    - cron: "23 10 * * *"
   workflow_dispatch:
     inputs:
       ref:
