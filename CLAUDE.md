@@ -52,10 +52,11 @@ note added to `main` after the branch was cut stays.
 ## Independent review
 
 Every PR gets a review from a Claude session that didn't write it. A
-scheduled reviewer reviews each open PR once CI is green: the
-code-review skill at high effort, the PR against its issue's acceptance
-criteria, and the PR template's Verification checklist against the
-diff. It posts one GitHub review ending in `Review: pass` or
+scheduled reviewer reviews each open PR without waiting for CI, and
+skips one with a failed check: the code-review skill at high effort, the
+PR against its issue's acceptance criteria, and the PR template's
+Verification checklist against the diff. Merging still needs green CI.
+The reviewer posts one GitHub review ending in `Review: pass` or
 `Review: changes needed`. The review is advisory and makes every call
 itself: it never waits on a person.
 
