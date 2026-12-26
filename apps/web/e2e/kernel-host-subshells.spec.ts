@@ -43,6 +43,19 @@ answer = await asyncio.wait_for(reply, 30)
 print("read", hello["notebook"], answer["result"]["notebook"]["cells"][0]["source"])
 `;
 
+/** The same through the bundled Python client (#1097), and a call that isn't granted. */
+const CLIENT = `
+import ganymede
+
+host.close()  # One kernel has one host comm, and the cells above hold it.
+h = await ganymede.host(timeout=30)
+read = await h.notebooks.read({"path": h.notebook}, timeout=30)
+try:
+    await h.notebooks.run({"path": "own.ipynb"}, timeout=30)
+except ganymede.HostError as e:
+    print("client", h.notebook, read["notebook"]["cells"][0]["source"], e.code, h.has("notebooks.run"))
+`;
+
 let dir: string;
 let server: ChildProcess;
 let provider: Socket;
@@ -285,6 +298,14 @@ test("a Python cell calls the server's host API and awaits the answer", async ({
   expect(interrupted.status).toBe(204);
   await waiting;
   await execute('after', 'assert hello["notebook"] == "own.ipynb"');
+
+  await execute('client', CLIENT);
+  expect(
+    mine('client')
+      .filter(m => m.header.msg_type === 'stream')
+      .map(m => m.content.text)
+      .join(''),
+  ).toContain('client own.ipynb Callisto denied False');
 
   // The server keeps the host comm to itself.
   expect(received.filter(m => /^comm_(open|msg|close)$/.test(m.header.msg_type))).toEqual([]);

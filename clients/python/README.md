@@ -12,6 +12,10 @@ import ganymede
 day = ganymede.params().get("day", "mon")  # a run's parameters
 ganymede.result("weekday_drop", -0.19)  # a named result
 ganymede.table(df, title="Crossings")  # a table that pages
+
+h = await ganymede.host()  # the server, or None
+if h is not None:
+    entries = await h.notebooks.list()  # its other notebooks
 ```
 
 The Ganymede apps' own Python comes with it. For another Python, install a

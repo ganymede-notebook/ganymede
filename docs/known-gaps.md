@@ -53,8 +53,8 @@ covers problems with the install itself.
 - The **in-app Python (Pyodide) kernel** has subshells but only one
   event loop: comm messages, such as a host API reply or a widget's
   callback, reach a cell only while it waits, and a cell run on a subshell
-  queues behind the running one. A cell calls the host API over the comm
-  itself
+  queues behind the running one. A cell calls the host API with
+  `ganymede.host()`
   ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
 
   > [!NOTE]
@@ -65,8 +65,8 @@ covers problems with the install itself.
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
   panel itself is untested.
-- [The Python client](python-client.md) has no host API and no device
-  API: a Python cell can't ask the server or the app for anything
+- [The Python client](python-client.md) has no device API: a Python cell
+  can't ask the app for the device's features
   ([tlockney/ganymede#1097](https://github.com/tlockney/ganymede/issues/1097)).
 
   > [!NOTE]

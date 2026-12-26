@@ -17,9 +17,14 @@ from the config file ([Reference](reference.md#the-host-api)), and
 off, and `notebooks.run` under the `[host] run` grant (none by
 default). A notebook's own grant, set with `ganymede grant`, replaces
 those defaults for it, and clients set it over HTTP with
-`/api/host/grants`. cdp-kernel's client is `jupyter.host()`. In the
+`/api/host/grants`. cdp-kernel's client is `jupyter.host()`, and the
+[Python client](python-client.md#the-host-api)'s is `ganymede.host()`. In the
 apps, Kernel > Notebook Access… (the ⋯ menu on the iPad and iPhone) shows
 what a notebook asks for and sets its grant.
+
+> [!NOTE]
+> **Unreleased.** `ganymede.host()` is available only from a build of
+> `main` (HEAD), not in the latest release.
 
 `ganymede execute` answers its kernels' calls as well, under `[host]`
 with `--grant read=PATH` or `run=PATH` in place of a key
@@ -151,6 +156,15 @@ target, with no data. The server takes a kernel-opened comm to
 answers with `hello` over it, and then treats it as the host comm. One
 kernel has one host comm: a second open is closed with `{ error:
 "taken" }`.
+
+The Python package `ganymede` is such a client. It opens the comm when a
+cell first calls `ganymede.host()`, and from then on also takes a comm the
+server opens. When its own is turned away as `taken`, it tries again
+until its wait ends.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 #### Which server answers
 

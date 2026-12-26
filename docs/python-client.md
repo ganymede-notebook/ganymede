@@ -2,7 +2,8 @@
 
 `ganymede` is a small Python package for Ganymede's
 [kernel protocols](kernel-protocols.md). It reads a run's parameters,
-publishes named results, and shows tables that page through the kernel.
+publishes named results, shows tables that page through the kernel, and
+asks the server for other notebooks.
 It runs in ipykernel 7, on Python 3.10 or later, and its one dependency is
 `comm`. The Ganymede apps' Python kernel
 ([Pyodide](https://ganymede-server.com/docs/ganymede-ui/python)) comes with
@@ -165,7 +166,65 @@ one, over the `ganymede.table.v1` comm
 - Looking at a table in the debugger's variables doesn't keep it. Stopped
   at a breakpoint, you see its HTML and text.
 
+## The host API
+
+`await ganymede.host()` is the Ganymede server that runs the kernel, or
+`None` when none answers. Through it a cell lists, reads, searches and
+runs notebooks, and edits its own cells, as far as the notebook's grant
+reaches. [A host API for kernels](host-api.md) lists the methods, their
+parameters and the grants. The names are those of cdp-kernel's
+`jupyter.host()`. Parameters and results are the protocol's JSON, as
+dicts and lists.
+
+```python
+import ganymede
+
+h = await ganymede.host()
+print(h.notebook)
+for entry in await h.notebooks.list({"dir": "journal"}):
+    print(entry["path"], entry.get("title"))
+found = await h.notebooks.search({"query": "weekday drop", "dir": "journal"})
+print(found["hits"][0]["path"], found["hits"][0]["excerpt"])
+print(await h.notebooks.results({"path": "journal/fremont.ipynb"}))
+try:
+    await h.notebooks.run({"path": "journal/fremont.ipynb"})
+except ganymede.HostError as e:
+    print(e.code, e)
+```
+
+In `index.ipynb`, beside a `journal` folder, `ganymede execute` prints:
+
+```text
+index.ipynb
+journal/fremont.ipynb Fremont Bridge
+journal/fremont.ipynb The weekday drop was larger after the closure.
+{'weekday_drop': -0.19}
+denied journal/fremont.ipynb is outside this notebook's run grant (`[host] run`, or `ganymede grant NOTEBOOK run=PATH`)
+```
+
+`h.has("notebooks.run")` says whether a call is granted. `h.self.add`,
+`h.self.edit` and `h.self.delete` edit this notebook:
+
+```python
+added = await h.self.add({"cell_type": "markdown", "source": "## Index"})
+```
+
+- A failed call raises `ganymede.HostError`. Its `code` is `unavailable`,
+  `denied`, `cancelled`, `timeout`, `failed` or `disconnected`.
+- Interrupting the cell, or cancelling the task that awaits a call,
+  cancels the call on the server. It raises `asyncio.CancelledError`, as
+  any cancelled task does.
+- Every call takes `timeout=`, in seconds, and raises `HostError` with
+  code `timeout`. There is none by default.
+- `ganymede.host(timeout=1.0)` waits that long for a server. Once a wait
+  goes unanswered, later calls return `None` at once.
+- After `disconnected`, call `ganymede.host()` again.
+- It needs kernel subshells. In ipykernel 6, `ganymede.host()` raises
+  `HostError` with code `unavailable` at once.
+
+A kernel has one host comm, so don't open one yourself as well.
+
 ## What isn't there
 
-The client has no host API and no device API.
+The client has no device API.
 [Known gaps](known-gaps.md#kernels) lists this.

@@ -21,7 +21,7 @@
 //! The kernel under test is a parameter: add an entry to [`KERNELS`] with
 //! its kernelspec name and the cell source for each scenario, and every
 //! test runs on it. cdp-kernel (TypeScript on Node) is one; ipykernel with
-//! the Python client (`clients/python`) is the other, without the host API.
+//! the Python client (`clients/python`) is the other.
 //! Kernels that aren't installed skip, as in `kernels.rs`, and so does the
 //! Python one when its Python can't import `ganymede`, unless
 //! `GANYMEDE_E2E_KERNELS` names them.
@@ -58,8 +58,8 @@ struct Fixture {
     /// Prints one line `HOST <json>`: `{ protocol, server, notebook,
     /// methods, list, run }` from the host's hello, and `list` and `run`,
     /// the error code of a `notebooks.list` and of a `notebooks.run` call
-    /// (or `ok`). `None` for a kernel with no host API client.
-    host_probe: Option<&'static str>,
+    /// (or `ok`).
+    host_probe: &'static str,
     /// A module the cells import, which the kernel's Python may lack.
     needs: Option<&'static str>,
 }
@@ -71,7 +71,7 @@ const KERNELS: &[Fixture] = &[Fixture {
     publish_result: "jupyter.result('weekday_drop', -0.19)",
     table_small: "jupyter.table([{ name: 'a', n: 1, ok: true }, { name: 'b', n: 2, ok: false }, { name: 'c', n: 3, ok: true }])",
     table_paged: "jupyter.table(Array.from({ length: 25 }, (_, id) => ({ id, label: 'row' + id })), { limit: 10 })",
-    host_probe: Some("const h = await jupyter.host();\nconst list = await h!.call('notebooks.list', {}).then(() => 'ok', (e) => e.code);\nconst run = await h!.call('notebooks.run', { path: 'other.ipynb' }).then(() => 'ok', (e) => e.code);\nconsole.log('HOST ' + JSON.stringify({ protocol: h!.protocol, server: h!.server, notebook: h!.notebook, methods: h!.methods, list, run }))"),
+    host_probe: "const h = await jupyter.host();\nconst list = await h!.call('notebooks.list', {}).then(() => 'ok', (e) => e.code);\nconst run = await h!.call('notebooks.run', { path: 'other.ipynb' }).then(() => 'ok', (e) => e.code);\nconsole.log('HOST ' + JSON.stringify({ protocol: h!.protocol, server: h!.server, notebook: h!.notebook, methods: h!.methods, list, run }))",
     needs: None,
 }, Fixture {
     kernel: "python3",
@@ -80,7 +80,8 @@ const KERNELS: &[Fixture] = &[Fixture {
     publish_result: "import ganymede\nganymede.result('weekday_drop', -0.19)",
     table_small: "import ganymede\nganymede.table([{'name': 'a', 'n': 1, 'ok': True}, {'name': 'b', 'n': 2, 'ok': False}, {'name': 'c', 'n': 3, 'ok': True}])",
     table_paged: "import ganymede\nganymede.table([{'id': i, 'label': f'row{i}'} for i in range(25)], limit=10)",
-    host_probe: None,
+    // A longer wait than the default second: CI runners are slow to start.
+    host_probe: "import json, ganymede\nh = await ganymede.host(timeout=30)\nasync def code(method, params=None):\n    try:\n        await h.call(method, params)\n        return 'ok'\n    except ganymede.HostError as e:\n        return e.code\nlist_, run = await code('notebooks.list'), await code('notebooks.run', {'path': 'other.ipynb'})\nprint('HOST ' + json.dumps({'protocol': h.protocol, 'server': h.server, 'notebook': h.notebook, 'methods': h.methods, 'list': list_, 'run': run}))",
     needs: Some("ganymede"),
 }];
 
@@ -637,11 +638,10 @@ fn isolated_run(f: &Fixture, root: &std::path::Path) -> (std::path::PathBuf, std
 
 #[test]
 fn the_host_comm_says_hello_and_refuses_calls_without_a_grant() {
-    let with_host = fixtures().filter_map(|f| Some((f, f.host_probe?)));
-    for (f, host_probe) in with_host {
+    for f in fixtures() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        std::fs::write(root.join("main.ipynb"), notebook(f, &[host_probe])).unwrap();
+        std::fs::write(root.join("main.ipynb"), notebook(f, &[f.host_probe])).unwrap();
         std::fs::write(root.join("other.ipynb"), notebook(f, &["1 + 1"])).unwrap();
         let (data, config) = isolated_run(f, root);
         let mut cmd = ganymede(&["execute", "main.ipynb", "--output", "-"]);
