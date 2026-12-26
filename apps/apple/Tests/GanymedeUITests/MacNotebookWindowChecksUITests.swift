@@ -494,7 +494,7 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { !self.pageShows("This notebook asks to run other notebooks") },
                       "The sheet closes")
         waitForDisappear(access, timeout: 15)
-        recordShift(before)
+        assertGroupStayed(before)
     }
 
     // MARK: Trust and Access in the toolbar
@@ -505,11 +505,13 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         ["run-button", "share-menu", "more-menu", "inspector-toggle"].map { element($0).frame.minX }
     }
 
-    /// Notes in the test's log how far the group moved from `before`.
-    private func recordShift(_ before: [CGFloat]) {
+    /// #1267: the group's edges are where they were `before`.
+    private func assertGroupStayed(_ before: [CGFloat], file: StaticString = #filePath, line: UInt = #line) {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         let after = groupEdges()
-        XCTContext.runActivity(named: "The group's edges: \(before) → \(after)") { _ in }
+        for (old, new) in zip(before, after) {
+            XCTAssertEqual(old, new, accuracy: 1, "The group's edges: \(before) → \(after)", file: file, line: line)
+        }
     }
 
     /// #1200 (#399): Trust shows only for an untrusted notebook, left of the
@@ -533,9 +535,7 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { confirm.exists || sheetConfirm.exists }, "Trust asks first")
         (confirm.exists ? confirm : sheetConfirm).click()
         waitForDisappear(trust, timeout: 10)
-        // The line says nothing else shifts; on the m4mini the group moves
-        // 36 pt as Trust goes (see the dev log), so that isn't asserted.
-        recordShift(before)
+        assertGroupStayed(before)
     }
 
     // MARK: Share

@@ -716,10 +716,11 @@ struct ProjectLine: View {
 /// Three groups at the window's edges, in a fixed order (#892): the title and
 /// the kernel's chip at the leading edge, and Trust, Notebook Access,
 /// Notebook | Journal, Run Cell and the right group in the primary-action
-/// region, which the toolbar lays out at the trailing edge. That placement is
-/// what holds them right: the same items in `.automatic` run on from the
-/// chip, and a flexible spacer between the two regions had no effect, so at
-/// 1440 points they sat in the toolbar's left half with the rest empty. The
+/// region, which the toolbar lays out at the trailing edge. That placement
+/// holds them right only while something stretches before them: the system's
+/// title does, and a notebook's window, which has none, has a `Spacer` as its
+/// `.principal` item instead (#1267). Without it they run on from the chip,
+/// and a flexible `ToolbarSpacer` has no effect. The
 /// groups that come and go (Trust, Access, the journal toggle) arrive at the
 /// front of the run, so nothing after them moves when they do, and nothing
 /// moves when Interrupt enables or the title gains its "Edited" line. The
@@ -820,6 +821,15 @@ struct NotebookToolbar: ToolbarContent {
             ToolbarItem(placement: .navigation) {
                 UpdateAvailableButton(available: update)
             }
+        }
+        // Fills the middle, so the groups after it stay at the trailing edge
+        // (#1267): the system's title does that, and a notebook's window has
+        // none. A `ToolbarSpacer` there does nothing.
+        if title != nil {
+            ToolbarItem(placement: .principal) {
+                Spacer().accessibilityHidden(true)
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
         // Only while this window's server is muted for the session
         // (ganymede-ui#1222): Unmute answers its kernels' device calls again.
