@@ -218,7 +218,7 @@ SVG when the spec's data URL can't load.
 | Node, Deno, Bun | linkedom, loaded on first use | vega, vega-lite |
 | In-app kernel (Worker) | linkedom; a Worker has no DOM either | vega, vega-lite |
 | Browser page target | the page's `document` | vega, vega-lite |
-| workerd, celld | not supported (linkedom's optional `canvas` import) | vega, vega-lite |
+| workerd | not supported (linkedom's optional `canvas` import) | vega, vega-lite |
 
 The libraries load through the kernel's own module loading, pinned by
 cdp-kernel, the first time a cell draws a chart: nothing loads for a
