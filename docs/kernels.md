@@ -354,8 +354,8 @@ seconds for it, then restarts, and output it sends meanwhile may be lost.
   it had.
 - Kernels on a [gateway](#kernels-on-another-server) or a kernel provider
   can't be carried over: it is refused unless you pass `--end-kernels`.
-- A cell's `jupyter.host()` client from before the restart is closed; call
-  `jupyter.host()` again.
+- A cell's `jupyter.host()` or `ganymede.host()` client from before the
+  restart is closed; call it again.
 - Only `ganymede serve` does this, not `lab`, `ui`, `mcp` or the apps, and
   not on Windows.
 
