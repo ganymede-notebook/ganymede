@@ -1,4 +1,4 @@
-## 2026-12-26, web: the inspector key test waits up to 3 s for the inspector
+## 2026-12-26, web: the inspector key test waits up to 3 s for the inspector (#1353)
 
 `App.test.tsx > API Reference in the browser (#1178) > … > the inspector’s key
 (⌃⌥0) > and the palette’s row says Show over the reference, and shows it`
