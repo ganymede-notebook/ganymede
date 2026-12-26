@@ -98,7 +98,13 @@ package, which isn't out yet
 - An interrupt doesn't end a call by itself; pass the cell's signal:
   [`device.ui.prompt('Name?', { signal: jupyter.signal })`](https://ganymede-server.com/docs/cell-api/device#device-ui-prompt-message-options).
 - If the app goes away (the iPad suspends it, the window closes), calls
-  in flight fail `disconnected`, and the next call asks again.
+  in flight fail `disconnected`, and the next call asks again. Reloading
+  the notebook page is noticed too: the next cell that uses `device`
+  reconnects to the new page, after about a second. A cell that was
+  already running when the page reloaded can't reach the new page, so its
+  calls fail `disconnected`. If it made several, the next cell's calls on
+  an earlier `device` can fail too, for up to 10 s; call `connectDevice`
+  again to reconnect at once.
 
 ### From a connected machine
 
