@@ -13,8 +13,10 @@
   the connection's queue, and routes a reply to each connection that has sent
   its parent's session.
 - The server in front opens no host comm for a gateway's kernel, as
-  [Host API](../host-api.md#which-server-answers) says. It used to try: the
-  gateway dropped the reply to its `create_subshell_request`, so it gave up.
+  [Host API](../host-api.md#which-server-answers) says. It used to try: a
+  Ganymede gateway dropped the reply to its `create_subshell_request`, so it
+  gave up. A gateway that routes replies by connection, as `jupyter_server`
+  does, would have let it.
   With replies routed, its comm would open and replace the gateway's, and
   code in the remote kernel could read the notebooks on the front machine
   under that machine's `[host]` grant.
@@ -24,11 +26,11 @@
   to this machine (when an app has registered a kernel of that name), where
   it needs its host comm.
 - A server in front on 0.24.0 has no such check, and now gets its replies. So
-  the gateway drops a client's `comm_open` of `ganymede.host.v1`, on shell or
-  control, when it holds the kernel's host link. That server's
-  `create_subshell_request` still reaches the kernel.
-- A boot now attaches the host comm before it stops counting as booting, so
-  a client's message that waited for the boot finds the link.
+  a client's `comm_open` of `ganymede.host.v1`, on shell or control, is
+  dropped on every kernel: also one this server runs on a gateway of its own,
+  where it has no host comm. Nothing opens that comm through a client
+  connection except such a server. Its `create_subshell_request` still
+  reaches the kernel.
 - Tests: the routing, a resumed connection, the dropped `comm_open` and the
   link following a kernel between machines in `ganymede-api`; two websocket
   clients and the host calls of a gateway's kernel behind a front server in

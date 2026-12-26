@@ -1126,21 +1126,19 @@ mod tests {
         assert_eq!(open_comms(&mut c).await, ["echo", ganymede_host::TARGET]);
     }
 
-    /// Where this server has no host link, the open is the kernel's to take.
+    /// Nor on a kernel another server runs, where this one has no link: a
+    /// third server, further in front, would get its calls.
     #[tokio::test]
-    async fn without_a_host_link_a_clients_host_comm_reaches_the_kernel() {
-        let transports = Arc::new(FakeTransports::default());
-        transports.host.store(true, Ordering::SeqCst);
-        let m = KernelManager::new(
-            Arc::new(StaticKernelspecs(vec![fake_spec("fake")])),
-            Arc::new(FakeProvisioner),
-            transports,
-            KernelManagerConfig::default(),
-        );
+    async fn a_client_cannot_open_the_host_comm_of_a_remote_kernel() {
+        let provisioner = Arc::new(MovingProvisioner::default());
+        provisioner.elsewhere.store(true, Ordering::SeqCst);
+        let (m, _echo) = hosting(fake_spec("fake"), provisioner);
         let k = started(&m, Some("fake"), None).await.unwrap();
+        assert!(!m.get(&k.id).unwrap().has_host_link());
         let mut c = m.connect_client(&k.id).unwrap();
         open_comm(&mut c, Channel::Shell, ganymede_host::TARGET).await;
-        assert_eq!(open_comms(&mut c).await, [ganymede_host::TARGET]);
+        open_comm(&mut c, Channel::Shell, "echo").await;
+        assert_eq!(open_comms(&mut c).await, ["echo"]);
     }
 
     #[tokio::test]

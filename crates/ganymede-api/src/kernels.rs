@@ -472,7 +472,7 @@ impl RunningKernel {
         unanswered.push_back(header.clone());
     }
 
-    /// Whether this server opened a host comm with the kernel.
+    #[cfg(test)]
     pub(crate) fn has_host_link(&self) -> bool {
         self.host.lock().unwrap().is_some()
     }
@@ -1666,15 +1666,11 @@ impl Core {
                 break Err(e);
             }
         };
-        // Before `booting` clears, so a client's message that waited for
-        // the boot finds the link.
-        if result.is_ok() {
-            self.attach_host(kernel, &kernel.session());
-        }
         kernel.booting.store(false, Ordering::SeqCst);
         match result {
             Ok(()) => {
                 let session = kernel.session();
+                self.attach_host(kernel, &session);
                 // The kernel answered, so it is idle unless a client's
                 // request has made it busy since: the statuses for the
                 // startup `kernel_info_request` are not tracked.

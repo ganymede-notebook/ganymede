@@ -10,9 +10,10 @@
 //! gateway carries the messages of all its own clients on one connection.
 //! Every session a connection has sent is kept as long as its queue is.
 //!
-//! A client can't open the host API's comm (`ganymede.host.v1`) on a
-//! kernel this server answers: that `comm_open` is dropped. A server using
-//! this one as a gateway could otherwise take the kernel's host calls.
+//! A client can't open the host API's comm (`ganymede.host.v1`): that
+//! `comm_open` is dropped. Only the server that launched a kernel answers
+//! its host calls, and a server using this one as a gateway could otherwise
+//! take them.
 //!
 //! As in `jupyter_server`'s `ZMQChannelsWebsocketConnection`, a client
 //! names its session with the `session_id` query parameter, and:
@@ -290,19 +291,15 @@ impl ClientConnection {
     }
 
     /// Forward a client's message to the kernel. A `comm_open` of the
-    /// host API's comm, on a kernel this server answers, is dropped.
+    /// host API's comm is dropped.
     pub async fn send(&mut self, channel: Channel, msg: Message) -> crate::Result<()> {
         if opens_host_comm(channel, &msg) {
-            // The link is in once a boot has ended.
-            self.kernel.wait_booted().await;
-            if self.kernel.has_host_link() {
-                tracing::warn!(
-                    kernel = %self.kernel.id,
-                    "dropped a client's comm_open of {}: this server answers the kernel",
-                    ganymede_host::TARGET
-                );
-                return Ok(());
-            }
+            tracing::warn!(
+                kernel = %self.kernel.id,
+                "dropped a client's comm_open of {}: only a kernel's own server opens it",
+                ganymede_host::TARGET
+            );
+            return Ok(());
         }
         // Recorded before the kernel can reply. The lock is taken only
         // when the session changes.
