@@ -208,6 +208,25 @@ def test_params_that_are_not_json_fail_unsent(server, params):
     run(main())
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda h: h.notebooks.list({"dir": "\ud800"}),
+        lambda h: h.call("\udc00"),
+    ],
+    ids=["params", "method"],
+)
+def test_text_that_cannot_be_encoded_fails_unsent(server, call):
+    async def main():
+        h = await ganymede.host()
+        with pytest.raises(HostError, match="cannot send") as raised:
+            await call(h)
+        assert raised.value.code == "failed"
+        assert server.opened[0].sent == [] and not server.opened[0].closed
+
+    run(main())
+
+
 def test_cancelling_the_task_cancels_the_call(server):
     async def main():
         h = await ganymede.host()

@@ -144,7 +144,9 @@ text = await device.clipboard.read_text()
 
 The page answers it as it answers `connectDevice`, with the same remote
 subset, the same questions to the person and the same mute. Where this
-page says `connectDevice`, `ganymede.device()` is the same.
+page says `connectDevice`, `ganymede.device()` is the same, with two
+exceptions. In Python an interrupt cancels the call. There is no
+`signal`; each call takes `timeout=` in seconds instead.
 
 ### In a browser
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import copy
 import itertools
 import json
@@ -96,7 +97,8 @@ class _Link:
     """The kernel's end: at most one calls comm, shared by every Device."""
 
     def __init__(self) -> None:
-        self.timeout = 5.0  # How long an announce waits for its answer.
+        # How long a caller waits for an announce's answer, unless it says.
+        self.timeout = 5.0
         self.channel: Any = None  # The calls comm, while it is open.
         self.hello: dict[str, Any] | None = None  # The last app's answer.
         self.announcing: _Announce | None = None
@@ -114,7 +116,7 @@ _lock = threading.RLock()
 _link = _Link()
 
 
-async def device(*, timeout: float = 5.0) -> Device:
+async def device(*, timeout: float | None = None) -> Device:
     """The device that shows this notebook, through the Ganymede app.
 
     Announces the kernel and waits up to ``timeout`` seconds for the app to
@@ -122,6 +124,10 @@ async def device(*, timeout: float = 5.0) -> Device:
     is False, ``has()`` is False and every call raises DeviceError
     ``unavailable``. Run it from a cell: the app answers the cells it runs.
     Calling it again reuses the same link.
+
+    The wait is shared: it is also how long a later call waits when it has to
+    reconnect. It is 5 seconds to begin with, and changes only when
+    ``timeout`` is given.
 
     Raises DeviceError ``unavailable`` in an ipykernel without subshells, where
     a cell awaiting the answer would never get it.
@@ -139,9 +145,10 @@ async def device(*, timeout: float = 5.0) -> Device:
             "install ipykernel 7 or later",
         )
     link = _link
-    link.timeout = timeout
+    if timeout is not None:
+        link.timeout = timeout
     try:
-        await _connect(link, None)
+        await _connect(link)
     except DeviceError as err:
         if err.code != "unavailable":
             raise
@@ -153,15 +160,17 @@ def _remaining(deadline: float | None) -> float | None:
     return None if deadline is None else max(0, deadline - time.monotonic())
 
 
-async def _connect(link: _Link, deadline: float | None) -> None:
+async def _connect(link: _Link, deadline: float | None = None) -> None:
     """Returns once a calls comm is open.
 
-    Raises ``unavailable`` when no app answers the announce in time, and
+    Raises ``unavailable`` when no app answers within ``link.timeout``, and
     ``timeout`` when the caller's ``deadline`` comes first. An announce is
-    shared: the last to stop waiting for it closes it.
+    shared, but each caller waits only its own time: the last to stop
+    waiting closes it.
     """
     loop = asyncio.get_running_loop()
     waiter = (loop, loop.create_future())
+    until = time.monotonic() + link.timeout
     with _lock:
         manager = comm.get_comm_manager()
         if manager is not link.registered:
@@ -174,7 +183,7 @@ async def _connect(link: _Link, deadline: float | None) -> None:
             _withdraw(link, announce)
             announce = None
         if announce is None:
-            announce = link.announcing = _Announce(time.monotonic() + link.timeout)
+            announce = link.announcing = _Announce(until)
             # Before the comm opens: an answer may arrive inside the open.
             announce.waiters.add(waiter)
             try:
@@ -188,8 +197,9 @@ async def _connect(link: _Link, deadline: float | None) -> None:
             if link.announcing is not announce:  # Answered inside the open.
                 announce.channel.close()
         else:
+            announce.deadline = max(announce.deadline, until)
             announce.waiters.add(waiter)
-    ends = announce.deadline if deadline is None else min(announce.deadline, deadline)
+    ends = until if deadline is None else min(until, deadline)
     try:
         done = await wait(waiter[1], _remaining(ends))
     finally:
@@ -199,7 +209,7 @@ async def _connect(link: _Link, deadline: float | None) -> None:
                 _withdraw(link, announce)
     if done or link.channel is not None:
         return
-    if ends < announce.deadline:
+    if ends < until:
         raise DeviceError("timeout", "no app answered before the call's timeout")
     raise DeviceError(
         "unavailable", "no app answered: this notebook isn't open in the Ganymede app"
@@ -288,11 +298,16 @@ def _drop(link: _Link, channel: Any) -> None:
             return
         link.channel = None
         link.failed_at = float("-inf")
-        channel.close()  # Does nothing when the app closed it.
         while link.pending:
             _, waiting = link.pending.popitem()
             lost = DeviceError("disconnected", "the app went away; the next call reconnects")
             settle(*waiting, error=lost)
+        try:
+            channel.close()  # Does nothing when the app closed it.
+        except Exception:
+            # The socket is gone too. comm unregisters after it sends.
+            with contextlib.suppress(Exception):
+                comm.get_comm_manager().unregister_comm(channel)
 
 
 def _send(channel: Any, data: dict[str, Any]) -> bool:
@@ -353,7 +368,8 @@ async def _call(link: _Link, method: str, params: dict[str, Any], timeout: float
         )
     try:
         encoded = _encode(params)
-        json.dumps(encoded, allow_nan=False)
+        # As it goes on the socket: a lone surrogate has no UTF-8.
+        json.dumps(encoded, ensure_ascii=False, allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError) as err:
         raise DeviceError("failed", f"cannot send {method}: {err}") from None
     loop = asyncio.get_running_loop()
@@ -489,25 +505,32 @@ def _picked_files(method: str, result: Any) -> list[dict[str, Any]]:
     return files
 
 
-# Dates. As in TypeScript, where a Date is an instant: it goes out in UTC, and
-# comes back read in this kernel's time zone. A datetime with no time zone is
-# this kernel's local time.
+# Dates. As in TypeScript, where a Date is an instant: it goes out in UTC. The
+# app answers with its own UTC offset, so a picked date or time is read from
+# that, and a picked datetime is given in this kernel's time zone. A datetime
+# with no time zone is this kernel's local time.
 
 # The time of day a ``date`` stands for, as each of pick_date's options.
 _OF_A_DATE = {"value": clock(12), "min": clock(0), "max": clock(23, 59, 59, 999000)}
 
 
-def _instant(mode: str, option: str, value: Any) -> str | None:
-    """``value`` as the ISO 8601 string the app reads, or None."""
+def _instant(mode: str, option: str, value: Any, today: date) -> str | None:
+    """``value`` as the ISO 8601 string the app reads, or None. In ``time``
+    mode only the time of day counts, and it goes on ``today``."""
     if value is None:
         return None
     if mode == "date" and isinstance(value, date) and not isinstance(value, datetime):
         value = datetime.combine(value, _OF_A_DATE[option])
-    elif mode == "time" and isinstance(value, clock):
-        value = datetime.combine(date.today(), value)
-    if not isinstance(value, datetime):
+    elif not isinstance(value, datetime) and not (mode == "time" and isinstance(value, clock)):
         raise DeviceError("failed", f"pick_date: in mode {mode!r}, {option} takes a {mode}")
     try:
+        if mode == "time":
+            # One day for all three, or the app can't compare them.
+            if isinstance(value, clock) and value.tzinfo is not None:
+                value = datetime.combine(today, value)
+            if isinstance(value, datetime):
+                value = (value if value.tzinfo is None else value.astimezone()).time()
+            value = datetime.combine(today, value)
         utc = value.astimezone(timezone.utc)
     except (ValueError, OverflowError, OSError):
         raise DeviceError("failed", f"pick_date: {option} is out of range") from None
@@ -518,14 +541,18 @@ def _picked_date(mode: str, result: Any) -> datetime | date | clock | None:
     if not isinstance(result, str):
         return None
     try:
-        local = datetime.fromisoformat(result.replace("Z", "+00:00")).astimezone()
+        picked = datetime.fromisoformat(result.replace("Z", "+00:00"))
+        # A date or time is the one on the device, by the answer's own offset.
+        # An older app answers ``Z``, which says nothing about where it is.
+        if mode == "datetime" or result.endswith("Z"):
+            picked = picked.astimezone()
     except (ValueError, OverflowError, OSError):
         raise DeviceError(
             "failed", f"ui.pickDate answered a date it can't read: {result}"
         ) from None
     if mode == "date":
-        return local.date()
-    return local.time() if mode == "time" else local
+        return picked.date()
+    return picked.time() if mode == "time" else picked
 
 
 class Device:
@@ -758,17 +785,19 @@ class Dialogs:
         timeout: float | None = None,
     ) -> datetime | date | clock | None:
         """Pick a ``datetime``, a ``date`` or a ``time``, by ``mode``; None
-        when dismissed. A datetime comes back in this kernel's time zone, and
-        a date or time is read there too."""
+        when dismissed. A datetime comes back in this kernel's time zone. A date
+        or time is the one picked on the device, wherever this kernel is.
+        ``min`` and ``max`` are compared as instants."""
         if mode not in ("date", "time", "datetime"):
             raise DeviceError("failed", "ui.pickDate takes a mode of date, time or datetime")
+        today = date.today()
         params = {
             "mode": mode,
             **_given(
                 title=title,
-                value=_instant(mode, "value", value),
-                min=_instant(mode, "min", min),
-                max=_instant(mode, "max", max),
+                value=_instant(mode, "value", value, today),
+                min=_instant(mode, "min", min, today),
+                max=_instant(mode, "max", max, today),
             ),
         }
         return _picked_date(mode, await self._device.call("ui.pickDate", params, timeout=timeout))

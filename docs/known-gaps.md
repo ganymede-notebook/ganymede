@@ -69,7 +69,8 @@ covers problems with the install itself.
   only the methods that need no permission. Streams, handles, permissions
   and the other on-device namespaces (location, notifications, contacts
   and so on) are for TypeScript cells in the apps
-  ([tlockney/ganymede#1097](https://github.com/tlockney/ganymede/issues/1097)).
+  ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
+  on the parked list).
 
   > [!NOTE]
   > **Unreleased.** Available only from a build of `main` (HEAD), not in

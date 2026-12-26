@@ -117,7 +117,7 @@ standard base64 string with padding: `{ "base64": "iVBORw0KGgo=" }`.
 | `ui.confirm` | `{ message, title?, destructive, okLabel? }` | `true` when confirmed, `false` when cancelled |
 | `ui.prompt` | `{ message, title?, placeholder?, defaultValue?, secure }` | the text, or `null` when cancelled |
 | `ui.actionSheet` | `{ title, options: string[], message?, cancel?, destructive?: index }` | the chosen option's index, or `null` when cancelled |
-| `ui.pickDate` | `{ mode: "date" \| "time" \| "datetime", title?, value?, min?, max? }`, dates as ISO 8601 strings | the date as an ISO 8601 string, or `null` when cancelled |
+| `ui.pickDate` | `{ mode: "date" \| "time" \| "datetime", title?, value?, min?, max? }`, dates as ISO 8601 strings | the date as an ISO 8601 string with the device's UTC offset ("Dialogs" below), or `null` when cancelled |
 | `share` | `{ text?, url?, files: [{ name, data }] }`, at least one of the three; `url` is http, https or mailto; files together at most 16 MiB | `true` when the person picked where to send them (iOS: once the share completes; Mac: once a service is picked, since the Mac can't tell more), `false` when dismissed. Shown through the dialog queue |
 | `preview` | `{ files: [{ name, data }] }`, at least one; together at most 16 MiB | `null` once Quick Look closes. Shown through the dialog queue |
 | `files.pick` | `{ types?: string[], multiple?: boolean }`; types are MIME types, wildcards (`image/*`, `audio/*`, `video/*`, `text/*`, `font/*`, `model/*`, `message/*`, `application/*`, which allows any file), type identifiers such as `public.json`, or extensions such as `.csv` | `[{ name, type, data }]`, `[]` when cancelled; together at most 16 MiB, or it fails `failed`. Shown through the dialog queue |
@@ -793,6 +793,18 @@ shows a sheet; iPhone and iPad show an alert, an action sheet (a popover
 with no arrow on an iPad) or a date picker sheet over that window's top
 view controller.
 
+`ui.pickDate` answers the picked instant with the device's own UTC offset
+at that instant, summer time included, such as
+`2026-03-05T00:00:00.000+01:00`. UTC is `+00:00`. A kernel in another
+time zone reads the picked day or time of day from the string itself. A
+reader that wants the instant needs no change (`new Date(string)`). Older
+apps answered `Z` in every zone, so read a `Z` in your own zone. `value`,
+`min` and `max` are instants, and `min` and `max` are compared as such.
+
+> [!NOTE]
+> **Unreleased.** The offset in `ui.pickDate`'s answer is only in a build
+> of `main` (HEAD). The latest release answers `Z`.
+
 - One dialog at a time per bridge. A second call waits for the first to
   close, in the order the calls came, rather than failing: a cell that
   asks twice in a row gets both.
@@ -1051,8 +1063,8 @@ or date picker; `false` for a dismissed confirm).
 - `sound.play` plays at once when the page may autoplay, and otherwise
   asks for a click.
 - `ui.*` dialogs validate their parameters before entering the queue and
-  return the same wire shapes as Swift (`ui.pickDate` serializes dates as
-  ISO 8601 strings via `toISOString()`).
+  return the same wire shapes as Swift (`ui.pickDate` answers with the
+  browser's own UTC offset, "Dialogs" above).
 
 
 ## In an embedded engine

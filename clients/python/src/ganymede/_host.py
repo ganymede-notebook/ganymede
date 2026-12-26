@@ -292,7 +292,9 @@ class Host:
         link = self._link
         params = {} if params is None else params
         try:
-            json.dumps(params, allow_nan=False)
+            # As it goes on the socket: a lone surrogate has no UTF-8.
+            message = {"method": method, "params": params}
+            json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
         except (TypeError, ValueError) as err:
             raise HostError("failed", f"cannot send {method}: {err}") from None
         loop = asyncio.get_running_loop()

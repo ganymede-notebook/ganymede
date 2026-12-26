@@ -460,6 +460,195 @@ def test_a_time_to_pick_is_todays(app, tokyo):
     run(main())
 
 
+@pytest.mark.parametrize(
+    "mode, reply, result",
+    [
+        # A device behind this kernel, one ahead of it, and one on UTC.
+        ("date", "2026-03-05T00:00:00.000+01:00", date(2026, 3, 5)),
+        ("date", "2026-03-05T23:30:00.000-08:00", date(2026, 3, 5)),
+        ("date", "2026-03-05T00:00:00.000+13:00", date(2026, 3, 5)),
+        ("time", "2026-03-05T08:45:00.000+01:00", clock(8, 45)),
+        ("time", "2026-03-05T23:15:00.000-08:00", clock(23, 15)),
+        ("time", "2026-03-05T08:45:00.000+00:00", clock(8, 45)),
+        # The day the device's zone moved its clocks on.
+        ("date", "2026-03-29T00:00:00.000+01:00", date(2026, 3, 29)),
+        ("time", "2026-03-29T03:30:00.000+02:00", clock(3, 30)),
+        # An older app's answer is read here, as it was.
+        ("date", "2026-03-04T23:00:00.000Z", date(2026, 3, 5)),
+        ("time", "2026-03-04T23:00:00.000Z", clock(8, 0)),
+        (
+            "datetime",
+            "2026-03-05T00:00:00.000+01:00",
+            datetime(2026, 3, 5, 8, tzinfo=timezone(timedelta(hours=9))),
+        ),
+    ],
+)
+def test_a_picked_date_or_time_is_the_devices(app, tokyo, mode, reply, result):
+    app.results = {"ui.pickDate": reply}
+
+    async def main():
+        picked = await (await ganymede.device()).ui.pick_date(mode=mode)
+        assert picked == result and type(picked) is type(result)
+        if mode == "datetime":
+            assert picked.utcoffset() == timedelta(hours=9)
+        else:
+            assert getattr(picked, "tzinfo", None) is None
+
+    run(main())
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"value": datetime(2020, 1, 1, 12), "min": clock(9), "max": clock(17)},
+        {"value": clock(12), "min": datetime(2020, 1, 1, 9), "max": datetime(2031, 5, 5, 17)},
+        {
+            "value": datetime(2020, 1, 1, 3, tzinfo=timezone.utc),
+            "min": clock(0, tzinfo=timezone.utc),
+            "max": clock(17),
+        },
+    ],
+    ids=["a datetime value", "datetime bounds", "with time zones"],
+)
+def test_a_times_value_and_bounds_are_on_one_day(app, tokyo, options):
+    async def main():
+        await (await ganymede.device()).ui.pick_date(mode="time", **options)
+        params = app.sent[0]["params"]
+        today = date.today().isoformat()
+        sent = [datetime.fromisoformat(params[k][:-1] + "+00:00") for k in ("value", "min", "max")]
+        assert {t.astimezone().date().isoformat() for t in sent} == {today}
+        hours = [t.astimezone().hour for t in sent]
+        assert hours == [12, 9, 17]
+
+    run(main())
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda d: d.clipboard.write_text("a\ud800"),
+        lambda d: d.call("clipboard.writeText", {"\udc00": 1}),
+    ],
+    ids=["value", "key"],
+)
+def test_text_that_cannot_be_encoded_fails_only_its_call(app, call):
+    app.answers = False
+
+    async def main():
+        device = await ganymede.device()
+        waiting = asyncio.ensure_future(device.ui.prompt("m"))
+        await asyncio.sleep(0.01)
+        with pytest.raises(DeviceError, match="cannot send") as raised:
+            await call(device)
+        assert raised.value.code == "failed"
+        (channel,) = app.calls
+        (sent,) = channel.sent
+        assert channel.closes == []
+        channel.deliver({"id": sent["id"], "result": "still here"})
+        assert await waiting == "still here"
+
+    run(main())
+
+
+@pytest.mark.parametrize("short_first", [True, False], ids=["short first", "long first"])
+def test_each_caller_waits_its_own_time_for_an_announce(app, short_first):
+    app.on_announce = lambda c: None
+
+    async def main():
+        start = time.monotonic()
+
+        async def ask(timeout):
+            found = await ganymede.device(timeout=timeout)
+            return found.available, time.monotonic() - start
+
+        times = [0.1, 0.8] if short_first else [0.8, 0.1]
+        tasks = []
+        for timeout in times:
+            tasks.append(asyncio.ensure_future(ask(timeout)))
+            await asyncio.sleep(0.01)
+        short, long = tasks if short_first else tasks[::-1]
+        available, took = await short
+        assert not available and took < 0.6
+        # The announce stays for the caller that asked for longer.
+        (announce,) = app.announces
+        assert announce.closes == [] and not long.done()
+        await asyncio.sleep(0.2)
+        app.answer()
+        available, took = await long
+        assert available and took < 0.8
+
+    run(main())
+
+
+def test_a_longer_wait_outlasts_the_one_that_announced(app):
+    app.on_announce = lambda c: None
+
+    async def main():
+        first = asyncio.ensure_future(ganymede.device(timeout=0.1))
+        await asyncio.sleep(0.01)
+        start = time.monotonic()
+        assert not (await ganymede.device(timeout=0.4)).available
+        assert time.monotonic() - start >= 0.4
+        assert not (await first).available
+        assert len(app.announces) == 1 and app.announces[0].closes == [{}]
+
+    run(main())
+
+
+def test_the_reconnect_wait_changes_only_when_given(app):
+    async def main():
+        await ganymede.device()
+        assert _device._link.timeout == 5.0
+        await ganymede.device(timeout=0.1)
+        await ganymede.device()
+        assert _device._link.timeout == 0.1
+
+    run(main())
+
+
+def test_an_app_lost_again_is_announced_to_at_once(app):
+    async def main():
+        device = await ganymede.device(timeout=0.1)
+        app.calls[0].hang_up()
+        app.on_announce = lambda c: None
+        with pytest.raises(DeviceError, match="didn't answer again"):
+            await device.clipboard.read_text()
+        app.on_announce = app.answer
+        await ganymede.device()  # It is back, well within the fail-fast.
+        app.calls[1].hang_up()
+        assert await device.clipboard.read_text() is None
+        assert len(app.calls) == 3
+
+    run(main())
+
+
+def test_a_comm_that_cannot_close_is_still_dropped(app):
+    app.answers = False
+
+    async def main():
+        device = await ganymede.device()
+        task = asyncio.ensure_future(device.ui.alert("m"))
+        await asyncio.sleep(0.01)
+        channel = app.calls[0]
+        order = []
+
+        def broken(*args, **kwargs):
+            order.append(len(_device._link.pending))
+            raise OSError("socket gone")
+
+        channel.close = broken
+        app.broken = True
+        with pytest.raises(DeviceError) as raised:
+            await device.ui.alert("lost")
+        assert raised.value.code == "disconnected"
+        with pytest.raises(DeviceError, match="went away"):
+            await task
+        assert order == [0]  # Nothing waits on the close.
+        assert channel.comm_id not in app.comms
+
+    run(main())
+
+
 def test_a_date_that_cannot_be_read_fails(app):
     app.results = {"ui.pickDate": "soon"}
 

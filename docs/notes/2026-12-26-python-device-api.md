@@ -16,5 +16,10 @@
 - `pick_date` follows `device.ts`, where a `Date` is an instant. A `date`
   goes out as noon in the kernel's time zone (midnight as `min`, the end
   of the day as `max`), so a nearby device shows the same day.
+- The app and the kernel can be in different zones, so `ui.pickDate` now
+  answers ISO 8601 with the device's offset (`+00:00` for UTC, never `Z`).
+  Python takes a date or time from that offset. `Z` means an older app.
+  `min` and `max` are still compared as instants. The Swift change is not
+  compiled here.
 - Streams, handles, permissions and the other on-device namespaces are not
   in the client.

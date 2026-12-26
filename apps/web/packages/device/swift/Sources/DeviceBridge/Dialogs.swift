@@ -189,7 +189,7 @@ public enum Dialog: Equatable, Sendable {
         case let (.actionSheet(_, _, options, _, _), .option(index)) where options.indices.contains(index):
             return index
         case let (.pickDate, .date(date)):
-            return Self.formatDate(date)
+            return Self.formatPickedDate(date)
         case (.share, .shared):
             return true
         case (.share, _):
@@ -289,6 +289,18 @@ public enum Dialog: Equatable, Sendable {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
+    }
+
+    /// `ui.pickDate`'s answer: `date` with the device's own UTC offset at
+    /// that instant, summer time included, so a kernel in another time zone
+    /// can read the day and time picked. UTC is `+00:00`: a `Z` is what
+    /// older apps answered in every zone.
+    static func formatPickedDate(_ date: Date, in zone: TimeZone = .current) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.timeZone = zone
+        let text = formatter.string(from: date)
+        return text.hasSuffix("Z") ? String(text.dropLast()) + "+00:00" : text
     }
 
     /// The line a dialog from a machine's kernel starts with (#877), so the

@@ -248,8 +248,9 @@ if device.has("clipboard.readText"):
 ```
 
 `device()` always returns a `Device`. With no app answering within
-`timeout` seconds (5 by default), `device.available` is False, `has()` is
-False and every call fails. So it is in `ganymede execute`, where no page
+`timeout` seconds (5 to begin with), `device.available` is False, `has()`
+is False and every call fails. The wait is shared: a later call that has
+to reconnect waits as long. It changes only when you give `timeout`. So it is in `ganymede execute`, where no page
 shows the notebook:
 
 ```python
@@ -295,10 +296,14 @@ current screen, battery, dark mode and locale, under the protocol's names
   `{"name", "type", "data"}`; `share` and `preview` take `name` and
   `data`.
 - `pick_date` takes and returns a `datetime`, `date` or `time`, by
-  `mode`. A datetime with no time zone is the kernel's local time, and
-  what comes back is in the kernel's time zone. A date or time is read
-  there too, so a kernel far from the device's time zone can read a
-  different day from the one picked. A `date` as `max` includes that day.
+  `mode`. A datetime with no time zone is the kernel's local time, and a
+  picked datetime comes back in the kernel's time zone. A picked date or
+  time is the one on the device, wherever the kernel is. An older app
+  doesn't say where it is, so its answer is read in the kernel's zone.
+- `value`, `min` and `max` go to the device as instants, and `min` and
+  `max` are compared as instants. A `date` or `time` you give means that
+  day or time in the kernel's zone, so a device far from it can show
+  another day or hour. A `date` as `max` includes that day.
 - A dismissed dialog or picker is its dismissed answer (None, False or
   `[]`), not an error.
 - A failed call raises `ganymede.DeviceError`. Its `code` is
