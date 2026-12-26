@@ -14,6 +14,13 @@ opening View" (with the menu's name), since another try can't help. The helpers 
 `closeMenus`) are an extension of `GanymedeUITestCase`, so every macOS UI
 test has them.
 
+The branch's own Mac UI run at ed9c1f0 (52000011905) then failed
+`MacAgentSettingsUITests.testApprovalsAndTheAutoRunLimitPersistAcrossARelaunch`
+the same way with a pop-up: the test read the Approvals pop-up's items,
+pressed Escape, clicked the pop-up again a quarter of a second later, and
+its menu never showed, with the app still running. The test's `pick(_:in:)`
+now clicks the pop-up again, up to three times, as `openMenu` does.
+
 Two other failures first read as the same thing were the app crashing as View
 was opened: `MacMachineDeviceAndTerminalUITests.testAnSSHOnlyMachineDimsNewTerminalAndOffersItsSSHTerminal`
 (2026-12-22, 6030031) and `MacWorkspaceUITests.testQuitInZenModeReopensTheLayout`

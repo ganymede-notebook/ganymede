@@ -55,12 +55,24 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { self.isOn(toggle) }, "The agent is on")
     }
 
-    /// Picks `title` from the pop-up `picker`.
+    /// Picks `title` from the pop-up `picker`, clicking it again if its menu
+    /// didn't open: a click just after Escape closed the same pop-up's menu
+    /// can open nothing (#1351).
     private func pick(_ title: String, in picker: XCUIElement) {
-        picker.click()
         let item = picker.menuItems[title].firstMatch
-        waitFor(item, timeout: 5)
-        item.click()
+        for _ in 0..<3 {
+            picker.click()
+            if item.waitForExistence(timeout: 5) {
+                item.click()
+                return
+            }
+            guard app.state != .notRunning else {
+                XCTFail("the app quit while opening the pop-up for \(title)")
+                return
+            }
+            closeMenus()
+        }
+        XCTFail("\(title) never showed in its pop-up")
     }
 
     /// The form's pop-ups titled `title`: by their label, or, for one with
