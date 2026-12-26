@@ -14,4 +14,11 @@
 - Where TypeScript takes an `AbortSignal`, Python cancels the task. That
   raises `CancelledError`, not `HostError`. A per-call `timeout=` gives
   the `timeout` code.
+- `comm` runs IPython's `pre_execute` and `post_execute` around a comm's
+  `on_msg` callback. A reply mid-cell would run matplotlib's
+  `post_execute` and lose the cell's figure, so the client replaces the
+  comm's `handle_msg`.
+- Seen, not fixed: the apps' Python kernel shows no figure by itself
+  after a cell with a top-level `await`, since `run_cell_async` triggers
+  no `post_execute`. `plt.show()` shows it.
 - The device API is not done.

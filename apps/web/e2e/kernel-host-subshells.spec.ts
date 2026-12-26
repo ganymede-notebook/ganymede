@@ -43,17 +43,24 @@ answer = await asyncio.wait_for(reply, 30)
 print("read", hello["notebook"], answer["result"]["notebook"]["cells"][0]["source"])
 `;
 
-/** The same through the bundled Python client (#1097), and a call that isn't granted. */
+/**
+ * The same through the bundled Python client (#1097), and a call that isn't
+ * granted. The figure is open while the replies arrive, and is still the cell's.
+ * `plt.show()`: this kernel shows no figure by itself after a top-level await.
+ */
 const CLIENT = `
 import ganymede
+import matplotlib.pyplot as plt
 
 host.close()  # One kernel has one host comm, and the cells above hold it.
+plt.plot([1, 2, 3])
 h = await ganymede.host(timeout=30)
 read = await h.notebooks.read({"path": h.notebook}, timeout=30)
 try:
     await h.notebooks.run({"path": "own.ipynb"}, timeout=30)
 except ganymede.HostError as e:
     print("client", h.notebook, read["notebook"]["cells"][0]["source"], e.code, h.has("notebooks.run"))
+plt.show()
 `;
 
 let dir: string;
@@ -306,6 +313,10 @@ test("a Python cell calls the server's host API and awaits the answer", async ({
       .map(m => m.content.text)
       .join(''),
   ).toContain('client own.ipynb Callisto denied False');
+  const figures = mine('client').filter(
+    m => m.header.msg_type === 'display_data' && 'image/png' in (m.content.data as object),
+  );
+  expect(figures).toHaveLength(1);
 
   // The server keeps the host comm to itself.
   expect(received.filter(m => /^comm_(open|msg|close)$/.test(m.header.msg_type))).toEqual([]);

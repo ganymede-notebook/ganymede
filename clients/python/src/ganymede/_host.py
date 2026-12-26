@@ -89,22 +89,19 @@ async def host(*, timeout: float = 1.0) -> Host | None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
-        with _lock:
-            _register_target()
-            if _link is not None and _link.host is not None:
-                return _link.host
-            if _no_server:
-                return None
-            if _link is None:
-                _adopt(comm.create_comm(target_name=TARGET), None, ours=True)
-                if _link is None:
-                    continue  # Closed as it opened.
-            mine = _link
-            if mine.host is not None:
-                return mine.host
-            waiter = (loop, loop.create_future())
-            _waiters.add(waiter)
+        waiter = (loop, loop.create_future())
         try:
+            with _lock:
+                _register_target()
+                if _link is not None and _link.host is not None:
+                    return _link.host
+                if _no_server:
+                    return None
+                # Before the comm opens: an answer may arrive inside open().
+                _waiters.add(waiter)
+                if _link is None:
+                    _open()
+                mine = _link
             done = await _wait(waiter[1], max(0, deadline - loop.time()))
         finally:
             with _lock:
@@ -170,6 +167,18 @@ def _register_target() -> None:
         _registered = manager
 
 
+def _open() -> None:
+    """Opens a host comm, with its handlers set before the server can answer."""
+    global _link
+    channel = comm.create_comm(target_name=TARGET, primary=False)
+    _adopt(channel, None, ours=True)
+    try:
+        channel.open()
+    except BaseException:
+        _link = None
+        raise
+
+
 def _opened(channel: Any, msg: Any) -> None:
     """The server opened the comm."""
     _adopt(channel, _data(msg), ours=False)
@@ -193,7 +202,11 @@ def _adopt(channel: Any, data: Any, ours: bool) -> None:
             old.comm.close()
         if data is not None:
             link.host = _host_of(link, data)
-        channel.on_msg(partial(_received, link))
+        # In place of on_msg: comm runs IPython's pre_execute and post_execute
+        # around that callback. A reply mid-cell would run matplotlib's
+        # post_execute, which shows and closes the cell's figures, and the
+        # output goes to the reply, not the cell. Closing has no such wrapper.
+        channel.handle_msg = partial(_received, link)
         channel.on_close(partial(_closed, link))
         if link.host is not None:
             _wake(link.host)
@@ -217,7 +230,7 @@ def _received(link: _Link, msg: Any) -> None:
         error = data["error"] if isinstance(data["error"], dict) else {}
         code, message = error.get("code"), error.get("message")
         failure = HostError(
-            code if code in _CODES else "failed",
+            code if isinstance(code, str) and code in _CODES else "failed",
             message if isinstance(message, str) else str(code),
         )
         _settle(*waiting, error=failure)
@@ -368,7 +381,8 @@ def _abandon(link: _Link, call: int, future: asyncio.Future) -> None:
     """Stops waiting for ``call``, and has the server stop it."""
     future.cancel()
     with _lock:
-        if link.pending.pop(call, None) is not None and not link.closed:
+        # A closed link has no pending calls.
+        if link.pending.pop(call, None) is not None:
             link.comm.send({"id": call, "cancel": True})
 
 

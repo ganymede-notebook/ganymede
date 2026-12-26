@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from queue import Empty
 
 import pytest
@@ -156,10 +157,13 @@ def test_inspecting_at_a_breakpoint_keeps_nothing(kernel):
 
 
 HOST = """
+# As matplotlib's inline backend does, which shows and closes the open figures.
+figures, shown = ["drawn"], []
+get_ipython().events.register("post_execute", lambda: shown.extend(figures))
 h = await ganymede.host(timeout=30)
-print(h.notebook, await h.notebooks.read({"path": "a"}, timeout=30))
+print(h.notebook, await h.notebooks.read({"path": "a"}, timeout=30), shown)
 try:
-    await h.notebooks.run({"path": "slow"})
+    await h.notebooks.run({"path": "slow"}, timeout=120)
 finally:
     print("stopped")
 """
@@ -192,11 +196,14 @@ def test_a_running_cell_gets_replies_on_a_subshell_and_an_interrupt_cancels(kern
             if data.get("method") == "notebooks.read":
                 reply(comm_id, {"id": data["id"], "result": "read"})
             elif data.get("method") == "notebooks.run":
+                interrupted = time.monotonic()
                 manager.interrupt_kernel()
         elif kind == "stream" and message["parent_header"].get("msg_id") == cell:
             printed += content["text"]
         elif kind == "status" and content["execution_state"] == "idle":
             if message["parent_header"].get("msg_id") == cell:
                 break
-    assert printed == "n.ipynb read\nstopped\n"
+    # Long before the call's own timeout: the interrupt woke the loop.
+    assert time.monotonic() - interrupted < 10
+    assert printed == "n.ipynb read []\nstopped\n"
     assert calls[-1] == {"id": calls[-2]["id"], "cancel": True}

@@ -180,6 +180,8 @@ dicts and lists.
 import ganymede
 
 h = await ganymede.host()
+if h is None:
+    raise RuntimeError("no Ganymede server answered")
 print(h.notebook)
 for entry in await h.notebooks.list({"dir": "journal"}):
     print(entry["path"], entry.get("title"))
