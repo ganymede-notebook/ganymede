@@ -1613,3 +1613,46 @@ def test_a_link_made_again_inside_the_fail_fast_is_used(app, quick):
         assert len(app.calls[1].pings) == 1
 
     run(main())
+
+
+def test_a_caller_on_the_ping_takes_a_link_made_meanwhile(app, quick):
+    async def main():
+        await reloaded(app)
+        app.on_announce = app.answer
+        patient = asyncio.ensure_future(ganymede.device())
+        await asyncio.sleep(0)
+        hasty = await ganymede.device(timeout=0.08)
+        assert hasty.available
+        assert (await patient).available
+        assert len(app.announces) == 2 and app.calls[1].closes == []
+
+    run(main())
+
+
+def test_a_short_caller_does_not_end_the_announce_for_others(app, quick):
+    async def main():
+        _, old = await reloaded(app)
+        patient = asyncio.ensure_future(ganymede.device())
+        await until(lambda: len(app.announces) == 2)
+        hasty = asyncio.ensure_future(ganymede.device(timeout=0.05))
+        await asyncio.sleep(0.01)
+        old.deliver({"pong": old.pings[0]})
+        await hasty
+        assert not patient.done()
+        new = app.answer()
+        assert (await patient).available
+        assert old.closes == [{}] and new.closes == []
+
+    run(main())
+
+
+def test_a_message_from_the_app_restarts_the_quiet_second(app, quick):
+    async def main():
+        device = await ganymede.device()
+        (channel,) = app.calls
+        idle(1.1)
+        await device.clipboard.read_text()
+        await device.clipboard.read_text()
+        assert len(channel.pings) == 1
+
+    run(main())
