@@ -294,13 +294,18 @@ public enum Dialog: Equatable, Sendable {
     /// `ui.pickDate`'s answer: `date` with the device's own UTC offset at
     /// that instant, summer time included, so a kernel in another time zone
     /// can read the day and time picked. UTC is `+00:00`: a `Z` is what
-    /// older apps answered in every zone.
+    /// older apps answered in every zone. The offset is in whole minutes: an
+    /// old local mean time offset has seconds, so the day and time written
+    /// are the zone's own, not the instant moved by the written offset.
     static func formatPickedDate(_ date: Date, in zone: TimeZone = .current) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = zone
-        let text = formatter.string(from: date)
-        return text.hasSuffix("Z") ? String(text.dropLast()) + "+00:00" : text
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
+        let minutes = zone.secondsFromGMT(for: date) / 60
+        let sign = minutes < 0 ? "-" : "+"
+        return formatter.string(from: date) + sign + String(format: "%02ld:%02ld", abs(minutes) / 60, abs(minutes) % 60)
     }
 
     /// The line a dialog from a machine's kernel starts with (#877), so the

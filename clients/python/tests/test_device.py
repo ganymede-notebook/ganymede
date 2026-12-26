@@ -528,6 +528,36 @@ def test_a_times_value_and_bounds_are_on_one_day(app, tokyo, options):
     run(main())
 
 
+@pytest.mark.parametrize("zone", [None, "UTC", "Asia/Tokyo"], ids=["naive", "UTC", "Tokyo"])
+@pytest.mark.parametrize("mode", ["date", "time", "datetime"])
+def test_a_pandas_timestamp_is_a_datetime(app, tokyo, mode, zone):
+    pd = pytest.importorskip("pandas")
+    value = pd.Timestamp("2026-03-05 08:30", tz=zone)
+
+    async def main():
+        ui = (await ganymede.device()).ui
+        await ui.pick_date(mode=mode, value=value)
+        await ui.pick_date(mode=mode, value=value.to_pydatetime())
+        first, second = app.sent
+        assert first["params"] == second["params"] and "value" in first["params"]
+
+    run(main())
+
+
+@pytest.mark.parametrize("option", ["value", "min", "max"])
+@pytest.mark.parametrize("mode", ["date", "time", "datetime"])
+def test_pandas_nat_is_refused(app, mode, option):
+    pd = pytest.importorskip("pandas")
+
+    async def main():
+        ui = (await ganymede.device()).ui
+        with pytest.raises(DeviceError) as raised:
+            await ui.pick_date(mode=mode, **{option: pd.NaT})
+        assert raised.value.code == "failed" and app.sent == []
+
+    run(main())
+
+
 @pytest.mark.parametrize(
     "call",
     [
@@ -1427,13 +1457,18 @@ def test_a_callers_short_time_ends_its_wait_for_the_ping(app):
         await ganymede.device()
         (channel,) = app.calls
         channel.silent = True
+        app.on_announce = lambda c: None
         patient = asyncio.ensure_future(ganymede.device())
         await asyncio.sleep(0.01)
+        start = time.monotonic()
         hasty = await ganymede.device(timeout=0.05)
-        assert not hasty.available and channel.closes == [] and len(app.announces) == 1
+        assert time.monotonic() - start < 0.5  # Not the ping's whole second.
+        # It gave up on the ping in time to announce, and then on that too.
+        assert not hasty.available and channel.closes == []
+        assert app.announces[1].closes == [{}]
         channel.deliver({"pong": channel.pings[0]})
         assert (await patient).available
-        assert channel.closes == [] and len(channel.pings) == 1
+        assert channel.closes == [] and len(channel.pings) == 1 and len(app.announces) == 2
 
     run(main())
 
@@ -1442,10 +1477,103 @@ def test_a_ping_nobody_waited_out_is_followed_by_an_announce(app, quick):
     async def main():
         await ganymede.device()
         app.calls[0].silent = True
-        assert not (await ganymede.device(timeout=0.05)).available
+        stopped = asyncio.ensure_future(ganymede.device())
+        await asyncio.sleep(0.02)
+        stopped.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
         await asyncio.sleep(0.15)
         assert (await ganymede.device(timeout=0.05)).available
         assert app.calls[0].closes == [{}] and len(app.calls) == 2
+
+    run(main())
+
+
+@pytest.mark.parametrize(
+    "how", ["device 0.5 s", "device 1 s", "a call with 1 s"]
+)
+def test_a_short_timeout_still_finds_a_reloaded_page(app, how):
+    app.results = {"clipboard.readText": "ok"}
+
+    async def main():
+        device, old = await reloaded(app)
+        app.on_announce = app.answer
+        if how == "a call with 1 s":
+            assert await device.clipboard.read_text(timeout=1) == "ok"
+        else:
+            seconds = 0.5 if how == "device 0.5 s" else 1
+            assert (await ganymede.device(timeout=seconds)).available
+        assert len(old.pings) == 1 and old.closes == [{}] and len(app.calls) == 2
+
+    run(main())
+
+
+def test_a_new_cell_that_joined_an_old_cells_ping_announces_once_more(app, quick):
+    async def main():
+        device, old = await reloaded(app)
+        # A cell from before the reload, waiting on the ping.
+        before = asyncio.ensure_future(device.clipboard.read_text())
+        await asyncio.sleep(0.02)
+        assert len(old.pings) == 1 and len(app.announces) == 1
+        connecting = asyncio.ensure_future(ganymede.device())
+        await until(lambda: len(app.announces) == 2)  # The old cell's.
+        app.on_announce = app.answer
+        with pytest.raises(DeviceError):
+            await before
+        assert (await connecting).available
+        assert len(old.pings) == 1 and len(app.announces) == 3
+
+    run(main())
+
+
+def test_a_late_pong_during_the_announce_sends_a_new_call_nowhere(app, quick):
+    async def main():
+        old, connecting, value = await suspect(app)
+        old.deliver({"pong": old.pings[0]})
+        device = _device.Device(_device._link, _device._link.hello)
+        later = asyncio.ensure_future(device.clipboard.read_text())
+        await asyncio.sleep(0.02)
+        assert old.sent == [] and not later.done()
+        new = app.answer()
+        assert (await connecting).available
+        assert await value == "ok" and await later == "ok"
+        assert old.sent == [] and len(new.sent) == 2
+
+    run(main())
+
+
+def test_an_announce_that_cannot_open_drops_the_silent_comm(app, quick, monkeypatch):
+    def refuse(**kwargs):
+        raise OSError("no socket")
+
+    async def main():
+        _, old = await reloaded(app)
+        monkeypatch.setattr(comm, "create_comm", refuse)
+        with pytest.raises(DeviceError, match="cannot announce") as raised:
+            await ganymede.device()
+        assert raised.value.code == "failed"
+        assert old.closes == [{}] and _device._link.channel is None
+
+    run(main())
+
+
+def test_an_interrupt_in_the_wait_abandons_the_call(app, monkeypatch):
+    """The apps' Python can raise KeyboardInterrupt where ipykernel cancels."""
+
+    async def interrupted(*args):
+        raise KeyboardInterrupt
+
+    app.answers = False
+
+    async def main():
+        device = await ganymede.device()
+        monkeypatch.setattr(_device, "wait", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            await device.clipboard.read_text()
+        (channel,) = app.calls
+        call, cancel = channel.sent
+        assert cancel == {"id": call["id"], "cancel": True}
+        assert _device._link.pending == {}
 
     run(main())
 

@@ -188,9 +188,8 @@ test('a second page on the same kernel is not asked when the first page’s cell
 });
 
 // The Python client's `ganymede.device()` (#1097), from an ipykernel behind the
-// same server. CI's web job has no such kernel, so it runs where
-// E2E_PYTHON_KERNEL is the display name of one whose Python can
-// `import ganymede`.
+// same server. It runs where E2E_PYTHON_KERNEL is the display name of one whose
+// Python can `import ganymede`, as CI's web-e2e job sets.
 test('a server ipykernel reaches the app through the page', async ({ page }) => {
   const kernel = process.env.E2E_PYTHON_KERNEL;
   test.skip(!kernel, 'E2E_PYTHON_KERNEL names no ipykernel with the Python client');

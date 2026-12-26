@@ -23,6 +23,8 @@
   lasts while someone waits for it: a caller whose own `timeout=` ends
   first leaves a silent comm in place, unused, and the next one pings and
   announces. `device(timeout=)` bounds the whole call, ping included.
+  The ping takes at most half of what a caller has left, so a short
+  `timeout=` still reaches the announce, and a reloaded page.
 - `pick_date` follows `device.ts`, where a `Date` is an instant. A `date`
   goes out as noon in the kernel's time zone (midnight as `min`, the end
   of the day as `max`), so a nearby device shows the same day.

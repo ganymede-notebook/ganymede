@@ -100,8 +100,14 @@ function localDate(y: number, m: number, d: number, hh: number, mm: number, ss: 
  * a `Z` is what older apps answered in every zone.
  */
 export function formatPickedDate(date: Date): string {
-  const offset = -date.getTimezoneOffset();
-  const local = new Date(date.getTime() + offset * 60_000).toISOString().slice(0, -1);
+  // The local fields as they are, not the instant moved by the offset:
+  // an old local mean time offset has seconds, which getTimezoneOffset
+  // drops, and midnight would fall on the day before.
+  const fields = new Date(0);
+  fields.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  fields.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+  const local = fields.toISOString().slice(0, -1);
+  const offset = -Math.trunc(date.getTimezoneOffset());
   const size = Math.abs(offset);
   return `${local}${offset < 0 ? "-" : "+"}${pad2(Math.floor(size / 60))}:${pad2(size % 60)}`;
 }

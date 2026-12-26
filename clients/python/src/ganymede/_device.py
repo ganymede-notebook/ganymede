@@ -159,7 +159,8 @@ async def device(*, timeout: float | None = None) -> Device:
     ``timeout`` is also how long an announce waits for its answer, the one a
     later call makes when it has to reconnect included. That is 5 seconds to
     begin with, and changes only when ``timeout`` is given. Given here, it
-    also bounds this whole call, the ping included.
+    also bounds this whole call, the ping included: the ping takes at most half
+    of what is left of it, so the announce always gets the rest.
 
     Raises DeviceError ``unavailable`` in an ipykernel without subshells, where
     a cell awaiting the answer would never get it.
@@ -258,7 +259,12 @@ async def _ensure(link: _Link, deadline: float | None, probe: bool) -> None:
                 else:
                     ping.waiters.add(waiter)
     if waiter is not None:
-        end = ping.ends if deadline is None else min(ping.ends, deadline)
+        end = ping.ends
+        if deadline is not None:
+            # At most half of what the caller has left: an announce needs the
+            # other half.
+            now = time.monotonic()
+            end = min(end, now + max(0, deadline - now) / 2)
         try:
             await wait(waiter[1], _remaining(end))
         finally:
@@ -274,8 +280,6 @@ async def _ensure(link: _Link, deadline: float | None, probe: bool) -> None:
                     if link.probe is ping:
                         link.probe = None
                     return
-                if time.monotonic() < ping.ends:
-                    raise DeviceError("timeout", "the app didn't answer a ping before the timeout")
     await _announce(link, deadline)
 
 
@@ -555,7 +559,9 @@ async def _call(link: _Link, method: str, params: dict[str, Any], timeout: float
             link.preparing -= 1
     try:
         done = await wait(future, _remaining(deadline), partial(_ping, link, channel))
-    except asyncio.CancelledError:
+    except BaseException:
+        # A cancel, or the KeyboardInterrupt an interrupt raises in the apps'
+        # Python.
         _abandon(link, channel, call, future)
         raise
     if not done:
@@ -693,6 +699,13 @@ def _instant(mode: str, option: str, value: Any, today: date) -> str | None:
     elif not isinstance(value, datetime) and not (mode == "time" and isinstance(value, clock)):
         raise DeviceError("failed", f"pick_date: in mode {mode!r}, {option} takes a {mode}")
     try:
+        # A subclass may not behave as a datetime: a naive pandas Timestamp's
+        # astimezone raises.
+        if isinstance(value, datetime) and type(value) is not datetime:
+            convert = getattr(value, "to_pydatetime", None)
+            value = convert() if convert else datetime.combine(value.date(), value.timetz())
+            if type(value) is not datetime:  # pandas NaT stays itself.
+                raise DeviceError("failed", f"pick_date: {option} is not a date")
         if mode == "time":
             # One day for all three, or the app can't compare them.
             if isinstance(value, clock) and value.tzinfo is not None:
@@ -703,6 +716,8 @@ def _instant(mode: str, option: str, value: Any, today: date) -> str | None:
         utc = value.astimezone(timezone.utc)
     except (ValueError, OverflowError, OSError):
         raise DeviceError("failed", f"pick_date: {option} is out of range") from None
+    except TypeError as err:
+        raise DeviceError("failed", f"pick_date: cannot read {option}: {err}") from None
     return utc.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -956,7 +971,9 @@ class Dialogs:
         """Pick a ``datetime``, a ``date`` or a ``time``, by ``mode``; None
         when dismissed. A datetime comes back in this kernel's time zone. A date
         or time is the one picked on the device, wherever this kernel is.
-        ``min`` and ``max`` are compared as instants."""
+        ``min`` and ``max`` are compared as instants, made in this kernel's time
+        zone, so with the device in another zone the answer can fall outside
+        them by a day (by hours in ``time`` mode)."""
         if mode not in ("date", "time", "datetime"):
             raise DeviceError("failed", "ui.pickDate takes a mode of date, time or datetime")
         today = date.today()

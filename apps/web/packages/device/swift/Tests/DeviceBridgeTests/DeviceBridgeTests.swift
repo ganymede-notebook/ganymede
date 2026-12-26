@@ -329,6 +329,11 @@ final class DeviceBridgeTests: XCTestCase {
         XCTAssertEqual(Dialog.formatPickedDate(summer, in: paris), "2026-07-05T00:00:00.000+02:00")
         XCTAssertEqual(Dialog.formatPickedDate(summer, in: newYork), "2026-07-04T18:00:00.000-04:00")
         XCTAssertEqual(Dialog.formatPickedDate(winter, in: utc), "2026-03-04T23:00:00.000+00:00")
+        // Paris kept local mean time, +00:09:21, until 1911.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = paris
+        let old = try XCTUnwrap(calendar.date(from: DateComponents(year: 1900, month: 5, day: 5)))
+        XCTAssertEqual(Dialog.formatPickedDate(old, in: paris), "1900-05-05T00:00:00.000+00:09")
     }
 
     func testOneDialogAtATime() {

@@ -256,8 +256,8 @@ Given to `device()`, `timeout` also bounds that whole call, ping included.
 A reloaded page leaves the kernel's link open with nobody at the other end,
 so the link is pinged before it is used, when no call is in flight: by every
 `device()`, and by a call when the app has been quiet for a second. With no
-answer within a second, the kernel announces again and keeps the old link,
-unused. A new link replaces it. If none opens and the old one has said
+answer within a second (or half of what is left of your `timeout`, if that
+is less), the kernel announces again and keeps the old link, unused. A new link replaces it. If none opens and the old one has said
 something meanwhile, as a page that is only slow does, it is still the link;
 otherwise it is dropped, and the call fails.
 
@@ -314,11 +314,16 @@ current screen, battery, dark mode and locale, under the protocol's names
   `max` are compared as instants. A `date` or `time` you give means that
   day or time in the kernel's zone, so a device far from it can show
   another day or hour. A `date` as `max` includes that day.
+- Because the bounds are instants made in the kernel's zone, a device in
+  another zone can give a result outside them: by a day, or by hours in
+  `time` mode.
 - A dismissed dialog or picker is its dismissed answer (None, False or
   `[]`), not an error.
 - A failed call raises `ganymede.DeviceError`. Its `code` is
   `unavailable`, `denied`, `cancelled`, `timeout`, `failed` or
-  `disconnected`. After `disconnected`, the next call reconnects.
+  `disconnected`. After `disconnected`, the next call reconnects. If a
+  call that found no link gets no answer, calls that find none fail at
+  once for 10 s; `ganymede.device()` tries again at once.
 - Interrupting the cell, or cancelling the task that awaits a call,
   cancels the call in the app.
 - It needs kernel subshells. In ipykernel 6, `ganymede.device()` raises

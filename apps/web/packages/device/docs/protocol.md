@@ -795,7 +795,10 @@ view controller.
 
 `ui.pickDate` answers the picked instant with the device's own UTC offset
 at that instant, summer time included, such as
-`2026-03-05T00:00:00.000+01:00`. UTC is `+00:00`. A kernel in another
+`2026-03-05T00:00:00.000+01:00`. UTC is `+00:00`. The offset is in whole
+minutes: where an old local mean time offset has seconds too, the day and
+time are still the device's, and the instant is off by those seconds. A
+kernel in another
 time zone reads the picked day or time of day from the string itself. A
 reader that wants the instant needs no change (`new Date(string)`). Older
 apps answered `Z` in every zone, so read a `Z` in your own zone. `value`,

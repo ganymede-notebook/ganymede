@@ -791,4 +791,7 @@ test("ui.pickDate answers with the device's own offset, summer time included", a
   assert.deepEqual(await pick("America/New_York", new Date("2026-07-04T22:00:00.000Z")), { result: "2026-07-04T18:00:00.000-04:00" });
   assert.deepEqual(await pick("Asia/Kolkata", new Date("2026-03-04T18:30:00.000Z")), { result: "2026-03-05T00:00:00.000+05:30" });
   assert.deepEqual(await pick("UTC", new Date("2026-03-05T00:00:00.000Z")), { result: "2026-03-05T00:00:00.000+00:00" });
+  // Paris kept local mean time, +00:09:21, until 1911: the day picked stays.
+  process.env.TZ = "Europe/Paris";
+  assert.deepEqual(await pick("Europe/Paris", new Date(1900, 4, 5)), { result: "1900-05-05T00:00:00.000+00:09" });
 });
