@@ -26,14 +26,6 @@ what a notebook asks for and sets its grant.
 > **Unreleased.** `ganymede.host()` is available only from a build of
 > `main` (HEAD), not in the latest release.
 
-`runs.list` and `runs.get` read the [run ledger](reference.md#run-ledger):
-the records of the notebooks a notebook may read
-([below](#runs-list-and-runs-get)).
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `ganymede execute` answers its kernels' calls as well, under `[host]`
 with `--grant read=PATH` or `run=PATH` in place of a key
 ([Reference](reference.md#under-ganymede-execute)).
@@ -41,6 +33,14 @@ with `--grant read=PATH` or `run=PATH` in place of a key
 `notebooks.run` (and `POST /api/notebooks/run`) take `save: "copy"`,
 which keeps the executed notebook under `runs/`
 ([Run copies](reference.md#run-copies)).
+
+`runs.list` and `runs.get` read the [run ledger](reference.md#run-ledger):
+the records of the notebooks a notebook may read
+([below](#runs-list-and-runs-get)).
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 The rest of this page is the design.
 
@@ -323,13 +323,15 @@ a notebook is now:
 | A notebook inside the `read` grant, with symlinks resolved (for a run, every grant up the chain) | Yes |
 | The caller's own notebook, whatever its grant | Yes |
 | A notebook outside the grant | No |
-| A deleted notebook whose path was inside the grant | Yes |
-| A deleted notebook that was at the caller's own path, outside its grant | No: it was another file |
+| A run that went through a symlink | Only if the grant also covers where the link led then, even after the link is gone. Outside the root, only a grant of the whole root does |
+| A file replaced outside Ganymede (`rm` and a new file, `git`) | As the notebook at that path: it keeps its file id, so the earlier runs are still its |
+| A notebook that is gone: deleted, removed outside Ganymede with nothing in its place, or a dangling link | Only if the caller's grants (every one up the chain) cover the whole root. Its last path isn't known, so this holds for one at the caller's own path too |
 | Another server root's notebook | No |
 
 A kernel with no notebook and no grant sees none. A `path` the notebook may
 not read is `denied`; `runs.get` of a record it may not see fails as for an
-unknown id, `failed` with `no such run`.
+unknown id, `failed` with `no such run`. When the server can't look up where
+a notebook is now, both calls are `unavailable`.
 
 In a record it does see, `path_at_run`, `copy` and the calling notebook's
 `caller.name` are left out when they name a path it may not read. A

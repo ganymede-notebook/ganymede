@@ -3255,3 +3255,68 @@ async fn multi_root_run_records_follow_the_read_grant() {
         .unwrap_err();
     assert_eq!((err.code, &*err.message), ("failed", "no such run"));
 }
+
+/// In a mount (#1303): where a run led through a link is checked as a
+/// virtual path, and a notebook that is gone needs a grant of its mount.
+#[cfg(unix)]
+#[tokio::test]
+async fn multi_root_run_records_of_links_and_gone_notebooks() {
+    let work = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    for dir in ["journal", "private"] {
+        std::fs::create_dir(work.path().join(dir)).unwrap();
+    }
+    for path in ["private/p.ipynb", "journal/gone.ipynb"] {
+        write_notebook(&work.path().join(path), Some("fake"), "1 + 1");
+    }
+    write_notebook(&work.path().join("v.ipynb"), Some("fake"), "1");
+    let link = work.path().join("journal/link.ipynb");
+    std::os::unix::fs::symlink("../private/p.ipynb", &link).unwrap();
+    let mut state = multi_state(&[spec("Work", work.path(), false)], MultiOptions::default());
+    state.runs = Arc::new(ganymede_server::ledger::Ledger::at(
+        data.path().join("runs.db"),
+    ));
+    let app = build_router(state.clone());
+    let mut ids = Vec::new();
+    for path in ["Work/journal/link.ipynb", "Work/journal/gone.ipynb"] {
+        let body = json!({ "path": path });
+        let (s, _, ran) = call_json(&app, "POST", "/api/notebooks/run", Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{ran}");
+        ids.push(ran["run_id"].as_str().unwrap().to_string());
+    }
+    std::fs::remove_file(&link).unwrap();
+    write_notebook(&link, Some("fake"), "2");
+    std::fs::remove_file(work.path().join("journal/gone.ipynb")).unwrap();
+    let session = state
+        .sessions
+        .create(ganymede_api::SessionCreate {
+            path: "Work/v.ipynb".into(),
+            name: None,
+            type_: Some("notebook".into()),
+            kernel: Default::default(),
+        })
+        .await
+        .unwrap();
+    let caller = Caller {
+        kernel_id: session.kernel.id,
+    };
+    for (read, seen) in [
+        (vec!["Work/journal"], vec![]),
+        (vec!["Work/journal", "Work/private"], vec![&ids[0]]),
+        (vec!["Work"], vec![&ids[1], &ids[0]]),
+    ] {
+        let config = HostConfig {
+            read: read.iter().map(|g| g.to_string()).collect(),
+            ..Default::default()
+        };
+        let api = HostApi::new(state.clone(), &config);
+        let listed = api.call(&caller, "runs.list", json!({})).await.unwrap();
+        let got: Vec<&str> = listed["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(got, seen, "{read:?}");
+    }
+}

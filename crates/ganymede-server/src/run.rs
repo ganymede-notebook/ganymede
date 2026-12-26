@@ -37,7 +37,7 @@
 //! [`crate::ledger`]) and the answer holds its `run_id`, unless the request
 //! says `"record": false`.
 
-use crate::ledger::{NewRun, Outcome, RunRecord, Status, SERVER_STOPPED};
+use crate::ledger::{NewRun, Outcome, RunRecord, Status, OUTSIDE_ROOT, SERVER_STOPPED};
 use crate::routes::{HttpError, LenientJson};
 use crate::AppState;
 use axum::extract::State;
@@ -385,6 +385,9 @@ pub(crate) async fn run_notebook_as(
                 message: e.to_string(),
             },
         })?;
+    // Where the notebook just loaded was, before anything can change a
+    // link on the way.
+    let leads_to = leads_to(&state.collab, path);
     env.insert(0, (PARAMS_ENV.to_string(), params));
     env.insert(1, (NOTEBOOK_ENV.to_string(), id.clone()));
     let kernel_name = nb
@@ -399,7 +402,7 @@ pub(crate) async fn run_notebook_as(
             message: format!("{path} has no metadata.kernelspec.name"),
         })?;
 
-    let record = begin_record(state, request, &caller, &nb, id, &kernel_name).await;
+    let record = begin_record(state, request, &caller, &nb, id, leads_to, &kernel_name).await;
     // The login, for the kernel's execution history.
     let run_by = match caller {
         Caller::Http { login } => login,
@@ -631,6 +634,31 @@ pub(crate) async fn run_notebook_as(
     Ok(answer)
 }
 
+/// Where `path` leads, when a symlink makes that another path than the one
+/// asked for: relative to its root, or [`OUTSIDE_ROOT`] when it leads out of
+/// it or can't be followed.
+fn leads_to(collab: &crate::collab::Collab, path: &str) -> Option<String> {
+    let (mount, rel) = collab.resolve_mount(path)?;
+    let root = mount.root.as_deref()?;
+    let rel = ganymede_contents::normalize_api_path(&rel);
+    let followed = || {
+        let root = std::fs::canonicalize(root).ok()?;
+        let real = std::fs::canonicalize(root.join(&rel)).ok()?;
+        let parts: Option<Vec<&str>> = real
+            .strip_prefix(&root)
+            .ok()?
+            .components()
+            .map(|c| c.as_os_str().to_str())
+            .collect();
+        Some(parts?.join("/"))
+    };
+    match followed() {
+        Some(real) if real == rel => None,
+        Some(real) => Some(real),
+        None => Some(OUTSIDE_ROOT.to_string()),
+    }
+}
+
 /// The run's row, at `running`, when the request records and the ledger can.
 async fn begin_record(
     state: &AppState,
@@ -638,6 +666,7 @@ async fn begin_record(
     caller: &Caller,
     nb: &ganymede_nbformat::Notebook,
     file_id: String,
+    leads_to: Option<String>,
     kernel: &str,
 ) -> Option<RunRecord> {
     if !request.record || !state.runs.is_on() {
@@ -654,6 +683,7 @@ async fn begin_record(
             root: mount.root_key(),
             file_id,
             path: rel,
+            leads_to,
             request_id: request.id.clone(),
             source_hash: ganymede_documents::schema::source_fingerprint(nb),
             kernel: kernel.to_string(),
@@ -788,6 +818,31 @@ async fn save_copy(
 #[cfg(test)]
 mod tests {
     use super::{copy_path, copy_path_in_mount};
+    use super::{leads_to, OUTSIDE_ROOT};
+
+    /// The server doesn't run a notebook through a link out of its root, but
+    /// one may be changed between the load and the record.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_root_leads_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.ipynb"), "").unwrap();
+        std::fs::write(outside.path().join("o.ipynb"), "").unwrap();
+        let link = |to: &std::path::Path, name: &str| {
+            std::os::unix::fs::symlink(to, dir.path().join(name)).unwrap()
+        };
+        link(&outside.path().join("o.ipynb"), "out.ipynb");
+        link("a.ipynb".as_ref(), "in.ipynb");
+        link("nowhere.ipynb".as_ref(), "dangling.ipynb");
+        let root = dir.path().canonicalize().ok();
+        let collab = crate::collab::Collab::new(ganymede_contents::FileIds::in_memory(), root);
+        let led = |path| leads_to(&collab, path);
+        assert_eq!(led("a.ipynb"), None);
+        assert_eq!(led("in.ipynb").as_deref(), Some("a.ipynb"));
+        assert_eq!(led("out.ipynb").as_deref(), Some(OUTSIDE_ROOT));
+        assert_eq!(led("dangling.ipynb").as_deref(), Some(OUTSIDE_ROOT));
+    }
 
     #[test]
     fn expect_is_checked_when_the_request_is_parsed() {

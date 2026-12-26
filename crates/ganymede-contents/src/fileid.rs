@@ -282,34 +282,46 @@ impl FileIds {
 
     /// The id `path` has, without making one.
     pub fn get(&self, path: &str) -> Option<String> {
+        self.try_get(path).unwrap_or_else(|e| {
+            tracing::warn!("file id for {path}: {e}");
+            None
+        })
+    }
+
+    /// [`FileIds::get`], with the database's error: for a caller that must
+    /// not take a failed lookup for a path with no id.
+    pub fn try_get(&self, path: &str) -> Result<Option<String>, String> {
         let store = &*self.lock();
         if let Some(id) = store.memory.by_path.get(path) {
-            return Some(id.clone());
+            return Ok(Some(id.clone()));
         }
         #[cfg(feature = "sqlite")]
         if let Some((db, root)) = &store.db {
-            return sqlite::id(db, root, path).unwrap_or_else(|e| {
-                tracing::warn!("file id for {path}: {e}");
-                None
-            });
+            return sqlite::id(db, root, path).map_err(|e| e.to_string());
         }
-        None
+        Ok(None)
     }
 
     /// The path an id names now.
     pub fn path(&self, id: &str) -> Option<String> {
+        self.try_path(id).unwrap_or_else(|e| {
+            tracing::warn!("file id {id}: {e}");
+            None
+        })
+    }
+
+    /// [`FileIds::path`], with the database's error: for a caller that must
+    /// not take a failed lookup for a file that is gone.
+    pub fn try_path(&self, id: &str) -> Result<Option<String>, String> {
         let store = &*self.lock();
         if let Some(path) = store.memory.by_id.get(id) {
-            return Some(path.clone());
+            return Ok(Some(path.clone()));
         }
         #[cfg(feature = "sqlite")]
         if let Some((db, root)) = &store.db {
-            return sqlite::path(db, root, id).unwrap_or_else(|e| {
-                tracing::warn!("file id {id}: {e}");
-                None
-            });
+            return sqlite::path(db, root, id).map_err(|e| e.to_string());
         }
-        None
+        Ok(None)
     }
 
     /// The grant stored for file id `id`: JSON text, as

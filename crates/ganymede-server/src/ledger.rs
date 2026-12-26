@@ -30,7 +30,8 @@
 use ganymede_contents::FileIds;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Map, Value};
-use std::collections::VecDeque;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -53,6 +54,9 @@ const MAX_PENDING: usize = 100;
 const BUSY: Duration = Duration::from_secs(2);
 /// How long operations don't wait after one gave up on a busy database.
 const BACKOFF: Duration = Duration::from_secs(10);
+/// [`NewRun::leads_to`] for a link that leads out of the root, or can't be
+/// followed. No grant of a path inside a root covers it.
+pub(crate) const OUTSIDE_ROOT: &str = "/";
 /// The `error` of a run whose server died, or stopped.
 pub(crate) const SERVER_STOPPED: &str = "the server stopped before the run ended";
 /// The `error` of a run whose request was dropped.
@@ -139,6 +143,9 @@ pub(crate) enum Error {
     Off,
     Db(rusqlite::Error),
     Io(std::io::Error),
+    /// The file ids couldn't be looked up, for a query that decides who
+    /// sees a record.
+    FileIds(String),
 }
 
 impl std::fmt::Display for Error {
@@ -147,6 +154,7 @@ impl std::fmt::Display for Error {
             Error::Off => f.write_str("the run ledger is off"),
             Error::Db(e) => e.fmt(f),
             Error::Io(e) => e.fmt(f),
+            Error::FileIds(e) => write!(f, "file ids: {e}"),
         }
     }
 }
@@ -181,6 +189,9 @@ pub(crate) struct NewRun {
     pub file_id: String,
     /// The notebook's path relative to the root.
     pub path: String,
+    /// Where `path` led, when it went through a symlink: relative to the
+    /// root, or [`OUTSIDE_ROOT`].
+    pub leads_to: Option<String>,
     /// The caller's `id` for the run.
     pub request_id: Option<String>,
     pub source_hash: String,
@@ -391,6 +402,25 @@ impl Root {
     }
 }
 
+/// What decides whether a record is seen, known before it is read.
+pub(crate) struct Subject<'a> {
+    /// The name of the root's mount; `""` in single-root mode.
+    pub mount: &'a str,
+    /// The API path the record's file id has now, if it has one.
+    pub path: Option<&'a str>,
+    /// Where that path is on disk; `None` also when the root has no
+    /// directory.
+    pub file: Option<&'a Path>,
+    /// The API path, or [`OUTSIDE_ROOT`], where the run led when its path
+    /// went through a symlink. `None` the first time a record is asked
+    /// about, and for a run through no link.
+    pub leads_to: Option<&'a str>,
+}
+
+/// Whether to show a record. Asked of its notebook first, and if that
+/// passes and the run went through a link, again with where it led.
+pub(crate) type Keep<'k> = dyn FnMut(&Subject) -> bool + 'k;
+
 /// Which records a query wants.
 #[derive(Default)]
 pub(crate) struct Filter {
@@ -424,21 +454,18 @@ const COLUMNS: &str = "seq, id, root, file_id, path, request_id, source_hash, ke
      caller_name, params, status, results, results_omitted, checks, checks_omitted, error, copy, \
      started_ms, finished_ms, duration_ms";
 
-/// A row as the API answers it, its sequence number, and whether its
-/// notebook's file id still has a path.
-fn record(row: &rusqlite::Row<'_>, root: &Root) -> rusqlite::Result<(i64, Value, bool)> {
+/// A row as the API answers it, given the path (relative to the root) its
+/// notebook's file id has `now`.
+fn record(row: &rusqlite::Row<'_>, root: &Root, now: Option<&str>) -> rusqlite::Result<Value> {
     let parsed = |text: String| serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     let time = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
             .ok()
             .map(ganymede_api::iso_micros)
     };
-    let file_id: String = row.get("file_id")?;
     let at_run = root.to_virtual(&row.get::<_, String>("path")?);
-    let now = root.ids.path(&file_id);
-    let exists = now.is_some();
     let path = match now {
-        Some(rel) => root.to_virtual(&rel),
+        Some(rel) => root.to_virtual(rel),
         None => at_run.clone(),
     };
     let mut out = Map::new();
@@ -486,7 +513,7 @@ fn record(row: &rusqlite::Row<'_>, root: &Root) -> rusqlite::Result<(i64, Value,
         "duration_ms",
         json!(row.get::<_, Option<i64>>("duration_ms")?),
     );
-    Ok((row.get("seq")?, Value::Object(out), exists))
+    Ok(Value::Object(out))
 }
 
 impl Ledger {
@@ -550,9 +577,9 @@ impl Ledger {
             op(db, &mut state, path)
         })();
         match &result {
-            // Anything but a busy database may be this connection's fault:
-            // close it, and open another at the next use.
-            Err(e) if !e.is_busy() => drop(open),
+            // Anything else but a busy database may be this connection's
+            // fault: close it, and open another at the next use.
+            Err(e) if !e.is_busy() && !matches!(e, Error::FileIds(_)) => drop(open),
             _ => state.db = Some(open),
         }
         if let Err(e) = &result {
@@ -703,8 +730,9 @@ impl Ledger {
             tx.execute(
                 "INSERT INTO runs (id, root, file_id, path, request_id, source_hash, kernel, \
                  caller, caller_name, params, status, results, checks_omitted, started_ms, \
-                 instance) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'running', '{}', 0, ?11, ?12)",
+                 instance, leads_to) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'running', '{}', 0, ?11, ?12, \
+                 ?13)",
                 params![
                     id,
                     run.root,
@@ -718,6 +746,7 @@ impl Ledger {
                     Value::Object(run.params).to_string(),
                     jiff::Timestamp::now().as_millisecond(),
                     instance,
+                    run.leads_to,
                 ],
             )?;
             // Keep the newest rows of this root; a running one is never
@@ -755,27 +784,33 @@ impl Ledger {
         })
     }
 
-    /// The records under `roots` that pass `filter` and `keep`, which is
-    /// given each with its current path and whether its file id still has
-    /// one. Reads on until the page is full.
+    /// The records under `roots` that pass `filter` and `keep`. Reads on
+    /// until the page is full. With a `keep`, which decides who sees what,
+    /// a file id lookup that fails is an error; without, the record is
+    /// shown at its path at the time of the run.
     pub(crate) fn list(
         &self,
         roots: &[Root],
         filter: &Filter,
-        keep: &mut dyn FnMut(&Value, &str, bool) -> bool,
+        keep: Option<&mut Keep<'_>>,
     ) -> Result<Page> {
         self.read(|db| page_of(db, roots, filter, keep))
     }
 
     /// The record `id`, if it is under one of `roots`.
     pub(crate) fn get(&self, roots: &[Root], id: &str) -> Result<Option<Value>> {
-        Ok(self.get_with_file(roots, id)?.map(|(run, _)| run))
+        self.read(|db| get_in(db, roots, id, None))
     }
 
-    /// As [`Ledger::get`], with whether the record's file id still has a
-    /// path.
-    pub(crate) fn get_with_file(&self, roots: &[Root], id: &str) -> Result<Option<(Value, bool)>> {
-        self.read(|db| get_in(db, roots, id))
+    /// As [`Ledger::get`], if `keep` shows it, with lookups as
+    /// [`Ledger::list`] makes them with a `keep`.
+    pub(crate) fn get_kept(
+        &self,
+        roots: &[Root],
+        id: &str,
+        keep: &mut Keep<'_>,
+    ) -> Result<Option<Value>> {
+        self.read(|db| get_in(db, roots, id, Some(keep)))
     }
 
     /// Delete the record `id`, if it is under one of `roots` and its run has
@@ -785,18 +820,108 @@ impl Ledger {
     }
 }
 
+/// The paths file ids have now, each looked up once in a query.
+struct Lookups {
+    /// A failed lookup is an error, not an id with no path.
+    strict: bool,
+    seen: HashMap<(String, String), Option<String>>,
+}
+
+impl Lookups {
+    fn new(strict: bool) -> Self {
+        Lookups {
+            strict,
+            seen: HashMap::new(),
+        }
+    }
+
+    fn path(&mut self, root: &Root, file_id: String) -> Result<Option<String>> {
+        Ok(match self.seen.entry((root.key.clone(), file_id)) {
+            Entry::Occupied(found) => found.get().clone(),
+            Entry::Vacant(empty) => {
+                let id = &empty.key().1;
+                let path = if self.strict {
+                    root.ids.try_path(id).map_err(Error::FileIds)?
+                } else {
+                    root.ids.path(id)
+                };
+                empty.insert(path).clone()
+            }
+        })
+    }
+}
+
+/// Reads the rows a query has chosen: the large columns only of those it
+/// shows.
+struct Rows<'db> {
+    record: rusqlite::Statement<'db>,
+    leads_to: rusqlite::Statement<'db>,
+}
+
+impl<'db> Rows<'db> {
+    fn new(db: &'db Connection) -> Result<Self> {
+        Ok(Rows {
+            record: db.prepare(&format!("SELECT {COLUMNS} FROM runs WHERE seq = ?1"))?,
+            leads_to: db.prepare("SELECT leads_to FROM runs WHERE seq = ?1")?,
+        })
+    }
+
+    /// Whether `keep` shows row `seq` of `root`, whose file id has the
+    /// path `now`.
+    fn kept(
+        &mut self,
+        seq: i64,
+        root: &Root,
+        now: Option<&str>,
+        keep: &mut Keep<'_>,
+    ) -> Result<bool> {
+        let path = now.map(|rel| root.to_virtual(rel));
+        let file = now
+            .filter(|_| !root.key.is_empty())
+            .map(|rel| Path::new(&root.key).join(rel));
+        let mut subject = Subject {
+            mount: &root.mount,
+            path: path.as_deref(),
+            file: file.as_deref(),
+            leads_to: None,
+        };
+        if !keep(&subject) {
+            return Ok(false);
+        }
+        // The last column: SQLite reads through the row's large values to
+        // get to it, so only for a row whose notebook passed.
+        let leads_to: Option<String> = self.leads_to.query_row([seq], |row| row.get(0))?;
+        let Some(leads_to) = leads_to else {
+            return Ok(true);
+        };
+        let leads_to = if leads_to == OUTSIDE_ROOT {
+            leads_to
+        } else {
+            root.to_virtual(&leads_to)
+        };
+        subject.leads_to = Some(&leads_to);
+        Ok(keep(&subject))
+    }
+
+    fn record(&mut self, seq: i64, root: &Root, now: Option<&str>) -> Result<Value> {
+        Ok(self.record.query_row([seq], |row| record(row, root, now))?)
+    }
+}
+
 /// [`Ledger::list`], on the open database.
 fn page_of(
     db: &Connection,
     roots: &[Root],
     filter: &Filter,
-    keep: &mut dyn FnMut(&Value, &str, bool) -> bool,
+    mut keep: Option<&mut Keep<'_>>,
 ) -> Result<Page> {
+    let mut lookups = Lookups::new(keep.is_some());
     let mut page = Page {
         runs: Vec::new(),
         next: None,
     };
-    let mut sql = format!("SELECT {COLUMNS} FROM runs WHERE ");
+    // No large column: those are read for the rows the page shows.
+    let mut sql = "SELECT seq, root, file_id FROM runs WHERE ".to_string();
     let mut args: Vec<rusqlite::types::Value> = Vec::new();
     let mut arg = |value: rusqlite::types::Value| {
         args.push(value);
@@ -812,7 +937,11 @@ fn page_of(
                 return Ok(page);
             };
             sql += &format!("root = {}", arg(key.clone().into()));
-            match root.ids.get(rel) {
+            let id = match keep {
+                Some(_) => root.ids.try_get(rel).map_err(Error::FileIds)?,
+                None => root.ids.get(rel),
+            };
+            match id {
                 Some(id) => sql += &format!(" AND file_id = {}", arg(id.into())),
                 None => {
                     if !key.is_empty() && Path::new(key).join(rel).symlink_metadata().is_ok() {
@@ -843,26 +972,31 @@ fn page_of(
     }
     sql += " ORDER BY seq DESC";
 
-    let mut statement = db.prepare(&sql)?;
-    let mut rows = statement.query(rusqlite::params_from_iter(args))?;
+    let mut chosen = db.prepare(&sql)?;
+    let mut read = Rows::new(db)?;
+    let mut rows = chosen.query(rusqlite::params_from_iter(args))?;
     let (mut bytes, mut last) = (0, 0);
     while let Some(row) = rows.next()? {
         let key: String = row.get("root")?;
         let Some(root) = roots.iter().find(|r| r.key == key) else {
             continue;
         };
-        if gone_only && root.ids.path(&row.get::<_, String>("file_id")?).is_some() {
+        let seq: i64 = row.get("seq")?;
+        let now = lookups.path(root, row.get("file_id")?)?;
+        if gone_only && now.is_some() {
             continue;
         }
-        let (seq, run, exists) = record(row, root)?;
-        if !keep(&run, run["path"].as_str().unwrap_or_default(), exists) {
-            continue;
+        if let Some(keep) = keep.as_deref_mut() {
+            if !read.kept(seq, root, now.as_deref(), keep)? {
+                continue;
+            }
         }
         // `next` only when something more matches.
         if page.runs.len() >= filter.limit || bytes > PAGE_BYTES {
             page.next = Some(last.to_string());
             break;
         }
+        let run = read.record(seq, root, now.as_deref())?;
         bytes += run.to_string().len();
         last = seq;
         page.runs.push(run);
@@ -870,20 +1004,33 @@ fn page_of(
     Ok(page)
 }
 
-fn get_in(db: &Connection, roots: &[Root], id: &str) -> Result<Option<(Value, bool)>> {
-    let mut statement = db.prepare(&format!("SELECT {COLUMNS} FROM runs WHERE id = ?1"))?;
-    let mut rows = statement.query([id])?;
-    let Some(row) = rows.next()? else {
+fn get_in(
+    db: &Connection,
+    roots: &[Root],
+    id: &str,
+    keep: Option<&mut Keep<'_>>,
+) -> Result<Option<Value>> {
+    let found: Option<(i64, String, String)> = db
+        .query_row(
+            "SELECT seq, root, file_id FROM runs WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((seq, key, file_id)) = found else {
         return Ok(None);
     };
-    let key: String = row.get("root")?;
-    Ok(match roots.iter().find(|r| r.key == key) {
-        Some(root) => {
-            let (_, run, exists) = record(row, root)?;
-            Some((run, exists))
+    let Some(root) = roots.iter().find(|r| r.key == key) else {
+        return Ok(None);
+    };
+    let now = Lookups::new(keep.is_some()).path(root, file_id)?;
+    let mut read = Rows::new(db)?;
+    if let Some(keep) = keep {
+        if !read.kept(seq, root, now.as_deref(), keep)? {
+            return Ok(None);
         }
-        None => None,
-    })
+    }
+    Ok(Some(read.record(seq, root, now.as_deref())?))
 }
 
 fn delete_in(db: &mut Connection, roots: &[Root], id: &str) -> Result<Deleted> {
@@ -1101,6 +1248,14 @@ fn open_db(path: &Path, busy: Duration) -> Result<Connection> {
              PRAGMA user_version = 1;",
         )?;
     }
+    // Under the write lock the version was read with, so of two servers
+    // opening an older database only one adds the column.
+    if version < 2 {
+        tx.execute_batch(
+            "ALTER TABLE runs ADD COLUMN leads_to TEXT;
+             PRAGMA user_version = 2;",
+        )?;
+    }
     tx.commit()?;
     Ok(db)
 }
@@ -1162,6 +1317,9 @@ fn restore_lock(state: &mut State, path: &Path) -> Result<()> {
     crate::server_info::create_private_dir(&lock_dir(path))?;
     // Locked under another name first: no other ledger sees it unlocked.
     let new = target.with_extension("new");
+    // One left by a try that failed, or a process that died, is stale: the
+    // name is this ledger's own.
+    let _ = std::fs::remove_file(&new);
     let file = lock_file(&new)?;
     if let Err(e) = std::fs::rename(&new, &target) {
         let _ = std::fs::remove_file(&new);
@@ -1175,10 +1333,14 @@ fn restore_lock(state: &mut State, path: &Path) -> Result<()> {
 /// Create the file at `path`, which must not exist, and lock it.
 fn lock_file(path: &Path) -> std::io::Result<File> {
     let file = OpenOptions::new().create_new(true).write(true).open(path)?;
-    file.try_lock().map_err(|e| match e {
-        TryLockError::Error(e) => e,
-        TryLockError::WouldBlock => std::io::ErrorKind::WouldBlock.into(),
-    })?;
+    if let Err(e) = file.try_lock() {
+        // Not left behind unlocked, where it would pass for a dead one.
+        let _ = std::fs::remove_file(path);
+        return Err(match e {
+            TryLockError::Error(e) => e,
+            TryLockError::WouldBlock => std::io::ErrorKind::WouldBlock.into(),
+        });
+    }
     Ok(file)
 }
 
@@ -1278,6 +1440,7 @@ mod tests {
             root: root.into(),
             file_id: "f".into(),
             path: "a.ipynb".into(),
+            leads_to: None,
             request_id: None,
             source_hash: "v1:00000000".into(),
             kernel: "fake".into(),
@@ -1302,10 +1465,7 @@ mod tests {
             limit: 1000,
             ..Default::default()
         };
-        ledger
-            .list(&roots(&[root]), &filter, &mut |_, _, _| true)
-            .unwrap()
-            .runs
+        ledger.list(&roots(&[root]), &filter, None).unwrap().runs
     }
 
     fn temp() -> (tempfile::TempDir, PathBuf) {
@@ -1992,8 +2152,88 @@ mod tests {
         let running = ledger.begin(new_run("/r")).await.unwrap();
         let reader = Ledger::at(db.clone());
         reader
-            .list(&roots(&["/r"]), &Filter::default(), &mut |_, _, _| true)
+            .list(&roots(&["/r"]), &Filter::default(), None)
             .unwrap();
         assert_eq!(row(&db, running.id()).1, "running");
+    }
+
+    /// Make `db` what a version 1 ledger left.
+    fn as_version_1(db: &Path) -> Connection {
+        let other = Connection::open(db).unwrap();
+        other
+            .execute_batch("ALTER TABLE runs DROP COLUMN leads_to; PRAGMA user_version = 1")
+            .unwrap();
+        other
+    }
+
+    fn version(db: &Connection) -> i64 {
+        db.query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_version_1_database_is_migrated() {
+        let (_dir, db) = temp();
+        one(&Arc::new(Ledger::at(db.clone())), "/r", outcome(Status::Ok)).await;
+        let other = as_version_1(&db);
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        assert_eq!(version(&other), 2);
+        assert_eq!(all(&ledger, "/r").len(), 2);
+    }
+
+    /// Another server migrating holds the write lock: this one reads the
+    /// version after it, and doesn't add the column again.
+    #[tokio::test]
+    async fn a_database_another_server_is_migrating_opens() {
+        let (_dir, db) = temp();
+        one(&Arc::new(Ledger::at(db.clone())), "/r", outcome(Status::Ok)).await;
+        let other = as_version_1(&db);
+        other
+            .execute_batch(
+                "BEGIN IMMEDIATE; ALTER TABLE runs ADD COLUMN leads_to TEXT; \
+                 PRAGMA user_version = 2",
+            )
+            .unwrap();
+        let release = release_in(other, Duration::from_millis(200));
+        let ledger = Arc::new(Ledger::at(db));
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        assert_eq!(all(&ledger, "/r").len(), 2);
+        release.join().unwrap();
+    }
+
+    /// The lock file of `ledger`, deleted.
+    fn lose_lock(ledger: &Ledger, db: &Path) -> PathBuf {
+        let instance = ledger.lock().instance.as_ref().unwrap().0.clone();
+        let lock = lock_path(db, &instance);
+        std::fs::remove_file(&lock).unwrap();
+        lock
+    }
+
+    #[tokio::test]
+    async fn a_leftover_new_lock_file_is_replaced() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        let lock = lose_lock(&ledger, &db);
+        std::fs::write(lock.with_extension("new"), "").unwrap();
+        assert!(ledger.begin(new_run("/r")).await.is_some());
+        assert!(lock.exists() && !lock.with_extension("new").exists());
+    }
+
+    /// No row goes in under an instance whose lock file can't be made
+    /// again: another ledger would end it.
+    #[tokio::test]
+    async fn a_run_is_not_recorded_without_the_lock_file() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        let lock = lose_lock(&ledger, &db);
+        // In the way of the new file, and not removed as a stale one.
+        std::fs::create_dir(lock.with_extension("new")).unwrap();
+        assert!(ledger.begin(new_run("/r")).await.is_none());
+        assert_eq!(all(&ledger, "/r").len(), 1);
+        std::fs::remove_dir(lock.with_extension("new")).unwrap();
+        assert!(ledger.begin(new_run("/r")).await.is_some());
     }
 }

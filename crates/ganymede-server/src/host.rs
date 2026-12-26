@@ -34,6 +34,7 @@
 //! kernel's notebook is the one of the session the server started it for.
 
 use crate::collab::{hold_notebook, notebook_room_id, with_notebook, Collab, Hold, Listing};
+use crate::ledger::{Subject, OUTSIDE_ROOT};
 use crate::mcp::{notebook_for_search, search, search_notebooks};
 use crate::room_ops;
 use crate::routes::{runs_filter, HttpError, LenientJson, RunsQuery};
@@ -155,39 +156,23 @@ impl GrantPath {
     }
 }
 
-/// `candidate` with the symlinks of as much of it as exists resolved, so a
-/// path to a file that is gone, or not made yet, still says where it leads.
-/// `None` when a link on the way can't be followed.
-fn resolve_existing(candidate: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut missing = Vec::new();
-    let mut cur = candidate;
-    loop {
-        if let Ok(mut real) = std::fs::canonicalize(cur) {
-            real.extend(missing.iter().rev());
-            return Some(real);
+/// Returns whether the deepest existing ancestor of `candidate` canonicalizes
+/// inside `canonical_root`, blocking non-existent paths beneath escaping
+/// symlinks.
+fn ancestor_under(candidate: &std::path::Path, canonical_root: &std::path::Path) -> bool {
+    let mut cur = candidate.parent();
+    while let Some(dir) = cur {
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            return real.starts_with(canonical_root);
         }
-        if cur.symlink_metadata().is_ok() {
-            return None;
-        }
-        missing.push(cur.file_name()?);
-        cur = cur.parent()?;
+        cur = dir.parent();
     }
-}
-
-/// `real`, under `root`, as a relative API path.
-fn api_relative(real: &std::path::Path, root: &std::path::Path) -> Option<String> {
-    let parts: Vec<_> = real
-        .strip_prefix(root)
-        .ok()?
-        .components()
-        .map(|c| c.as_os_str().to_str())
-        .collect::<Option<_>>()?;
-    Some(parts.join("/"))
+    false
 }
 
 /// Where `path` leads once symlinks are resolved, as an API path; the path
-/// itself when the root is unknown, and `None` when it leads outside its
-/// root or mount.
+/// itself when it doesn't exist (or the root is unknown), and `None` when it
+/// leads outside its root or mount.
 fn resolved(collab: &Collab, path: &str) -> Option<String> {
     if collab.is_multi_root() {
         let norm = ganymede_contents::normalize_api_path(path);
@@ -206,8 +191,16 @@ fn resolved(collab: &Collab, path: &str) -> Option<String> {
         } else {
             root.join(&rel)
         };
-        let rel = api_relative(&resolve_existing(&candidate)?, &root)?;
-        return Some(mount.to_virtual(&rel));
+        let Ok(real) = std::fs::canonicalize(&candidate) else {
+            return ancestor_under(&candidate, &root).then_some(norm);
+        };
+        let stripped = real.strip_prefix(&root).ok()?;
+        let parts: Vec<_> = stripped
+            .components()
+            .map(|c| c.as_os_str().to_str())
+            .collect::<Option<_>>()?;
+        let rel_resolved = parts.join("/");
+        return Some(mount.to_virtual(&rel_resolved));
     }
     let Some(root) = collab.root() else {
         return Some(path.to_string());
@@ -215,7 +208,15 @@ fn resolved(collab: &Collab, path: &str) -> Option<String> {
     let Ok(root) = std::fs::canonicalize(root) else {
         return Some(path.to_string());
     };
-    api_relative(&resolve_existing(&root.join(path))?, &root)
+    let Ok(real) = std::fs::canonicalize(root.join(path)) else {
+        return Some(path.to_string());
+    };
+    let rel = real.strip_prefix(&root).ok()?;
+    let parts: Vec<_> = rel
+        .components()
+        .map(|c| c.as_os_str().to_str())
+        .collect::<Option<_>>()?;
+    Some(parts.join("/"))
 }
 
 /// [`resolved`], or a caller's memory of its answers.
@@ -227,15 +228,22 @@ fn covers(grants: &[String], path: &str, resolve: &mut Resolve) -> bool {
     if grants.iter().any(|g| g.is_empty()) {
         return true;
     }
-    let Some(real) = resolve(path) else {
-        return false;
-    };
+    resolve(path).is_some_and(|real| covers_real(grants, &real, resolve))
+}
+
+/// Whether `grants` cover `real`, a path with its symlinks already resolved,
+/// or [`OUTSIDE_ROOT`], which only a grant of everything covers.
+fn covers_real(grants: &[String], real: &str, resolve: &mut Resolve) -> bool {
+    if grants.iter().any(|g| g.is_empty()) {
+        return true;
+    }
     // Grants resolved the same way, so a granted folder that is itself a
     // symlink still covers what is in it.
-    grants.iter().any(|g| {
-        ganymede_contents::path_under(&real, g).is_some()
-            || resolve(g).is_some_and(|g| ganymede_contents::path_under(&real, &g).is_some())
-    })
+    real != OUTSIDE_ROOT
+        && grants.iter().any(|g| {
+            ganymede_contents::path_under(real, g).is_some()
+                || resolve(g).is_some_and(|g| ganymede_contents::path_under(real, &g).is_some())
+        })
 }
 
 /// Whether `who`'s read grant, and every outer one, covers `path`.
@@ -252,11 +260,12 @@ fn may_read(who: &Who, path: &str, resolve: &mut Resolve) -> bool {
     who.notebook() == Some(path) || granted(who, path, resolve)
 }
 
-/// What one call may see of the run records, resolving each path once.
+/// What one call may see of the run records, looking at each path once.
 struct RunView {
     collab: Arc<Collab>,
     who: Who,
     resolved: std::collections::HashMap<String, Option<String>>,
+    files: std::collections::HashMap<std::path::PathBuf, bool>,
 }
 
 impl RunView {
@@ -266,6 +275,7 @@ impl RunView {
             collab,
             who,
             resolved: seen,
+            ..
         } = self;
         check(who, &mut |path| {
             seen.entry(path.to_string())
@@ -278,15 +288,32 @@ impl RunView {
         self.check(|who, resolve| may_read(who, path, resolve))
     }
 
-    /// Whether the caller sees the record of the notebook at `path`, whose
-    /// file is there or not (`exists`). A deleted notebook at the caller's
-    /// own path was another file, so only the grant counts for it.
-    fn sees(&mut self, path: &str, exists: bool) -> bool {
-        if exists {
-            self.may_read(path)
-        } else {
-            self.check(|who, resolve| granted(who, path, resolve))
-        }
+    /// Whether the caller sees a record. With the notebook there (its file
+    /// id has a path, and a file is at it, links followed), it must be able
+    /// to read that path. With the notebook gone, its last path isn't
+    /// known, so only grants of the whole root will do. A run that went
+    /// through a link also needs the grants to cover where it led.
+    fn sees(&mut self, subject: &Subject) -> bool {
+        let there = subject.path.filter(|_| {
+            subject.file.is_none_or(|file| {
+                *self
+                    .files
+                    .entry(file.to_path_buf())
+                    .or_insert_with(|| std::fs::metadata(file).is_ok_and(|m| m.is_file()))
+            })
+        });
+        let notebook = match there {
+            Some(path) => self.may_read(path),
+            None => self.who.reads_root(subject.mount),
+        };
+        notebook
+            && subject.leads_to.is_none_or(|to| {
+                self.check(|who, resolve| {
+                    std::iter::once(&who.read)
+                        .chain(&who.outer_read)
+                        .all(|g| covers_real(g, to, resolve))
+                })
+            })
     }
 
     /// Take out of a record the caller sees what names a path it may not
@@ -348,6 +375,14 @@ impl Who {
     /// Whether the grant covers the whole root, so no path needs checking.
     fn reads_everything(&self) -> bool {
         self.read.iter().any(|g| g.is_empty())
+    }
+
+    /// Whether every grant, the outer ones too, covers the whole of the
+    /// root mounted at `mount` (`""` in single-root mode).
+    fn reads_root(&self, mount: &str) -> bool {
+        std::iter::once(&self.read)
+            .chain(&self.outer_read)
+            .all(|grants| grants.iter().any(|g| g.is_empty() || g == mount))
     }
 }
 
@@ -932,9 +967,11 @@ impl HostApi {
             return Ok(json!({"runs": [], "next": null}));
         };
         self.with_ledger(who, move |ledger, roots, view| {
-            let mut page = ledger.list(roots, &filter, &mut |_, path, exists| {
-                view.sees(path, exists)
-            })?;
+            let mut page = ledger.list(
+                roots,
+                &filter,
+                Some(&mut |subject: &Subject| view.sees(subject)),
+            )?;
             page.runs.iter_mut().for_each(|run| view.redact(run));
             Ok(json!({"runs": page.runs, "next": page.next}))
         })
@@ -945,13 +982,10 @@ impl HostApi {
     async fn get_run(&self, who: &Who, params: &Value) -> Result<Value, HostError> {
         let id = string_param(params, "id")?.to_string();
         self.with_ledger(who, move |ledger, roots, view| {
-            let found = ledger.get_with_file(roots, &id)?;
-            Ok(found.and_then(|(mut run, exists)| {
-                let seen = view.sees(run["path"].as_str().unwrap_or_default(), exists);
-                seen.then(|| {
-                    view.redact(&mut run);
-                    run
-                })
+            let found = ledger.get_kept(roots, &id, &mut |subject| view.sees(subject))?;
+            Ok(found.map(|mut run| {
+                view.redact(&mut run);
+                run
             }))
         })
         .await?
@@ -980,6 +1014,7 @@ impl HostApi {
             collab: self.state.collab.clone(),
             who: who.clone(),
             resolved: Default::default(),
+            files: Default::default(),
         };
         tokio::task::spawn_blocking(move || f(&ledger, &roots, &mut view))
             .await
@@ -1406,6 +1441,7 @@ async fn store_grant(state: &AppState, path: &str, grant: Grant) -> Result<Json<
 
 #[cfg(test)]
 mod tests {
+    use super::{covers_real, OUTSIDE_ROOT};
     use super::{intersect, GrantPath};
 
     fn v(paths: &[&str]) -> Vec<String> {
@@ -1475,5 +1511,16 @@ mod tests {
             let back = GrantPath::parse(&stored).to_virtual(Some("Work"));
             assert_eq!(back, expected_virtual, "round-trip for {virtual_in:?}");
         }
+    }
+
+    /// Where a run led outside the root is covered only by a grant of
+    /// everything, not by a link to the root.
+    #[test]
+    fn outside_the_root_needs_a_grant_of_everything() {
+        let mut to_root = |_: &str| Some(String::new());
+        let grants = |g: &str| vec![g.to_string()];
+        assert!(!covers_real(&grants("to-root"), OUTSIDE_ROOT, &mut to_root));
+        assert!(covers_real(&grants("to-root"), "a.ipynb", &mut to_root));
+        assert!(covers_real(&grants(""), OUTSIDE_ROOT, &mut to_root));
     }
 }

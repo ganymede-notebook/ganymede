@@ -2139,29 +2139,87 @@ async fn run_records_follow_the_read_grant() {
     assert!(!sees_run(&api, &caller, "no-such-id").await);
 }
 
-/// A deleted notebook's runs are seen by whoever's grant covers where it
-/// was; being at that path now doesn't count, as it was another file.
+/// A deleted notebook's last path isn't known (it may have been renamed
+/// out of a grant first), so only a grant of the whole root sees its runs:
+/// not one on where it ran, and not being at that path now.
 #[tokio::test]
-async fn a_deleted_notebooks_runs_follow_the_grant_on_its_old_path() {
+async fn a_deleted_notebooks_runs_need_a_grant_of_everything() {
     let (_data, db) = ledger_db();
     let r = recorded(&db);
-    write_cell(r.dir.path(), "journal/gone.ipynb", "1");
-    let gone = r.run("journal/gone.ipynb").await;
-    let old_own = r.run("index.ipynb").await;
-    r.delete("journal/gone.ipynb").await;
+    let moved = r.run("journal/a.ipynb").await;
+    r.rename("journal/a.ipynb", "journal-private/a2.ipynb")
+        .await;
+    r.delete("journal-private/a2.ipynb").await;
+    let own = r.run("index.ipynb").await;
     r.delete("index.ipynb").await;
     write_cell(r.dir.path(), "index.ipynb", "2");
     let caller = r.caller("index.ipynb").await;
 
-    assert!(sees_run(&r.api(&["journal"]), &caller, &gone).await);
-    assert!(!sees_run(&r.api(&["journal-private"]), &caller, &gone).await);
-    assert!(!sees_run(&r.api(&[]), &caller, &old_own).await);
-    assert!(sees_run(&r.api(&["index.ipynb"]), &caller, &old_own).await);
+    let api = r.api(&["journal"]);
+    assert!(!sees_run(&api, &caller, &moved).await);
+    assert!(run_ids(&api, &caller, json!({})).await.is_empty());
+    assert!(!sees_run(&r.api(&["index.ipynb"]), &caller, &own).await);
+    let api = r.api(&[""]);
+    assert!(sees_run(&api, &caller, &moved).await);
+    assert!(sees_run(&api, &caller, &own).await);
+}
+
+/// A file removed outside the server keeps its file id and path, and a link
+/// may be left dangling: neither is there to be read.
+#[tokio::test]
+async fn a_notebook_with_no_file_needs_a_grant_of_everything() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let removed = r.run("journal/a.ipynb").await;
+    std::fs::remove_file(r.dir.path().join("journal/a.ipynb")).unwrap();
+    let caller = r.caller("index.ipynb").await;
+    assert!(!sees_run(&r.api(&["journal"]), &caller, &removed).await);
+    assert!(sees_run(&r.api(&[""]), &caller, &removed).await);
+
+    #[cfg(unix)]
+    {
+        let root = r.dir.path();
+        write_cell(root, "journal/target.ipynb", "1");
+        std::os::unix::fs::symlink("target.ipynb", root.join("journal/link.ipynb")).unwrap();
+        let linked = r.run("journal/link.ipynb").await;
+        assert!(sees_run(&r.api(&["journal"]), &caller, &linked).await);
+        std::fs::remove_file(root.join("journal/target.ipynb")).unwrap();
+        assert!(!sees_run(&r.api(&["journal"]), &caller, &linked).await);
+        assert!(sees_run(&r.api(&[""]), &caller, &linked).await);
+    }
+}
+
+/// A file id lookup that fails can't say where a notebook is now: the call
+/// is `unavailable`, not an answer from where it was at the run.
+#[tokio::test]
+async fn a_failed_file_id_lookup_is_unavailable() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let id = r.run("journal/a.ipynb").await;
+    let caller = r.caller("index.ipynb").await;
+    let api = r.api(&["journal"]);
+    assert!(sees_run(&api, &caller, &id).await);
+    rusqlite::Connection::open(r.dir.path().join(".ids.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE file_ids")
+        .unwrap();
+    for (method, params) in [
+        ("runs.list", json!({})),
+        ("runs.list", json!({"path": "journal/a.ipynb"})),
+        ("runs.get", json!({ "id": id })),
+    ] {
+        let got = api.call(&caller, method, params.clone()).await;
+        let err = got.expect_err(&format!("{method} {params}"));
+        assert_eq!(
+            (err.code, &*err.message),
+            ("unavailable", "the run ledger isn't available"),
+            "{method} {params}"
+        );
+    }
 }
 
 /// A link in a granted folder opens nothing outside the grant: not the
-/// runs of the notebook it leads to, and not those of one since deleted
-/// through a linked folder.
+/// runs of the notebook it leads to.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_symlink_shows_no_runs_of_what_it_leads_to() {
@@ -2173,18 +2231,85 @@ async fn a_symlink_shows_no_runs_of_what_it_leads_to() {
         root.join("journal/link.ipynb"),
     )
     .unwrap();
-    std::os::unix::fs::symlink("../journal-private", root.join("journal/dir")).unwrap();
-    write_cell(root, "journal-private/g.ipynb", "1");
     let linked = r.run("journal/link.ipynb").await;
-    let gone = r.run("journal/dir/g.ipynb").await;
-    r.delete("journal/dir/g.ipynb").await;
     let caller = r.caller("index.ipynb").await;
-    let api = r.api(&["journal"]);
-    assert!(!sees_run(&api, &caller, &linked).await);
-    assert!(!sees_run(&api, &caller, &gone).await);
+    assert!(!sees_run(&r.api(&["journal"]), &caller, &linked).await);
     let api = r.api(&["journal", "journal-private"]);
     assert!(sees_run(&api, &caller, &linked).await);
-    assert!(sees_run(&api, &caller, &gone).await);
+}
+
+/// A run through a link, a file's or a folder's, stays hidden from grants
+/// that don't cover where it led, once an ordinary file takes the link's
+/// place. Where it led is in no record.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_through_a_link_needs_a_grant_of_where_it_led() {
+    use std::os::unix::fs::symlink;
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let root = r.dir.path();
+    write_cell(root, "journal-private/g.ipynb", "1");
+    symlink(
+        "../journal-private/p.ipynb",
+        root.join("journal/link.ipynb"),
+    )
+    .unwrap();
+    symlink("../journal-private", root.join("journal/dir")).unwrap();
+    let file = r.run("journal/link.ipynb").await;
+    let folder = r.run("journal/dir/g.ipynb").await;
+
+    for link in ["journal/link.ipynb", "journal/dir"] {
+        std::fs::remove_file(root.join(link)).unwrap();
+    }
+    for path in ["journal/link.ipynb", "journal/dir/g.ipynb"] {
+        write_cell(root, path, "2");
+    }
+    let caller = r.caller("index.ipynb").await;
+    let api = r.api(&["journal"]);
+    for id in [&file, &folder] {
+        assert!(!sees_run(&api, &caller, id).await, "{id}");
+    }
+    let api = r.api(&["journal", "journal-private"]);
+    assert!(sees_run(&api, &caller, &file).await);
+    assert!(sees_run(&api, &caller, &folder).await);
+    for id in [&file, &folder] {
+        let (_, record) = http(&r.app, "GET", &format!("/api/runs/{id}"), None).await;
+        assert!(record.get("leads_to").is_none(), "{record}");
+        let got = api.call(&caller, "runs.get", json!({ "id": id })).await;
+        assert!(got.unwrap().get("leads_to").is_none());
+    }
+}
+
+/// A caller that sees none of many large records gets its answer without
+/// reading them: they are decided by their notebooks alone. Parsing all of
+/// them takes over a minute in a debug build.
+#[tokio::test]
+async fn hidden_records_are_not_read() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    r.run("journal-private/p.ipynb").await;
+    // Copies of that one row, with 100 KB of parameters each: an array of
+    // numbers, which is slow to parse.
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TEMP TABLE big AS
+                 SELECT '[' || replace(hex(zeroblob(50000)), '00', '1,') || '1]' AS params;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4999)
+             INSERT INTO runs (id, root, file_id, path, source_hash, kernel, caller, params,
+                 status, results, checks_omitted, started_ms, instance)
+             SELECT 'copy-' || i, root, file_id, path, source_hash, kernel, caller, big.params,
+                 status, results, 0, started_ms, instance
+             FROM n, runs, big WHERE runs.seq = 1",
+        )
+        .unwrap();
+    let caller = r.caller("index.ipynb").await;
+    let api = r.api(&["journal"]);
+    let started = Instant::now();
+    let listed = api.call(&caller, "runs.list", json!({})).await.unwrap();
+    let took = started.elapsed();
+    assert_eq!(listed, json!({"runs": [], "next": null}));
+    assert!(took < Duration::from_secs(15), "{took:?}");
 }
 
 /// A run's kernel sees what both its caller and its own notebook may read.

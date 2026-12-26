@@ -1245,10 +1245,7 @@ async fn list_runs(
     let Some(filter) = runs_filter(&s.collab, q).map_err(|m| HttpError(400, m))? else {
         return Ok(Json(json!({"runs": [], "next": null})));
     };
-    let page = with_ledger(&s, move |ledger, roots| {
-        ledger.list(roots, &filter, &mut |_, _, _| true)
-    })
-    .await?;
+    let page = with_ledger(&s, move |ledger, roots| ledger.list(roots, &filter, None)).await?;
     Ok(Json(json!({"runs": page.runs, "next": page.next})))
 }
 
