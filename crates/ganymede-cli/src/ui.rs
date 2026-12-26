@@ -169,6 +169,10 @@ pub(crate) struct Releases {
     retries: bool,
     /// The most time [`Releases::redirect_to`] takes over all its requests.
     time_limit: Option<Duration>,
+    /// Stands in for the network in a test: `(address, where it
+    /// redirects)` pairs. An address not listed doesn't redirect.
+    #[cfg(test)]
+    pub(crate) redirects: Option<Vec<(String, String)>>,
 }
 
 impl Releases {
@@ -200,6 +204,8 @@ impl Releases {
             agent: agent(),
             retries: true,
             time_limit: None,
+            #[cfg(test)]
+            redirects: None,
         })
     }
 
@@ -242,6 +248,11 @@ impl Releases {
     /// when given.
     fn location(&self, url: &str, limit: Option<Duration>) -> Result<Option<String>> {
         self.check(url)?;
+        #[cfg(test)]
+        if let Some(redirects) = &self.redirects {
+            let hop = redirects.iter().find(|(from, _)| from == url);
+            return Ok(hop.map(|(_, to)| to.clone()));
+        }
         let send = || {
             let request = self
                 .agent
@@ -370,7 +381,7 @@ fn default_install(
 /// to the first one `wanted` accepts. `None` when an address doesn't
 /// redirect. With a `limit` for the whole search, `location` is told how
 /// much of it is left.
-pub(crate) fn follow(
+fn follow(
     url: &str,
     wanted: impl Fn(&str) -> bool,
     limit: Option<Duration>,
@@ -824,6 +835,7 @@ mod tests {
             agent: agent(),
             retries: true,
             time_limit: None,
+            redirects: None,
         };
         assert!(r.check(&r.url("0.1.0", "x.zip")).is_ok());
         assert!(r.check("https://objects.githubusercontent.com/a").is_ok());

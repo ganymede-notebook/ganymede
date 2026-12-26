@@ -335,18 +335,10 @@ pub(crate) fn latest() -> Result<String> {
 /// [`latest`] of the repository `releases` is the download address of,
 /// asked through `github`.
 fn latest_from(github: &Releases, releases: &str) -> Result<String> {
-    latest_by(releases, |url, wanted| github.redirect_to(url, wanted))
-}
-
-/// [`latest_from`], with `redirect_to` finding the first address its URL
-/// redirects to that the check it is given accepts.
-fn latest_by(
-    releases: &str,
-    redirect_to: impl FnOnce(&str, fn(&str) -> bool) -> Result<Option<String>>,
-) -> Result<String> {
     let repo = releases.trim_end_matches("/download");
     let url = format!("{repo}/latest");
-    redirect_to(&url, |to| tag_version(to).is_some())?
+    github
+        .redirect_to(&url, |to| tag_version(to).is_some())?
         .as_deref()
         .and_then(tag_version)
         .map(checked_version)
@@ -577,13 +569,17 @@ mod tests {
     fn follows_a_moved_repository_to_its_latest_release() {
         const OLD: &str = "https://github.com/tlockney/ganymede/releases";
         const NEW: &str = "https://github.com/new-owner/ganymede/releases";
+        // Both ways of asking: `ganymede update`'s and the server's.
         let latest = |hops: &[(String, String)]| {
-            latest_by(DEFAULT_RELEASES, |url, wanted| {
-                crate::ui::follow(url, wanted, None, |at, _| {
-                    let hop = hops.iter().find(|(from, _)| from == at);
-                    Ok(hop.map(|(_, to)| to.clone()))
-                })
-            })
+            let ask = |github: Result<Releases>| {
+                let mut github = github.unwrap();
+                github.redirects = Some(hops.to_vec());
+                latest_from(&github, DEFAULT_RELEASES)
+            };
+            let version = ask(Releases::at(DEFAULT_RELEASES));
+            let quiet = ask(Releases::quiet(DEFAULT_RELEASES));
+            assert_eq!(version.as_ref().ok(), quiet.as_ref().ok());
+            version
         };
         let moved = (format!("{OLD}/latest"), format!("{NEW}/latest"));
         let tag = format!("{NEW}/tag/v1.2.3");
