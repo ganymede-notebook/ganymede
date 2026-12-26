@@ -14,10 +14,13 @@
   placement; an empty `.principal` item holds the groups at the right edge.
 - Restoring a window replaces its untouched first page. The menus'
   `@FocusedValue` catches up a moment later, and ⌘N in between went to the
-  replaced page and was lost (#1286). `retireWebView()` now marks the page
-  retired, and ⌘N on a retired page opens the notebook in the window. The
-  gap is short: ⌘N at fixed times after launch missed it in
-  about 50 launches, and ⌘N sent when the restore finished hit it.
+  replaced page and was lost (#1286). A tab the window drops now has its
+  page marked retired (`retireResources()`), and ⌘N on a retired page opens
+  the notebook in the window. The mark can't go in `retireWebView()`: a
+  tab's view calls that before it makes its first web view, so every live
+  page would count as retired, and ⌘N would stop reusing an empty start tab.
+  The gap is short: ⌘N at fixed times after launch missed it in about 50
+  launches, and ⌘N sent when the restore finished hit it.
 - A `device.on` handler's `console.log` after its cell ended shows only
   sometimes (#1266), and the cause is in cdp-kernel. Console output from the
   browser Worker carries no cell, and the kernel gives it the parent of the
@@ -32,3 +35,6 @@
 - An app built or run from a removable volume, or one whose Node kernel is on
   one, makes macOS ask for access to it, and UI tests then hang on the
   question. Keep DerivedData and the kernel's Node on the internal disk.
+- The web end-to-end tests for `jupyter.tex` and the 3D plot example are in
+  `apps/web/e2e/jupyter-math-plots.spec.ts` (#1335). The plot's HTML loads
+  plotly.js from its CDN, pinned by its hash, so that test needs the network.

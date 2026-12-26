@@ -257,6 +257,29 @@ final class WorkspaceTabsTests: XCTestCase {
         XCTAssertEqual(folders, [nil, "tmp/moons"])
     }
 
+    /// A tab's first web view, and one made again for a new `pagePlace`,
+    /// retire the store before it, not the page: it still takes ⌘N.
+    func testNewNotebookOnAPageWithANewWebViewStaysOnIt() throws {
+        let root = URL(fileURLWithPath: "/tmp/moons", isDirectory: true)
+        let controller = WorkspaceTabController(target: .folder(root), root: root)
+        let tab = try XCTUnwrap(controller.activePage)
+        func newNotebook() {
+            WorkspaceTabs.newNotebook(on: tab.page, folder: "tmp/moons", hostFolder: nil) {
+                XCTFail("The page takes it")
+            }
+        }
+
+        // What the tab's view does just before it makes a web view.
+        tab.retireWebView()
+        newNotebook()
+        XCTAssertEqual(tab.page.pendingCount, 1)
+
+        tab.pagePlace = WorkspacePagePlace(place: tab.pagePlace.place, root: "/tmp/elsewhere")
+        tab.retireWebView()
+        newNotebook()
+        XCTAssertEqual(tab.page.pendingCount, 2)
+    }
+
     func testAnUntakenRequestLapses() {
         WorkspaceTabs.open(target: .folder(URL(fileURLWithPath: "/tmp")), alone: true) { _ in }
         XCTAssertNotNil(WorkspaceTabs.pending)

@@ -57,7 +57,6 @@ final class PageTabState: Identifiable {
     @ObservationIgnored var webViewStore: (any PageWebViewRetiring)?
 
     func retireWebView() {
-        page.isRetired = true
         webViewStore?.retire()
         webViewStore = nil
     }
@@ -433,9 +432,11 @@ final class WorkspaceTabController {
             }
         }
 
+        /// The window drops the tab, which is never shown again.
         @MainActor
         func retireResources() {
             if case .page(let tab) = payload {
+                tab.page.isRetired = true
                 tab.retireWebView()
             }
         }
@@ -1014,12 +1015,10 @@ final class WorkspaceTabController {
         let openedSelection = opened.contains(where: { $0.id == selectedID }) ? selectedID : opened.last?.id
         let selection = openedSelection ?? restored[tabSet.clampedSelectedIndex].id
         let next = restored + opened
-        if let window = hostWindow {
-            // A reused first page is in both, under the same id.
-            for old in sessions where !next.contains(where: { $0.id == old.id }) {
-                detachSessionDocument(old, from: window)
-                old.retireResources()
-            }
+        // A reused first page is in both, under the same id.
+        for old in sessions where !next.contains(where: { $0.id == old.id }) {
+            if let window = hostWindow { detachSessionDocument(old, from: window) }
+            old.retireResources()
         }
         sessions = next
         selectedID = selection

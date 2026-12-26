@@ -594,6 +594,18 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         key(.escape)
     }
 
+    /// #1286: ⌘N on the start page opens the notebook in its tab.
+    func testCommandNOnTheStartPageUsesItsTab() throws {
+        try putNotebook("here.ipynb", cells: [logCell("x", "y")])
+        launchApp(root: try folderOnThisMac(), windowSize: "1000x700")
+        ensureForeground()
+        waitFor(sidebarRow("here.ipynb", in: element("folder-sidebar")), timeout: 25)
+        waitForDisabled(element("share-menu"), timeout: 15)
+        key("n", .command)
+        waitForNotebookOpen(timeout: 30)
+        XCTAssertEqual(tabCount, 1, "No second tab")
+    }
+
     // MARK: Find
 
     /// #1200 (#399): the sidebar's Find tab (⌥⌘4, and ⌘⇧F to its field) is

@@ -174,8 +174,13 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         let web = selectedWebView(timeout: 25)
         let addCode = web.buttons.matching(NSPredicate(format: "label == 'Add Code Cell'")).firstMatch
         waitFor(addCode, timeout: 15)
+        // A clean stop says the server isn't running; other drops, that
+        // the machine went offline (#1383).
         let banner = app.webViews.staticTexts
-            .containing(NSPredicate(format: "label CONTAINS 'Lab Server went offline'")).firstMatch
+            .containing(NSPredicate(
+                format: "label CONTAINS %@ OR label CONTAINS %@",
+                "Lab Server went offline", "Lab Server's server isn't running"
+            )).firstMatch
         XCTAssertFalse(banner.exists, "No banner while the machine answers")
 
         try controlServer("stop")
