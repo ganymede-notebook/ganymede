@@ -505,12 +505,14 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         ["run-button", "share-menu", "more-menu", "inspector-toggle"].map { element($0).frame.minX }
     }
 
-    /// #1267: the group's edges are where they were `before`.
+    /// #1267: the group's edges are where they were `before`. On macOS 26
+    /// the capsule left of them going away moves Run's edge, and only that
+    /// one, by 2 pt; the bug moved all four by 36.
     private func assertGroupStayed(_ before: [CGFloat], file: StaticString = #filePath, line: UInt = #line) {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         let after = groupEdges()
         for (old, new) in zip(before, after) {
-            XCTAssertEqual(old, new, accuracy: 1, "The group's edges: \(before) → \(after)", file: file, line: line)
+            XCTAssertEqual(old, new, accuracy: 2, "The group's edges: \(before) → \(after)", file: file, line: line)
         }
     }
 

@@ -55,6 +55,16 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { self.isOn(toggle) }, "The agent is on")
     }
 
+    /// The titles in the open menu of the pop-up `picker`, read at once: item
+    /// by item, the menu can change between the count and the last one.
+    private func menuTitles(of picker: XCUIElement) -> [String] {
+        func items(in node: XCUIElementSnapshot) -> [String] {
+            (node.elementType == .menuItem ? [node.title] : []) + node.children.flatMap { items(in: $0) }
+        }
+        guard let root = try? picker.snapshot() else { return [] }
+        return items(in: root).filter { !$0.isEmpty }
+    }
+
     /// Picks `title` from the pop-up `picker`.
     private func pick(_ title: String, in picker: XCUIElement) {
         picker.click()
@@ -162,9 +172,11 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { found = self.popUp("Approvals", in: settings); return found != nil }, "Approvals")
         let approvals = try XCTUnwrap(found)
         approvals.click()
-        let titles = approvals.menuItems.allElementsBoundByIndex.map(\.title).filter { !$0.isEmpty }
+        let choices = ["Ask every time", "Auto-run notebook", "Full auto (guarded)"]
+        var titles: [String] = []
+        _ = waitUntil(timeout: 5) { titles = self.menuTitles(of: approvals); return titles == choices }
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertEqual(titles, ["Ask every time", "Auto-run notebook", "Full auto (guarded)"])
+        XCTAssertEqual(titles, choices)
 
         let stepper = settings.steppers.firstMatch
         pick("Ask every time", in: approvals)

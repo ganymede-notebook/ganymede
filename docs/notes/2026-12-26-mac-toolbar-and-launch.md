@@ -12,6 +12,8 @@
   kernel chip and the trailing groups, and they moved 36 pt left when Trust
   or Access went (#1267). A `ToolbarSpacer(.flexible)` had no effect in any
   placement; an empty `.principal` item holds the groups at the right edge.
+  On macOS 26 Run's left edge still moves 2 pt as its neighbor goes; the
+  test allows that.
 - Restoring a window replaces its untouched first page. The menus'
   `@FocusedValue` catches up a moment later, and ⌘N in between went to the
   replaced page and was lost (#1286). A tab the window drops now has its
