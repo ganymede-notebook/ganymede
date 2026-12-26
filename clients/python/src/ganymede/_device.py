@@ -61,10 +61,13 @@ MAX_BINARY_BYTES = 16 * 1024 * 1024
 # may go unanswered before it is taken as gone.
 _PING = 5.0
 _UNANSWERED = 2
-# How long ``device()`` waits for an open link's app to say something after a
-# ping. An app that has said something this recently isn't pinged.
+# With no call in flight, ``device()`` pings an open link, and so does a call
+# when the app has said nothing for longer than _IDLE. _PROBE is how long
+# either waits for the app to say something.
+_IDLE = 1.0
 _PROBE = 1.0
-# After the app has gone and didn't answer again, how long calls fail at once.
+# After a call that found no link gets no answer to its announce, how long
+# calls that find none fail at once.
 _FAIL_FAST = 10.0
 _CODES = frozenset(
     {"unavailable", "denied", "cancelled", "timeout", "failed", "disconnected"}
@@ -90,14 +93,20 @@ class DeviceError(Exception):
 class _Announce:
     """One announce, and who waits for the app to answer it."""
 
-    def __init__(self, deadline: float) -> None:
-        self.deadline = deadline
+    def __init__(self, allowed: float, suspect: Any = None) -> None:
+        self.allowed = allowed
+        self.deadline = time.monotonic() + allowed
         self.channel: Any = None
+        # An open calls comm whose app didn't answer a ping. Nothing is sent
+        # on it; ``spoke`` says whether it has said anything since.
+        self.suspect = suspect
+        self.spoke = False
+        self.good: bool | None = None  # Whether it ended with a link.
         self.waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Future]] = set()
 
 
 class _Probe:
-    """One ping ``device()`` sent, and who waits for the app to say something."""
+    """One ping on an open link, and who waits for the app to say something."""
 
     def __init__(self, ends: float) -> None:
         self.ends = ends
@@ -116,6 +125,8 @@ class _Link:
         self.announcing: _Announce | None = None
         self.failed_at = float("-inf")
         self.registered: Any = None
+        # Calls past their link check and not yet in ``pending``.
+        self.preparing = 0
         # Call id -> the loop that waits, and its future.
         self.pending: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         self.ids = itertools.count(1)
@@ -123,7 +134,8 @@ class _Link:
         self.pinged = 0.0  # When the last ping was due.
         self.unanswered = 0  # Pings since the app last said anything.
         self.heard = float("-inf")  # When it last did.
-        self.probe: _Probe | None = None  # Unanswered so far.
+        # The last ping on an open link, until the app says something.
+        self.probe: _Probe | None = None
 
 
 _lock = threading.RLock()
@@ -138,14 +150,16 @@ async def device(*, timeout: float | None = None) -> Device:
     is False, ``has()`` is False and every call raises DeviceError
     ``unavailable``. Run it from a cell: the app answers the cells it runs.
     Calling it again reuses the same link. An app can go without closing it,
-    as a reloaded page does, so an open link with no calls waiting, whose app
-    has said nothing for a second, is pinged first. With no answer within a
-    second it is dropped and the kernel announces again, all within
-    ``timeout``.
+    as a reloaded page does, so with no call in flight the link is pinged
+    first. With no answer within a second the kernel announces again, keeping
+    the old link, unused, until a new one opens. If none does and the old one
+    has said something meanwhile, as a page that is only slow does, it is
+    still the link.
 
-    The wait is shared: it is also how long a later call waits when it has to
-    reconnect. It is 5 seconds to begin with, and changes only when
-    ``timeout`` is given.
+    ``timeout`` is also how long an announce waits for its answer, the one a
+    later call makes when it has to reconnect included. That is 5 seconds to
+    begin with, and changes only when ``timeout`` is given. Given here, it
+    also bounds this whole call, the ping included.
 
     Raises DeviceError ``unavailable`` in an ipykernel without subshells, where
     a cell awaiting the answer would never get it.
@@ -165,11 +179,11 @@ async def device(*, timeout: float | None = None) -> Device:
     link = _link
     if timeout is not None:
         link.timeout = timeout
-    allowed = link.timeout
-    deadline = time.monotonic() + allowed
+    deadline = None if timeout is None else time.monotonic() + timeout
+    with _lock:
+        idle = not _busy(link)
     try:
-        await _probe(link, deadline)
-        await _connect(link, deadline, allowed)
+        await _link_up(link, deadline, idle)
     except DeviceError as err:
         if err.code not in ("unavailable", "timeout"):
             raise
@@ -181,69 +195,103 @@ def _remaining(deadline: float | None) -> float | None:
     return None if deadline is None else max(0, deadline - time.monotonic())
 
 
-async def _probe(link: _Link, deadline: float) -> None:
-    """Drops an open calls comm whose app says nothing when pinged.
+def _busy(link: _Link) -> bool:
+    """Whether a call is in flight."""
+    return bool(link.pending) or link.preparing > 0
 
-    Callers share the ping, and only silence for all of ``_PROBE`` drops the
-    link: raises ``timeout`` when the caller's ``deadline`` comes first. A
-    link with calls waiting is left to their pings.
+
+async def _link_up(link: _Link, deadline: float | None, probe: bool) -> None:
+    """``_ensure``, and once more when it joined a wait that went unanswered.
+
+    The app answers only an announce from a cell it ran, so another cell's
+    (one from before a page reload) can go unanswered when this cell's
+    wouldn't.
     """
-    loop = asyncio.get_running_loop()
-    waiter = (loop, loop.create_future())
     with _lock:
-        channel, now = link.channel, time.monotonic()
-        if channel is None or link.pending or now - link.heard < _PROBE:
-            return
-        probe = link.probe
-        if probe is not None:
-            probe.waiters.add(waiter)
-        else:
-            probe = link.probe = _Probe(now + _PROBE)
-            # Before the ping: an answer may arrive inside the send.
-            probe.waiters.add(waiter)
-            if not _send(channel, {"ping": next(link.pings)}):
-                _drop(link, channel)
-                return
+        joined = (
+            link.announcing is not None and time.monotonic() < link.announcing.deadline
+        ) or (link.probe is not None and bool(link.probe.waiters))
     try:
-        await wait(waiter[1], _remaining(min(probe.ends, deadline)))
-    finally:
-        with _lock:
-            probe.waiters.discard(waiter)
-    with _lock:
-        if probe.answered or link.channel is not channel or link.pending:
-            return
-        if deadline < probe.ends:
-            raise DeviceError("timeout", "the app didn't answer a ping before the timeout")
-        _drop(link, channel)
+        await _ensure(link, deadline, probe)
+    except DeviceError as err:
+        if not joined or err.code != "unavailable":
+            raise
+        await _ensure(link, deadline, False)
 
 
-async def _connect(
-    link: _Link, deadline: float | None = None, allowed: float | None = None
-) -> None:
-    """Returns once a calls comm is open.
+async def _ensure(link: _Link, deadline: float | None, probe: bool) -> None:
+    """Returns once there is a link: an open calls comm, pinged if ``probe``.
 
-    Raises ``unavailable`` when no app answers within ``allowed`` seconds
-    (``link.timeout`` unless given), and
-    ``timeout`` when the caller's ``deadline`` comes first. An announce is
-    shared, but each caller waits only its own time: the last to stop
-    waiting closes it.
+    Raises ``unavailable`` when no app answers an announce in time, and
+    ``timeout`` when the caller's ``deadline`` comes first. All who ask while
+    a ping or an announce waits share it.
     """
     loop = asyncio.get_running_loop()
-    waiter = (loop, loop.create_future())
-    until = time.monotonic() + (link.timeout if allowed is None else allowed)
     with _lock:
         manager = comm.get_comm_manager()
         if manager is not link.registered:
             manager.register_target(CALLS_TARGET, _accept)
             link.registered = manager
-        if link.channel is not None:
-            return
         announce = link.announcing
         if announce is not None and time.monotonic() >= announce.deadline:
-            _withdraw(link, announce)
+            _expire(link, announce)
+        channel = link.channel
+        ping = waiter = None
+        if link.announcing is None and channel is not None:
+            ping = link.probe
+            if ping is None and not probe:
+                return
+            if ping is not None and not ping.waiters and time.monotonic() >= ping.ends:
+                # Those who waited gave up: announce, and ping again so that
+                # an app that is still there can say so.
+                ping = None
+                if not _send(channel, {"ping": next(link.pings)}):
+                    _drop(link, channel)
+            else:
+                waiter = (loop, loop.create_future())
+                if ping is None:
+                    ping = link.probe = _Probe(time.monotonic() + min(_PROBE, link.timeout))
+                    # Before the ping: an answer may arrive inside the send.
+                    ping.waiters.add(waiter)
+                    if not _send(channel, {"ping": next(link.pings)}):
+                        _drop(link, channel)
+                else:
+                    ping.waiters.add(waiter)
+    if waiter is not None:
+        end = ping.ends if deadline is None else min(ping.ends, deadline)
+        try:
+            await wait(waiter[1], _remaining(end))
+        finally:
+            with _lock:
+                ping.waiters.discard(waiter)
+        with _lock:
+            if link.channel is not None and link.channel is not channel:
+                return  # Replaced since.
+            if link.channel is channel and link.announcing is None:
+                # A call that went in flight while we waited keeps the link:
+                # dropping it would fail the call, which may show a dialog.
+                if ping.answered or _busy(link):
+                    if link.probe is ping:
+                        link.probe = None
+                    return
+                if time.monotonic() < ping.ends:
+                    raise DeviceError("timeout", "the app didn't answer a ping before the timeout")
+    await _announce(link, deadline)
+
+
+async def _announce(link: _Link, deadline: float | None) -> None:
+    """Announces, or joins the announce that waits, keeping a silent comm."""
+    loop = asyncio.get_running_loop()
+    waiter = (loop, loop.create_future())
+    with _lock:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise DeviceError("timeout", "no app answered before the call's timeout")
+        announce = link.announcing
+        if announce is not None and time.monotonic() >= announce.deadline:
+            _expire(link, announce)
             announce = None
         if announce is None:
-            announce = link.announcing = _Announce(until)
+            announce = link.announcing = _Announce(link.timeout, link.channel)
             # Before the comm opens: an answer may arrive inside the open.
             announce.waiters.add(waiter)
             try:
@@ -253,27 +301,61 @@ async def _connect(
                 )
             except Exception as err:
                 link.announcing = None
+                if announce.suspect is not None:
+                    _drop(link, announce.suspect)
                 raise DeviceError("failed", f"cannot announce: {err}") from err
             if link.announcing is not announce:  # Answered inside the open.
                 announce.channel.close()
         else:
-            announce.deadline = max(announce.deadline, until)
+            # A caller that waits longer than the one who announced.
+            if link.timeout > announce.allowed:
+                announce.allowed = link.timeout
+                announce.deadline = max(announce.deadline, time.monotonic() + link.timeout)
             announce.waiters.add(waiter)
-    ends = until if deadline is None else min(until, deadline)
     try:
-        done = await wait(waiter[1], _remaining(ends))
+        while announce.good is None:
+            end = announce.deadline if deadline is None else min(announce.deadline, deadline)
+            if await wait(waiter[1], _remaining(end)):
+                break
+            with _lock:
+                now = time.monotonic()
+                if announce.good is not None:
+                    break
+                if now >= announce.deadline:
+                    _expire(link, announce)
+                elif deadline is not None and now >= deadline:
+                    # The last to stop waiting ends it. A comm that spoke
+                    # is then the link, as when the announce times out.
+                    announce.waiters.discard(waiter)
+                    if announce.waiters or not _spoke(link, announce):
+                        break
+                    _expire(link, announce)
     finally:
         with _lock:
             announce.waiters.discard(waiter)
             if not announce.waiters and link.announcing is announce:
                 _withdraw(link, announce)
-    if done or link.channel is not None:
+    if announce.good:
         return
-    if ends < until:
+    if announce.good is None:
         raise DeviceError("timeout", "no app answered before the call's timeout")
     raise DeviceError(
         "unavailable", "no app answered: this notebook isn't open in the Ganymede app"
     )
+
+
+def _spoke(link: _Link, announce: _Announce) -> bool:
+    """Whether the comm the announce kept is still open and has said something."""
+    return announce.spoke and link.channel is announce.suspect
+
+
+def _expire(link: _Link, announce: _Announce) -> None:
+    """The announce's time is up: the silent comm is the link again if it spoke."""
+    _withdraw(link, announce)
+    announce.good = _spoke(link, announce)
+    if not announce.good and announce.suspect is not None:
+        _drop(link, announce.suspect)
+    wake(announce.waiters, announce.good)
 
 
 def _withdraw(link: _Link, announce: _Announce) -> None:
@@ -292,12 +374,15 @@ def _accept(channel: Any, msg: Any) -> None:
         link = _link
         announce = link.announcing
         # Only an answer to our announce, and only the first: a second app
-        # window, or one late after a timeout, is turned away. There is no
-        # announce while a calls comm is open.
+        # window, or one late after a timeout, is turned away. While we wait,
+        # a comm we still hold didn't answer a ping.
         if announce is None:
             channel.close(data={"error": "taken" if link.channel is not None else "not waiting"})
             return
         link.announcing = None
+        announce.good = True
+        if link.channel is not None:
+            _drop(link, link.channel)
         link.channel, link.hello, link.unanswered = channel, hello, 0
         link.heard = time.monotonic()
         take(channel, partial(_received, link, channel), partial(_closed, link, channel))
@@ -325,6 +410,10 @@ def _received(link: _Link, channel: Any, msg: Any) -> None:
         if link.channel is not channel:
             return
         link.unanswered, link.heard = 0, time.monotonic()
+        if link.announcing is not None:
+            # Noted, not acted on: a slow page's pong comes just before it
+            # closes this comm and answers the announce with another.
+            link.announcing.spoke = True
         if link.probe is not None:
             link.probe.answered = True
             wake(link.probe.waiters, True)
@@ -404,20 +493,26 @@ def _ping(link: _Link, channel: Any) -> None:
 
 
 async def _reconnect(link: _Link, deadline: float | None) -> None:
-    """Connects if needed, for a call."""
-    if link.channel is not None:
-        return
+    """Connects, or checks an idle link, if needed, for a call."""
+    with _lock:
+        was_open = link.channel is not None
+        idle = was_open and not _busy(link) and time.monotonic() - link.heard > _IDLE
+        if was_open and not idle and link.probe is None and link.announcing is None:
+            return
     linked_before = link.hello is not None
     # Gone a moment ago and no answer since: fail now rather than make every
     # call in a loop wait out another announce.
-    if linked_before and time.monotonic() - link.failed_at < _FAIL_FAST:
+    if not was_open and linked_before and time.monotonic() - link.failed_at < _FAIL_FAST:
         raise DeviceError("disconnected", "the app went away and hasn't answered since")
     try:
-        await _connect(link, deadline)
+        await _link_up(link, deadline, idle)
     except DeviceError as err:
         if err.code != "unavailable":
             raise
-        link.failed_at = time.monotonic()
+        # A call that found a link may be from before a page reload, and the
+        # next call, from the new page, must still get its announce.
+        if not was_open:
+            link.failed_at = time.monotonic()
         if linked_before:
             raise DeviceError(
                 "disconnected", f"the app went away and didn't answer again ({err})"
@@ -428,30 +523,36 @@ async def _reconnect(link: _Link, deadline: float | None) -> None:
 async def _call(link: _Link, method: str, params: dict[str, Any], timeout: float | None) -> Any:
     deadline = None if timeout is None else time.monotonic() + timeout
     await _reconnect(link, deadline)
-    # What the app answers now, which may differ from the hello the Device was
-    # made with if a different app answered since.
-    if method not in (link.hello or {}).get("capabilities", ()):
-        raise DeviceError(
-            "unavailable", f"{method} isn't available from this app over a remote kernel"
-        )
-    try:
-        encoded = _encode(params)
-        # As it goes on the socket: a lone surrogate has no UTF-8.
-        json.dumps(encoded, ensure_ascii=False, allow_nan=False).encode()
-    except (TypeError, ValueError, RecursionError) as err:
-        raise DeviceError("failed", f"cannot send {method}: {err}") from None
-    loop = asyncio.get_running_loop()
-    future = loop.create_future()
     with _lock:
-        channel = link.channel
-        if channel is None:
-            raise DeviceError("disconnected", "the app went away")
-        if not link.pending:
-            link.pinged, link.unanswered = time.monotonic(), 0
-        call = next(link.ids)
-        link.pending[call] = (loop, future)
-        if not _send(channel, {"id": call, "method": method, "params": encoded}):
-            _drop(link, channel)  # Which fails this call with the others.
+        link.preparing += 1  # In flight from here, though not yet pending.
+    try:
+        # What the app answers now, which may differ from the hello the Device
+        # was made with if a different app answered since.
+        if method not in (link.hello or {}).get("capabilities", ()):
+            raise DeviceError(
+                "unavailable", f"{method} isn't available from this app over a remote kernel"
+            )
+        try:
+            encoded = _encode(params)
+            # As it goes on the socket: a lone surrogate has no UTF-8.
+            json.dumps(encoded, ensure_ascii=False, allow_nan=False).encode()
+        except (TypeError, ValueError, RecursionError) as err:
+            raise DeviceError("failed", f"cannot send {method}: {err}") from None
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        with _lock:
+            channel = link.channel
+            if channel is None:
+                raise DeviceError("disconnected", "the app went away")
+            if not link.pending:
+                link.pinged, link.unanswered = time.monotonic(), 0
+            call = next(link.ids)
+            link.pending[call] = (loop, future)
+            if not _send(channel, {"id": call, "method": method, "params": encoded}):
+                _drop(link, channel)  # Which fails this call with the others.
+    finally:
+        with _lock:
+            link.preparing -= 1
     try:
         done = await wait(future, _remaining(deadline), partial(_ping, link, channel))
     except asyncio.CancelledError:

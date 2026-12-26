@@ -227,8 +227,6 @@ test('a server ipykernel reaches the app through the page', async ({ page }) => 
   await page.reload();
   await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
   await waitForReady(page);
-  // An app heard from in the last second isn't pinged.
-  await page.waitForTimeout(1100);
   await run(
     page,
     'd = await ganymede.device(timeout=30); ' +

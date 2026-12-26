@@ -37,6 +37,7 @@ class FakeComm(BaseComm):
         self.sent = []
         self.closes = []
         self.pings = []
+        self.silent = False  # Takes what is sent and answers no ping.
         super().__init__(**kwargs)
 
     def publish_msg(self, msg_type, data=None, metadata=None, buffers=None, **keys):
@@ -50,8 +51,12 @@ class FakeComm(BaseComm):
         elif msg_type == "comm_msg":
             if "ping" in data:
                 self.pings.append(data["ping"])
-                if self.app.pong:
-                    self.deliver({"pong": data["ping"]})
+                if self.app.pong and not self.silent:
+                    pong = {"pong": data["ping"]}
+                    if self.app.at_once:
+                        self.deliver(pong)
+                    else:
+                        asyncio.get_running_loop().call_soon(self.deliver, pong)
                 return
             if self.app.broken:
                 raise OSError("socket gone")
@@ -901,7 +906,7 @@ def test_an_announce_past_its_deadline_is_not_joined(app):
     app.on_announce = lambda c: None
 
     async def main():
-        old = _device._Announce(time.monotonic() - 1)
+        old = _device._Announce(-1)
         old.channel = app.create_comm(target_name="ganymede.device.v1", data={"protocol": 1})
         _device._link.announcing = old
         app.on_announce = app.answer
@@ -1021,105 +1026,411 @@ def test_a_reply_runs_no_cell_events(app, monkeypatch):
     assert events == []
 
 
-def idle():
-    """As if the app had said nothing for a while."""
-    _device._link.heard = float("-inf")
+def idle(seconds=float("inf")):
+    """As if the app had said nothing for ``seconds``."""
+    _device._link.heard = time.monotonic() - seconds
 
 
 @pytest.fixture
-def quick_probe(monkeypatch):
-    monkeypatch.setattr(_device, "_PROBE", 0.2)
+def quick(app, monkeypatch):
+    """A short ping and announce."""
+    monkeypatch.setattr(_device, "_PROBE", 0.1)
+    _device._link.timeout = 0.3
+    app.results = {"clipboard.readText": "ok"}
 
 
-def test_a_reloaded_page_is_dropped_and_the_new_one_answers(app, quick_probe):
-    async def main():
-        before = await ganymede.device()
-        (old,) = app.calls
-        app.pong = False  # The page reloaded: no comm_close, and no pong.
-        idle()
-        after = await ganymede.device()
-        assert after.available and len(app.announces) == 2
-        _, new = app.calls
-        assert len(old.pings) == 1 and old.closes == [{}]
-        app.results = {"clipboard.readText": "new page"}
-        assert await after.clipboard.read_text() == "new page"
-        # A Device from before goes over the new link too.
-        assert await before.clipboard.read_text() == "new page"
-        assert old.sent == [] and len(new.sent) == 2
-
-    run(main())
+async def until(condition):
+    end = time.monotonic() + 2
+    while not condition():
+        assert time.monotonic() < end, "never happened"
+        await asyncio.sleep(0.005)
 
 
-def test_a_reload_with_no_app_after_it_is_unavailable_in_time(app, quick_probe):
+async def reloaded(app):
+    """A linked Device whose page then reloaded: its comm answers nothing, and
+    nothing answers an announce until ``app.on_announce`` says so."""
+    device = await ganymede.device()
+    (old,) = app.calls
+    old.silent = True
+    app.on_announce = lambda c: None
+    idle()
+    return device, old
+
+
+async def suspect(app):
+    """A link whose ping went unanswered, with ``device()`` and a call waiting
+    on an announce nothing has answered."""
+    device, old = await reloaded(app)
+    connecting = asyncio.ensure_future(ganymede.device())
+    await until(lambda: len(app.announces) == 2)
+    value = asyncio.ensure_future(device.clipboard.read_text())
+    await asyncio.sleep(0.02)
+    # Kept while we announce, and nothing is sent on it.
+    assert old.closes == [] and old.sent == [] and not value.done()
+    return old, connecting, value
+
+
+def test_the_waits_are_a_second():
+    assert (_device._IDLE, _device._PROBE, _device._FAIL_FAST) == (1.0, 1.0, 10.0)
+
+
+def test_device_pings_an_open_link_every_time(app, quick):
     async def main():
         await ganymede.device()
-        app.pong, app.on_announce = False, lambda c: None
-        idle()
-        start = time.monotonic()
-        assert not (await ganymede.device(timeout=0.5)).available
-        assert 0.5 <= time.monotonic() - start < 2
-        assert app.calls[0].closes == [{}] and len(app.announces) == 2
-
-    run(main())
-
-
-def test_an_idle_live_app_is_pinged_once_and_kept(app):
-    async def main():
-        await ganymede.device()
-        idle()
-        start = time.monotonic()
-        assert (await ganymede.device()).available
-        assert time.monotonic() - start < 0.9  # The pong ends the wait.
-        # It has just answered, so no second ping.
-        assert (await ganymede.device()).available
         (channel,) = app.calls
+        assert channel.pings == []  # Connecting announces; there is nothing to ping.
+        for count in (1, 2):  # Just heard from, and pinged all the same.
+            assert (await ganymede.device()).available
+            assert len(channel.pings) == count
+        assert channel.closes == [] and len(app.announces) == 1
+
+    run(main())
+
+
+def test_a_call_pings_only_after_a_seconds_silence(app, quick):
+    async def main():
+        device = await ganymede.device()
+        (channel,) = app.calls
+        idle(0.9)
+        assert await device.clipboard.read_text() == "ok"
+        assert channel.pings == []
+        idle(1.1)
+        assert await device.clipboard.read_text() == "ok"
         assert len(channel.pings) == 1 and channel.closes == []
         assert len(app.announces) == 1
 
     run(main())
 
 
-def test_recent_traffic_and_plain_calls_send_no_ping(app):
+@pytest.mark.parametrize("first", ["device", "call"])
+def test_a_reloaded_page_is_found_silent_and_the_new_one_answers(app, quick, first):
+    async def main():
+        device, old = await reloaded(app)
+        app.on_announce = app.answer
+        if first == "device":
+            assert (await ganymede.device()).available
+        assert await device.clipboard.read_text() == "ok"
+        _, new = app.calls
+        assert len(old.pings) == 1 and old.closes == [{}] and old.sent == []
+        assert len(new.sent) == 1 and len(app.announces) == 2
+
+    run(main())
+
+
+def test_the_ping_waits_no_longer_than_the_announce(app):
+    async def main():
+        _device._link.timeout = 0.1
+        await reloaded(app)
+        app.on_announce = app.answer
+        start = time.monotonic()
+        assert (await ganymede.device()).available
+        assert 0.1 <= time.monotonic() - start < 0.8  # Not the whole second.
+
+    run(main())
+
+
+@pytest.mark.parametrize("end", ["close", "send"])
+def test_a_link_gone_under_its_ping_is_announced_for_at_once(app, monkeypatch, end):
+    monkeypatch.setattr(_device, "_PROBE", 30)
+    _device._link.timeout = 30
+
+    async def main():
+        _, old = await reloaded(app)
+        if end == "send":
+
+            def refuse(data):
+                raise OSError("no")
+
+            old.send = refuse
+        connecting = asyncio.ensure_future(ganymede.device())
+        await asyncio.sleep(0.02)
+        if end == "close":
+            old.hang_up()
+        await until(lambda: len(app.announces) == 2)
+        # Gone, not silent: dropped before the announce ends.
+        assert _device._link.channel is None
+        app.answer()
+        assert (await connecting).available
+
+    run(main())
+
+
+def test_a_silent_comm_is_closed_once_another_is_taken(app, quick):
+    async def main():
+        old, connecting, value = await suspect(app)
+        new = app.answer()
+        assert (await connecting).available and await value == "ok"
+        assert old.closes == [{}] and old.sent == [] and len(new.sent) == 1
+
+    run(main())
+
+
+@pytest.mark.parametrize("swap", [True, False], ids=["speaks, then swaps", "only closes"])
+def test_what_the_silent_comm_does_leaves_the_announce_waiting(app, quick, swap):
+    async def main():
+        old, connecting, value = await suspect(app)
+        if swap:  # A slow page that ran the cell, as frontend.ts does it.
+            old.deliver({"pong": old.pings[0]})
+            await asyncio.sleep(0.02)
+            assert not connecting.done() and not value.done() and old.sent == []
+        old.hang_up()
+        await asyncio.sleep(0.02)
+        assert not connecting.done() and app.announces[1].closes == []
+        new = app.answer()
+        assert (await connecting).available and await value == "ok"
+        assert old.sent == [] and len(new.sent) == 1 and len(app.announces) == 2
+
+    run(main())
+
+
+def test_a_slow_page_that_spoke_keeps_its_link(app, quick):
+    """Another client's cell reaches no page, but the one that was slow is there."""
+
+    async def main():
+        old, connecting, value = await suspect(app)
+        old.deliver({"pong": old.pings[0]})
+        await asyncio.sleep(0.02)
+        assert app.announces[1].closes == []  # Its answer may still come.
+        assert (await connecting).available and await value == "ok"
+        assert app.announces[1].closes == [{}] and len(app.announces) == 2
+        assert app.answer().closes == [{"error": "taken"}]
+        assert old.closes == [] and len(old.sent) == 1
+
+    run(main())
+
+
+@pytest.mark.parametrize("spoke", [False, True], ids=["silent", "spoke, then closed"])
+def test_a_comm_that_is_silent_or_closed_at_the_timeout_is_no_link(app, quick, spoke):
+    async def main():
+        old, connecting, value = await suspect(app)
+        if spoke:
+            old.deliver({"pong": old.pings[0]})
+            old.hang_up()
+        assert not (await connecting).available
+        with pytest.raises(DeviceError) as raised:
+            await value
+        assert raised.value.code == "disconnected"
+        assert old.sent == [] and _device._link.channel is None
+        assert spoke or old.closes == [{}]
+
+    run(main())
+
+
+def test_all_who_wait_share_one_ping_and_one_announce(app, quick):
+    async def main():
+        device, old = await reloaded(app)
+        app.on_announce = app.answer
+        first, second, value = await asyncio.gather(
+            ganymede.device(), ganymede.device(), device.clipboard.read_text()
+        )
+        assert first.available and second.available and value == "ok"
+        assert len(old.pings) == 1 and len(app.announces) == 2
+
+    run(main())
+
+
+def test_a_call_just_after_the_app_spoke_joins_the_ping(app, quick):
     async def main():
         device = await ganymede.device()
         (channel,) = app.calls
-        idle()
-        await device.clipboard.read_text()
-        assert channel.pings == []  # A call doesn't ping.
-        await ganymede.device()
-        assert channel.pings == []  # Its reply was just now.
-        idle()
-        await ganymede.device()
-        assert len(channel.pings) == 1
+        channel.silent = True
+        connecting = asyncio.ensure_future(ganymede.device())
+        value = asyncio.ensure_future(device.clipboard.read_text())
+        await asyncio.sleep(0.02)
+        assert channel.sent == [] and len(channel.pings) == 1
+        channel.deliver({"pong": channel.pings[0]})
+        assert (await connecting).available and await value == "ok"
+        assert len(app.announces) == 1
 
     run(main())
 
 
-@pytest.mark.parametrize("live", [True, False], ids=["live app", "silent app"])
-def test_callers_at_once_share_one_ping(app, quick_probe, live):
+@pytest.mark.parametrize("during", ["ping", "announce"])
+def test_a_cancelled_caller_stops_at_once_and_the_wait_goes_on(app, quick, during):
     async def main():
-        await ganymede.device()
-        app.pong = live
-        idle()
-        devices = await asyncio.gather(*(ganymede.device() for _ in range(3)))
-        assert all(device.available for device in devices)
-        old = app.calls[0]
-        assert len(old.pings) == 1
-        assert len(app.announces) == len(app.calls) == (1 if live else 2)
-        assert app.calls[-1].closes == []
+        device, old = await reloaded(app)
+        stopped = asyncio.ensure_future(device.clipboard.read_text())
+        other = asyncio.ensure_future(device.clipboard.read_text())
+        if during == "announce":
+            await until(lambda: len(app.announces) == 2)
+        else:
+            await asyncio.sleep(0.02)
+        stopped.cancel()
+        start = time.monotonic()
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+        assert time.monotonic() - start < 0.05 and not other.done()
+        await until(lambda: len(app.announces) == 2)
+        app.answer()
+        assert await other == "ok"
+        assert len(old.pings) == 1 and len(app.announces) == 2
 
     run(main())
 
 
-def test_a_late_answer_keeps_the_link_for_the_caller_still_waiting(app):
+def test_those_who_joined_an_unanswered_announce_announce_once_more(app, quick):
+    async def main():
+        device, old = await reloaded(app)
+        # A cell from before the reload: its announce carries the old session.
+        before = asyncio.ensure_future(device.clipboard.read_text())
+        await until(lambda: len(app.announces) == 2)
+        # The reloaded page's cells come while that one waits.
+        connecting = asyncio.ensure_future(ganymede.device())
+        value = asyncio.ensure_future(device.clipboard.read_text())
+        await asyncio.sleep(0.02)
+        app.on_announce = app.answer
+        with pytest.raises(DeviceError) as raised:
+            await before
+        assert raised.value.code == "disconnected"
+        assert (await connecting).available and await value == "ok"
+        assert len(app.announces) == 3  # One more, shared.
+
+    run(main())
+
+
+def test_joined_callers_announce_once_more_and_no_more(app, quick):
+    async def main():
+        app.on_announce = lambda c: None
+        devices = await asyncio.gather(ganymede.device(), ganymede.device())
+        assert not any(device.available for device in devices)
+        assert len(app.announces) == 2
+
+    run(main())
+
+
+def test_a_call_that_found_a_link_starts_no_fail_fast(app, quick):
+    async def main():
+        device, _ = await reloaded(app)
+        # A cell from before the reload, which the new page doesn't answer.
+        with pytest.raises(DeviceError, match="didn't answer again"):
+            await device.clipboard.read_text()
+        app.on_announce = app.answer
+        assert await device.clipboard.read_text() == "ok"  # The next cell's.
+        assert len(app.announces) == 3
+
+    run(main())
+
+
+def test_device_starts_no_fail_fast(app, quick):
+    async def main():
+        device = await ganymede.device()
+        app.calls[0].hang_up()
+        app.on_announce = lambda c: None
+        assert not (await ganymede.device()).available
+        app.on_announce = app.answer
+        assert await device.clipboard.read_text() == "ok"
+
+    run(main())
+
+
+def test_a_link_with_calls_waiting_is_not_pinged(app, quick):
+    async def main():
+        device = await ganymede.device()
+        (channel,) = app.calls
+        app.answers = False
+        first = asyncio.ensure_future(device.clipboard.read_text())
+        await asyncio.sleep(0.02)
+        channel.silent = True
+        idle()
+        assert (await ganymede.device()).available
+        second = asyncio.ensure_future(device.clipboard.read_text())
+        await asyncio.sleep(0.15)
+        assert channel.pings == [] and channel.closes == []
+        for sent in channel.sent:
+            channel.deliver({"id": sent["id"], "result": "slow"})
+        assert await asyncio.gather(first, second) == ["slow", "slow"]
+
+    run(main())
+
+
+@pytest.mark.parametrize("when", ["before the ping", "while the ping waits"])
+def test_a_call_encoding_its_params_is_in_flight(app, quick, monkeypatch, when):
+    """A call on another thread, as a subshell's cell makes it: past its link
+    check and not yet sent."""
+    checked, go_on = threading.Event(), threading.Event()
+    encoding, send = threading.Event(), threading.Event()
+    reconnect, encode = _device._reconnect, _device._encode
+
+    async def held_reconnect(*args):
+        await reconnect(*args)
+        checked.set()
+        assert go_on.wait(2)
+
+    def held_encode(value):
+        encoding.set()
+        assert send.wait(2)
+        return encode(value)
+
+    async def main():
+        device = await ganymede.device()
+        (channel,) = app.calls
+        monkeypatch.setattr(_device, "_reconnect", held_reconnect)
+        monkeypatch.setattr(_device, "_encode", held_encode)
+        results = []
+        thread = threading.Thread(
+            target=lambda: results.append(run(device.clipboard.read_text()))
+        )
+        thread.start()
+        try:
+            await until(checked.is_set)
+            channel.silent = True
+            idle()
+            if when == "before the ping":
+                go_on.set()
+                await until(encoding.is_set)
+            connecting = asyncio.ensure_future(ganymede.device())
+            await asyncio.sleep(0.02)
+            go_on.set()
+            await until(encoding.is_set)
+            assert (await connecting).available
+            assert len(channel.pings) == (0 if when == "before the ping" else 1)
+            assert channel.closes == [] and len(app.announces) == 1
+        finally:
+            go_on.set()
+            send.set()
+            await until(lambda: not thread.is_alive())
+        assert results == ["ok"]
+
+    run(main())
+
+
+def test_a_caller_out_of_time_leaves_the_silent_comm_unused(app, quick):
+    """``timeout`` ends the caller's wait, not the announce's time."""
+
+    async def main():
+        device, old = await reloaded(app)
+        start = time.monotonic()
+        assert not (await ganymede.device(timeout=0.2)).available
+        assert 0.2 <= time.monotonic() - start < 1
+        assert old.closes == [] and app.announces[1].closes == [{}]
+        app.on_announce = app.answer
+        assert await device.clipboard.read_text() == "ok"
+        assert old.sent == [] and old.closes == [{}] and len(old.pings) == 2
+
+    run(main())
+
+
+def test_a_comm_that_spoke_is_the_link_when_the_callers_time_ends(app, quick):
+    async def main():
+        _, old = await reloaded(app)
+        connecting = asyncio.ensure_future(ganymede.device(timeout=0.25))
+        await until(lambda: len(app.announces) == 2)
+        old.deliver({"pong": old.pings[0]})
+        assert (await connecting).available
+        assert old.closes == [] and app.announces[1].closes == [{}]
+
+    run(main())
+
+
+def test_a_callers_short_time_ends_its_wait_for_the_ping(app):
     async def main():
         await ganymede.device()
         (channel,) = app.calls
-        app.pong = False
-        idle()
+        channel.silent = True
         patient = asyncio.ensure_future(ganymede.device())
-        hasty = await ganymede.device(timeout=0.1)
-        assert not hasty.available and channel.closes == []
+        await asyncio.sleep(0.01)
+        hasty = await ganymede.device(timeout=0.05)
+        assert not hasty.available and channel.closes == [] and len(app.announces) == 1
         channel.deliver({"pong": channel.pings[0]})
         assert (await patient).available
         assert channel.closes == [] and len(channel.pings) == 1
@@ -1127,34 +1438,32 @@ def test_a_late_answer_keeps_the_link_for_the_caller_still_waiting(app):
     run(main())
 
 
-def test_a_ping_nobody_waited_out_still_drops_a_silent_app(app, quick_probe):
+def test_a_ping_nobody_waited_out_is_followed_by_an_announce(app, quick):
     async def main():
         await ganymede.device()
-        app.pong = False
-        idle()
+        app.calls[0].silent = True
         assert not (await ganymede.device(timeout=0.05)).available
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.15)
         assert (await ganymede.device(timeout=0.05)).available
         assert app.calls[0].closes == [{}] and len(app.calls) == 2
 
     run(main())
 
 
-def test_an_answer_on_a_dropped_comm_does_not_matter(app, quick_probe):
+def test_an_answer_on_a_dropped_comm_does_not_matter(app, quick):
     async def main():
-        await ganymede.device()
-        app.pong = False
-        idle()
+        _, old = await reloaded(app)
+        app.on_announce = app.answer
         device = await ganymede.device()
-        old, new = app.calls
+        _, new = app.calls
         app.answers = False
         waiting = asyncio.ensure_future(device.clipboard.read_text())
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.02)
         (sent,) = new.sent
         old.deliver({"pong": old.pings[0]})
         old.deliver({"id": sent["id"], "result": "old"})
         old.hang_up()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.02)
         assert not waiting.done() and new.closes == []
         new.deliver({"id": sent["id"], "result": "new"})
         assert await waiting == "new"
@@ -1162,26 +1471,17 @@ def test_an_answer_on_a_dropped_comm_does_not_matter(app, quick_probe):
     run(main())
 
 
-def test_a_link_with_calls_waiting_is_left_to_their_pings(app, quick_probe):
+def test_a_link_made_again_inside_the_fail_fast_is_used(app, quick):
     async def main():
         device = await ganymede.device()
-        (channel,) = app.calls
-        app.answers = app.pong = False
-        idle()
-        waiting = asyncio.ensure_future(device.clipboard.read_text())
-        await asyncio.sleep(0.05)
-        assert (await ganymede.device()).available
-        assert channel.pings == [] and channel.closes == [] and not waiting.done()
-        channel.deliver({"id": channel.sent[0]["id"], "result": "slow"})
-        assert await waiting == "slow"
-        # A call made while a ping is out keeps the link as well.
-        idle()
-        probing = asyncio.ensure_future(ganymede.device())
-        await asyncio.sleep(0.05)
-        waiting = asyncio.ensure_future(device.clipboard.read_text())
-        assert (await probing).available
-        assert len(channel.pings) == 1 and channel.closes == [] and not waiting.done()
-        channel.deliver({"id": channel.sent[1]["id"], "result": "slow"})
-        assert await waiting == "slow"
+        app.calls[0].hang_up()
+        app.on_announce = lambda c: None
+        with pytest.raises(DeviceError, match="didn't answer again"):
+            await device.clipboard.read_text()
+        app.on_announce = app.answer
+        await ganymede.device()
+        idle()  # The next call pings it: the fail-fast is for no link at all.
+        assert await device.clipboard.read_text() == "ok"
+        assert len(app.calls[1].pings) == 1
 
     run(main())

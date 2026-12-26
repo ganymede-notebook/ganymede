@@ -13,9 +13,16 @@
   and the last caller to stop waiting for an announce closes it.
 - A ping is counted unanswered until the app says anything, and two in a
   row drop the link. A cell that blocks the loop can't drop it by itself.
-- A reloaded page sends no `comm_close`, so `ganymede.device()` pings an
-  idle open link and announces again after 1 s of silence (#1355). The
-  wire is unchanged.
+- A reloaded page sends no `comm_close`, so with no call in flight
+  `ganymede.device()`, and a call after 1 s of silence, ping the link first
+  (#1355). It follows protocol.md's "Over a Jupyter comm" as the TypeScript
+  package does: a silent comm is kept, unused, while the kernel announces,
+  and is the link again only if it spoke and nothing replaced it. The wire
+  is unchanged.
+- Python differs where it must. There is no background task, so an announce
+  lasts while someone waits for it: a caller whose own `timeout=` ends
+  first leaves a silent comm in place, unused, and the next one pings and
+  announces. `device(timeout=)` bounds the whole call, ping included.
 - `pick_date` follows `device.ts`, where a `Date` is an instant. A `date`
   goes out as noon in the kernel's time zone (midnight as `min`, the end
   of the day as `max`), so a nearby device shows the same day.
