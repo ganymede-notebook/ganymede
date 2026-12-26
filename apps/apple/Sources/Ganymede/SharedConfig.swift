@@ -622,9 +622,6 @@ final class MCPSettingsController {
     @ObservationIgnored private var gate = BackgroundServerRestartGate()
     /// Restarts run one at a time, in the order asked for.
     @ObservationIgnored private var restartTask: Task<Void, Never>?
-    /// A restart in place waits its turn. It isn't in `gate`, since it may
-    /// be refused and so can't cover a full restart asked for meanwhile.
-    @ObservationIgnored private var inPlaceQueued = false
     static let notBackError = "The background server didn’t come back within 60 seconds of restarting. "
         + "See ~/Library/Logs/Ganymede/server.log."
     /// Stays until the next restart or status change: launchd starts the
@@ -717,18 +714,18 @@ final class MCPSettingsController {
     /// runs as `restartBackgroundServer`'s does when the server restarted,
     /// ended or didn't come back; the last two set `restartError` unless the
     /// server was turned off meanwhile. `.covered`, without asking, when the
-    /// server isn't enabled or a restart already waits.
+    /// server isn't enabled or a full restart already waits.
     func restartInPlace(
         stillNeeded: @escaping @MainActor () async -> Bool,
         perform: @escaping @MainActor () async -> RestartInPlaceOutcome,
         finished: @escaping @MainActor (Bool) -> Void = { _ in }
     ) async -> RestartInPlaceOutcome {
-        guard backgroundStatus() == .enabled, !gate.queued, !inPlaceQueued else { return .covered }
-        inPlaceQueued = true
+        // Not counted in `gate`: it may be refused, so it can't cover a full
+        // restart asked for meanwhile.
+        guard backgroundStatus() == .enabled, !gate.queued else { return .covered }
         let previous = restartTask
         let restart = Task { [weak self] () -> RestartInPlaceOutcome in
             await previous?.value
-            self?.inPlaceQueued = false
             guard await stillNeeded() else { return .skipped }
             let outcome = await perform()
             if let self, outcome == .restarted || outcome == .notBack || outcome == .lost {

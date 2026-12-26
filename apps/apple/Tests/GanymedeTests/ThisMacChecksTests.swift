@@ -1593,6 +1593,19 @@ final class ThisMacChecksTests: XCTestCase {
     }
 
     @MainActor
+    func testARefusalWhoseRecheckCouldntTellIsTriedAgain() async {
+        let (world, log, checks) = inPlace()
+        checks.postRestart = { _, _ in
+            world.stale = .unknown
+            return .refused("no answer")
+        }
+
+        await check(checks)
+        XCTAssertTrue(log.prompts.isEmpty)
+        XCTAssertEqual(checks.retriesStarted, 1)
+    }
+
+    @MainActor
     func testAYesForARestartInPlaceRechecksTheProcess() async {
         let (world, log, checks) = inPlace()
         log.terminals = 1
@@ -1973,6 +1986,7 @@ final class ThisMacChecksTests: XCTestCase {
         }
         await check(checks)
         XCTAssertTrue(log.prompts.isEmpty)
+        XCTAssertEqual(checks.retriesStarted, 1)
 
         world.stale = .stale(inPlaceServer())
         await check(checks)

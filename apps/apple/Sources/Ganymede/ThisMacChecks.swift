@@ -647,7 +647,12 @@ final class ThisMacChecks {
         if let current = answer.stale, current.process == stale.process, world.isBackgroundServerEnabled {
             return current
         }
-        notRestarted(stale, answer, writes: writes)
+        // No check may come by itself.
+        if case .unknown = answer {
+            tryLater(stale.process)
+        } else {
+            notRestarted(stale, answer, writes: writes)
+        }
         return nil
     }
 

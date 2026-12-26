@@ -205,8 +205,9 @@ something else are on the parked list,
 2. **The apps as a full runtime.** The apps run notebooks in-process (or, on
    the Mac, optionally through the background `ganymede serve`), with no
    external server, in TypeScript and, through Pyodide, Python. Next:
-   - keeping running kernels when the background server restarts for an
-     update ([#1149](https://github.com/tlockney/ganymede/issues/1149));
+   - keeping running kernels when the background server is restarted from the
+     menu bar or for a change of the MCP settings
+     ([#1343](https://github.com/tlockney/ganymede/issues/1343));
    - more device APIs: Music
      ([#1270](https://github.com/tlockney/ganymede/issues/1270)), Messages
      ([#1271](https://github.com/tlockney/ganymede/issues/1271)) and Notes

@@ -867,6 +867,14 @@ final class MenuBarDiscoveryTests: XCTestCase {
             discovery.staleBackgroundServer(in: directory, wantsKernelProviders: false),
             .notStale(jobPID: 5001, started: "s2"))
         XCTAssertEqual(discovery.serverStart(pid: 7000, in: directory), .gone)
+
+        // The server removes its file before the `exec` and writes it once
+        // it is up: it still runs in between.
+        let file = directory.appendingPathComponent("jpserver-5001.json")
+        try Data("{".utf8).write(to: file)
+        XCTAssertEqual(discovery.serverStart(pid: 5001, in: directory), .running(started: nil))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertEqual(discovery.serverStart(pid: 5001, in: directory), .running(started: nil))
     }
 
     func testALookupThatCouldntAskLaunchdIsUnknownNotNotStale() throws {
