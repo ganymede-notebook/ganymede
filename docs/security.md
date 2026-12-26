@@ -361,8 +361,10 @@ named results, checks and error text in plain text on disk, in
 `ganymede_runs.db` in the Jupyter data dir. The file is readable only by
 you (`0600`, on Unix). Whoever can use the server's API (with its token,
 a login cookie or an allowed tailnet identity) can read and delete the
-records of its roots through `/api/runs`. Parameters and
-results are not written to the log.
+records of its roots through `/api/runs`. `ganymede runs` reads every
+root's records from the file, with no token. `ganymede execute` records its
+own runs only with `--record`. Parameters and results are not written to
+the log.
 
 A notebook's code can read records too, through the
 [host API](host-api.md#runs-list-and-runs-get)'s `runs.list` and `runs.get`:

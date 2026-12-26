@@ -1169,7 +1169,7 @@ fn one_of(name: &str, value: Option<String>, known: &[&str]) -> Result<Option<St
 
 /// An RFC 3339 timestamp, or a date as its midnight in UTC, in
 /// milliseconds.
-fn parse_since(since: &str) -> Option<i64> {
+pub(crate) fn parse_since(since: &str) -> Option<i64> {
     let at = match since.parse::<jiff::Timestamp>() {
         Ok(at) => at,
         Err(_) if since.len() == 10 => format!("{since}T00:00:00Z").parse().ok()?,
@@ -1211,12 +1211,8 @@ pub(crate) fn runs_filter(
             .clamp(1, MAX_RUNS_LIMIT),
     };
     let mut filter = crate::ledger::Filter {
-        status: one_of(
-            "status",
-            q.status,
-            &["running", "ok", "error", "timeout", "cancelled"],
-        )?,
-        caller: one_of("caller", q.caller, &["http", "notebook", "cli"])?,
+        status: one_of("status", q.status, &crate::ledger::STATUSES)?,
+        caller: one_of("caller", q.caller, &crate::ledger::CALLERS)?,
         since_ms: q
             .since
             .map(|t| parse_since(&t).ok_or("since must be an RFC 3339 time or a date"))

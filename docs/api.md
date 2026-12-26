@@ -693,7 +693,7 @@ Authorization: token tok
 | --- | --- |
 | `path` | Runs of the notebook at this path now, whatever its path was then. For a deleted notebook's path, the runs recorded at it; a new file there lists none of them. |
 | `status` | `running`, `ok`, `error`, `timeout` or `cancelled`. |
-| `caller` | `http`, `notebook` or `cli`. Nothing records `cli` runs yet. |
+| `caller` | `http`, `notebook` or `cli` (`ganymede execute --record`). |
 | `since` | Runs started at or after an RFC 3339 time, or a date (its midnight in UTC). Write a `+` offset as `%2B`. |
 | `limit` | Records in a page: 50 by default, 1 to 500. |
 | `cursor` | The `next` of the page before. |

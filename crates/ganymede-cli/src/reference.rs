@@ -97,6 +97,11 @@ fn note(path: &str) -> Option<&'static str> {
              read the page before sharing it. See \
              [Publishing a notebook](mcp.md#publishing-a-notebook).",
         ),
+        "runs" => Some(
+            "`PATH` is a notebook, for its runs, or a folder, for the runs of the \
+             notebooks now under it; the default is the current directory. See \
+             [Listing runs](#listing-runs).",
+        ),
         _ => None,
     }
 }

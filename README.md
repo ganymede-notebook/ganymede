@@ -98,10 +98,16 @@ ganymede run -k fake 'hello'                     # a built-in kernel, for trying
 ganymede run -k cdp-node 'const x = 2; x * 21'   # any installed kernelspec
 ganymede console -k cdp-node                     # completion, multiline, Ctrl-C interrupts
 ganymede execute notebook.ipynb -o out.ipynb     # like `jupyter execute`
+ganymede execute notebook.ipynb --record         # and keep a record of the run
+ganymede runs                                    # recorded runs of the notebooks here
 ganymede trust notebook.ipynb                    # like `jupyter trust`
 ganymede serve --root-dir . --port 8888          # point VS Code or JupyterLab at the URL
 ganymede lab                                     # JupyterLab, opened in the browser
 ```
+
+> [!NOTE]
+> **Unreleased.** `execute --record` and `runs` are available only from a
+> build of `main` (HEAD), not in the latest release.
 
 [Getting started](docs/getting-started.md) walks through these, and
 [CLI and configuration](docs/reference.md) lists every command and flag.

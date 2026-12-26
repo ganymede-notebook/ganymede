@@ -27,6 +27,8 @@
 //! belonged to a server that died, and becomes `cancelled`. A ledger whose
 //! own file is deleted makes it again at its next use.
 
+pub mod cli;
+
 use ganymede_contents::FileIds;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Map, Value};
@@ -57,6 +59,10 @@ const BACKOFF: Duration = Duration::from_secs(10);
 /// [`NewRun::leads_to`] for a link that leads out of the root, or can't be
 /// followed. No grant of a path inside a root covers it.
 pub(crate) const OUTSIDE_ROOT: &str = "/";
+/// The statuses a record can have.
+pub(crate) const STATUSES: [&str; 5] = ["running", "ok", "error", "timeout", "cancelled"];
+/// Who can have asked for a run.
+pub(crate) const CALLERS: [&str; 3] = ["http", "notebook", "cli"];
 /// The `error` of a run whose server died, or stopped.
 pub(crate) const SERVER_STOPPED: &str = "the server stopped before the run ended";
 /// The `error` of a run whose request was dropped.
@@ -396,8 +402,23 @@ pub(crate) struct Root {
 }
 
 impl Root {
+    /// Whether this is a root of `ganymede runs`, which mounts each at its
+    /// own path, to answer absolute ones. A mount's name is never absolute.
+    fn is_absolute(&self) -> bool {
+        Path::new(&self.mount).is_absolute()
+    }
+
     /// The API path of `rel`, a path relative to this root.
     fn to_virtual(&self, rel: &str) -> String {
+        if self.is_absolute() {
+            return match rel {
+                "" => self.mount.clone(),
+                rel => Path::new(&self.mount)
+                    .join(rel)
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+        }
         match (self.mount.as_str(), rel) {
             ("", _) => rel.to_string(),
             (mount, "") => mount.to_string(),
@@ -412,6 +433,9 @@ pub(crate) struct Subject<'a> {
     pub mount: &'a str,
     /// The API path the record's file id has now, if it has one.
     pub path: Option<&'a str>,
+    /// The API path it had at the time of the run. Another file may be there
+    /// now, so it must not decide what a grant shows.
+    pub path_at_run: &'a str,
     /// Where that path is on disk; `None` also when the root has no
     /// directory.
     pub file: Option<&'a Path>,
@@ -502,11 +526,15 @@ fn record(
     if let Some(name) = row.get::<_, Option<String>>("caller_name")? {
         let name = match row.get::<_, Option<String>>("caller_root")? {
             _ if kind != "notebook" => Some(name),
+            // `ganymede runs` reads the whole disk: any root is its own.
+            Some(key) if root.is_absolute() => {
+                Some(Path::new(&key).join(name).to_string_lossy().into_owned())
+            }
             Some(key) => roots
                 .iter()
                 .find(|r| r.key == key)
                 .map(|r| r.to_virtual(&name)),
-            None => as_stored.then_some(name),
+            None => (as_stored || root.is_absolute()).then_some(name),
         };
         if let Some(name) = name {
             caller["name"] = name.into();
@@ -823,6 +851,15 @@ impl Ledger {
         self.page_of(roots, filter, keep)
     }
 
+    /// The roots that have records.
+    fn recorded_roots(&self) -> Result<Vec<String>> {
+        self.read(|db| {
+            let mut statement = db.prepare("SELECT DISTINCT root FROM runs")?;
+            let roots = statement.query_map([], |row| row.get(0))?;
+            Ok(roots.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// The record `id`, if it is under one of `roots`.
     pub(crate) fn get(&self, roots: &[Root], id: &str) -> Result<Option<Value>> {
         self.get_in(roots, id, None)
@@ -884,6 +921,8 @@ struct Candidate {
     id: String,
     root: String,
     file_id: String,
+    /// Its path at the time of the run.
+    path: String,
 }
 
 /// A candidate the reader may see so far.
@@ -893,9 +932,15 @@ struct Passed<'r> {
     now: Option<String>,
 }
 
-/// Ask `keep` about a row of `root` whose file id has the path `now`, and
-/// that led to `leads_to`, as the row holds it.
-fn ask(root: &Root, now: Option<&str>, leads_to: Option<&str>, keep: &mut Keep<'_>) -> bool {
+/// Ask `keep` about a row of `root` whose file id has the path `now` and
+/// had `at_run`, and that led to `leads_to`, as the row holds it.
+fn ask(
+    root: &Root,
+    now: Option<&str>,
+    at_run: &str,
+    leads_to: Option<&str>,
+    keep: &mut Keep<'_>,
+) -> bool {
     let path = now.map(|rel| root.to_virtual(rel));
     let file = now
         .filter(|_| !root.key.is_empty())
@@ -910,6 +955,7 @@ fn ask(root: &Root, now: Option<&str>, leads_to: Option<&str>, keep: &mut Keep<'
     keep(&Subject {
         mount: &root.mount,
         path: path.as_deref(),
+        path_at_run: &root.to_virtual(at_run),
         file: file.as_deref(),
         leads_to: leads_to.as_deref(),
     })
@@ -961,7 +1007,7 @@ impl Ledger {
             next: None,
         };
         // No large column: those are read for the rows the page shows.
-        let mut sql = "SELECT seq, id, root, file_id FROM runs WHERE ".to_string();
+        let mut sql = "SELECT seq, id, root, file_id, path FROM runs WHERE ".to_string();
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         let mut arg = |value: rusqlite::types::Value| {
             args.push(value);
@@ -1031,6 +1077,7 @@ impl Ledger {
                                 id: row.get("id")?,
                                 root: row.get("root")?,
                                 file_id: row.get("file_id")?,
+                                path: row.get("path")?,
                             })
                         },
                     )?
@@ -1052,7 +1099,7 @@ impl Ledger {
                     continue;
                 }
                 if let Some(keep) = keep.as_deref_mut() {
-                    if !ask(root, now.as_deref(), None, keep) {
+                    if !ask(root, now.as_deref(), &row.path, None, keep) {
                         continue;
                     }
                 }
@@ -1074,7 +1121,7 @@ impl Ledger {
                     .filter(|(p, led)| match led {
                         None => false,
                         Some(None) => true,
-                        Some(to) => ask(p.root, p.now.as_deref(), to.as_deref(), keep),
+                        Some(to) => ask(p.root, p.now.as_deref(), &p.row.path, to.as_deref(), keep),
                     })
                     .map(|(p, _)| p)
                     .collect();
@@ -1114,7 +1161,7 @@ impl Ledger {
         let found: Option<Candidate> = self.read(|db| {
             Ok(db
                 .query_row(
-                    "SELECT seq, id, root, file_id FROM runs WHERE id = ?1",
+                    "SELECT seq, id, root, file_id, path FROM runs WHERE id = ?1",
                     [id],
                     |row| {
                         Ok(Candidate {
@@ -1122,6 +1169,7 @@ impl Ledger {
                             id: row.get(1)?,
                             root: row.get(2)?,
                             file_id: row.get(3)?,
+                            path: row.get(4)?,
                         })
                     },
                 )
@@ -1136,14 +1184,14 @@ impl Ledger {
         let as_stored = keep.is_none();
         let now = Lookups::new(!as_stored).path(root, row.file_id.clone())?;
         if let Some(keep) = keep {
-            if !ask(root, now.as_deref(), None, keep) {
+            if !ask(root, now.as_deref(), &row.path, None, keep) {
                 return Ok(None);
             }
             match self.with_db(|db, _, _| read_leads_to(db, &row.id, &row.root))? {
                 None => return Ok(None),
                 Some(None) => {}
                 Some(to) => {
-                    if !ask(root, now.as_deref(), to.as_deref(), keep) {
+                    if !ask(root, now.as_deref(), &row.path, to.as_deref(), keep) {
                         return Ok(None);
                     }
                 }

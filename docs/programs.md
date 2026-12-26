@@ -58,6 +58,20 @@ test suite or a scheduled report. The workflow in
 notebook in a folder on each push; add `-p` for a scheduled run with
 today's date, and `--results` to hand the numbers to the next step.
 
+`--record` keeps each run in the
+[run ledger](reference.md#run-ledger), with its parameters, results and
+error, and `ganymede runs` lists them:
+
+```sh
+ganymede execute fremont.ipynb -p days=7 --record
+ganymede runs fremont.ipynb              # its runs, newest first
+ganymede runs --status error --since 2026-12-01
+```
+
+> [!NOTE]
+> **Unreleased.** `--record` and `ganymede runs` are available only from a
+> build of `main` (HEAD), not in the latest release.
+
 ### Check the results
 
 When the correct answers are known in advance (a textbook, a worked
