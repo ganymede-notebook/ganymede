@@ -622,7 +622,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut state = testing::Fake::new(dir.path()).state;
         let program = InPlace {
-            program: "/bin/true".into(),
+            // macOS has no `/bin/true`.
+            program: ["/bin/true", "/usr/bin/true"]
+                .into_iter()
+                .map(PathBuf::from)
+                .find(|p| p.exists())
+                .unwrap(),
             args: Vec::new(),
             kernel_env: None,
         };
