@@ -24,6 +24,11 @@ import { PyodideCoincidentKernel } from '@jupyterlite/pyodide-kernel/lib/coincid
 import type { IPyodideWorkerKernel } from '@jupyterlite/pyodide-kernel/lib/tokens';
 import { decodeCoincidentMessage, encodeCoincidentBuffers } from './coincident-buffers';
 import { attachPyodideInspector, type PyodideInspectorRuntime } from './pyodide-inspector';
+import { pyodideInterruptBuffer } from './pyodide-interrupt-buffer';
+import {
+  attachPyodideSubshells,
+  type SubshellPatchablePrototype,
+} from './pyodide-subshells.worker';
 
 export interface InterruptibleWorkerOptions extends IPyodideWorkerKernel.IOptions {
   interruptBuffer?: Int32Array;
@@ -55,12 +60,14 @@ const proto = PyodideCoincidentKernel.prototype as unknown as {
 // Install the variable inspector hook first so `_ganymede_inspector` loads in
 // `initGlobals` before `setInterruptBuffer` arms SIGINT (#1119).
 attachPyodideInspector(proto);
+// Also before `setInterruptBuffer`: comm parents and interrupting an await (#1277).
+attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
 
 const baseInitGlobals = proto.initGlobals;
 proto.initGlobals = async function (this: PatchedKernelHost, options: InterruptibleWorkerOptions) {
   await baseInitGlobals.call(this, options);
   if (options.interruptBuffer && typeof this._pyodide?.setInterruptBuffer === 'function') {
-    this._pyodide.setInterruptBuffer(options.interruptBuffer);
+    this._pyodide.setInterruptBuffer(pyodideInterruptBuffer(options.interruptBuffer));
   }
   if (typeof this._pyodide?.toPy === 'function') {
     const origToPy = this._pyodide.toPy.bind(this._pyodide);

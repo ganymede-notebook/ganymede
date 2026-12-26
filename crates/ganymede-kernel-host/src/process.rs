@@ -52,6 +52,11 @@ pub trait KernelProcess: Send + Sync {
     fn is_provider(&self) -> bool {
         false
     }
+    /// Whether this kernel runs on another server, as a gateway's does.
+    /// That server answers its host API calls. False by default.
+    fn is_remote(&self) -> bool {
+        false
+    }
     /// What a new image of the host needs to take this process over after
     /// an [`exec`](crate::handoff::exec), with the fds it names, which the
     /// caller keeps for that call: none by default, once the process has
