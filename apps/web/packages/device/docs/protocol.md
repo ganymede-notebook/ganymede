@@ -855,10 +855,11 @@ closes one whose target it doesn't know, for everyone. Instead:
 2. The app answers only an announce whose session is its own: it opens a
    comm to `ganymede.device.v1.calls` whose open data is its `hello`
    reply. No other client knows that comm.
-3. The kernel takes the first such comm, closes the announce, and turns
-   away any other with `comm_close` `{ error: "taken" }` (`"not waiting"`
-   for one that comes after the announce timed out). With no answer
-   in 5 s, every call rejects `unavailable`.
+3. The kernel takes the first such comm while an announce waits, closes
+   the announce, and turns away any other with `comm_close`: `{ error:
+   "taken" }` when it has an open calls comm, `{ error: "not waiting" }`
+   when it has none (after the announce timed out). With no answer in
+   5 s, every call rejects `unavailable`.
 
 Over the calls comm, the kernel sends `{ id, method, params }` and
 `{ id, cancel: true }`, and the app replies `{ id, result }` or
@@ -866,9 +867,7 @@ Over the calls comm, the kernel sends `{ id, method, params }` and
 binary values as `{ base64 }` as on the WebKit hop, so the app forwards
 them to `DeviceBridge` unchanged. An abort rejects at once and sends the
 cancel; a late reply is dropped. When the calls comm closes, calls in
-flight reject `disconnected` and the next call announces again (it
-rejects `disconnected` if no app answers, and calls in the next 10 s
-reject at once rather than announce again).
+flight reject `disconnected` and the next call announces again.
 
 A frontend that is killed or suspended sends no `comm_close`, and
 neither does a page that reloads, so the kernel pings: it sends
@@ -877,8 +876,10 @@ once, whether or not it turns calls away. A kernel connects once per
 `jupyter.comm`: `connectDevice` from a later cell reuses the link and its
 target, once the link has been checked.
 
-While calls are in flight the kernel pings every 5 s, and a comm that has
-sent nothing for two pings is dropped as if closed.
+A call is in flight from when it has a link until its reply, error or
+abort, which includes the time it takes to encode its params. While
+calls are in flight the kernel pings every 5 s, and a comm that has sent
+nothing for two pings is dropped as if closed.
 
 While no call is in flight, the kernel pings before it uses the link
 again:
@@ -887,17 +888,36 @@ again:
   arrived on the calls comm for more than 1 s.
 - It waits up to 1 s (no longer than the announce's timeout) for any
   message on that comm. Any message means the link is good.
-- When the comm closes, the send fails or nothing arrives, it drops the
-  link and announces again at once. If a call went out during the wait,
-  it keeps the link instead and leaves it to the pings above, so that
-  call's dialog isn't lost.
-- Everything that needs the link during the wait shares it: one ping,
-  and at most one announce. A call that is aborted meanwhile rejects at
-  once; the wait goes on for the others.
+- When the comm closes or the send fails, the link is gone: the kernel
+  drops it and announces at once.
+- When nothing arrives but a call went in flight during the wait, it
+  keeps the link and leaves it to the pings above, so that call's dialog
+  isn't lost.
+- When nothing arrives otherwise, the comm is suspect: the page may have
+  reloaded, or may only be slow while another client ran the cell. The
+  kernel announces and keeps the comm. It sends no call on it meanwhile.
+  - A calls comm that the app opens is taken, and the suspect one is
+    closed.
+  - Any message on the suspect comm means the link is good after all.
+    The kernel closes the announce comm, stops waiting and keeps the old
+    comm and its `hello`. A calls comm that arrives later is turned away
+    (`"taken"`).
+  - When the suspect comm closes (the app closes it before it opens a
+    new one), the announce goes on waiting.
+  - When the announce times out, the kernel drops the suspect comm.
+- Everything that needs the link during the ping or the announce shares
+  it: one ping, and at most one announce. A call that is aborted
+  meanwhile rejects at once; the wait goes on for the others.
 
-The 10 s in which calls reject at once applies only after the link is
-gone and an announce went unanswered, never to an open link that is
-being pinged.
+When an announce goes unanswered after the app had answered before,
+`connectDevice` gives a `device` whose calls reject `unavailable`, and a
+call rejects `disconnected`. If that call found no open calls comm when
+it began, then for the next 10 s a call that finds none rejects
+`disconnected` at once, without announcing. Nothing else starts the
+10 s: not a call whose comm was open when it began (its cell may be from
+before a reload, so the next cell's call must still announce), and not
+`connectDevice`. Dropping a calls comm ends the 10 s, and they never
+apply while one is open.
 
 A cell awaits the app's answer, so the kernel must read comm messages
 while a cell runs: cdp-kernel 0.8.0 and later do, for comm messages a

@@ -100,7 +100,9 @@ package, which isn't out yet
 - If the app goes away (the iPad suspends it, the window closes), calls
   in flight fail `disconnected`, and the next call asks again. Reloading
   the notebook page is noticed too: the next cell that uses `device`
-  reconnects to the new page, after about a second.
+  reconnects to the new page, after about a second. A cell that was
+  already running when the page reloaded can't reach the new page, so its
+  calls fail `disconnected`.
 
 ### From a connected machine
 
