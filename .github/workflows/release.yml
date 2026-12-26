@@ -128,9 +128,7 @@ jobs:
   # The web app (apps/web) as the archives `ganymede ui install` unpacks:
   # ganymede-ui-X.Y.Z.tar.gz and .zip, each one ganymede-ui-X.Y.Z/
   # directory holding the built site (index.html at its top) and the
-  # license, with a `.sha256` beside each. It also builds the Python
-  # client's wheel (clients/python, #1096) with its `.sha256`, for Pythons
-  # other than the apps' own; it isn't on PyPI. The zip's SHA-256 is an output:
+  # license, with a `.sha256` beside each. The zip's SHA-256 is an output:
   # the CLI builds below compile it in as `ganymede ui install`'s default
   # (crates/ganymede-cli/src/ui.rs), so a release's `ganymede` installs
   # exactly this release's web app. Source maps go to Sentry for error
@@ -182,26 +180,45 @@ jobs:
             cat "$archive.sha256"
           done
           echo "sha256=$(cut -d' ' -f1 "$NAME.zip.sha256")" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-      # hatchling is pinned in clients/python/pyproject.toml, as CI builds it.
-      - name: Build the Python client's wheel
-        run: |
-          python -m pip wheel --no-deps --wheel-dir pkg ../../clients/python
-          cd pkg
-          for wheel in ganymede_client-*.whl; do
-            sha256sum "$wheel" > "$wheel.sha256"
-            cat "$wheel.sha256"
-          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.NAME }}
           path: |
             apps/web/pkg/*.tar.gz
             apps/web/pkg/*.zip
-            apps/web/pkg/*.whl
             apps/web/pkg/*.sha256
+          if-no-files-found: error
+
+  # The Python client's wheel (clients/python, #1096) with its `.sha256`,
+  # for Pythons other than the apps' own; it isn't on PyPI. A job of its
+  # own, so that building it can't touch the finished web archives.
+  # hatchling is pinned in clients/python/pyproject.toml, as CI builds it.
+  python-wheel:
+    if: needs.version.outputs.apps == 'true'
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build the Python client's wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist ./clients/python
+          cd dist
+          for wheel in ganymede_client-*.whl; do
+            sha256sum "$wheel" > "$wheel.sha256"
+            cat "$wheel.sha256"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-client-${{ needs.version.outputs.version }}
+          path: |
+            dist/*.whl
+            dist/*.sha256
           if-no-files-found: error
 
   build:
@@ -515,7 +532,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag' || needs.version.outputs.release == 'true'
-    needs: [version, build, xcframework, web, macos, ios]
+    needs: [version, build, xcframework, web, python-wheel, macos, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two release runs of one version (a push landed before the first
@@ -543,8 +560,9 @@ jobs:
           path: dist
           merge-multiple: true
       # One `.sha256` per archive (the CLI's, the web zip and tarball's, the
-      # Mac zip's) and for the Python wheel, and SHA256SUMS with all their lines, which
-      # `ganymede ui install --version` and ganymede-ui's releases read.
+      # Mac zip's) and one for the Python wheel, and SHA256SUMS with all
+      # their lines, which `ganymede ui install --version` and ganymede-ui's
+      # releases read.
       - name: Combine checksums
         working-directory: dist
         env:

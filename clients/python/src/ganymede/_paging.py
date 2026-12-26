@@ -80,11 +80,13 @@ def inspecting() -> str | None:
 
     ipykernel's ``richInspectVariables`` calls the formatter itself, or,
     while stopped at a breakpoint, has the debugger evaluate a call to it.
+    The Ganymede apps' Python kernel calls it from
+    ``_rich_inspect_variables``.
     """
     frame = sys._getframe()
     while frame is not None:
         code = frame.f_code
-        if code.co_name == "richInspectVariables":
+        if code.co_name in ("richInspectVariables", "_rich_inspect_variables"):
             return "running"
         if code.co_filename == "<string>" and "display_formatter" in code.co_names:
             return "stopped"

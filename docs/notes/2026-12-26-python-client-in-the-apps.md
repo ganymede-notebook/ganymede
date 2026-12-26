@@ -15,5 +15,13 @@
 - A release attaches the hatchling wheel and its `.sha256`, for other
   Pythons. Main builds don't: it would take a new job and would leave old
   versions' wheels on the prerelease.
+- In-app Python's messages now read as a server kernel's. An integer past
+  2^53 becomes a number (it lost the whole message), `None` becomes
+  `null` (its key vanished), and a comm message's `null` is `None`, not
+  Pyodide's `jsnull`. `pyodide-messages.worker.ts` does it in both
+  Workers.
+- The in-app display publisher takes ipykernel's `register_hook`, so an
+  updated table keeps its id. Looking at a table in the Variables view
+  takes no paging slot.
 - A change to the client's sources runs the web jobs, not the macOS ones.
   So the Mac app's main build picks it up only with the next app change.

@@ -16,7 +16,8 @@ ganymede.table(df, title="Crossings")  # a table that pages
 
 The Ganymede apps' own Python comes with it. For another Python, install a
 release's wheel by URL, or from a checkout with `pip install
-./clients/python`. It is not on PyPI. [The Python client](../../docs/python-client.md) has the rest.
+./clients/python`. It is not on PyPI. [The Python
+client](../../docs/python-client.md) has the rest.
 
 To work on it:
 

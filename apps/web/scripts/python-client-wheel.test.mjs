@@ -55,7 +55,8 @@ describe('python-client-wheel', () => {
   it('holds the package and its dist-info, sorted, and nothing else', () => {
     const dir = copyClient();
     const source = join(dir, 'src', 'ganymede');
-    mkdirSync(join(source, '__pycache__'));
+    // One may be there already, after a run from the sources.
+    mkdirSync(join(source, '__pycache__'), { recursive: true });
     writeFileSync(join(source, '__pycache__', 'a.cpython-314.pyc'), 'x');
     writeFileSync(join(source, 'stray.pyc'), 'x');
     writeFileSync(join(source, '.DS_Store'), 'x');
@@ -148,6 +149,8 @@ describe('python-client-wheel', () => {
       requiresPython: '>=3.10',
       dependencies: ['comm', 'other>=2'],
     });
+    // A Windows checkout may have CRLF endings.
+    expect(readPyproject(project.replaceAll('\n', '\r\n'))).toEqual(readPyproject(project));
     expect(() => readPyproject(project.replace('name = "x"\n', ''))).toThrow(/no string "name"/);
     expect(() => readPyproject(project.replace('"comm",', "'comm',"))).toThrow(/plain strings/);
     expect(pep440('1.2.3')).toBe('1.2.3');

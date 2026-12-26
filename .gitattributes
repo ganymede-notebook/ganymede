@@ -1,3 +1,5 @@
 docs/mcp-tools.md text eol=lf
 crates/ganymede-nbformat/src/page.css text eol=lf
 plugins/ganymede-journal/skills/page-style/page.css text eol=lf
+# The apps' build reads these into the wheel they bundle (#1096).
+clients/python/** text eol=lf

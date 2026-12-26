@@ -37,7 +37,9 @@ export interface PythonClientWheel {
  * The few `[project]` fields the wheel needs from `pyproject.toml`: strings
  * and one array of strings. Not a TOML parser; anything else fails.
  */
-export function readPyproject(text: string): PythonProject {
+export function readPyproject(source: string): PythonProject {
+  // A checkout with CRLF endings, from before .gitattributes pinned LF.
+  const text = source.replace(/\r\n/g, '\n');
   const table = /^\[project\]\n([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(text)?.[1];
   if (table === undefined) throw new Error('pyproject.toml has no [project] table');
   const string = (key: string): string => {

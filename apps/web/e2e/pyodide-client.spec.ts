@@ -27,7 +27,12 @@ const APP_VERSION = (JSON.parse(readFileSync('package.json', 'utf8')) as { versi
 const TABLE_MIME = 'application/vnd.dataresource+json';
 const RESULT_MIME = 'application/vnd.ganymede.result+json';
 
-/** Fails every request to where Python packages come from, and records it. */
+/**
+ * Fails every request to where Python packages come from, and records it.
+ * Playwright's WebKit bypasses `context.route()` once a service worker claims
+ * the page (playwright.config.ts), so for the test that opens the app, "nothing
+ * was fetched" is proven in Chromium only. `kernel.html` has no service worker.
+ */
 async function offline(page: Page): Promise<string[]> {
   const asked: string[] = [];
   await page.context().route(EXTERNAL_PY_HOSTS, route => {
@@ -121,6 +126,10 @@ interface Message {
 
 type Bundle = Record<string, unknown>;
 
+/** The paging id of a cut table's output. */
+const pageOf = (bundle: Bundle): string =>
+  (bundle[TABLE_MIME] as { ganymede: { page: string } }).ganymede.page;
+
 /** A Python kernel on `kernel.html`, started as the app starts one. */
 async function hostKernel(page: Page, id: string, params?: string) {
   await page.evaluate(
@@ -169,6 +178,24 @@ async function hostKernel(page: Page, id: string, params?: string) {
     return msgId;
   };
 
+  /** A `debug_request`, as the Variables view sends; returns the reply's body. */
+  const debug = async (command: string, args: Record<string, unknown>) => {
+    const msgId = await send('debug_request', {
+      type: 'request',
+      seq: sent + 1,
+      command,
+      arguments: args,
+    });
+    const reply = async () =>
+      (await received()).find(
+        m => m.parent_header.msg_id === msgId && m.header.msg_type === 'debug_reply',
+      );
+    await expect.poll(async () => Boolean(await reply()), { timeout: 60_000 }).toBe(true);
+    const { content } = (await reply())!;
+    expect(content.success, command).toBe(true);
+    return content.body as { data: Bundle };
+  };
+
   /** Runs `code`; returns what it published once the kernel is done with it. */
   const run = async (code: string): Promise<Bundle[]> => {
     const msgId = await send('execute_request', {
@@ -198,7 +225,9 @@ async function hostKernel(page: Page, id: string, params?: string) {
     const reply = messages.find(m => m.header.msg_type === 'execute_reply')!;
     expect(reply.content, code).toMatchObject({ status: 'ok' });
     return messages
-      .filter(m => ['display_data', 'execute_result'].includes(m.header.msg_type))
+      .filter(m =>
+        ['display_data', 'execute_result', 'update_display_data'].includes(m.header.msg_type),
+      )
       .map(m => m.content.data as Bundle);
   };
 
@@ -209,12 +238,19 @@ async function hostKernel(page: Page, id: string, params?: string) {
       .filter(m => m.content.comm_id === comm)
       .map(m => [m.header.msg_type, m.content.data as Record<string, unknown>]);
 
-  return { run, send, onComm };
+  return { run, send, onComm, received, debug };
 }
 
-test('a run’s parameters, results and tables on the apps’ kernel page', async ({ page }) => {
-  test.setTimeout(240_000);
-  const asked = await offline(page);
+/**
+ * Opens `kernel.html` as the app's kernel web view does, collecting what it
+ * posts. Not `isolated` runs Python in the Comlink Worker, not the coincident one.
+ */
+async function kernelPage(page: Page, isolated = true) {
+  if (!isolated) {
+    await page.addInitScript(
+      "Object.defineProperty(window, 'crossOriginIsolated', { value: false });",
+    );
+  }
   await page.addInitScript(`
     window.posted = [];
     window.webkit = {
@@ -227,6 +263,12 @@ test('a run’s parameters, results and tables on the apps’ kernel page', asyn
   await expect
     .poll(() => page.evaluate(() => 'ganymedeKernelHost' in window), { timeout: 30_000 })
     .toBe(true);
+}
+
+test('a run’s parameters, results and tables on the apps’ kernel page', async ({ page }) => {
+  test.setTimeout(240_000);
+  const asked = await offline(page);
+  await kernelPage(page);
 
   const params = { counter: '2nd Ave', days: 7 };
   const kernel = await hostKernel(page, 'run', JSON.stringify(params));
@@ -330,4 +372,152 @@ test('a run’s parameters, results and tables on the apps’ kernel page', asyn
   const none = await plain.run(publishParams);
   expect(none.map(b => b[RESULT_MIME])).toEqual([{ name: 'echoed', value: {} }]);
   expect(asked).toEqual([]);
+});
+
+for (const isolated of [true, false]) {
+  const worker = isolated ? 'coincident' : 'Comlink';
+
+  test(`Python's big integers and None reach the page as JSON has them (${worker})`, async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await kernelPage(page, isolated);
+    const kernel = await hostKernel(page, 'json');
+    const big = 2 ** 60;
+
+    const results = await kernel.run(
+      'import ganymede\n' +
+        'ganymede.result("id", 2**60)\n' +
+        'ganymede.result("stats", {"median": None, "rows": [{"a": None, "n": -(2**60)}, [None]]})',
+    );
+    expect(results.map(b => b[RESULT_MIME])).toStrictEqual([
+      { name: 'id', value: big },
+      { name: 'stats', value: { median: null, rows: [{ a: null, n: -big }, [null]] } },
+    ]);
+
+    // A display, and a cell's value.
+    const bundles = await kernel.run(
+      [
+        'from IPython.display import display',
+        'data = {"application/json": {"n": 2**60, "none": None}}',
+        'display(data, raw=True)',
+        'class Value:',
+        '    def _repr_mimebundle_(self, **kwargs):',
+        '        return data',
+        'Value()',
+      ].join('\n'),
+    );
+    expect(bundles.map(b => b['application/json'])).toStrictEqual([
+      { n: big, none: null },
+      { n: big, none: null },
+    ]);
+
+    // A table's missing values are fields of its rows.
+    const [table] = await kernel.run('ganymede.table([{"a": None, "b": 1}])');
+    expect((table![TABLE_MIME] as { data: unknown[] }).data).toStrictEqual([{ a: null, b: 1 }]);
+
+    // Comm messages: their data, and binary buffers as they were.
+    await kernel.run(
+      'from comm import create_comm\n' +
+        'c = create_comm(target_name="t", comm_id="out", data={"n": 2**60, "x": None})\n' +
+        'c.send({"y": [None, 2**60]}, buffers=[b"\\x00\\x01\\xff"])',
+    );
+    const comm = (await kernel.received()).filter(m => m.content.comm_id === 'out');
+    expect(comm.map(m => m.content.data)).toStrictEqual([{ n: big, x: null }, { y: [null, big] }]);
+    expect((comm[1] as Message & { buffers: string[] }).buffers).toEqual(['AAH/']);
+  });
+
+  test(`a comm message's JSON null is None in Python (${worker})`, async ({ page }) => {
+    test.setTimeout(240_000);
+    await kernelPage(page, isolated);
+    const kernel = await hostKernel(page, 'null');
+
+    // Any comm target.
+    await kernel.run(
+      [
+        'import comm',
+        'def opened(c, msg):',
+        '    def say(msg):',
+        '        c.send({"got": repr(msg["content"]["data"])})',
+        '    c.on_msg(say)',
+        '    say(msg)',
+        'comm.get_comm_manager().register_target("echo", opened)',
+      ].join('\n'),
+    );
+    await kernel.send('comm_open', { comm_id: 'echo', target_name: 'echo', data: { a: null } });
+    await kernel.send('comm_msg', { comm_id: 'echo', data: { b: [null, { c: null }] } });
+    await expect.poll(async () => (await kernel.onComm('echo')).length).toBe(2);
+    expect((await kernel.onComm('echo')).map(([, data]) => data.got)).toEqual([
+      "{'a': None}",
+      "{'b': [None, {'c': None}]}",
+    ]);
+
+    // A paging request with no sort and no limit.
+    const [cut] = await kernel.run(
+      'import ganymede\nganymede.table([{"id": i} for i in range(5)], limit=2)',
+    );
+    await kernel.send('comm_open', {
+      comm_id: 'pages',
+      target_name: 'ganymede.table.v1',
+      data: { id: pageOf(cut!) },
+    });
+    await kernel.send('comm_msg', {
+      comm_id: 'pages',
+      data: { request: 1, offset: 3, limit: null, sort: null },
+    });
+    await expect.poll(async () => (await kernel.onComm('pages')).length).toBe(1);
+    expect((await kernel.onComm('pages'))[0]![1]).toStrictEqual({
+      request: 1,
+      offset: 3,
+      total: 5,
+      rows: [[3], [4]],
+    });
+  });
+}
+
+/** A cell that shows table `a`, and `t(label)`, which makes another cut one. */
+const TABLES = [
+  'import ganymede',
+  'from IPython.display import display',
+  'def t(label):',
+  '    return ganymede.table([{"id": i, "label": label} for i in range(5)], limit=2)',
+  'display(t("a"))',
+].join('\n');
+
+/** Expects the kernel to still hold table `id`: a page of it, not a refusal. */
+async function expectHeld(kernel: Awaited<ReturnType<typeof hostKernel>>, id: string) {
+  await kernel.send('comm_open', {
+    comm_id: 'held',
+    target_name: 'ganymede.table.v1',
+    data: { id },
+  });
+  await kernel.send('comm_msg', { comm_id: 'held', data: { request: 1, offset: 4 } });
+  await expect.poll(async () => (await kernel.onComm('held')).length).toBeGreaterThan(0);
+  expect((await kernel.onComm('held'))[0]![1]).toMatchObject({ rows: [[4, 'a']] });
+}
+
+test('updating a displayed table keeps its id, and takes no other slot', async ({ page }) => {
+  test.setTimeout(240_000);
+  await kernelPage(page);
+  const kernel = await hostKernel(page, 'update');
+  const [a] = await kernel.run(TABLES);
+  const shown = await kernel.run(
+    'h = display(t("b0"), display_id=True)\nfor i in range(1, 20):\n    h.update(t(f"b{i}"))',
+  );
+  expect(shown).toHaveLength(20);
+  expect(new Set(shown.map(pageOf)).size).toBe(1);
+  await expectHeld(kernel, pageOf(a!));
+});
+
+test('looking at tables in the Variables view takes no paging slot', async ({ page }) => {
+  test.setTimeout(240_000);
+  await kernelPage(page);
+  const kernel = await hostKernel(page, 'inspect');
+  const [a] = await kernel.run(TABLES);
+  await kernel.run('for i in range(16):\n    globals()[f"v{i}"] = t(str(i))');
+  for (let i = 0; i < 16; i++) {
+    const { data } = await kernel.debug('richInspectVariables', { variableName: `v${i}` });
+    expect(data[TABLE_MIME]).toBeDefined();
+  }
+  await expectHeld(kernel, pageOf(a!));
 });
