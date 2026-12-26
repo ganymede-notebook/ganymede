@@ -183,7 +183,8 @@ pub struct RunningKernel {
     session: RwLock<KernelSession>,
     launched: Mutex<Option<LaunchedKernel>>,
     /// The host API's comm with the current session, once it has booted
-    /// (`docs/host-api.md`). Its traffic stays out of what clients get.
+    /// (`docs/host-api.md`); none for a kernel on another server. Its
+    /// traffic stays out of what clients get.
     host: Mutex<Option<ganymede_host::HostLink>>,
     pub(crate) clients: Mutex<crate::bridge::Clients>,
     /// False once the manager has shut the kernel down. Clients hold an
@@ -469,6 +470,11 @@ impl RunningKernel {
             unanswered.pop_front();
         }
         unanswered.push_back(header.clone());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_host_link(&self) -> bool {
+        self.host.lock().unwrap().is_some()
     }
 
     /// The ids of the shell requests kept for a crash's answers.
@@ -1712,18 +1718,31 @@ impl Core {
     }
 
     /// Open the host API's comm with `kernel`'s session, when something
-    /// answers it.
+    /// answers it and the kernel runs here; otherwise it has no link.
     fn attach_host(&self, kernel: &RunningKernel, session: &KernelSession) {
         let responder = self.host.get().and_then(|(r, v)| Some((r.upgrade()?, v)));
-        if let Some((responder, version)) = responder {
-            // Stored under the lock the pump checks, so none of the comm's
-            // traffic reaches clients before the link is in.
-            let mut host = kernel.host.lock().unwrap();
-            let caller = ganymede_host::Caller {
-                kernel_id: kernel.id.clone(),
-            };
-            *host = Some(ganymede_host::attach(session, caller, responder, version));
-        }
+        // A kernel on another server gets no comm from this one: that
+        // server answers it, with its own grants. A second comm would let
+        // its code read this machine's notebooks. The process is asked,
+        // not the spec: a restart can move a kernel to the other side.
+        let elsewhere = kernel
+            .launched
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l.process.is_remote());
+        // Stored under the lock the pump checks, so none of the comm's
+        // traffic reaches clients before the link is in. With no comm, a
+        // link to an earlier session goes.
+        let mut host = kernel.host.lock().unwrap();
+        *host = responder
+            .filter(|_| !elsewhere)
+            .map(|(responder, version)| {
+                let caller = ganymede_host::Caller {
+                    kernel_id: kernel.id.clone(),
+                };
+                ganymede_host::attach(session, caller, responder, version)
+            });
     }
 
     /// Launch a new session for `kernel` and pump it to the clients.
