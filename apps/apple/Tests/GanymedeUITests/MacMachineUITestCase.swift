@@ -281,24 +281,7 @@ class MacMachineUITestCase: GanymedeUITestCase {
     /// test server, and waits until it has. A start brings it back on the
     /// same address, token and folders.
     func controlServer(_ action: String, file: StaticString = #filePath, line: UInt = #line) throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let control = env["UITEST_SERVER_CONTROL_URL"], !control.isEmpty,
-              let token = env["UITEST_SERVER_CONTROL_TOKEN"], !token.isEmpty,
-              let url = URL(string: "\(control)/\(action)")
-        else {
-            throw XCTSkip("Run through apps/apple/scripts/run-uitests.sh to stop and start the machine's server")
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 45
-        request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
-        let sem = DispatchSemaphore(value: 0)
-        var status = 0
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 47)
+        let status = try RemoteTestConfig.controlServer(action)
         XCTAssertEqual(status, 200, "run-uitests.sh didn't \(action) the server", file: file, line: line)
         stopped = action == "stop"
         if action == "start" {

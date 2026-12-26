@@ -630,6 +630,7 @@ enum UITestHarness {
     static let hardwareKeyboard = false
     static let phoneAppCommands = false
     static func recordAppCommands(_ json: String) {}
+    static func recordCallback(_ url: URL) -> Bool { false }
     #endif
 }
 
@@ -707,6 +708,17 @@ extension UITestHarness {
         guard let root = active?.root else { return }
         try? Data(json.utf8).write(
             to: root.appendingPathComponent("sent-app-commands.json", isDirectory: false), options: .atomic)
+    }
+
+    /// Adds a link's x-callback answer to `sent-callbacks.txt` in the
+    /// test's root, a line each, in place of opening it: opened, it would go
+    /// to whatever app on this Mac takes its scheme. False outside a test.
+    static func recordCallback(_ url: URL) -> Bool {
+        guard let root = active?.root else { return false }
+        let file = root.appendingPathComponent("sent-callbacks.txt", isDirectory: false)
+        let sent = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        try? Data((sent + url.absoluteString + "\n").utf8).write(to: file, options: .atomic)
+        return true
     }
 
     /// The page's own storage key for its shortcut overrides

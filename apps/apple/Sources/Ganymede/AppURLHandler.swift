@@ -45,13 +45,19 @@ enum AppURLHandler {
         do {
             let items = try await run(request)
             if let success = callback?.success {
-                NSWorkspace.shared.open(AppURL.adding(items, to: success))
+                answer(AppURL.adding(items, to: success))
             }
         } catch AppURLError.cancelled where callback?.cancel != nil {
-            if let cancel = callback?.cancel { NSWorkspace.shared.open(cancel) }
+            if let cancel = callback?.cancel { answer(cancel) }
         } catch {
             fail(error, callback: callback)
         }
+    }
+
+    /// Opens a callback, which hands the answer to the app that asked.
+    private static func answer(_ url: URL) {
+        if UITestHarness.recordCallback(url) { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// Does the command; returns what `x-success` gets.
@@ -220,7 +226,7 @@ enum AppURLHandler {
     private static func fail(_ error: Error, callback: AppURL.Callback?) {
         log.error("url failed: \(error.localizedDescription, privacy: .private)")
         if let target = callback?.error {
-            NSWorkspace.shared.open(AppURL.adding(AppURL.errorItems(error), to: target))
+            answer(AppURL.adding(AppURL.errorItems(error), to: target))
             return
         }
         // With a callback but no x-error, the caller asked not to hear of it.

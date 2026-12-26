@@ -760,4 +760,29 @@ struct RemoteTestConfig {
         }
         return config
     }
+
+    /// Asks `run-uitests.sh` to stop (`"stop"`) or start (`"start"`) the
+    /// test server and waits until it has; returns the answer's HTTP status,
+    /// 0 for none.
+    static func controlServer(_ action: String) throws -> Int {
+        let env = ProcessInfo.processInfo.environment
+        guard let control = env["UITEST_SERVER_CONTROL_URL"], !control.isEmpty,
+              let token = env["UITEST_SERVER_CONTROL_TOKEN"], !token.isEmpty,
+              let url = URL(string: "\(control)/\(action)")
+        else {
+            throw XCTSkip("Run through apps/apple/scripts/run-uitests.sh to stop and start the machine's server")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
+        let sem = DispatchSemaphore(value: 0)
+        var status = 0
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 47)
+        return status
+    }
 }
