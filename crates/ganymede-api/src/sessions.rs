@@ -975,50 +975,172 @@ mod tests {
         }
     }
 
-    struct ElsewhereProvisioner;
+    /// Launches here, or on another server while `elsewhere` is set.
+    #[derive(Default)]
+    struct MovingProvisioner {
+        elsewhere: AtomicBool,
+    }
     #[async_trait]
-    impl Provisioner for ElsewhereProvisioner {
+    impl Provisioner for MovingProvisioner {
         async fn launch(
             &self,
             _spec: &Kernelspec,
             _opts: LaunchOptions,
         ) -> ganymede_kernel_host::Result<LaunchedKernel> {
             let mut launched = in_process();
-            launched.process = Arc::new(Elsewhere(launched.process.clone()));
+            if self.elsewhere.load(Ordering::SeqCst) {
+                launched.process = Arc::new(Elsewhere(launched.process.clone()));
+            }
             Ok(launched)
         }
     }
 
-    /// Another server's kernel gets no host comm from this one, whether
-    /// its spec or its process says so, at start or after a restart. The
-    /// comm's subshell request is only sent by the link.
+    /// A manager of `spec` that answers the host API with [`Echo`], which
+    /// the caller keeps alive.
+    fn hosting(
+        spec: Kernelspec,
+        provisioner: Arc<dyn Provisioner>,
+    ) -> (KernelManager, Arc<dyn ganymede_host::Responder>) {
+        let transports = Arc::new(FakeTransports::default());
+        transports.host.store(true, Ordering::SeqCst);
+        let m = KernelManager::new(
+            Arc::new(StaticKernelspecs(vec![spec])),
+            provisioner,
+            transports,
+            KernelManagerConfig::default(),
+        );
+        let echo: Arc<dyn ganymede_host::Responder> = Arc::new(Echo);
+        m.set_host(&echo, "1.2.3");
+        (m, echo)
+    }
+
+    /// Another server's kernel gets no host comm from this one. Where its
+    /// process runs decides, not its spec: a restart can move a kernel,
+    /// and the link goes or comes with it. The comm's subshell request is
+    /// only sent by the link.
     #[tokio::test]
     async fn a_kernel_on_another_server_gets_no_host_comm() {
-        for (gateway, elsewhere) in [(false, false), (true, false), (false, true)] {
-            let transports = Arc::new(FakeTransports::default());
-            transports.host.store(true, Ordering::SeqCst);
+        for (gateway, elsewhere) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut spec = fake_spec("fake");
             spec.gateway = gateway;
-            let provisioner: Arc<dyn Provisioner> = if elsewhere {
-                Arc::new(ElsewhereProvisioner)
-            } else {
-                Arc::new(FakeProvisioner)
-            };
-            let m = KernelManager::new(
-                Arc::new(StaticKernelspecs(vec![spec])),
-                provisioner,
-                transports,
-                KernelManagerConfig::default(),
-            );
-            let echo: Arc<dyn ganymede_host::Responder> = Arc::new(Echo);
-            m.set_host(&echo, "1.2.3");
+            let provisioner = Arc::new(MovingProvisioner::default());
+            provisioner.elsewhere.store(elsewhere, Ordering::SeqCst);
+            let (m, _echo) = hosting(spec, provisioner.clone());
             let k = started(&m, Some("fake"), None).await.unwrap();
-            let linked = !gateway && !elsewhere;
+            let linked = || m.get(&k.id).unwrap().has_host_link();
             let case = format!("gateway {gateway}, elsewhere {elsewhere}");
-            assert_eq!(m.get(&k.id).unwrap().has_host_link(), linked, "{case}");
-            m.restart(&k.id).await.unwrap();
-            assert_eq!(m.get(&k.id).unwrap().has_host_link(), linked, "{case}");
+            assert_eq!(linked(), !elsewhere, "{case}");
+            for elsewhere in [!elsewhere, elsewhere] {
+                provisioner.elsewhere.store(elsewhere, Ordering::SeqCst);
+                m.restart(&k.id).await.unwrap();
+                assert_eq!(linked(), !elsewhere, "{case}, moved: {elsewhere}");
+            }
         }
+    }
+
+    /// Run `code` and return what it printed, reading on until a line
+    /// ends: the host's answer comes after the cell does.
+    async fn printed(c: &mut crate::ClientConnection, code: &str) -> String {
+        let id = run_as(c, "me", code).await;
+        let mut printed = String::new();
+        while !printed.ends_with('\n') {
+            let (_, msg) = tokio::time::timeout(Duration::from_secs(5), c.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no output from {code}"))
+                .expect("client open");
+            if msg.parent_id() == Some(&id) && msg.msg_type() == "stream" {
+                printed.push_str(msg.content["text"].as_str().unwrap());
+            }
+        }
+        printed
+    }
+
+    /// Send a `comm_open` of `target` on `channel`.
+    async fn open_comm(c: &mut crate::ClientConnection, channel: Channel, target: &str) {
+        let content = serde_json::json!({"comm_id": target, "target_name": target, "data": {}});
+        let msg = Message::new("comm_open", "me", "u", &content);
+        c.send(channel, msg).await.unwrap();
+    }
+
+    /// The target names of the kernel's open comms, sorted.
+    async fn open_comms(c: &mut crate::ClientConnection) -> Vec<String> {
+        let msg = Message::new("comm_info_request", "me", "u", &serde_json::json!({}));
+        let id = msg.header.msg_id.clone();
+        c.send(Channel::Shell, msg).await.unwrap();
+        loop {
+            let (_, msg) = tokio::time::timeout(Duration::from_secs(5), c.recv())
+                .await
+                .expect("a comm_info_reply")
+                .expect("client open");
+            if msg.parent_id() == Some(&id) && msg.msg_type() == "comm_info_reply" {
+                let comms = msg.content["comms"].as_object().unwrap();
+                let mut targets: Vec<String> = comms
+                    .values()
+                    .map(|c| c["target_name"].as_str().unwrap().to_string())
+                    .collect();
+                targets.sort();
+                return targets;
+            }
+        }
+    }
+
+    /// An older server in front opens its own host comm through its
+    /// websocket, which would take the kernel's calls (#1337).
+    #[tokio::test]
+    async fn a_client_cannot_replace_the_host_comm() {
+        let (m, _echo) = hosting(fake_spec("fake"), Arc::new(FakeProvisioner));
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let kernel = m.get(&k.id).unwrap();
+        let mut c = m.connect_client(&k.id).unwrap();
+        for _ in 0..500 {
+            if printed(&mut c, "host-hello").await != "no host\n" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(open_comms(&mut c).await, [ganymede_host::TARGET]);
+
+        // A dropped open counts for nothing. The kernel's statuses for the
+        // requests above may still be on their way.
+        for _ in 0..500 {
+            if m.model(&k.id).unwrap().execution_state == "idle" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let before = m.model(&k.id).unwrap().last_activity;
+        let unanswered = kernel.unanswered_ids();
+        for channel in [Channel::Shell, Channel::Control] {
+            open_comm(&mut c, channel, ganymede_host::TARGET).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(m.model(&k.id).unwrap().last_activity, before);
+        assert_eq!(kernel.unanswered_ids(), unanswered);
+        assert_eq!(m.model(&k.id).unwrap().execution_state, "idle");
+
+        let answer = printed(&mut c, r#"host echo {"n":1}"#).await;
+        assert!(answer.contains(r#""result":{"n":1}"#), "{answer}");
+        // Another target still reaches the kernel.
+        open_comm(&mut c, Channel::Shell, "echo").await;
+        assert_eq!(open_comms(&mut c).await, ["echo", ganymede_host::TARGET]);
+    }
+
+    /// Where this server has no host link, the open is the kernel's to take.
+    #[tokio::test]
+    async fn without_a_host_link_a_clients_host_comm_reaches_the_kernel() {
+        let transports = Arc::new(FakeTransports::default());
+        transports.host.store(true, Ordering::SeqCst);
+        let m = KernelManager::new(
+            Arc::new(StaticKernelspecs(vec![fake_spec("fake")])),
+            Arc::new(FakeProvisioner),
+            transports,
+            KernelManagerConfig::default(),
+        );
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let mut c = m.connect_client(&k.id).unwrap();
+        open_comm(&mut c, Channel::Shell, ganymede_host::TARGET).await;
+        assert_eq!(open_comms(&mut c).await, [ganymede_host::TARGET]);
     }
 
     #[tokio::test]

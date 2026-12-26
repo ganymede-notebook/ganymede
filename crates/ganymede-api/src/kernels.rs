@@ -472,7 +472,7 @@ impl RunningKernel {
         unanswered.push_back(header.clone());
     }
 
-    #[cfg(test)]
+    /// Whether this server opened a host comm with the kernel.
     pub(crate) fn has_host_link(&self) -> bool {
         self.host.lock().unwrap().is_some()
     }
@@ -1666,11 +1666,15 @@ impl Core {
                 break Err(e);
             }
         };
+        // Before `booting` clears, so a client's message that waited for
+        // the boot finds the link.
+        if result.is_ok() {
+            self.attach_host(kernel, &kernel.session());
+        }
         kernel.booting.store(false, Ordering::SeqCst);
         match result {
             Ok(()) => {
                 let session = kernel.session();
-                self.attach_host(kernel, &session);
                 // The kernel answered, so it is idle unless a client's
                 // request has made it busy since: the statuses for the
                 // startup `kernel_info_request` are not tracked.
@@ -1724,14 +1728,13 @@ impl Core {
         // A kernel on another server gets no comm from this one: that
         // server answers it, with its own grants. A second comm would let
         // its code read this machine's notebooks. The process is asked,
-        // as well as the spec: a restart can move a kernel to the other side.
-        let elsewhere = kernel.spec.gateway
-            || kernel
-                .launched
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|l| l.process.is_remote());
+        // not the spec: a restart can move a kernel to the other side.
+        let elsewhere = kernel
+            .launched
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l.process.is_remote());
         // Stored under the lock the pump checks, so none of the comm's
         // traffic reaches clients before the link is in. With no comm, a
         // link to an earlier session goes.

@@ -10,6 +10,10 @@
 //! gateway carries the messages of all its own clients on one connection.
 //! Every session a connection has sent is kept as long as its queue is.
 //!
+//! A client can't open the host API's comm (`ganymede.host.v1`) on a
+//! kernel this server answers: that `comm_open` is dropped. A server using
+//! this one as a gateway could otherwise take the kernel's host calls.
+//!
 //! As in `jupyter_server`'s `ZMQChannelsWebsocketConnection`, a client
 //! names its session with the `session_id` query parameter, and:
 //!
@@ -285,8 +289,21 @@ impl ClientConnection {
         self.replaced
     }
 
-    /// Forward a client's message to the kernel.
+    /// Forward a client's message to the kernel. A `comm_open` of the
+    /// host API's comm, on a kernel this server answers, is dropped.
     pub async fn send(&mut self, channel: Channel, msg: Message) -> crate::Result<()> {
+        if opens_host_comm(channel, &msg) {
+            // The link is in once a boot has ended.
+            self.kernel.wait_booted().await;
+            if self.kernel.has_host_link() {
+                tracing::warn!(
+                    kernel = %self.kernel.id,
+                    "dropped a client's comm_open of {}: this server answers the kernel",
+                    ganymede_host::TARGET
+                );
+                return Ok(());
+            }
+        }
         // Recorded before the kernel can reply. The lock is taken only
         // when the session changes.
         if self.last_session.as_ref() != Some(&msg.header.session) {
@@ -385,6 +402,13 @@ impl Drop for ClientConnection {
     }
 }
 
+/// Whether a client's message would open the host API's comm.
+fn opens_host_comm(channel: Channel, msg: &Message) -> bool {
+    matches!(channel, Channel::Shell | Channel::Control)
+        && msg.msg_type() == "comm_open"
+        && msg.content["target_name"] == ganymede_host::TARGET
+}
+
 // Re-export so the HTTP layer needs only this crate.
 pub use ganymede_kernel_host::KernelSession;
 
@@ -452,6 +476,23 @@ mod tests {
         clients.dispatch("k", Channel::Shell, &reply);
         assert!(mine.try_recv().is_ok());
         assert!(theirs.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_a_comm_open_of_the_host_target_opens_the_host_comm() {
+        let message = |msg_type: &str, target: &str| {
+            let content = serde_json::json!({"comm_id": "c", "target_name": target});
+            Message::new(msg_type, "s", "u", &content)
+        };
+        let open = message("comm_open", ganymede_host::TARGET);
+        assert!(opens_host_comm(Channel::Shell, &open));
+        assert!(opens_host_comm(Channel::Control, &open));
+        assert!(!opens_host_comm(Channel::Stdin, &open));
+        assert!(!opens_host_comm(Channel::IoPub, &open));
+        let other = message("comm_open", "echo");
+        assert!(!opens_host_comm(Channel::Shell, &other));
+        let msg = message("comm_msg", ganymede_host::TARGET);
+        assert!(!opens_host_comm(Channel::Shell, &msg));
     }
 
     #[test]

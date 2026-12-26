@@ -8,11 +8,12 @@ use ganymede_kernel_host::protocol::{content::ExecuteRequest, ws::v1, Channel, M
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelTransport, Kernelspec, KernelspecSource, LaunchOptions,
-    LaunchedKernel, Provisioner, TransportFactory,
+    LaunchedKernel, Provisioner, TransportFactory, TransportSink,
 };
 use ganymede_server::config::Config;
 use ganymede_server::serve::{run_with, Startup};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -279,14 +280,38 @@ async fn each_client_behind_a_gateway_gets_its_replies() {
     stop_remote.send(()).await.unwrap();
 }
 
-/// [`App`], with kernels that have a host API client.
-struct HostApp;
+/// [`App`], with kernels that have a host API client. It counts the
+/// `create_subshell_request`s that reach them: a server asks for one before
+/// it opens its host comm.
+#[derive(Default)]
+struct HostApp {
+    subshells: Arc<AtomicUsize>,
+}
+
+struct CountSubshells(Arc<dyn TransportSink>, Arc<AtomicUsize>);
+
+#[async_trait]
+impl TransportSink for CountSubshells {
+    async fn send(&self, channel: Channel, msg: Message) -> ganymede_kernel_host::Result<()> {
+        if msg.msg_type() == "create_subshell_request" {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+        self.0.send(channel, msg).await
+    }
+    async fn heartbeat(&self, timeout: Duration) -> ganymede_kernel_host::Result<bool> {
+        self.0.heartbeat(timeout).await
+    }
+    async fn close(&self) {
+        self.0.close().await
+    }
+}
 
 #[async_trait]
 impl TransportFactory for HostApp {
     async fn connect(&self, _: &LaunchedKernel) -> ganymede_kernel_host::Result<KernelTransport> {
-        let (host, side) = in_process_pair(256);
+        let (mut host, side) = in_process_pair(256);
         FakeKernel::spawn_with_host(side, ReplyOrder::IdleThenReply);
+        host.sink = Arc::new(CountSubshells(host.sink, self.subshells.clone()));
         Ok(host)
     }
 }
@@ -351,8 +376,8 @@ async fn assert_the_gateway_answers(front: &str, kernel_id: &str) {
     }
     assert_ne!(hello, "no host\n", "the gateway's comm");
 
-    // A comm from the front would open within milliseconds of its boot;
-    // give it a second to show up before the calls.
+    // A comm from the front would be asked for within milliseconds of its
+    // boot; give it a second to show up before the calls.
     let mut comms = 0;
     for _ in 0..50 {
         let content = json!({"target_name": "ganymede.host.v1"});
@@ -387,13 +412,16 @@ async fn the_gateway_alone_answers_its_kernels_host_calls() {
                         "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
         std::fs::write(root.path().join(name), nb.to_string()).unwrap();
     }
+    let subshells = Arc::new(AtomicUsize::new(0));
     let app = Arc::new(App);
     let (remote, stop_remote) = serve_with(
         config(remote_root.path(), "remote", "r"),
         Startup {
             kernelspecs: Some(app.clone() as _),
             provisioner: Some(app as _),
-            transports: Some(Arc::new(HostApp) as _),
+            transports: Some(Arc::new(HostApp {
+                subshells: subshells.clone(),
+            }) as _),
             ..Default::default()
         },
     )
@@ -416,11 +444,21 @@ async fn the_gateway_alone_answers_its_kernels_host_calls() {
     assert_eq!(kernel.0, 201, "{}", kernel.1);
     let id = kernel.1["id"].as_str().unwrap();
     assert_the_gateway_answers(&local, id).await;
+    assert_eq!(
+        subshells.load(Ordering::SeqCst),
+        1,
+        "only the gateway asked"
+    );
 
     let restart = format!("/api/kernels/{id}/restart");
     let (code, body) = call(&local, "t", "POST", &restart, None).await;
     assert_eq!(code, 200, "{body}");
     assert_the_gateway_answers(&local, id).await;
+    assert_eq!(
+        subshells.load(Ordering::SeqCst),
+        2,
+        "one for each boot there"
+    );
 
     stop_local.send(()).await.unwrap();
     stop_remote.send(()).await.unwrap();
