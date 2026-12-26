@@ -3,12 +3,16 @@
  * (ganymede#1329). One file with no imports, so a notebook can import it by
  * URL (Deno) or as a file saved beside it (Node, Bun).
  *
- * Outputs are saved in notebook files that people share. So everything this
- * module shows goes through one of two checks: a value is hidden by its name
- * (a header, a query parameter, a field), and every text goes through `scrub`
- * (credentials in URLs, and the secret values the module has seen) or
- * `hideText` (that, and named values written into it). Scrub first, then
- * escape or quote.
+ * Outputs are saved in notebook files that people share, so this module
+ * hides credentials, in two steps that are never mixed:
+ *
+ * - LEARN (`learn`, `learnText`, `learnHeader`) reads a value or a text as it
+ *   arrived, before anything in it is replaced, and remembers its secrets.
+ * - HIDE (`hide`, and `hiddenIf` and `clean` for fields) makes what is shown:
+ *   it hides by name, then by what was remembered. Hide first, then cut,
+ *   escape or quote.
+ *
+ * Both find the credentials in a text with one function, `credentials`.
  */
 
 /* ---------------------------------------------------------------- secrets */
@@ -61,9 +65,33 @@ const SECRET_FIELD_NAMES = [
 ];
 const SECRET_FIELDS = new Set(SECRET_FIELD_NAMES.map(plainName));
 
+/** In an answer, a text directly in one of these is a secret whatever it looks like. */
+const SURE_FIELDS = new Set(
+  ['password', 'client_secret', 'access_token', 'refresh_token', 'id_token', 'private_key'].map(
+    plainName,
+  ),
+);
+/** What such a field holds when the answer describes it, and so no secret. */
+const TYPE_WORDS = new Set(
+  'string number integer boolean object array null password required'.split(' '),
+);
+/** Names that often hold no credential. */
+const WEAK_NAMES = new Set(['key', 'code']);
+
+/** The part that names the field: `password` in `user[password]`. */
+const lastName = (name: string) =>
+  name
+    .split(/[[\].]/)
+    .filter(Boolean)
+    .at(-1) ?? name;
+
+const weakName = (name: string) => WEAK_NAMES.has(plainName(lastName(name)));
+
 function secretName(name: string, names: Set<string>): boolean {
   // `user[password]` is a password too.
-  return names.has(plainName(name)) || names.has(plainName(lastName(name)));
+  return (
+    names.has(plainName(name)) || (/[[\].]/.test(name) && names.has(plainName(lastName(name))))
+  );
 }
 
 function sensitiveHeader(name: string): boolean {
@@ -92,14 +120,217 @@ function attempt<T>(run: () => T): T | undefined {
   }
 }
 
-const decodePart = (text: string) => attempt(() => decodeURIComponent(text)) ?? text;
-const decodeForm = (text: string) => decodePart(text.replaceAll('+', ' '));
+/** `String(value)` for a value from anywhere: `{"toString": 1}` would throw. */
+const str = (value: unknown) => attempt(() => String(value)) ?? '[object]';
 
-/** Keeps a secret, and its encoded forms, to replace wherever it comes back. */
-function remember(value: unknown): void {
-  if (typeof value !== 'string' && typeof value !== 'number') return;
+/** The first `max` units of a text, without cutting a character in two. */
+function start(text: string, max: number): string {
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last < 0xdc00 ? max - 1 : max);
+}
+
+const decodePart = (text: string) => attempt(() => decodeURIComponent(text)) ?? text;
+const decodeForm = (text: string) =>
+  /[%+]/.test(text) ? decodePart(text.replaceAll('+', ' ')) : text;
+
+/* ------------------------------------------- finding credentials in a text */
+
+/** One credential in a text: where it is, and what to remember of it. */
+interface Credential {
+  from: number;
+  to: number;
+  /** What is shown in its place. */
+  mask: string;
+  /** The name it is under. A URL's user info has none. */
+  name?: string;
+  values: string[];
+  /** Held by a field or a form pair itself: not nested, not a URL's parameter. */
+  direct: boolean;
+}
+
+// Where a `name=value` pair or a URL's user info may start. `&amp;` needs no
+// case of its own, since `;` starts a pair.
+const MARK = /[?&;#]|\\u0026|(?::|^|[<"'(=])(?:\\?\/){2}/g;
+const NAME_END = /[=\s&#?;'"\\<>]/g;
+// `'` and `;` are part of a value: better to hide a little too much.
+const VALUE_END = /[\s&#"<>`\\]/g;
+const USER_END = /[\s/?#"<>`\\]/g;
+
+/** Where what starts at `from` ends. An escaped character, such as `\/`, is part of it. */
+function endOf(text: string, from: number, stops: RegExp): number {
+  stops.lastIndex = from;
+  for (let match; (match = stops.exec(text));) {
+    if (match[0] !== '\\') return match.index;
+    const next = text[match.index + 1] ?? ' ';
+    if (text.startsWith('u0026', match.index + 1) || (stops === USER_END && next === '/')) {
+      return match.index;
+    }
+    if (!/\s/.test(next)) stops.lastIndex = match.index + 2;
+  }
+  return text.length;
+}
+
+const JSON_END = ',:{}[] \t\r\n"';
+
+/**
+ * `"name": value` with a secret name, in JSON or text like it. A value is
+ * scanned by hand: a regex for one overflows on a large string. All that is
+ * in an object or array value counts.
+ */
+function jsonFields(text: string, names: Set<string>): Credential[] {
+  const found: Credential[] = [];
+  const colon = /\s*:/y;
+  let done = 0;
+  for (const match of text.matchAll(/"([^"\\\n]{1,100})"\s*:\s*/g)) {
+    const name = match[1]!;
+    const from = match.index + match[0].length;
+    if (match.index < done || !secretName(name, names)) continue;
+    const values: string[] = [];
+    let end = from;
+    let depth = 0;
+    const direct = text[from] !== '{' && text[from] !== '[';
+    do {
+      const c = text[end] ?? '';
+      if (c === '"') {
+        const inside = ++end;
+        for (; end < text.length && text[end] !== '"'; end++) if (text[end] === '\\') end++;
+        const value = text.slice(inside, end);
+        end++;
+        colon.lastIndex = end;
+        // A key of an object inside is not a value.
+        if (!depth || !colon.test(text)) values.push(value);
+      } else if (c === '{' || c === '[') {
+        depth++;
+        end++;
+      } else if (depth && (c === '}' || c === ']')) {
+        depth--;
+        end++;
+      } else if (depth && JSON_END.includes(c)) end++;
+      else {
+        const bare = end;
+        while (end < text.length && !JSON_END.includes(text[end]!)) end++;
+        if (end > bare) values.push(text.slice(bare, end));
+      }
+    } while (depth && end < text.length);
+    if (end === from) continue;
+    done = Math.min(end, text.length);
+    found.push({ from, to: done, mask: `"${MASK}"`, name, values, direct });
+  }
+  return found;
+}
+
+/** A pair's value, when its name is a secret one or it is JSON with a secret field. */
+function pairFound(
+  text: string,
+  name: string,
+  from: number,
+  to: number,
+  names: Set<string>,
+  direct: boolean,
+): Credential | undefined {
+  if (to <= from) return undefined;
+  const value = text.slice(from, to);
+  if (!secretName(name, names)) {
+    const decoded = decodeForm(value);
+    if (!/^\s*[[{]/.test(decoded) || !jsonFields(decoded, names).length) return undefined;
+  }
+  return { from, to, mask: MASK, name, values: [value], direct };
+}
+
+/**
+ * The credentials in a text: the user info of its URLs and their secret
+ * parameters and, with `names`, its `"name": value` fields and, with `form`,
+ * its pairs as a form. One pass of each, however the text is made.
+ */
+function findCredentials(text: string, names: Set<string> | null, form: boolean): Credential[] {
+  const found = names ? jsonFields(text, names) : [];
+  const pairs: Credential[] = [];
+  if (names && form) {
+    let at = 0;
+    // A form's value goes to the next `&`, whatever is in it.
+    for (const part of text.split('&')) {
+      const eq = part.indexOf('=');
+      const name = decodeForm(part.slice(0, Math.max(eq, 0)));
+      const end = at + part.trimEnd().length;
+      const pair = eq < 0 ? undefined : pairFound(text, name, at + eq + 1, end, names, true);
+      if (pair) pairs.push(pair);
+      at += part.length + 1;
+    }
+  }
+  let next = 0;
+  let checked = 0;
+  MARK.lastIndex = 0;
+  for (let match; (match = MARK.exec(text));) {
+    while (pairs[next] && pairs[next]!.to <= match.index) next++;
+    // All of a form's secret value is hidden already.
+    if (pairs[next] && match.index >= pairs[next]!.from) continue;
+    const after = match.index + match[0].length;
+    if (match[0].endsWith('/')) {
+      const at = text.slice(after, endOf(text, after, USER_END)).lastIndexOf('@');
+      if (at > 0) {
+        const to = after + at;
+        const values = [text.slice(after, to)];
+        found.push({ from: after, to, mask: MASK, values, direct: false });
+      }
+      continue;
+    }
+    NAME_END.lastIndex = after;
+    const stop = NAME_END.exec(text);
+    if (stop?.[0] !== '=') continue;
+    const from = stop.index + 1;
+    const name = decodeForm(text.slice(after, stop.index));
+    // Only a value that may matter is read to its end, to stay linear.
+    const json = from >= checked && /^([[{]|%5b|%7b)/i.test(text.slice(from, from + 3));
+    if (!json && !secretName(name, SECRET_PARAMS)) continue;
+    checked = endOf(text, from, VALUE_END);
+    const pair = pairFound(text, name, from, checked, SECRET_PARAMS, false);
+    if (pair) {
+      found.push(pair);
+      MARK.lastIndex = checked;
+    }
+  }
+  return [...found, ...pairs];
+}
+
+// One text is learnt from and then hidden, often more than once.
+let last: { text: string; names: Set<string> | null; form: boolean; found: Credential[] };
+
+/** `findCredentials`, keeping what it last found. */
+function credentials(text: string, names: Set<string> | null, form: boolean): Credential[] {
+  if (last?.text !== text || last.names !== names || last.form !== form) {
+    last = { text, names, form, found: findCredentials(text, names, form) };
+  }
+  return last.found;
+}
+
+/** Whether a whole text looks like a form: `a=1&b=2`. */
+const formLike = (text: string) => /^[^\s=&<>{}]+=\S*\s*$/.test(text);
+
+/* ------------------------------------------------------------------- learn */
+
+/**
+ * Whether a value that nothing says is a secret looks like one: not a word, a
+ * date, a count or an address.
+ */
+function looksSecret(value: string): boolean {
+  if (value.length < MIN_SECRET || /\s/.test(value)) return false;
+  if (/^(\d{4}-\d\d-\d\d|\d\d:\d\d)/.test(value)) return false;
+  if (/^([a-z][a-z0-9+.-]*:)?\/\//i.test(value)) return false;
+  if (/^-?[\d.]+$/.test(value)) return value.replace(/\D/g, '').length >= 16;
+  if (/\d/.test(value) && /\p{L}/u.test(value)) return true;
+  const mixed = value !== value.toLowerCase() && value !== value.toUpperCase();
+  return value.length >= 16 && (mixed || /[^\p{L}]/u.test(value));
+}
+
+/**
+ * Keeps a secret, and its encoded forms, to replace wherever it comes back.
+ * `strong`: it is one whatever it looks like (but under `key` or `code`).
+ */
+function remember(value: unknown, strong: boolean, name = ''): void {
+  if (!['string', 'number', 'bigint'].includes(typeof value)) return;
   const s = String(value);
   if (s.length < MIN_SECRET || s === MASK || remembered.has(s)) return;
+  if ((!strong || weakName(name)) && !looksSecret(s)) return;
   const encoded = attempt(() => encodeURIComponent(s));
   const forms = [
     s,
@@ -114,210 +345,198 @@ function remember(value: unknown): void {
   for (const form of forms) if (form && form.length >= MIN_SECRET) remembered.add(form);
 }
 
-/** Names that often hold no credential: see `rememberNamed`. */
-const WEAK_NAMES = new Set(['key', 'code']);
-
-/** The part that names the field: `password` in `user[password]`. */
-const lastName = (name: string) =>
-  name
-    .split(/[[\].]/)
-    .filter(Boolean)
-    .at(-1) ?? name;
-
-const looksSecret = (value: string) => /\d/.test(value) || value.length >= 16;
-
-/**
- * `remember`, for a value found under `name`. Under `key` or `code` an
- * ordinary word is often no credential, and replacing it everywhere would
- * spoil later output.
- */
-function rememberNamed(name: string, value: unknown): void {
-  if (WEAK_NAMES.has(plainName(lastName(name))) && !looksSecret(String(value))) return;
-  remember(value);
+/** The value of a secret field or parameter. `request`: the call carried it. */
+function rememberField(name: string, value: unknown, request: boolean, direct: boolean): void {
+  const sure =
+    direct &&
+    typeof value === 'string' &&
+    SURE_FIELDS.has(plainName(lastName(name))) &&
+    !TYPE_WORDS.has(value);
+  remember(value, request || sure, name);
 }
 
-/** `text` with every remembered secret replaced, overlapping ones as one. */
-function replaceRemembered(text: string): string {
-  const spans: [number, number][] = [];
-  // Every place each one is, then merged: a secret inside or across another
-  // leaves no part of either.
+/** `user:password`: both together, and the one that is the secret. */
+function rememberUser(userinfo: string, strong: boolean): void {
+  const colon = userinfo.indexOf(':');
+  // A name alone is mostly just a name.
+  if (colon < 0) return remember(userinfo, false);
+  const password = userinfo.slice(colon + 1);
+  remember(userinfo, strong);
+  remember(password, strong);
+  // A token goes in the user name: `token:@host`, `token:x-oauth-basic@host`.
+  if (password === '' || password === 'x-oauth-basic') remember(userinfo.slice(0, colon), strong);
+}
+
+/** A value without what a sentence or a quoted text may have put after it. */
+function trimmed(value: string): string {
+  let end = value.length;
+  while (end && '.,;:!?)]}\'"\\'.includes(value[end - 1]!)) end--;
+  return value.slice(0, end);
+}
+
+/** LEARN from a text as it arrived. `request`: the call carried it. */
+function learnText(
+  text: string,
+  names: Set<string> | null,
+  request: boolean,
+  form = formLike(text),
+): void {
+  for (const { name, values, direct } of credentials(text, names, form)) {
+    for (const value of values) {
+      if (name === undefined) {
+        for (const user of [value, decodePart(value)]) rememberUser(user, request);
+        continue;
+      }
+      for (const part of [value, trimmed(value), value.split(/\\[nrt"]/)[0]!]) {
+        const unescaped = attempt(() => JSON.parse(`"${part}"`) as unknown);
+        for (const made of [part, decodePart(part), decodeForm(part), unescaped]) {
+          rememberField(name, made, request, direct);
+        }
+      }
+      // JSON written into a URL or a form has its own secret fields.
+      const inside = decodeForm(value);
+      if (inside === text || !/^\s*[[{]/.test(inside)) continue;
+      for (const field of jsonFields(inside, names ?? SECRET_PARAMS)) {
+        for (const v of field.values) rememberField(field.name!, v, request, field.direct);
+      }
+    }
+  }
+}
+
+/** LEARN from a header of the call, or with `request` false of its answer. */
+function learnHeader(name: string, value: string, request: boolean): void {
+  const all = str(value).trim();
+  if (!sensitiveHeader(name)) return learnText(all, null, request);
+  const lower = name.toLowerCase();
+  const strong = request || lower === 'set-cookie';
+  remember(all, strong);
+  if (/^(proxy-)?authorization$/.test(lower)) {
+    const match = /^(\S+)\s+(.+)$/s.exec(all);
+    if (!match) return;
+    remember(match[2], strong);
+    if (match[1]!.toLowerCase() !== 'basic') return;
+    const decoded = attempt(() =>
+      new TextDecoder().decode(Uint8Array.from(atob(match[2]!), c => c.charCodeAt(0))),
+    );
+    if (decoded !== undefined) rememberUser(decoded, strong);
+  } else if (/^(set-)?cookie$/.test(lower)) {
+    const pairs = lower === 'cookie' ? all.split(';') : all.split(';').slice(0, 1);
+    for (const pair of pairs) {
+      const cookie = pair.slice(pair.indexOf('=') + 1).trim();
+      remember(cookie, strong);
+      remember(cookie.replace(/^"(.*)"$/, '$1'), strong);
+    }
+  }
+}
+
+/**
+ * LEARN from a value: what is in its secret fields, and what is written into
+ * its texts. `request`: the call carried it.
+ */
+function learn(value: unknown, names: Set<string>, request: boolean): void {
+  interface Item {
+    value: unknown;
+    /** The secret name it is under. */
+    under?: string;
+    direct: boolean;
+  }
+  const todo: Item[] = [{ value, direct: false }];
+  // An object may be both in a secret field and outside one.
+  const seen = [new Set<unknown>(), new Set<unknown>()];
+  while (todo.length) {
+    const { value: at, under, direct } = todo.pop()!;
+    const json = asJson(at);
+    if (typeof json === 'string') learnText(json, names, request);
+    if (under !== undefined) rememberField(under, json, request, direct);
+    if (json === null || typeof json !== 'object' || ArrayBuffer.isView(json)) continue;
+    const done = seen[under === undefined ? 0 : 1]!;
+    if (done.has(at)) continue;
+    done.add(at);
+    const { segment, count, pairs } = partsOf(json);
+    for (const [key, child] of pairs(count)) {
+      const named =
+        (segment === 'key' || segment === 'map') &&
+        typeof key === 'string' &&
+        secretName(key, names);
+      // The outer name counts, unless it is a weak one, or this one is sure.
+      const mine =
+        named &&
+        (under === undefined || weakName(under) || SURE_FIELDS.has(plainName(lastName(key))));
+      todo.push({ value: child, under: mine ? key : under, direct: mine });
+    }
+  }
+}
+
+/* -------------------------------------------------------------------- hide */
+
+/**
+ * Where `secret` is in `text`, overlaps too. A long one is found by Knuth,
+ * Morris and Pratt's search: `indexOf` can take the secret's length at every
+ * place in a text that repeats itself.
+ */
+function* placesOf(text: string, secret: string): Generator<number> {
+  const size = secret.length;
+  if (size <= 256) {
+    for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) yield at;
+    return;
+  }
+  if (size > text.length) return;
+  const back = new Int32Array(size);
+  const step = (matched: number, c: string) => {
+    while (matched && c !== secret[matched]) matched = back[matched - 1]!;
+    return c === secret[matched] ? matched + 1 : matched;
+  };
+  for (let i = 1; i < size; i++) back[i] = step(back[i - 1]!, secret[i]!);
+  for (let i = 0, matched = 0; i < text.length; i++) {
+    matched = step(matched, text[i]!);
+    if (matched < size) continue;
+    yield i - size + 1;
+    matched = back[size - 1]!;
+  }
+}
+
+/**
+ * HIDE: `text` with its credentials, and every remembered secret, replaced.
+ * Both are found in the text as it is, and what overlaps goes as one.
+ */
+function hide(text: string, names: Set<string> | null, form: boolean): string {
+  const spans: [number, number, string][] = credentials(text, names, form).map(
+    ({ from, to, mask }) => [from, to, mask],
+  );
   for (const secret of remembered) {
-    for (let i = text.indexOf(secret); i !== -1; i = text.indexOf(secret, i + 1)) {
-      spans.push([i, i + secret.length]);
+    let last: [number, number, string] | undefined;
+    for (const from of placesOf(text, secret)) {
+      // One span for places that run into each other: a text may hold millions.
+      if (last && from <= last[1]) last[1] = from + secret.length;
+      else spans.push((last = [from, from + secret.length, MASK]));
     }
   }
   if (!spans.length) return text;
   spans.sort((a, b) => a[0] - b[0]);
   let out = '';
   let done = 0;
-  let [start, end] = spans[0]!;
-  for (const [from, to] of [...spans.slice(1), [Infinity, Infinity] as const]) {
-    if (from <= end) {
-      end = Math.max(end, to);
+  let [from, to, mask] = spans[0]!;
+  for (const span of spans) {
+    if (span[0] <= to) {
+      to = Math.max(to, span[1]);
       continue;
     }
-    out += text.slice(done, start) + MASK;
-    done = end;
-    [start, end] = [from, to];
+    out += text.slice(done, from) + mask;
+    done = to;
+    [from, to, mask] = span;
   }
-  return out + text.slice(done);
-}
-
-/** `a=1&key=…` with the values of the secret names hidden. */
-function hidePairs(pairs: string, names: Set<string>): string {
-  return pairs
-    .split('&')
-    .map(pair => {
-      const eq = pair.indexOf('=');
-      if (eq < 0 || eq === pair.length - 1) return pair;
-      const name = decodeForm(pair.slice(0, eq));
-      const value = pair.slice(eq + 1);
-      const decoded = decodeForm(value);
-      // A value may be JSON with a secret field inside it.
-      const holds = /^\s*[[{]/.test(decoded) && hideJsonText(decoded, names) !== decoded;
-      if (!holds && !secretName(name, names)) return pair;
-      for (const form of [value, decodePart(value), decoded]) rememberNamed(name, form);
-      return pair.slice(0, eq + 1) + MASK;
-    })
-    .join('&');
-}
-
-/**
- * Credentials in any URL written into `text`, hidden and remembered. The
- * slashes and `&` may be escaped, as in JSON or HTML.
- */
-function hideUrls(text: string): string {
-  let out = text;
-  if (out.includes('@')) {
-    // From the `://`, not the scheme: a pattern that starts with the scheme
-    // takes quadratic time on a long run of letters.
-    out = out.replace(
-      /(:(?:\\?\/){2})([^\s/?#'"\\<>]*)@/g,
-      (_, start: string, userinfo: string) => {
-        rememberUrlUser(userinfo);
-        return `${start}${MASK}@`;
-      },
-    );
-  }
-  if (!out.includes('=')) return out;
-  return out.replace(
-    /(&amp;|\\u0026|[?&#])([^=&#?;\s'"\\<>]+)=([^&#\s'"\\<>]+)/g,
-    (all, mark: string, name: string, value: string) => {
-      if (!secretName(decodeForm(name), SECRET_PARAMS)) return all;
-      // Also without the punctuation of a sentence around it.
-      for (const part of [value, value.replace(/[.,;:!?)\]}]+$/, '')]) {
-        for (const form of [part, decodePart(part), decodeForm(part)]) {
-          rememberNamed(decodeForm(name), form);
-        }
-      }
-      return `${mark}${name}=${MASK}`;
-    },
-  );
-}
-
-/** A URL's `user:password`, or a key given as the user. */
-function rememberUrlUser(userinfo: string): void {
-  for (const form of [userinfo, decodePart(userinfo)]) {
-    const colon = form.indexOf(':');
-    // A name alone is mostly just a name.
-    if (colon >= 0) rememberUser(form);
-    else if (looksSecret(form)) remember(form);
-  }
+  return out + text.slice(done, from) + mask + text.slice(to);
 }
 
 /** A text to show: no credentials in its URLs, no secret seen before. */
-function scrub(text: string): string {
-  return replaceRemembered(hideUrls(text));
-}
-
-/** A URL as it may be shown: no user info, secret parameters hidden. */
-function hideUrl(url: string): string {
-  const noUser = url.replace(
-    /^([a-z][a-z0-9+.-]*:\/\/|\/\/)([^/?#]*)@/i,
-    (_, start: string, userinfo: string) => {
-      rememberUrlUser(userinfo);
-      return `${start}${MASK}@`;
-    },
-  );
-  const [, head, query, fragment] = /^([^?#]*)(\?[^#]*)?(#.*)?$/s.exec(noUser)!;
-  const part = (text: string | undefined) =>
-    text ? text[0] + hidePairs(text.slice(1), SECRET_PARAMS) : '';
-  return scrub(head! + part(query) + part(fragment));
-}
-
-/**
- * `"name": value` in text that wasn't read as JSON, such as lines of it. A
- * value is scanned by hand: a regex for one overflows on a large string.
- * Everything inside an object or array value is remembered and hidden.
- */
-function hideJsonText(text: string, names: Set<string>): string {
-  let out = '';
-  let done = 0;
-  const colon = /\s*:/y;
-  const between = ',:{}[] \t\r\n';
-  for (const match of text.matchAll(/"([^"\\\n]{1,100})"\s*:\s*/g)) {
-    const name = match[1]!;
-    const start = match.index + match[0].length;
-    if (match.index < done || !secretName(name, names)) continue;
-    let end = start;
-    let depth = 0;
-    do {
-      const c = text[end]!;
-      if (c === '"') {
-        const from = ++end;
-        for (; end < text.length && text[end] !== '"'; end++) if (text[end] === '\\') end++;
-        const value = text.slice(from, end);
-        end++;
-        colon.lastIndex = end;
-        // A key of an object inside is not a value.
-        if (depth && colon.test(text)) continue;
-        rememberNamed(name, value);
-        rememberNamed(name, attempt(() => JSON.parse(`"${value}"`) as unknown) ?? value);
-      } else if (c === '{' || c === '[') {
-        depth++;
-        end++;
-      } else if (depth && (c === '}' || c === ']')) {
-        depth--;
-        end++;
-      } else if (depth && between.includes(c)) end++;
-      else {
-        const from = end;
-        while (end < text.length && !`${between}"`.includes(text[end]!)) end++;
-        if (end > from) rememberNamed(name, text.slice(from, end));
-      }
-    } while (depth && end < text.length);
-    if (end === start) continue;
-    out += `${text.slice(done, start)}"${MASK}"`;
-    done = end;
-  }
-  return out + text.slice(done);
-}
-
-/** Whether a whole text looks like a form: `a=1&b=2`. */
-const formLike = (text: string) => /^[^\s=&<>{}]+=\S*\s*$/.test(text);
-
-/**
- * The secrets named in a text (in its URLs, as a form's fields, as JSON
- * fields), hidden and remembered.
- */
-function hideNamed(text: string, names: Set<string>, form = formLike(text)): string {
-  const urls = hideUrls(text);
-  return hideJsonText(form ? hidePairs(urls, names) : urls, names);
-}
+const scrub = (text: string) => hide(text, null, false);
 
 /** A text to show that may name its secrets: an answer, a body, an error's reason. */
-function hideText(text: string, names = SECRET_FIELDS, form?: boolean): string {
-  return replaceRemembered(hideNamed(text, names, form));
-}
+const hideText = (text: string, names = SECRET_FIELDS, form = formLike(text)) =>
+  hide(text, names, form);
 
-/** A text body: a login answer may be a form, or JSON that didn't parse. */
-function hideBodyText(text: string, mime: string): string {
-  return hideText(
-    text,
-    SECRET_FIELDS,
-    mime === 'application/x-www-form-urlencoded' || formLike(text),
-  );
-}
+/** Whether a text body is read as a form: a login answer may be one. */
+const isForm = (text: string, mime: string) => mime === FORM || formLike(text);
 
 /** Own enumerable data, on an object that any key (`__proto__` too) is safe on. */
 function put(into: object, key: string | number, value: unknown): void {
@@ -358,38 +577,6 @@ function clean(value: unknown, names: Set<string>): unknown {
   return top[0];
 }
 
-/**
- * Remembers the secrets in a value, before any of it is shown: the values of
- * its secret fields, with all that is inside them, and those written into
- * its texts.
- */
-function learn(value: unknown, names: Set<string>): void {
-  // Each value, with the name of the secret field it is in.
-  const todo: [unknown, string | undefined][] = [[value, undefined]];
-  const seen = new Set<object>();
-  while (todo.length) {
-    const [v, under] = todo.pop()!;
-    if (typeof v === 'string') hideNamed(v, names);
-    if (under !== undefined && (typeof v === 'string' || typeof v === 'number')) {
-      rememberNamed(under, v);
-    }
-    if (v === null || typeof v !== 'object' || seen.has(v) || ArrayBuffer.isView(v)) continue;
-    seen.add(v);
-    const entries =
-      attempt((): [unknown, unknown][] => {
-        if (tag(v) === 'Map') return [...(v as Map<unknown, unknown>)];
-        if (tag(v) === 'Set') return [...(v as Set<unknown>)].map(x => ['', x]);
-        return Object.entries(v);
-      }) ?? [];
-    for (const [k, child] of entries) {
-      const named = !Array.isArray(v) && typeof k === 'string' && secretName(k, names);
-      // The outer name counts, unless it is a weak one and this one isn't.
-      const outer = under !== undefined && !WEAK_NAMES.has(plainName(lastName(under)));
-      todo.push([child, named && !outer ? k : under]);
-    }
-  }
-}
-
 /* ----------------------------------------------------------------- output */
 
 const MAX_CHILDREN = 50;
@@ -417,10 +604,14 @@ interface Output {
   text: string;
 }
 
+/** A long text, cut with a line that says so. */
+const cutOff = (text: string, max: number) =>
+  text.length > max ? `${start(text, max)}\n… (cut)` : text;
+
 function bundle({ html, text }: Output) {
   return {
     'text/html': `${CSS}<div class="gm-probe">${html}</div>`,
-    'text/plain': text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n… (cut)` : text,
+    'text/plain': cutOff(text, MAX_TEXT),
   };
 }
 
@@ -437,12 +628,13 @@ export class Card {
 
 /** `text`, already scrubbed, cut to `max` characters. */
 const cut = (text: string, max = MAX_STRING) =>
-  text.length > max ? `${text.slice(0, max)}… (${text.length} characters)` : text;
+  text.length > max ? `${start(text, max)}… (${text.length} characters)` : text;
 
 /** Any text to be shown: scrubbed, then cut. */
-const show = (value: unknown, max = MAX_STRING) => cut(scrub(String(value)), max);
+const show = (value: unknown, max = MAX_STRING) => cut(scrub(str(value)), max);
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string) =>
+  `${n} ${n === 1 ? word : word === 'entry' ? 'entries' : `${word}s`}`;
 
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -505,6 +697,59 @@ const hiddenIf = (key: unknown, value: unknown) =>
     ? HIDDEN
     : value;
 
+/**
+ * What a value is walked as, by `learn` and `look` alike: a Reply's data, or
+ * what `toJSON` gives.
+ */
+function asJson(value: unknown): unknown {
+  if (value instanceof Reply) return value.data;
+  if (typeof value !== 'object' || value === null) return value;
+  const json = attempt(() => {
+    const { toJSON } = value as { toJSON?: unknown };
+    return typeof toJSON === 'function' ? (toJSON.call(value) as unknown) : undefined;
+  });
+  return json === undefined ? value : json;
+}
+
+/** The parts of an object, for `learn` and `look` alike. */
+function partsOf(value: object): {
+  type: string;
+  word: string;
+  segment: Segment;
+  count: number;
+  pairs: (max: number) => [unknown, unknown][];
+} {
+  if (Array.isArray(value)) {
+    const pairs = (max: number) =>
+      value.slice(0, max).map((v, i): [unknown, unknown] => [i, v as unknown]);
+    return { type: 'array', word: 'item', segment: 'index', count: value.length, pairs };
+  }
+  const kind = tag(value);
+  if (kind === 'Map') {
+    const map = value as Map<unknown, unknown>;
+    const pairs = (max: number) => [...map].slice(0, max);
+    return { type: 'Map', word: 'entry', segment: 'map', count: map.size, pairs };
+  }
+  if (kind === 'Set') {
+    const set = value as Set<unknown>;
+    const pairs = (max: number) => [...set].slice(0, max).map((v, i): [unknown, unknown] => [i, v]);
+    return { type: 'Set', word: 'item', segment: 'set', count: set.size, pairs };
+  }
+  const object = value as Record<string, unknown>;
+  const keys = Object.keys(object);
+  if (kind === 'Error') keys.unshift('name', 'message');
+  const pairs = (max: number) =>
+    keys.slice(0, max).map((key): [unknown, unknown] => {
+      try {
+        return [key, object[key]];
+      } catch {
+        // A getter's error is not worth showing, and may hold anything.
+        return [key, '[throws]'];
+      }
+    });
+  return { type: 'object', word: 'key', segment: 'key', count: keys.length, pairs };
+}
+
 /** How one value shows: as text, or as something with children. */
 function look(value: unknown): Look {
   // As `JSON.stringify` shows it: a text answer by its content type.
@@ -532,41 +777,12 @@ function look(value: unknown): Look {
   if (ArrayBuffer.isView(value) || kind === 'ArrayBuffer') {
     return leaf(`${(value as ArrayBuffer).byteLength} bytes`);
   }
-  if (Array.isArray(value)) {
-    return branch('array', value.length, 'item', max =>
-      value.slice(0, max).map((v, i) => ({ segment: 'index', key: i, value: v })),
-    );
-  }
-  if (kind === 'Map') {
-    const map = value as Map<unknown, unknown>;
-    return branch('Map', map.size, 'entry', max =>
-      [...map].slice(0, max).map(([k, v]) => ({ segment: 'map', key: k, value: hiddenIf(k, v) })),
-    );
-  }
-  if (kind === 'Set') {
-    const set = value as Set<unknown>;
-    return branch('Set', set.size, 'item', max =>
-      [...set].slice(0, max).map((v, i) => ({ segment: 'set', key: i, value: v })),
-    );
-  }
-  const object = value as Record<string, unknown>;
-  const toJSON = attempt(() => object.toJSON);
-  if (typeof toJSON === 'function') {
-    const json = attempt(() => toJSON.call(object) as unknown);
-    if (json !== undefined && json !== object) return look(json);
-  }
-  const keys = Object.keys(object);
-  if (kind === 'Error') keys.unshift('name', 'message');
-  return branch('object', keys.length, 'key', max =>
-    keys.slice(0, max).map(key => {
-      let child: unknown = '[throws]';
-      try {
-        child = object[key];
-      } catch {
-        // A getter's error is not worth showing, and may hold anything.
-      }
-      return { segment: 'key', key, value: hiddenIf(key, child) };
-    }),
+  const json = asJson(value);
+  if (json !== value) return look(json);
+  const { type, word, segment, count, pairs } = partsOf(value);
+  const named = segment === 'key' || segment === 'map';
+  return branch(type, count, word, max =>
+    pairs(max).map(([key, v]) => ({ segment, key, value: named ? hiddenIf(key, v) : v })),
   );
 }
 
@@ -617,7 +833,7 @@ function entry(value: unknown, label: string, above?: Shown): Shown {
 
 function lineOf({ depth, label, look: node, note, width }: Shown): string {
   const text = `${'  '.repeat(depth)}${label}: ${note || ('leaf' in node ? node.leaf : node.summary)}`;
-  return text.length > width ? `${text.slice(0, width - 1)}…` : text;
+  return text.length > width ? `${start(text, width - 1)}…` : text;
 }
 
 /**
@@ -749,7 +965,7 @@ function search(value: unknown, find: string | RegExp): Output {
  */
 export function inspect(value: unknown, find?: string | RegExp): Card {
   return new Card(() => {
-    learn(value, SECRET_FIELDS);
+    learn(value, SECRET_FIELDS, false);
     if (find !== undefined) return search(value, find);
     const node = look(value);
     const summary = 'leaf' in node ? node.leaf : node.summary;
@@ -797,14 +1013,14 @@ function fieldsOf(value: unknown, depth: number): Field[] {
       let example = '';
       if (hidden && full.length) example = MASK;
       else if (typeof first === 'string') example = JSON.stringify(hideText(first));
-      else if (first !== undefined) example = scrub(String(first));
+      else if (first !== undefined) example = scrub(str(first));
       const field = join(prefix, { segment: 'key', key, value: undefined });
       fields.push({
         field,
         types: [...types].join(' or '),
         present: full.length,
         of: objects.length,
-        example: example.slice(0, 60),
+        example: start(example, 60),
       });
       if (hidden || level >= depth) continue;
       walk(full, field, level + 1);
@@ -835,7 +1051,7 @@ export class Shape {
 /** The fields of a value (an array is taken as rows), `depth` levels down. */
 export function shape(value: unknown, { depth = 3 }: { depth?: number } = {}): Shape {
   const data = value instanceof Reply ? value.data : value;
-  learn(data, SECRET_FIELDS);
+  learn(data, SECRET_FIELDS, false);
   return new Shape(fieldsOf(data, Math.min(Math.max(depth, 1), 32)));
 }
 
@@ -865,14 +1081,7 @@ interface Answer {
   bytes: number;
 }
 
-function hideHeader(name: string, value: string): string {
-  if (sensitiveHeader(name)) return MASK;
-  if (/^(location|content-location|refresh)$/i.test(name)) return hideUrl(value);
-  if (/^link$/i.test(name)) {
-    return scrub(value.replace(/<([^>]*)>/g, (_, url: string) => `<${hideUrl(url)}>`));
-  }
-  return scrub(value);
-}
+const hideHeader = (name: string, value: string) => (sensitiveHeader(name) ? MASK : scrub(value));
 
 function headerObject(headers: Headers): Record<string, string> {
   const out: Record<string, string> = {};
@@ -896,7 +1105,7 @@ function python(value: unknown): string {
 
 function asCode(kind: 'curl' | 'fetch' | 'python', sent: Sent, bodyKind?: BodyKind): string {
   const method = scrub(sent.method);
-  const url = hideUrl(sent.url);
+  const url = scrub(sent.url);
   let headers = Object.entries(sent.headers).map(([k, v]) => [scrub(k), scrub(v)] as const);
   // Each tool writes its own boundary.
   if (bodyKind === 'multipart') headers = headers.filter(([k]) => k !== 'content-type');
@@ -975,7 +1184,7 @@ export class Reply {
     this.status = answer.status;
     this.statusText = scrub(answer.statusText);
     this.ok = answer.status >= 200 && answer.status < 300;
-    this.url = hideUrl(answer.url);
+    this.url = scrub(answer.url);
     this.ms = answer.ms;
     this.bytes = answer.bytes;
     this.request = answer.sent;
@@ -1011,17 +1220,20 @@ export class Reply {
       status,
       statusText: scrub(statusText),
       ok,
-      url: hideUrl(url),
+      url: scrub(url),
       ms,
       bytes,
       request: {
         method: scrub(request.method),
-        url: hideUrl(request.url),
+        url: scrub(request.url),
         headers: copy(request.headers),
         ...('body' in request ? { body: copy(request.body) } : {}),
       },
       headers: copy(headers),
-      data: typeof data === 'string' ? hideBodyText(data, mimeOf(this.#raw)) : copy(data),
+      data:
+        typeof data === 'string'
+          ? hideText(data, SECRET_FIELDS, isForm(data, mimeOf(this.#raw)))
+          : copy(data),
     };
   }
 
@@ -1041,8 +1253,7 @@ export class Reply {
     const mime = mimeOf(this.#raw);
     if (data === null && !this.bytes) return { html: '<div class="dim">No body</div>', text: '' };
     if (typeof data === 'string') {
-      const text = hideBodyText(data, mime);
-      const shown = text.length > MAX_RAW ? `${text.slice(0, MAX_RAW)}\n… (cut)` : text;
+      const shown = cutOff(hideText(data, SECRET_FIELDS, isForm(data, mime)), MAX_RAW);
       return { html: `<pre>${esc(shown)}</pre>`, text: shown };
     }
     if (tag(data) === 'Uint8Array') {
@@ -1064,7 +1275,7 @@ export class Reply {
 
   [DISPLAY]() {
     const sent = this.request;
-    const url = hideUrl(sent.url);
+    const url = scrub(sent.url);
     const status = `${this.status} ${scrub(this.statusText)}`.trim();
     const facts = `${this.ms} ms · ${size(this.bytes)}`;
     const redirect = this.#redirected ? `Redirected to ${show(this.url, MAX_TEXT)}` : '';
@@ -1088,10 +1299,7 @@ export class Reply {
         body.html,
         headers('Response headers', this.headers),
         headers('Request headers', sent.headers),
-        fold(
-          'curl',
-          `<pre>${esc(curl.length > MAX_RAW ? `${curl.slice(0, MAX_RAW)}\n… (cut)` : curl)}</pre>`,
-        ),
+        fold('curl', `<pre>${esc(cutOff(curl, MAX_RAW))}</pre>`),
       ].join(''),
       text: [...head, body.text].filter(Boolean).join('\n'),
     });
@@ -1194,7 +1402,7 @@ function encodeBody(body: unknown, headers: Headers): Encoded {
   };
   const json = (text: string): Encoded => {
     const value = JSON.parse(text) as unknown;
-    learn(value, SECRET_PARAMS);
+    learn(value, SECRET_PARAMS, true);
     return { send: text, shown: clean(value, SECRET_PARAMS), kind: 'json' };
   };
   if (!isRaw(body)) {
@@ -1208,6 +1416,8 @@ function encodeBody(body: unknown, headers: Headers): Encoded {
         ? 'text/plain;charset=UTF-8'
         : 'application/x-www-form-urlencoded;charset=UTF-8',
     );
+    const form = /x-www-form-urlencoded/i.test(type) || formLike(text);
+    learnText(text, SECRET_PARAMS, true, form);
     if (/json/i.test(type) || /^\s*[[{]/.test(text)) {
       const parsed = attempt(() => json(text));
       if (parsed) {
@@ -1219,16 +1429,15 @@ function encodeBody(body: unknown, headers: Headers): Encoded {
         return same ? { send: text, shown: text, kind: 'text' } : parsed;
       }
     }
-    const form = /x-www-form-urlencoded/i.test(type) || formLike(text);
     return { send: text, shown: hideText(text, SECRET_PARAMS, form), kind: 'text' };
   }
   if (kind === 'FormData') {
     const fields: Record<string, unknown> = {};
     for (const [name, value] of body as FormData) {
       const shown = typeof value === 'string' ? value : `file, ${value.size} bytes`;
-      if (secretName(name, SECRET_PARAMS) && typeof value === 'string') rememberNamed(name, value);
       put(fields, name, Object.hasOwn(fields, name) ? [fields[name], shown].flat() : shown);
     }
+    learn(fields, SECRET_PARAMS, true);
     return { send: body as FormData, shown: clean(fields, SECRET_PARAMS), kind: 'multipart' };
   }
   if (body instanceof Blob && body.type) contentType(body.type);
@@ -1247,42 +1456,6 @@ function headerEntries(headers: HeadersInit | undefined): [string, string][] {
   return Object.entries(headers).filter(([, v]) => v !== undefined) as [string, string][];
 }
 
-function rememberCredential(name: string, value: string): void {
-  if (!sensitiveHeader(name)) return;
-  const all = String(value).trim();
-  remember(all);
-  if (/^(proxy-)?authorization$/i.test(name)) {
-    const match = /^(\S+)\s+(.+)$/s.exec(all);
-    if (!match) return;
-    remember(match[2]);
-    if (match[1]!.toLowerCase() === 'basic') {
-      const decoded = attempt(() =>
-        new TextDecoder().decode(Uint8Array.from(atob(match[2]!), c => c.charCodeAt(0))),
-      );
-      if (decoded !== undefined) rememberUser(decoded);
-    }
-  }
-  if (/^(set-)?cookie$/i.test(name)) {
-    const pairs = name.toLowerCase() === 'cookie' ? all.split(';') : all.split(';').slice(0, 1);
-    for (const pair of pairs) {
-      const value = pair.slice(pair.indexOf('=') + 1).trim();
-      remember(value);
-      remember(value.replace(/^"(.*)"$/, '$1'));
-    }
-  }
-}
-
-/** `user:password`: both together, and the one that is the secret. */
-function rememberUser(userinfo: string): void {
-  const colon = userinfo.indexOf(':');
-  const user = colon < 0 ? userinfo : userinfo.slice(0, colon);
-  const password = colon < 0 ? '' : userinfo.slice(colon + 1);
-  remember(userinfo);
-  remember(password);
-  // A token goes in the user name: `token:@host`, `token:x-oauth-basic@host`.
-  if (password === '' || password === 'x-oauth-basic') remember(user);
-}
-
 function reasonOf(error: unknown): string {
   const parts: string[] = [];
   let at = error as { message?: unknown; code?: unknown; cause?: unknown; errors?: unknown[] };
@@ -1291,7 +1464,9 @@ function reasonOf(error: unknown): string {
     if (text && !parts.includes(text)) parts.push(text);
     at = (at.cause ?? at.errors?.[0]) as typeof at;
   }
-  return cut(hideText(parts.join(': ') || 'the request failed', SECRET_PARAMS), 1000);
+  const reason = parts.join(': ') || 'the request failed';
+  learnText(reason, SECRET_PARAMS, false);
+  return cut(hideText(reason, SECRET_PARAMS), 1000);
 }
 
 /** A kernel in a web page: the browser's rules (CORS) apply to its calls. */
@@ -1321,21 +1496,25 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
   let basic: string | undefined;
   if (target.username || target.password) {
     const userinfo = `${decodePart(target.username)}:${decodePart(target.password)}`;
-    rememberUser(userinfo);
-    remember(target.password);
-    if (!target.password) remember(target.username);
+    rememberUser(userinfo, true);
+    remember(target.password, true);
+    if (!target.password) remember(target.username, true);
     basic = base64(new TextEncoder().encode(userinfo));
-    remember(basic);
+    remember(basic, true);
     target.username = '';
     target.password = '';
   }
-  // Remembers the secret parameters.
-  const shownUrl = hideUrl(target.href);
+  learnText(target.href, null, true);
+  // As a form too: a real parameter's value goes to the next `&`.
+  for (const part of [target.search, target.hash]) {
+    learnText(part.slice(1), SECRET_PARAMS, true, true);
+  }
+  const shownUrl = scrub(target.href);
   const headers = new Headers();
   const failure = (reason: string) =>
     new Error(`probe.fetch: ${scrub(method)} ${scrub(shownUrl)} failed: ${reason}`);
   const given = headerEntries(init.headers);
-  for (const [name, value] of given) rememberCredential(name, value);
+  for (const [name, value] of given) learnHeader(name, value, true);
   for (const [name, value] of given) {
     try {
       headers.append(name, value);
@@ -1384,15 +1563,14 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
   }
   const ms = Math.round(performance.now() - start);
   const data = readData(bytes, response.headers);
-  for (const [name, value] of response.headers) {
-    // A short number is a count, such as a rate limit's tokens left.
-    if (!/^\d{1,15}$/.test(value.trim())) rememberCredential(name, value);
-  }
-  if (rememberAnswer) {
-    learn(data, SECRET_FIELDS);
-    if (typeof data === 'string') hideBodyText(data, mimeOf(response.headers));
-  }
+  for (const [name, value] of response.headers) learnHeader(name, value, false);
   const finalUrl = response.url || target.href;
+  learnText(finalUrl, null, false);
+  if (rememberAnswer) {
+    if (typeof data === 'string') {
+      learnText(data, SECRET_FIELDS, false, isForm(data, mimeOf(response.headers)));
+    } else learn(data, SECRET_FIELDS, false);
+  }
   const reply = new Reply({
     sent,
     kind: encoded.kind,
@@ -1449,12 +1627,13 @@ const isObject = (value: unknown): value is Record<string, Json> =>
 const listOf = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 
 /** A value as it goes in a path, query or form. */
-const asText = (value: unknown): string =>
-  tag(value) === 'Date'
-    ? (value as Date).toISOString()
-    : ['object', 'function', 'symbol'].includes(typeof value) && value !== null
-      ? toJson(value)
-      : String(value);
+function asText(value: unknown): string {
+  const json = asJson(value);
+  if (typeof json === 'string') return json;
+  return ['object', 'function', 'symbol'].includes(typeof json) && json !== null
+    ? toJson(value)
+    : String(json);
+}
 
 const mediaType = (type: string) => type.split(';')[0]!.trim().toLowerCase();
 const isJsonType = (type: string) => /^application\/json$|\+json$/.test(mediaType(type));
@@ -1604,22 +1783,24 @@ interface ApiOptions {
   documentUrl: string | undefined;
 }
 
-/** Whether a request body has a field that holds a credential. */
+/** Whether a request body, as it is sent, holds a credential. */
 function holdsSecret(body: unknown): boolean {
   if (tag(body) === 'String' || tag(body) === 'URLSearchParams') {
-    const text = String(body);
-    return hideNamed(text, SECRET_PARAMS, true) !== text;
+    return credentials(String(body), SECRET_PARAMS, true).length > 0;
   }
   const todo: unknown[] = [body];
   const seen = new Set<object>();
   while (todo.length) {
-    const value = todo.pop();
+    // As it will be sent: what `toJSON` gives.
+    const value = asJson(todo.pop());
     if (value === null || typeof value !== 'object' || seen.has(value)) continue;
     seen.add(value);
-    const entries: [string, unknown][] =
-      tag(value) === 'FormData' ? [...(value as FormData)] : Object.entries(value);
-    for (const [name, child] of entries) {
-      if (!Array.isArray(value) && child != null && secretName(name, SECRET_PARAMS)) return true;
+    const pairs: [unknown, unknown][] =
+      tag(value) === 'FormData'
+        ? [...(value as FormData)]
+        : partsOf(value).pairs(partsOf(value).count);
+    for (const [name, child] of pairs) {
+      if (typeof name === 'string' && child != null && secretName(name, SECRET_PARAMS)) return true;
       todo.push(child);
     }
   }
@@ -1638,7 +1819,7 @@ export class Api {
     this.#options = options;
     this.title = show(options.spec.info?.title ?? 'API');
     this.version = show(options.spec.info?.version ?? '');
-    this.base = attempt(() => hideUrl(this.#baseFor()!)) ?? 'not known: pass base';
+    this.base = attempt(() => scrub(this.#baseFor()!)) ?? 'not known: pass base';
   }
 
   /** The server for an operation, not yet checked for credentials. */
@@ -1646,8 +1827,8 @@ export class Api {
     const { spec, base, documentUrl } = this.#options;
     if (base !== undefined) return base;
     const server = [def, item, spec].map(at => listOf(at?.servers)[0]).find(s => s);
-    const url = String(server?.url || '/').replace(/\{([^}]*)\}/g, (all, name: string) =>
-      String(server?.variables?.[name]?.default ?? all),
+    const url = str(server?.url || '/').replace(/\{([^{}]*)\}/g, (all, name: string) =>
+      str(server?.variables?.[name]?.default ?? all),
     );
     const from = documentUrl === undefined ? undefined : new URL(documentUrl);
     if (from) from.username = from.password = '';
@@ -1658,7 +1839,7 @@ export class Api {
       /\{|%7B/i.test(found.host + found.pathname)
     ) {
       throw new Error(
-        `probe.openApi: the description names no server to call (${hideUrl(url)}). Pass base to openApi.`,
+        `probe.openApi: the description names no server to call (${scrub(url)}). Pass base to openApi.`,
       );
     }
     return found.href;
@@ -1685,7 +1866,7 @@ export class Api {
         for (const list of [item.parameters, def.parameters]) {
           for (const value of listOf(list)) {
             const p = resolve(spec, value);
-            if (typeof p?.name === 'string') params.set(`${p.in} ${p.name}`, p);
+            if (typeof p?.name === 'string') params.set(`${str(p.in)} ${p.name}`, p);
           }
         }
         return { method: method.toUpperCase(), path, item, def, params: [...params.values()] };
@@ -1712,8 +1893,8 @@ export class Api {
     for (const [method, path, , def] of this.#all()) {
       const operation = scrub(`${method.toUpperCase()} ${path}`);
       const first = typeof def.description === 'string' ? def.description.split('\n')[0] : '';
-      const about = scrub(String(def.summary ?? first));
-      const text = `${operation} ${about} ${scrub(String(def.operationId ?? ''))}`;
+      const about = scrub(str(def.summary ?? first));
+      const text = `${operation} ${about} ${scrub(str(def.operationId ?? ''))}`;
       if (typeof find === 'string' && !text.toLowerCase().includes(find.toLowerCase())) continue;
       if (find !== undefined && typeof find !== 'string' && text.search(find) < 0) continue;
       rows.push({ operation, about, deprecated: def.deprecated === true });
@@ -1806,18 +1987,19 @@ export class Api {
     const given = { path: options.path ?? {}, query: options.query ?? {} };
     const headers = new Map<string, [string, string]>();
     for (const [name, value] of [...own, ...headerEntries(options.headers)]) {
-      rememberCredential(name, value);
+      learnHeader(name, value, true);
       headers.set(name.toLowerCase(), [name, value]);
     }
 
     const sensitive = [...headers.values()].map(([name]) => name).filter(sensitiveHeader);
     for (const [name, value] of [...Object.entries(given.path), ...Object.entries(given.query)]) {
       if (value === undefined || value === null) continue;
+      const json = asJson(value);
       if (secretName(name, SECRET_PARAMS)) {
         sensitive.push(name);
-        for (const v of [value].flat()) rememberNamed(name, v);
-      } else if (typeof value === 'object' && holdsSecret(value)) sensitive.push(name);
-      learn(value, SECRET_PARAMS);
+        for (const v of [json].flat()) rememberField(name, asText(v), true, true);
+      } else if (typeof json === 'object' && holdsSecret(json)) sensitive.push(name);
+      learn(value, SECRET_PARAMS, true);
     }
 
     const template = [...path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]!);
@@ -1843,7 +2025,7 @@ export class Api {
     }
 
     let filled = path.replace(/\{([^}]+)\}/g, (_, name: string) => {
-      const value = given.path[name];
+      const value = asJson(given.path[name]);
       const parts = Array.isArray(value) ? value : [value];
       if (parts.some(v => ['', '.', '..'].includes(asText(v))) || !parts.length) {
         throw new Error(
@@ -1860,13 +2042,7 @@ export class Api {
     if (!filled.startsWith('/')) filled = `/${filled}`;
 
     let { body } = options;
-    // A class's instance, or an object with `toJSON`, is the plain data of its JSON.
-    if (typeof body === 'object' && body !== null && !isRaw(body) && !isPlain(body)) {
-      body = JSON.parse(jsonBody(body)) as unknown;
-    }
-    if (holdsSecret(body)) sensitive.push('a secret body field');
-    if (!absent(body) && isPlain(body)) {
-      learn(body, SECRET_PARAMS);
+    if (!absent(body) && !isRaw(body)) {
       // A given content type wins; else one the operation lists, JSON first.
       const set = headers.get('content-type')?.[1];
       const types = Object.keys(request?.content ?? {});
@@ -1877,9 +2053,16 @@ export class Api {
         types.find(t => mediaType(t) === MULTIPART);
       const type = set ?? listed ?? 'application/json';
       const form = mediaType(type) === FORM;
-      if (!Array.isArray(body) && (form || mediaType(type) === MULTIPART)) {
+      // A `toJSON` says how the body goes; a class instance is its fields.
+      const fields = asJson(body);
+      if (
+        (form || mediaType(type) === MULTIPART) &&
+        tag(fields) === 'Object' &&
+        (isPlain(fields) || Object.keys(fields as object).length)
+      ) {
+        learn(fields, SECRET_PARAMS, true);
         const made = form ? new URLSearchParams() : new FormData();
-        for (const [name, value] of Object.entries(body as object)) {
+        for (const [name, value] of Object.entries(fields as object)) {
           for (const v of [value].flat()) {
             if (absent(v)) continue;
             if (!form && v instanceof Blob) (made as FormData).append(name, v);
@@ -1889,10 +2072,17 @@ export class Api {
         // `fetch` writes the content type of each, with a boundary for parts.
         if (!form) headers.delete('content-type');
         body = made;
-      } else if (!set && isJsonType(type) && !type.includes('*')) {
-        headers.set('content-type', ['content-type', type]);
+        if (holdsSecret(fields)) sensitive.push('a secret body field');
+      } else {
+        // The JSON that will be sent.
+        const json = JSON.parse(jsonBody(body)) as unknown;
+        learn(json, SECRET_PARAMS, true);
+        if (holdsSecret(json)) sensitive.push('a secret body field');
+        if (!set && isJsonType(type) && !type.includes('*')) {
+          headers.set('content-type', ['content-type', type]);
+        }
       }
-    }
+    } else if (holdsSecret(body)) sensitive.push('a secret body field');
 
     const url = new URL(this.#baseFor(item, def));
     if (chosen === undefined && url.origin !== origin && sensitive.length) {
@@ -1900,7 +2090,7 @@ export class Api {
         scrub(
           `probe.openApi: ${method} ${path} would send ${sensitive.join(', ')} to ${url.origin}, ` +
             `a server the description names on another origin than itself. ` +
-            `To allow it, pass base: ${JSON.stringify(hideUrl(url.href))} to openApi.`,
+            `To allow it, pass base: ${JSON.stringify(scrub(url.href))} to openApi.`,
         ),
       );
     }
@@ -1910,12 +2100,13 @@ export class Api {
     const query = url.search ? [url.search.slice(1)] : [];
     const encode = encodeURIComponent;
     const pair = (name: string, value: unknown) => query.push(`${name}=${encode(asText(value))}`);
-    for (const [name, value] of Object.entries(given.query)) {
+    for (const [name, raw] of Object.entries(given.query)) {
+      const value = asJson(raw);
       if (absent(value)) continue;
       const def = params.find(p => p.in === 'query' && p.name === name);
       // `content` in place of `style`: the whole value as JSON.
       if (Object.keys(def?.content ?? {}).some(isJsonType)) {
-        query.push(`${encode(name)}=${encode(toJson(value))}`);
+        query.push(`${encode(name)}=${encode(toJson(raw))}`);
         continue;
       }
       const style: string = def?.style ?? 'form';
@@ -1973,11 +2164,11 @@ export async function openApi(
   { headers, base }: { headers?: Record<string, string>; base?: string } = {},
 ): Promise<Api> {
   const own = headerEntries(headers);
-  for (const [name, value] of own) rememberCredential(name, value);
+  for (const [name, value] of own) learnHeader(name, value, true);
   if (base !== undefined) {
     base = String(base);
     if (!attempt(() => new URL(base!))) throw new Error('probe.openApi: base is not a full URL');
-    hideUrl(base);
+    learnText(base, null, true);
   }
   let spec: Json = source;
   let origin: string | undefined;
@@ -2008,7 +2199,7 @@ export async function openApi(
       );
     }
   }
-  if (!isObject(spec) || !/^3\./.test(String(spec.openapi))) {
+  if (!isObject(spec) || !/^3\./.test(str(spec.openapi))) {
     const what =
       isObject(spec) && spec.swagger
         ? 'This is Swagger 2.0. '

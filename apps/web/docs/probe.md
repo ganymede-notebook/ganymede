@@ -155,29 +155,57 @@ shows `••••` in place of:
 - fields of an answer named `access_token`, `refresh_token`, `id_token`,
   `client_secret`, `password`, `api_key`, `secret` or `private_key`
 
-Case, `-` and `_` make no difference to a name. These rules also apply to
-URLs written inside an answer or any other text shown, and to everything
-inside a field with one of those names.
+Case, `-` and `_` make no difference to a name, and `user[password]` is a
+`password`. The names apply wherever `probe` can read them:
 
-`probe` also remembers the values it hid, and hides them wherever they come
-back, such as in an answer that repeats your request.
+- the parameters of a URL, also one written inside an answer or any other text
+  shown: a `name=value` after `?`, `&`, `;` or `#`. In a text, the value ends
+  at a space, `&`, `#`, `"`, `<`, `>` or a backtick. So a `'` or a `;` is part
+  of it, and what follows a `;` may be hidden too.
+- a form you send or get back. A value you send goes to the next `&`,
+  whatever is in it.
+- `"name": value` in JSON, and in text that looks like it
+- everything inside an object or a list with one of those names
 
-It has limits:
+URLs, wherever they are, and what you send use the parameter names. The rest
+of an answer, and what you give `inspect` and `shape`, use the field names.
+
+### What comes back
+
+`probe` also remembers secrets, and hides them wherever they appear again,
+such as in an answer that repeats your request. It reads each value as it
+arrived, before it hides anything.
+
+It remembers every value of 6 characters or more that your request carried
+under one of those names: in a header, a cookie, the URL, a form or the body.
+Under `key` or `code`, which are often ordinary words, the value must also look
+like a secret.
+
+What it finds in an answer is remembered only when it looks like a secret:
+fields, URLs in text and response headers. The same goes for what you give
+`inspect` and `shape`. Two things are always remembered: a cookie the answer
+sets, and a text directly in a field named `password`, `client_secret`,
+`access_token`, `refresh_token`, `id_token` or `private_key` of a JSON or form
+answer. A JSON Schema word there, such as `string` or `required`, is not
+remembered.
+
+A value looks like a secret when it has 6 characters or more and no spaces,
+and either has both a letter and a digit, or has 16 characters or more that
+are not one plain word: with mixed case, a digit or a symbol. A date, an
+address and a number under 16 digits don't look like one.
+
+### Limits
 
 - **`res.data` holds the real values.** So does `res.header(name)`. If you
   print them, the notebook saves them.
 - **Your code is saved too.** Don't type a key into a cell.
-- Only values of 6 characters or more are hidden where they come back. A
-  shorter one is hidden only by its name.
+- A value shorter than 6 characters is hidden only where its name is.
+- So is a value from an answer that doesn't look like a secret, such as a word
+  or a short number. The same goes for such a value under `key` or `code` that
+  you send, and for a user name alone in a URL written inside a text.
 - A credential under any other name is not hidden: a header such as `X-Key`,
   or a key that is part of a URL's path.
 - A server that repeats a value in another encoding may show it.
-- A value under `key` or `code` is often an ordinary word. It is hidden by
-  its name, but hidden where it comes back only if it has a digit or is 16
-  characters or longer. The same goes for a user name alone in a URL inside a
-  text.
-- A response header that is only a number of up to 15 digits, such as a count
-  of tokens left, is not looked for elsewhere.
 - As with `fetch`, a redirect to another address may carry your own headers
   along, such as `X-API-Key`.
 - `probe` can't read a `Blob`, bytes or a stream that you send, so it can't

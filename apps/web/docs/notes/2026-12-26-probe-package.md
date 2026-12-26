@@ -13,13 +13,17 @@ or a web view would keep a cached copy after a change (#1240).
 
 Choices made while building it:
 
-- Outputs are saved in notebooks, so a credential is hidden by its name and
-  its value is remembered and replaced wherever it comes back. Overlapping
-  values are replaced as one. Every text shown also has the credentials in
-  its URLs hidden.
-- A word found under `key` or `code` isn't remembered (it needs a digit or 16
-  characters), and neither is a response header that is only a short number:
-  replacing those everywhere spoiled later output.
+- Outputs are saved in notebooks, so hiding is two steps that are never
+  mixed. Learning reads each value or text as it arrived and remembers its
+  secrets. Hiding replaces what is under a secret name and what was
+  remembered, both found in the text as it is, so that neither cuts the other.
+- One scanner finds the credentials in a text, for both steps. Separate
+  regular expressions for each had let a value be remembered half hidden, and
+  one took quadratic time. A very long remembered value is searched for with
+  Knuth, Morris and Pratt's search, since `indexOf` can be quadratic there.
+- What a request carried under a secret name is always remembered. What an
+  answer holds is remembered only when it looks like a secret, or a JSON
+  schema's `string` or a provider's name spoiled later output.
 - A tree is filled level by level, the plain text within its own budget of
   characters, so that one large field doesn't hide the ones after it.
 - `Reply.data` is a getter, not an enumerable field. The browser kernel's

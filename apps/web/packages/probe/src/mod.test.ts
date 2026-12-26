@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import * as probe from './mod.ts';
 
 const DISPLAY = Symbol.for('Jupyter.display');
+/** Room in the time limits for a loaded machine, such as one in CI. */
+const SLOW = process.env.CI ? 4 : 1;
 type Displayed = { [DISPLAY](): { 'text/html': string; 'text/plain': string } };
 const shown = (value: unknown) => (value as Displayed)[DISPLAY]();
 const both = (value: unknown) => `${shown(value)['text/html']}\n${shown(value)['text/plain']}`;
@@ -75,6 +77,8 @@ function listen(log: Seen[]): Promise<[Server, string]> {
     });
   });
   return new Promise(resolve => {
+    // Some tests hold the event loop for seconds: an idle socket must last.
+    made.keepAliveTimeout = 120_000;
     made.listen(0, '127.0.0.1', () => {
       resolve([made, `http://127.0.0.1:${(made.address() as AddressInfo).port}`]);
     });
@@ -445,7 +449,7 @@ const WAYS: Record<string, Way> = {
     secrets: ['deep"pass<word>', 'deep\\"pass<word>', 'deep&quot;pass', 'nested-secret-1'],
   },
   'a numeric body field': {
-    init: { method: 'POST', body: { code: 987654321 } },
+    init: { method: 'POST', body: { token: 987654321 } },
     secrets: ['987654321'],
   },
   'a JSON body as a string': {
@@ -1850,3 +1854,530 @@ test('the module has no imports', async () => {
   const source = await readFile(new URL('./mod.ts', import.meta.url), 'utf8');
   expect(source).not.toMatch(/^\s*(import|export .* from)\b|\bimport\(|\brequire\(/m);
 });
+
+/* ------------------------------------------------- learn first, then hide */
+
+// The module's memory lasts, so each case has a secret of its own: one an
+// earlier case left there would hide a later failure.
+let made = 0;
+/** A secret that looks like one: letters and digits. */
+const fresh = () => `zq${++made}-Kv7${Math.random().toString(36).slice(2, 8)}`;
+/** A secret only its name tells apart from a word. */
+const word = () =>
+  `zqword${[...String(++made)].map(d => 'abcdefghij'[Number(d)]).join('')}${'x'.repeat(3)}`;
+/** A module that remembers nothing yet. */
+async function anew(): Promise<typeof probe> {
+  vi.resetModules();
+  return import('./mod.ts');
+}
+/** What `inspect` shows of `value`: hidden, when it is remembered. */
+const echoed = (value: string) => text(probe.inspect([value]));
+
+describe('a secret in a form keeps nothing of itself', () => {
+  const rows = [`'`, '"', '\\', '<', '>', '#', ' '].flatMap(c =>
+    [false, true].flatMap(encoded => [false, true].map(first => [c, encoded, first] as const)),
+  );
+  test.each(rows)('with %j, encoded: %s, first: %s', async (c, encoded, first) => {
+    const tail = fresh();
+    const secret = `it${c}s-${tail}`;
+    const code = `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`;
+    const sent = `password=${encoded ? secret.replace(c, code) : secret}`;
+    // Said back inside a sentence, where the whole text is no form.
+    routes.set('/told', (request, out) =>
+      json(out, {
+        said: `got ${request.body}`,
+        read: `got ${decodeURIComponent(request.body)}`,
+        value: new URLSearchParams(request.body).get('password'),
+      }),
+    );
+    const res = await probe.fetch(`${base}/told`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: first ? `${sent}&user=ada` : `user=ada&${sent}`,
+    });
+    expect(JSON.stringify(res.data)).toContain(tail);
+    hidden(res, tail);
+  });
+});
+
+describe('a text of any shape is read in one pass', () => {
+  const units = [
+    ...['.', '?', '&', ';', '#', '=', '"', '\\', "'", '<', '>', ':', '/', '@', '{', '['],
+    ...[',', '%', '+', ' ', '\n', '`', '(', '://', '\\/\\/', '\\u0026', '?a=', '&a=', 'a=1&'],
+    ...['?sig=', '"a":', '"password":', '"password":{', '?a={', '://a', '\\"'],
+  ];
+  test.each(units)('%j, many times', async unit => {
+    for (const [before, after] of [
+      ['x?sig=', 'x'],
+      ['', ''],
+      ['"password":"', ''],
+      ['https://', '@'],
+    ]) {
+      const fresh = await anew();
+      const long = before + unit.repeat(Math.ceil(200_000 / unit.length)) + after;
+      const started = performance.now();
+      text(fresh.inspect(long));
+      expect(performance.now() - started, `${before}…${after}`).toBeLessThan(200 * SLOW);
+    }
+  });
+
+  test('of 5 MB', async () => {
+    for (const long of [
+      'see "a": 1 at https://h/p?a=1&b=2\n'.repeat(150_000),
+      `x?sig=${'.'.repeat(5_000_000)}x`,
+    ]) {
+      const fresh = await anew();
+      const started = performance.now();
+      text(fresh.inspect(long));
+      expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    }
+  }, 30_000);
+
+  test('and a long secret is still found where it comes back', () => {
+    const secret = `${fresh()}${'ab'.repeat(300)}`;
+    text(probe.inspect({ password: secret }));
+    expect(echoed(`ab${secret}abab`)).toBe('value: array, 1 item\n  0: "ab••••abab"');
+  });
+});
+
+describe('only what is a secret is remembered', () => {
+  test('not the words of a description of an answer', async () => {
+    const module = await anew();
+    routes.set('/schema', (_, res) =>
+      json(res, {
+        properties: { password: { type: 'string', description: 'required' } },
+        password: 'required',
+      }),
+    );
+    await module.fetch(`${base}/schema`);
+    const value = { kind: 'a string', note: 'is required' };
+    expect(text(module.inspect(value))).toBe(
+      'value: object, 2 keys\n  kind: "a string"\n  note: "is required"',
+    );
+  });
+
+  test('not a word or a date from a URL or a header of an answer', async () => {
+    const module = await anew();
+    routes.set('/words', (_, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/plain',
+        'x-auth-provider': 'github',
+        'anthropic-ratelimit-tokens-reset': '2026-12-26T12:00:00Z',
+      });
+      res.end('/cb?auth=google or /login?token=string');
+    });
+    await module.fetch(`${base}/words`);
+    const value = 'google maps: signed in with github, a string, 2026-12-26T12:00:00Z';
+    expect(text(module.inspect(value))).toBe(`value: ${JSON.stringify(value)}`);
+  });
+});
+
+describe('a body is checked as it is sent', () => {
+  class Login {
+    readonly #password = 'p';
+    toJSON() {
+      return { password: this.#password };
+    }
+  }
+  const bodies: [string, unknown][] = [
+    ['an object with toJSON', { toJSON: () => ({ password: 'p' }) }],
+    ['an instance inside', { login: new Login() }],
+    ['an instance', new Login()],
+  ];
+  const types = ['application/json', 'application/x-www-form-urlencoded', 'multipart/form-data'];
+
+  test.each(bodies.flatMap(([name, body]) => types.map(type => [name, type, body] as const)))(
+    '%s, as %s, is not sent to another origin',
+    async (_, type, body) => {
+      const api = await probe.openApi(
+        { ...one(taking(type)), servers: [{ url: otherBase }] },
+        { headers: {} },
+      );
+      const before = otherSeen.length;
+      await expect(api.call('POST /x', { body })).rejects.toThrow('a secret body field');
+      expect(otherSeen).toHaveLength(before);
+    },
+  );
+
+  class Form {
+    toJSON() {
+      return { a: '1' };
+    }
+  }
+  test.each([
+    ['an object with toJSON', { toJSON: () => ({ a: '1' }) }],
+    ['an instance with toJSON', new Form()],
+  ])('%s is sent as a form and as parts', async (_, body) => {
+    for (const type of types.slice(1)) {
+      const api = await probe.openApi(one(taking(type)), { base });
+      await api.call('POST /x', { body });
+      expect(seen.at(-1)!.body).toContain(type === types[1] ? 'a=1' : 'name="a"');
+    }
+  });
+
+  test('an instance keeps its Blob in parts', async () => {
+    class Upload {
+      file = new Blob(['blob-inside']);
+    }
+    const api = await probe.openApi(one(taking('multipart/form-data')), { base });
+    await api.call('POST /x', { body: new Upload() });
+    expect(seen.at(-1)!.body).toContain('blob-inside');
+  });
+
+  class Id {
+    toJSON() {
+      return 'id-7';
+    }
+  }
+  test.each([
+    ['an instance', new Id(), 'id-7'],
+    ['a URL', new URL('https://h.example/p'), 'https://h.example/p'],
+  ])('%s with a text for its JSON goes as that text', async (_, value, sent) => {
+    const api = await probe.openApi(
+      {
+        openapi: '3.1.0',
+        paths: {
+          '/at/{id}': {
+            post: taking('application/x-www-form-urlencoded'),
+          },
+        },
+      },
+      { base },
+    );
+    await api.call('POST /at/{id}', {
+      path: { id: value },
+      query: { q: value, list: [value] },
+      body: { f: value },
+    });
+    const as = encodeURIComponent(sent);
+    expect(seen.at(-1)!.url).toBe(`/at/${as}?q=${as}&list=${as}`);
+    expect(seen.at(-1)!.body).toBe(new URLSearchParams({ f: sent }).toString());
+  });
+});
+
+test('cuts no character in two', async () => {
+  const lone = /\p{Surrogate}/u;
+  const module = await anew();
+  // Both parities of each cut.
+  for (const pad of ['', 'x']) {
+    const long = pad + '😀'.repeat(15_000);
+    routes.set('/long', (_, res) => reply(res, 'text/plain; charset=utf-8', long));
+    const res = await module.fetch(`${base}/long`, { method: 'POST', body: long });
+    const wide = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`${pad}k${i}`, long]));
+    const failed = await module
+      .fetch(`${base}/x`, { headers: { [`bad ${long}`]: '1' } })
+      .catch((e: Error) => e.message);
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error(long));
+    const reason = await module.fetch(`${base}/x`).catch((e: Error) => e.message);
+    vi.restoreAllMocks();
+    const out = [
+      both(res),
+      both(module.inspect(long)),
+      both(module.inspect(wide)),
+      both(module.inspect([long], '😀')),
+      module.shape([{ a: long }]).fields[0]!.example,
+      both(module.shape([{ a: long }])),
+      failed,
+      reason,
+    ];
+    for (const [i, one] of out.entries()) expect(lone.test(String(one)), `output ${i}`).toBe(false);
+  }
+});
+
+describe('a mark a password may have does not end it', () => {
+  test.each([
+    ["https://ada:pa'ssword-tail-5@h.example/ and more", 'ssword-tail-5'],
+    ["https://h.example/?token=abc'def-secret-9", 'def-secret-9'],
+    ['{"u":"https:\\/\\/h.example\\/?sig=abC12\\/restOfSignature9",', 'restOfSignature9'],
+    ['https://h.example/?a=1;token=semi;colon-tail-3', 'colon-tail-3'],
+  ])('%s', async (body, tail) => {
+    const module = await anew();
+    routes.set('/marks', (_, res) => reply(res, 'application/json', body));
+    const res = await module.fetch(`${base}/marks`);
+    expect(res.data).toBe(body);
+    expect(both(res) + JSON.stringify(res)).not.toContain(tail);
+    expect(both(module.inspect(body))).not.toContain(tail);
+  });
+});
+
+describe('learns from the value as it arrived', () => {
+  test('a secret with a line end after it', async () => {
+    const secret = fresh();
+    await answered('text/plain', `access_token=${secret}\n`);
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
+  test('what toJSON gives, for every field before any is shown', () => {
+    const secret = fresh();
+    const out = both(probe.inspect({ toJSON: () => ({ again: secret, password: secret }) }));
+    expect(out).not.toContain(secret);
+  });
+
+  test('in inspect', () => {
+    const secret = fresh();
+    expect(both(probe.inspect({ again: secret, password: secret }))).not.toContain(secret);
+  });
+
+  test('in shape', () => {
+    const secret = fresh();
+    const { fields } = probe.shape({ again: secret, password: secret });
+    expect(JSON.stringify(fields)).not.toContain(secret);
+  });
+
+  test('from a Map and a Set', () => {
+    const [mapped, set] = [fresh(), fresh()];
+    text(probe.inspect(new Map([['password', mapped]])));
+    text(probe.inspect({ password: new Set([set]) }));
+    expect(echoed(mapped)).not.toContain(mapped);
+    expect(echoed(set)).not.toContain(set);
+  });
+
+  test('a value with no quotes', async () => {
+    const secret = `${Date.now()}${++made}`.padEnd(17, '7');
+    await answered('text/plain', `{"secret": ${secret}`);
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
+  test('a call’s parameters and body, though nothing is sent', async () => {
+    const [query, body] = [fresh(), fresh()];
+    const api = await probe.openApi(
+      { ...one(taking('application/json')), servers: [{ url: otherBase }] },
+      {},
+    );
+    await expect(api.call('POST /x', { query: { token: query } })).rejects.toThrow('would send');
+    await expect(api.call('POST /x', { body: { password: body } })).rejects.toThrow('would send');
+    expect(echoed(query)).not.toContain(query);
+    expect(echoed(body)).not.toContain(body);
+  });
+
+  test('a field inside a call’s path or query value', async () => {
+    const [path, query] = [fresh(), fresh()];
+    const api = await probe.openApi(
+      {
+        openapi: '3.1.0',
+        paths: { '/a/{id}': { get: {} } },
+        servers: [{ url: otherBase }],
+      },
+      {},
+    );
+    const call = (options: probe.CallOptions) => api.call('GET /a/{id}', options);
+    // Refused, so that nothing is sent and no answer can teach them.
+    await expect(call({ path: { id: { password: path } } })).rejects.toThrow('would send id');
+    await expect(call({ path: { id: 1 }, query: { q: { password: query } } })).rejects.toThrow(
+      'would send q',
+    );
+    expect(echoed(path)).not.toContain(path);
+    expect(echoed(query)).not.toContain(query);
+  });
+
+  test('the outer name, unless it is a weak one', async () => {
+    const [weak, inner] = [word(), word()];
+    // An answer that says nothing back, so only the request can teach them.
+    routes.set('/quiet', (_, out) => json(out, {}));
+    const res = await probe.fetch(`${base}/quiet`, {
+      method: 'POST',
+      body: { key: { password: weak }, password: { key: inner } },
+    });
+    expect(res.request.body).toEqual({ key: '••••', password: '••••' });
+    expect(echoed(weak)).not.toContain(weak);
+    expect(echoed(inner)).not.toContain(inner);
+  });
+
+  test('a sure field, inside another secret one', () => {
+    const inner = word();
+    text(probe.inspect({ secret: { password: inner } }));
+    expect(echoed(inner)).not.toContain(inner);
+  });
+
+  test('a cookie without its quotes', async () => {
+    const secret = fresh();
+    await probe.fetch(`${base}/x`, { headers: { cookie: `session="${secret}"; a=1` } });
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
+  test('the reason of an error', async () => {
+    const secret = fresh();
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error(`no https://h/?sig=${secret}`));
+    await probe.fetch(`${base}/x`).catch(() => {});
+    vi.restoreAllMocks();
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
+  test('a user name alone in a URL', async () => {
+    const [shown, sent] = [fresh(), word()];
+    text(probe.inspect(`https://${shown}@h.example/`));
+    await probe.fetch(base.replace('//', `//${sent}:x-oauth-basic@`));
+    expect(echoed(shown)).not.toContain(shown);
+    expect(echoed(sent)).not.toContain(sent);
+  });
+});
+
+test('a description with an object where a text belongs still shows', async () => {
+  const bad = { toString: 1 };
+  const api = await probe.openApi(
+    one(
+      {
+        summary: bad,
+        description: bad,
+        operationId: bad,
+        parameters: [{ name: 'q', in: bad, description: bad, schema: {} }],
+        responses: { 200: { description: bad } },
+      },
+      { info: { title: bad, version: bad }, servers: [{ url: bad }] },
+    ),
+    { base },
+  );
+  expect(text(api)).toContain('[object]');
+  expect(api.operations()).toEqual([
+    { operation: 'POST /x', about: '[object]', deprecated: false },
+  ]);
+  expect(text(api.describe('POST /x'))).toContain('[object]');
+  expect(() => api.describe('PUT /y')).toThrow('the description has no PUT /y');
+  await expect(api.call('POST /x')).resolves.toBeDefined();
+});
+
+describe('the other rules of a call', () => {
+  test('a body’s plain text has what the card’s first lines leave', async () => {
+    routes.set('/budget', (_, res) =>
+      json(
+        res,
+        Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, 'v'.repeat(99)])),
+      ),
+    );
+    const out = text(await probe.fetch(`${base}/budget?page=${'9'.repeat(1500)}`));
+    expect(out).toContain('\n  k49: ');
+    expect(out).not.toContain('… (cut)');
+    expect(out.length).toBeLessThanOrEqual(4000);
+  });
+
+  test('sends an array as JSON where the operation takes a form', async () => {
+    const api = await probe.openApi(one(taking('application/x-www-form-urlencoded')), { base });
+    await api.call('POST /x', { body: [1, 2] });
+    expect(seen.at(-1)!.body).toBe('[1,2]');
+    expect(sentType()).toBe('application/json');
+  });
+
+  test('does not send a content type with a `*` in it', async () => {
+    const api = await probe.openApi(one(taking('application/*+json')), { base });
+    await api.call('POST /x', { body: { a: 1 } });
+    expect(sentType()).toBe('application/json');
+  });
+
+  test('does not ask for an accept or content-type parameter', async () => {
+    const api = await probe.openApi(
+      one({
+        parameters: ['Accept', 'Content-Type'].map(name => ({
+          name,
+          in: 'header',
+          required: true,
+        })),
+      }),
+      { base },
+    );
+    await expect(api.call('POST /x')).resolves.toMatchObject({ status: 200 });
+  });
+
+  test('sends what an async iterable gives', async () => {
+    async function* body() {
+      yield new TextEncoder().encode('iterated');
+    }
+    await probe.fetch(`${base}/x`, { method: 'POST', body: body() });
+    expect(seen.at(-1)!.body).toBe('iterated');
+  });
+
+  test('says entries', () => {
+    const map = new Map([
+      ['a', 1],
+      ['b', 2],
+    ]);
+    expect(text(probe.inspect(map))).toContain('Map, 2 entries');
+  });
+});
+
+/* ------------------------------------------------------- any secret, anywhere */
+
+test('no secret shows, wherever it goes in and however it comes back', async () => {
+  // Mulberry32: the same cases every run.
+  let state = 1329;
+  const random = (below: number) => {
+    let t = (state += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (((t ^ (t >>> 14)) >>> 0) % below) as number;
+  };
+  const pick = <T>(from: T[]) => from[random(from.length)]!;
+  const letters = [...'abcdefghijKLMNOPQRSTuvwxyz0123456789'];
+  const awkward = [...`'"\\<>#?&;=%+/:@.,(){}[]| \`^$!*~-_é😀`];
+  let count = 0;
+  // Two marks that are no part of anything else, around the awkward ones.
+  const secretWith = (marks: string[]) => {
+    const middle = Array.from({ length: 1 + random(6) }, () => pick(marks)).join('');
+    return `Zs${++count}q7${pick(letters)}${middle}W${pick(letters)}9zTail${count}`;
+  };
+
+  type Where = 'header' | 'cookie' | 'userinfo' | 'query' | 'form' | 'json' | 'nested';
+  const places: Where[] = ['header', 'cookie', 'userinfo', 'query', 'form', 'json', 'nested'];
+  // A header holds bytes, and `;` ends a cookie.
+  const inHeader = awkward.filter(c => c.charCodeAt(0) < 128 && c !== ' ');
+
+  const send = (where: Where, secret: string): [string, probe.Init] => {
+    const url = 'http://api.invalid/x';
+    const post = { method: 'POST' };
+    switch (where) {
+      case 'header':
+        return [url, { headers: { 'x-api-key': secret } }];
+      case 'cookie':
+        return [url, { headers: { cookie: `a=1; sid=${secret}` } }];
+      case 'userinfo':
+        return [`http://ada:${encodeURIComponent(secret)}@api.invalid/x`, {}];
+      case 'query':
+        return [`${url}?page=2&token=${encodeURIComponent(secret)}`, {}];
+      case 'form':
+        return [url, { ...post, body: new URLSearchParams({ a: '1', password: secret }) }];
+      case 'json':
+        return [url, { ...post, body: { client_secret: secret } }];
+      case 'nested':
+        return [url, { ...post, body: { a: [{ secret: { v: secret } }] } }];
+    }
+  };
+
+  const backs: ((s: string) => Response)[] = [
+    s => Response.json({ said: s, [s]: [s] }),
+    s => new Response(`you sent ${s} to us`, { headers: { 'content-type': 'text/plain' } }),
+    // A header holds bytes: a secret with others comes back encoded.
+    s => {
+      const sent = /^[\x20-\x7e]*$/.test(s) ? s : encodeURIComponent(s);
+      return new Response('{}', { headers: { 'x-echo': sent } });
+    },
+    s => Response.json({ url: `https://h.example/p?sig=${encodeURIComponent(s)}` }),
+    s => new Response(JSON.stringify({ a: s }) + '\n{', { headers: { 'content-type': 'x/json' } }),
+  ];
+
+  const started = performance.now();
+  let module = probe;
+  for (let i = 0; i < 4000; i++) {
+    // Forget often, so that one case cannot hide another's failure.
+    if (i % 25 === 0) module = await anew();
+    const where = places[i % places.length]!;
+    const secret = secretWith(where === 'header' || where === 'cookie' ? inHeader : awkward)
+      // What ends a cookie, or may not be at a header's ends.
+      .replaceAll(where === 'cookie' ? ';' : '\u0000', '-');
+    const back = pick(backs);
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => back(secret));
+    const [url, init] = send(where, secret);
+    const res = await module.fetch(url, init);
+    spy.mockRestore();
+    const out = pick([
+      () => both(res),
+      () => `${res.as('curl')}${res.as('fetch')}${res.as('python')}`,
+      () => JSON.stringify(res),
+      () => nodeInspect(res, { depth: 20, maxStringLength: Infinity }),
+      () => both(module.inspect(res)),
+      () => both(module.inspect(res, /./)),
+      () => both(module.shape(res)),
+    ]);
+    // The end of it, which no encoding changes.
+    expect(out(), `case ${i}: ${where}, ${JSON.stringify(secret)}`).not.toContain(`9zTail${count}`);
+  }
+  expect(performance.now() - started).toBeLessThan(10_000 * SLOW);
+}, 60_000);
