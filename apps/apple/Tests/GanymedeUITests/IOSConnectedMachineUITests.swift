@@ -136,8 +136,10 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         let field = app.alerts.textFields.firstMatch
         waitFor(field, timeout: 10)
         let old = field.value as? String ?? ""
-        field.tap()
+        // At the end of the name: a tap in the middle leaves what follows it.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + "ios-renamed.txt")
+        XCTAssertEqual(field.value as? String, "ios-renamed.txt", "The new name")
         app.alerts.buttons["Rename"].firstMatch.tap()
         XCTAssertTrue(
             waitUntil(timeout: 15) { self.isFile(renamed) && !self.isFile(original) },
