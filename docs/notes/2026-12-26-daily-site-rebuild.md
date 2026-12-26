@@ -7,3 +7,6 @@
 - A schedule rather than a dispatch from cdp-kernel: a dispatch needs a token
   there with write access to this repository.
 - The issue's other item, an MCP tool for one entry, is still open.
+- A manual run no longer takes a ref to deploy. CodeQL flagged it on this
+  pull request: the ref's code ran with write access to the Actions cache of
+  `main`. With a daily run, another ref would also be replaced within a day.
