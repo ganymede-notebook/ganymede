@@ -525,8 +525,8 @@ mod tests {
     use ganymede_kernel_host::protocol::{content::ExecuteRequest, Channel, Message};
     use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
     use ganymede_kernel_host::{
-        in_process, in_process_pair, KernelTransport, Kernelspec, LaunchOptions, LaunchedKernel,
-        Provisioner,
+        in_process, in_process_pair, KernelProcess, KernelTransport, Kernelspec, LaunchOptions,
+        LaunchedKernel, Provisioner,
     };
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -951,6 +951,196 @@ mod tests {
         }
     }
 
+    /// A kernel whose process runs on another server.
+    struct Elsewhere(std::sync::Arc<dyn KernelProcess>);
+    #[async_trait]
+    impl KernelProcess for Elsewhere {
+        fn pid(&self) -> Option<u32> {
+            None
+        }
+        async fn interrupt(&self) -> ganymede_kernel_host::Result<()> {
+            self.0.interrupt().await
+        }
+        async fn kill(&self) -> ganymede_kernel_host::Result<()> {
+            self.0.kill().await
+        }
+        async fn wait(&self) -> Option<i32> {
+            self.0.wait().await
+        }
+        fn is_alive(&self) -> bool {
+            self.0.is_alive()
+        }
+        fn is_remote(&self) -> bool {
+            true
+        }
+    }
+
+    /// Launches here, or on another server while `elsewhere` is set.
+    #[derive(Default)]
+    struct MovingProvisioner {
+        elsewhere: AtomicBool,
+    }
+    #[async_trait]
+    impl Provisioner for MovingProvisioner {
+        async fn launch(
+            &self,
+            _spec: &Kernelspec,
+            _opts: LaunchOptions,
+        ) -> ganymede_kernel_host::Result<LaunchedKernel> {
+            let mut launched = in_process();
+            if self.elsewhere.load(Ordering::SeqCst) {
+                launched.process = Arc::new(Elsewhere(launched.process.clone()));
+            }
+            Ok(launched)
+        }
+    }
+
+    /// A manager of `spec` that answers the host API with [`Echo`], which
+    /// the caller keeps alive.
+    fn hosting(
+        spec: Kernelspec,
+        provisioner: Arc<dyn Provisioner>,
+    ) -> (KernelManager, Arc<dyn ganymede_host::Responder>) {
+        let transports = Arc::new(FakeTransports::default());
+        transports.host.store(true, Ordering::SeqCst);
+        let m = KernelManager::new(
+            Arc::new(StaticKernelspecs(vec![spec])),
+            provisioner,
+            transports,
+            KernelManagerConfig::default(),
+        );
+        let echo: Arc<dyn ganymede_host::Responder> = Arc::new(Echo);
+        m.set_host(&echo, "1.2.3");
+        (m, echo)
+    }
+
+    /// Another server's kernel gets no host comm from this one. Where its
+    /// process runs decides, not its spec: a restart can move a kernel,
+    /// and the link goes or comes with it. The comm's subshell request is
+    /// only sent by the link.
+    #[tokio::test]
+    async fn a_kernel_on_another_server_gets_no_host_comm() {
+        for (gateway, elsewhere) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut spec = fake_spec("fake");
+            spec.gateway = gateway;
+            let provisioner = Arc::new(MovingProvisioner::default());
+            provisioner.elsewhere.store(elsewhere, Ordering::SeqCst);
+            let (m, _echo) = hosting(spec, provisioner.clone());
+            let k = started(&m, Some("fake"), None).await.unwrap();
+            let linked = || m.get(&k.id).unwrap().has_host_link();
+            let case = format!("gateway {gateway}, elsewhere {elsewhere}");
+            assert_eq!(linked(), !elsewhere, "{case}");
+            for elsewhere in [!elsewhere, elsewhere] {
+                provisioner.elsewhere.store(elsewhere, Ordering::SeqCst);
+                m.restart(&k.id).await.unwrap();
+                assert_eq!(linked(), !elsewhere, "{case}, moved: {elsewhere}");
+            }
+        }
+    }
+
+    /// Run `code` and return what it printed, reading on until a line
+    /// ends: the host's answer comes after the cell does.
+    async fn printed(c: &mut crate::ClientConnection, code: &str) -> String {
+        let id = run_as(c, "me", code).await;
+        let mut printed = String::new();
+        while !printed.ends_with('\n') {
+            let (_, msg) = tokio::time::timeout(Duration::from_secs(5), c.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no output from {code}"))
+                .expect("client open");
+            if msg.parent_id() == Some(&id) && msg.msg_type() == "stream" {
+                printed.push_str(msg.content["text"].as_str().unwrap());
+            }
+        }
+        printed
+    }
+
+    /// Send a `comm_open` of `target` on `channel`.
+    async fn open_comm(c: &mut crate::ClientConnection, channel: Channel, target: &str) {
+        let content = serde_json::json!({"comm_id": target, "target_name": target, "data": {}});
+        let msg = Message::new("comm_open", "me", "u", &content);
+        c.send(channel, msg).await.unwrap();
+    }
+
+    /// The target names of the kernel's open comms, sorted.
+    async fn open_comms(c: &mut crate::ClientConnection) -> Vec<String> {
+        let msg = Message::new("comm_info_request", "me", "u", &serde_json::json!({}));
+        let id = msg.header.msg_id.clone();
+        c.send(Channel::Shell, msg).await.unwrap();
+        loop {
+            let (_, msg) = tokio::time::timeout(Duration::from_secs(5), c.recv())
+                .await
+                .expect("a comm_info_reply")
+                .expect("client open");
+            if msg.parent_id() == Some(&id) && msg.msg_type() == "comm_info_reply" {
+                let comms = msg.content["comms"].as_object().unwrap();
+                let mut targets: Vec<String> = comms
+                    .values()
+                    .map(|c| c["target_name"].as_str().unwrap().to_string())
+                    .collect();
+                targets.sort();
+                return targets;
+            }
+        }
+    }
+
+    /// An older server in front opens its own host comm through its
+    /// websocket, which would take the kernel's calls (#1337).
+    #[tokio::test]
+    async fn a_client_cannot_replace_the_host_comm() {
+        let (m, _echo) = hosting(fake_spec("fake"), Arc::new(FakeProvisioner));
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let kernel = m.get(&k.id).unwrap();
+        let mut c = m.connect_client(&k.id).unwrap();
+        for _ in 0..500 {
+            if printed(&mut c, "host-hello").await != "no host\n" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(open_comms(&mut c).await, [ganymede_host::TARGET]);
+
+        // A dropped open counts for nothing. The kernel's statuses for the
+        // requests above may still be on their way.
+        for _ in 0..500 {
+            if m.model(&k.id).unwrap().execution_state == "idle" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let before = m.model(&k.id).unwrap().last_activity;
+        let unanswered = kernel.unanswered_ids();
+        for channel in [Channel::Shell, Channel::Control] {
+            open_comm(&mut c, channel, ganymede_host::TARGET).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(m.model(&k.id).unwrap().last_activity, before);
+        assert_eq!(kernel.unanswered_ids(), unanswered);
+        assert_eq!(m.model(&k.id).unwrap().execution_state, "idle");
+
+        let answer = printed(&mut c, r#"host echo {"n":1}"#).await;
+        assert!(answer.contains(r#""result":{"n":1}"#), "{answer}");
+        // Another target still reaches the kernel.
+        open_comm(&mut c, Channel::Shell, "echo").await;
+        assert_eq!(open_comms(&mut c).await, ["echo", ganymede_host::TARGET]);
+    }
+
+    /// Nor on a kernel another server runs, where this one has no link: a
+    /// third server, further in front, would get its calls.
+    #[tokio::test]
+    async fn a_client_cannot_open_the_host_comm_of_a_remote_kernel() {
+        let provisioner = Arc::new(MovingProvisioner::default());
+        provisioner.elsewhere.store(true, Ordering::SeqCst);
+        let (m, _echo) = hosting(fake_spec("fake"), provisioner);
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        assert!(!m.get(&k.id).unwrap().has_host_link());
+        let mut c = m.connect_client(&k.id).unwrap();
+        open_comm(&mut c, Channel::Shell, ganymede_host::TARGET).await;
+        open_comm(&mut c, Channel::Shell, "echo").await;
+        assert_eq!(open_comms(&mut c).await, ["echo"]);
+    }
+
     #[tokio::test]
     async fn clients_see_iopub_and_only_their_own_replies() {
         let m = manager(None);
@@ -1061,6 +1251,62 @@ mod tests {
         drop(b);
         let mut c = m.connect_client_as(&k.id, Some("tab-1")).unwrap();
         assert!(drain(&mut c).await.is_empty());
+    }
+
+    /// Send an `execute_request` for `code` as `session`; its message id.
+    async fn run_as(c: &mut crate::ClientConnection, session: &str, code: &str) -> String {
+        let m = Message::new("execute_request", session, "u", &ExecuteRequest::new(code));
+        let id = m.header.msg_id.clone();
+        c.send(Channel::Shell, m).await.unwrap();
+        id
+    }
+
+    /// The parents of the shell messages `c` gets, up to the one for `id`.
+    async fn replies_until(c: &mut crate::ClientConnection, id: &str) -> Vec<String> {
+        let mut got = vec![];
+        loop {
+            let (channel, msg) = tokio::time::timeout(Duration::from_secs(5), c.recv())
+                .await
+                .expect("a reply")
+                .expect("client open");
+            if channel == Channel::Shell {
+                got.push(msg.parent_id().unwrap().to_string());
+                if got.last().unwrap() == id {
+                    return got;
+                }
+            }
+        }
+    }
+
+    /// A gateway connection carries several sessions, in any order (#1337).
+    #[tokio::test]
+    async fn a_connection_gets_the_replies_to_every_session_it_sends() {
+        let m = manager(None);
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let mut a = m.connect_client(&k.id).unwrap();
+        let a1 = run_as(&mut a, "first", "a1").await;
+        assert_eq!(replies_until(&mut a, &a1).await, [a1]);
+        let mut b = m.connect_client(&k.id).unwrap();
+        let b1 = run_as(&mut b, "other", "b1").await;
+        let a2 = run_as(&mut a, "second", "a2").await;
+        let a3 = run_as(&mut a, "first", "a3").await;
+        assert_eq!(replies_until(&mut a, &a3).await, [a2, a3]);
+        // Any of `a`'s replies sent to `b` would be queued before this one.
+        let b2 = run_as(&mut b, "other", "b2").await;
+        assert_eq!(replies_until(&mut b, &b2).await, [b1, b2]);
+    }
+
+    #[tokio::test]
+    async fn a_resumed_connection_keeps_the_sessions_it_sent() {
+        let m = manager(None);
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let mut a = m.connect_client_as(&k.id, Some("tab-1")).unwrap();
+        run_as(&mut a, "first", "hi").await;
+        let slow = run_as(&mut a, "second", "sleep 200").await;
+        // Parked before the slow cell's reply.
+        drop(a);
+        let mut back = m.connect_client_as(&k.id, Some("tab-1")).unwrap();
+        replies_until(&mut back, &slow).await;
     }
 
     #[tokio::test]
