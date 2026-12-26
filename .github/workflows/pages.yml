@@ -2,9 +2,10 @@ name: Pages
 # The site deploys from main on every merge that touches it, and once a day.
 # Docs for a feature the latest release doesn't have say so (CLAUDE.md),
 # since install.sh installs the latest release. release.yml also dispatches
-# this workflow after publishing a release, and it can be run by hand. No run
-# takes another ref to deploy: its code would run with write access to main's
-# Actions cache.
+# this workflow after publishing a release, and it can be run by hand. Only
+# runs on main deploy; a run on another branch only builds. There is no input
+# for another ref: its code would run with write access to main's Actions
+# cache.
 on:
   push:
     branches: [main]
@@ -82,7 +83,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
