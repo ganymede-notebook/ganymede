@@ -423,8 +423,9 @@ const COLUMNS: &str = "seq, id, root, file_id, path, request_id, source_hash, ke
      caller_name, params, status, results, results_omitted, checks, checks_omitted, error, copy, \
      started_ms, finished_ms, duration_ms";
 
-/// A row as the API answers it, and its sequence number.
-fn record(row: &rusqlite::Row<'_>, root: &Root) -> rusqlite::Result<(i64, Value)> {
+/// A row as the API answers it, its sequence number, and whether its
+/// notebook's file id still has a path.
+fn record(row: &rusqlite::Row<'_>, root: &Root) -> rusqlite::Result<(i64, Value, bool)> {
     let parsed = |text: String| serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     let time = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
@@ -433,7 +434,9 @@ fn record(row: &rusqlite::Row<'_>, root: &Root) -> rusqlite::Result<(i64, Value)
     };
     let file_id: String = row.get("file_id")?;
     let at_run = root.to_virtual(&row.get::<_, String>("path")?);
-    let path = match root.ids.path(&file_id) {
+    let now = root.ids.path(&file_id);
+    let exists = now.is_some();
+    let path = match now {
         Some(rel) => root.to_virtual(&rel),
         None => at_run.clone(),
     };
@@ -482,7 +485,7 @@ fn record(row: &rusqlite::Row<'_>, root: &Root) -> rusqlite::Result<(i64, Value)
         "duration_ms",
         json!(row.get::<_, Option<i64>>("duration_ms")?),
     );
-    Ok((row.get("seq")?, Value::Object(out)))
+    Ok((row.get("seq")?, Value::Object(out), exists))
 }
 
 impl Ledger {
@@ -753,18 +756,25 @@ impl Ledger {
     }
 
     /// The records under `roots` that pass `filter` and `keep`, which is
-    /// given each with its current path. Reads on until the page is full.
+    /// given each with its current path and whether its file id still has
+    /// one. Reads on until the page is full.
     pub(crate) fn list(
         &self,
         roots: &[Root],
         filter: &Filter,
-        keep: &mut dyn FnMut(&Value, &str) -> bool,
+        keep: &mut dyn FnMut(&Value, &str, bool) -> bool,
     ) -> Result<Page> {
         self.read(|db| page_of(db, roots, filter, keep))
     }
 
     /// The record `id`, if it is under one of `roots`.
     pub(crate) fn get(&self, roots: &[Root], id: &str) -> Result<Option<Value>> {
+        Ok(self.get_with_file(roots, id)?.map(|(run, _)| run))
+    }
+
+    /// As [`Ledger::get`], with whether the record's file id still has a
+    /// path.
+    pub(crate) fn get_with_file(&self, roots: &[Root], id: &str) -> Result<Option<(Value, bool)>> {
         self.read(|db| get_in(db, roots, id))
     }
 
@@ -780,7 +790,7 @@ fn page_of(
     db: &Connection,
     roots: &[Root],
     filter: &Filter,
-    keep: &mut dyn FnMut(&Value, &str) -> bool,
+    keep: &mut dyn FnMut(&Value, &str, bool) -> bool,
 ) -> Result<Page> {
     let mut page = Page {
         runs: Vec::new(),
@@ -844,8 +854,8 @@ fn page_of(
         if gone_only && root.ids.path(&row.get::<_, String>("file_id")?).is_some() {
             continue;
         }
-        let (seq, run) = record(row, root)?;
-        if !keep(&run, run["path"].as_str().unwrap_or_default()) {
+        let (seq, run, exists) = record(row, root)?;
+        if !keep(&run, run["path"].as_str().unwrap_or_default(), exists) {
             continue;
         }
         // `next` only when something more matches.
@@ -860,7 +870,7 @@ fn page_of(
     Ok(page)
 }
 
-fn get_in(db: &Connection, roots: &[Root], id: &str) -> Result<Option<Value>> {
+fn get_in(db: &Connection, roots: &[Root], id: &str) -> Result<Option<(Value, bool)>> {
     let mut statement = db.prepare(&format!("SELECT {COLUMNS} FROM runs WHERE id = ?1"))?;
     let mut rows = statement.query([id])?;
     let Some(row) = rows.next()? else {
@@ -868,7 +878,10 @@ fn get_in(db: &Connection, roots: &[Root], id: &str) -> Result<Option<Value>> {
     };
     let key: String = row.get("root")?;
     Ok(match roots.iter().find(|r| r.key == key) {
-        Some(root) => Some(record(row, root)?.1),
+        Some(root) => {
+            let (_, run, exists) = record(row, root)?;
+            Some((run, exists))
+        }
         None => None,
     })
 }
@@ -1263,7 +1276,7 @@ mod tests {
             ..Default::default()
         };
         ledger
-            .list(&roots(&[root]), &filter, &mut |_, _| true)
+            .list(&roots(&[root]), &filter, &mut |_, _, _| true)
             .unwrap()
             .runs
     }
@@ -1920,7 +1933,7 @@ mod tests {
         let running = ledger.begin(new_run("/r")).await.unwrap();
         let reader = Ledger::at(db.clone());
         reader
-            .list(&roots(&["/r"]), &Filter::default(), &mut |_, _| true)
+            .list(&roots(&["/r"]), &Filter::default(), &mut |_, _, _| true)
             .unwrap();
         assert_eq!(row(&db, running.id()).1, "running");
     }

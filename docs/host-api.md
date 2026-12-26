@@ -26,6 +26,14 @@ what a notebook asks for and sets its grant.
 > **Unreleased.** `ganymede.host()` is available only from a build of
 > `main` (HEAD), not in the latest release.
 
+`runs.list` and `runs.get` read the [run ledger](reference.md#run-ledger):
+the records of the notebooks a notebook may read
+([below](#runs-list-and-runs-get)).
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 `ganymede execute` answers its kernels' calls as well, under `[host]`
 with `--grant read=PATH` or `run=PATH` in place of a key
 ([Reference](reference.md#under-ganymede-execute)).
@@ -193,9 +201,15 @@ version has these:
 | `notebooks.search` | `{ query, dir?, outputs?, cell_type?, limit? }` | `{ hits: [{ path, title, index, id, cell_type, in, excerpt }], total, truncated }`, the `notebooks_search` tool's matches as data | Yes, under `read` |
 | `notebooks.results` | `{ path }` | `{ name: value }`: the notebook's named results, from its outputs, read from its room when one is open, like `notebooks.read` | Yes, under `read` |
 | `notebooks.run` | `{ path, params?, save?, timeout?, expect?, record? }` | `{ status, results, error?, path?, copy?, checks?, run_id? }` | No |
+| `runs.list` | `{ path?, status?, caller?, since?, limit?, cursor? }` | `{ runs, next }`: [run records](#runs-list-and-runs-get), newest first | Yes, under `read` |
+| `runs.get` | `{ id }` | One run record | Yes, under `read` |
 | `self.add` | `{ cell_type, source, after? }` | `{ id }` of the new cell in the calling notebook | Yes |
 | `self.edit` | `{ id, source, source_hash }` | `{}`, or `failed` with `source_mismatch` when the cell changed since it was read | Yes |
 | `self.delete` | `{ id, source_hash }` | `{}`, with the same check | Yes |
+
+> [!NOTE]
+> **Unreleased.** `runs.list` and `runs.get` are only in a build of
+> `main` (HEAD), not in the latest release.
 
 `has(method)` is answered in the kernel from `hello`'s `methods`, so a
 cell can check before it calls.
@@ -228,7 +242,6 @@ Later, on the same channel and the same grants:
   grant. Not needed by the notebooks-from-notebooks use cases yet.
 - `secrets.get`: a named secret the notebook is granted, from a store
   the server keeps. Its reply is the reason replies stay on shell.
-- `runs.list`: reading the [run ledger](reference.md#run-ledger).
 
 #### `notebooks.run`
 
@@ -271,6 +284,57 @@ HTTP endpoint, so it waits on that contract's first step.
   `ganymede execute --expect`, and the answer then holds `checks`; a bad
   `expect` is `failed`, and a failed check is not an error: read
   `checks.passed` ([Expected results](reference.md#expected-results)).
+
+#### `runs.list` and `runs.get`
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+These read the [run ledger](reference.md#run-ledger). cdp-kernel has no
+`host.runs` yet, so call them by name:
+
+```ts
+const host = await jupyter.host();
+if (host?.has("runs.list")) {
+  const { runs, next } = await host.call("runs.list", {
+    path: "journal/2026-11-09-fremont-bridge.ipynb",
+    status: "ok",
+    limit: 5,
+  });
+  console.table(runs.map((r) => ({ started: r.started_at, ...r.results })));
+  if (runs.length) await host.call("runs.get", { id: runs[0].id });
+}
+```
+
+`runs.list` takes the filters of
+[`GET /api/runs`](api.md#list-past-runs), with the same defaults and limits,
+except that `limit` is a number. It answers `{ runs, next }`: pass `next`
+as `cursor` for the older records; it is `null` when there are none. The
+records have the same fields as there. `runs.get` answers one record by its
+`id`. `hello` lists both methods only when the server has a run ledger; one
+that can't be used answers `unavailable`.
+
+A notebook sees the records of the notebooks it may read, decided by where
+a notebook is now:
+
+| Record of | Seen |
+| --- | --- |
+| A notebook inside the `read` grant, with symlinks resolved (for a run, every grant up the chain) | Yes |
+| The caller's own notebook, whatever its grant | Yes |
+| A notebook outside the grant | No |
+| A deleted notebook whose path was inside the grant | Yes |
+| A deleted notebook that was at the caller's own path, outside its grant | No: it was another file |
+| Another server root's notebook | No |
+
+A kernel with no notebook and no grant sees none. A `path` the notebook may
+not read is `denied`; `runs.get` of a record it may not see fails as for an
+unknown id, `failed` with `no such run`.
+
+In a record it does see, `path_at_run`, `copy` and the calling notebook's
+`caller.name` are left out when they name a path it may not read. A
+person's login in `caller.name` is always left out. Parameters, results,
+checks and error text are as recorded.
 
 #### Errors and trust
 
@@ -500,6 +564,6 @@ Thomas settled the four open questions on 2026-11-10:
 
 ## What this leaves out
 
-Secrets and their store, the OS sandbox, the run ledger, edits to other
+Secrets and their store, the OS sandbox, edits to other
 notebooks, and where the notebooks read-and-query package lives. Each
 builds on this channel and these grants.

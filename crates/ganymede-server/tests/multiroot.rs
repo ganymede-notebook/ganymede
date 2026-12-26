@@ -3184,3 +3184,74 @@ fn ledger_data_dir() -> std::path::PathBuf {
         })
         .clone()
 }
+
+/// Across mounts, `runs.list` and `runs.get` (#1303) answer virtual paths,
+/// and nothing of a mount outside the grant.
+#[tokio::test]
+async fn multi_root_run_records_follow_the_read_grant() {
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    for root in [work.path(), home.path()] {
+        write_notebook(&root.join("a.ipynb"), Some("fake"), "1 + 1");
+    }
+    write_notebook(&work.path().join("v.ipynb"), Some("fake"), "1");
+    let mut state = multi_state(
+        &[
+            spec("Work", work.path(), false),
+            spec("Home", home.path(), false),
+        ],
+        MultiOptions::default(),
+    );
+    state.runs = Arc::new(ganymede_server::ledger::Ledger::at(
+        data.path().join("runs.db"),
+    ));
+    let app = build_router(state.clone());
+    let mut ids = Vec::new();
+    for path in ["Work/a.ipynb", "Home/a.ipynb"] {
+        let body = json!({"path": path, "save": "copy"});
+        let (s, _, ran) = call_json(&app, "POST", "/api/notebooks/run", Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{ran}");
+        ids.push(ran["run_id"].as_str().unwrap().to_string());
+    }
+    let session = state
+        .sessions
+        .create(ganymede_api::SessionCreate {
+            path: "Work/v.ipynb".into(),
+            name: None,
+            type_: Some("notebook".into()),
+            kernel: Default::default(),
+        })
+        .await
+        .unwrap();
+    let caller = Caller {
+        kernel_id: session.kernel.id,
+    };
+    let config = HostConfig {
+        read: vec!["Work".into()],
+        ..Default::default()
+    };
+    let api = HostApi::new(state, &config);
+
+    let listed = api.call(&caller, "runs.list", json!({})).await.unwrap();
+    let runs = listed["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1, "{listed}");
+    assert_eq!(runs[0]["id"], ids[0].as_str());
+    assert_eq!(runs[0]["path"], "Work/a.ipynb");
+    assert!(runs[0]["copy"].as_str().unwrap().starts_with("Work/runs/"));
+    let one = api
+        .call(&caller, "runs.list", json!({"path": "Work/a.ipynb"}))
+        .await
+        .unwrap();
+    assert_eq!(one["runs"], listed["runs"]);
+    let err = api
+        .call(&caller, "runs.list", json!({"path": "Home/a.ipynb"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "denied");
+    let err = api
+        .call(&caller, "runs.get", json!({"id": ids[1]}))
+        .await
+        .unwrap_err();
+    assert_eq!((err.code, &*err.message), ("failed", "no such run"));
+}
