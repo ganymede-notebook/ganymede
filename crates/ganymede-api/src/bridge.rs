@@ -2,9 +2,13 @@
 //!
 //! All clients share the kernel's sockets, so every message the kernel
 //! sends is dispatched here to each client's own queue: iopub to everyone,
-//! shell, control and stdin replies only to the client whose `session` is
-//! in the parent header. `jupyter_server` gets the same effect by giving
-//! each websocket its own DEALER sockets.
+//! shell, control and stdin replies only to a client that has sent the
+//! `header.session` in the parent header. `jupyter_server` gets the same
+//! effect by giving each websocket its own DEALER sockets.
+//!
+//! One connection can send several sessions: a server using this one as a
+//! gateway carries the messages of all its own clients on one connection.
+//! Every session a connection has sent is kept as long as its queue is.
 //!
 //! As in `jupyter_server`'s `ZMQChannelsWebsocketConnection`, a client
 //! names its session with the `session_id` query parameter, and:
@@ -25,7 +29,7 @@
 use crate::kernels::RunningKernel;
 use crate::KernelManager;
 use ganymede_kernel_host::protocol::{Channel, Message};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch, Notify};
@@ -41,9 +45,9 @@ struct Slot {
     /// The `session_id` the client connected with: the key for buffering
     /// and for replacing a stale connection.
     key: Option<String>,
-    /// The client's `header.session`, learned from its first message.
-    /// Replies are routed by it.
-    session: Option<String>,
+    /// Every `header.session` the client has sent. Replies are routed by
+    /// them.
+    sessions: HashSet<String>,
     tx: mpsc::UnboundedSender<Item>,
     queued: Arc<AtomicUsize>,
     /// Iopub messages dropped since the queue was last below the limit.
@@ -55,8 +59,10 @@ impl Slot {
     fn wants(&self, channel: Channel, msg: &Message) -> bool {
         match channel {
             Channel::IoPub => true,
-            _ => match (&self.session, msg.parent_header.as_ref()) {
-                (Some(mine), Some(parent)) => &parent.session == mine,
+            _ => match msg.parent_header.as_ref() {
+                Some(parent) if !self.sessions.is_empty() => {
+                    self.sessions.contains(&parent.session)
+                }
                 // Replies with no parent, or before this client has sent
                 // anything, go to everyone rather than to no one.
                 _ => true,
@@ -163,8 +169,9 @@ pub struct ClientConnection {
     alive: watch::Receiver<bool>,
     kick: Arc<Notify>,
     replaced: bool,
-    /// Whether the client's `header.session` has been recorded.
-    session_known: bool,
+    /// The `header.session` of the last message sent, already recorded in
+    /// the slot.
+    last_session: Option<String>,
     /// Server-verified actor identity (e.g. tailnet user) for execution
     /// history attribution, taking precedence over `header.username`.
     actor: Option<String>,
@@ -233,7 +240,7 @@ impl KernelManager {
                     id,
                     Slot {
                         key: key.clone(),
-                        session: None,
+                        sessions: HashSet::new(),
                         tx,
                         queued: queued.clone(),
                         dropped: 0,
@@ -255,7 +262,7 @@ impl KernelManager {
             alive,
             kick,
             replaced: false,
-            session_known: false,
+            last_session: None,
             actor: None,
         })
     }
@@ -280,12 +287,14 @@ impl ClientConnection {
 
     /// Forward a client's message to the kernel.
     pub async fn send(&mut self, channel: Channel, msg: Message) -> crate::Result<()> {
-        if !self.session_known {
-            self.session_known = true;
+        // Recorded before the kernel can reply. The lock is taken only
+        // when the session changes.
+        if self.last_session.as_ref() != Some(&msg.header.session) {
             let mut clients = self.kernel.clients.lock().unwrap();
             if let Some(slot) = clients.slots.get_mut(&self.slot) {
-                slot.session = Some(msg.header.session.clone());
+                slot.sessions.insert(msg.header.session.clone());
             }
+            self.last_session = Some(msg.header.session.clone());
         }
         if channel == Channel::IoPub {
             return Err(crate::ApiError::bad_request("clients cannot send on iopub"));
@@ -383,13 +392,13 @@ pub use ganymede_kernel_host::KernelSession;
 mod tests {
     use super::*;
 
-    fn slot(clients: &mut Clients, session: &str) -> mpsc::UnboundedReceiver<Item> {
+    fn slot(clients: &mut Clients, sessions: &[&str]) -> mpsc::UnboundedReceiver<Item> {
         let (tx, rx) = mpsc::unbounded_channel();
         clients.slots.insert(
             clients.next,
             Slot {
                 key: None,
-                session: Some(session.into()),
+                sessions: sessions.iter().map(|s| s.to_string()).collect(),
                 tx,
                 queued: Arc::new(AtomicUsize::new(0)),
                 dropped: 0,
@@ -403,7 +412,7 @@ mod tests {
     #[test]
     fn a_full_queue_drops_output_but_never_replies() {
         let mut clients = Clients::default();
-        let mut rx = slot(&mut clients, "me");
+        let mut rx = slot(&mut clients, &["me"]);
         let request = Message::new("execute_request", "me", "u", &serde_json::json!({}));
         let output = Message::reply_to(&request, "stream", &serde_json::json!({"text": "x"}));
         let reply = Message::reply_to(&request, "execute_reply", &serde_json::json!({}));
@@ -436,12 +445,29 @@ mod tests {
     #[test]
     fn replies_go_to_their_own_session() {
         let mut clients = Clients::default();
-        let mut mine = slot(&mut clients, "me");
-        let mut theirs = slot(&mut clients, "them");
+        let mut mine = slot(&mut clients, &["me"]);
+        let mut theirs = slot(&mut clients, &["them"]);
         let request = Message::new("execute_request", "me", "u", &serde_json::json!({}));
         let reply = Message::reply_to(&request, "execute_reply", &serde_json::json!({}));
         clients.dispatch("k", Channel::Shell, &reply);
         assert!(mine.try_recv().is_ok());
         assert!(theirs.try_recv().is_err());
+    }
+
+    #[test]
+    fn replies_go_to_every_session_a_connection_has_sent() {
+        let mut clients = Clients::default();
+        let mut mine = slot(&mut clients, &["first", "second"]);
+        let mut theirs = slot(&mut clients, &["them"]);
+        for channel in [Channel::Shell, Channel::Control, Channel::Stdin] {
+            for session in ["first", "second"] {
+                let request = Message::new("a_request", session, "u", &serde_json::json!({}));
+                let reply = Message::reply_to(&request, "a_reply", &serde_json::json!({}));
+                clients.dispatch("k", channel, &reply);
+                let (got_on, got) = mine.try_recv().expect("a reply to its session");
+                assert_eq!((got_on, got.parent_id()), (channel, Some(request.msg_id())));
+                assert!(theirs.try_recv().is_err(), "{channel:?} {session}");
+            }
+        }
     }
 }

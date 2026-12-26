@@ -988,6 +988,62 @@ mod tests {
         assert!(drain(&mut c).await.is_empty());
     }
 
+    /// Send an `execute_request` for `code` as `session`; its message id.
+    async fn run_as(c: &mut crate::ClientConnection, session: &str, code: &str) -> String {
+        let m = Message::new("execute_request", session, "u", &ExecuteRequest::new(code));
+        let id = m.header.msg_id.clone();
+        c.send(Channel::Shell, m).await.unwrap();
+        id
+    }
+
+    /// The parents of the shell messages `c` gets, up to the one for `id`.
+    async fn replies_until(c: &mut crate::ClientConnection, id: &str) -> Vec<String> {
+        let mut got = vec![];
+        loop {
+            let (channel, msg) = tokio::time::timeout(Duration::from_secs(5), c.recv())
+                .await
+                .expect("a reply")
+                .expect("client open");
+            if channel == Channel::Shell {
+                got.push(msg.parent_id().unwrap().to_string());
+                if got.last().unwrap() == id {
+                    return got;
+                }
+            }
+        }
+    }
+
+    /// A gateway connection carries several sessions, in any order (#1337).
+    #[tokio::test]
+    async fn a_connection_gets_the_replies_to_every_session_it_sends() {
+        let m = manager(None);
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let mut a = m.connect_client(&k.id).unwrap();
+        let a1 = run_as(&mut a, "first", "a1").await;
+        assert_eq!(replies_until(&mut a, &a1).await, [a1]);
+        let mut b = m.connect_client(&k.id).unwrap();
+        let b1 = run_as(&mut b, "other", "b1").await;
+        let a2 = run_as(&mut a, "second", "a2").await;
+        let a3 = run_as(&mut a, "first", "a3").await;
+        assert_eq!(replies_until(&mut a, &a3).await, [a2, a3]);
+        // Any of `a`'s replies sent to `b` would be queued before this one.
+        let b2 = run_as(&mut b, "other", "b2").await;
+        assert_eq!(replies_until(&mut b, &b2).await, [b1, b2]);
+    }
+
+    #[tokio::test]
+    async fn a_resumed_connection_keeps_the_sessions_it_sent() {
+        let m = manager(None);
+        let k = started(&m, Some("fake"), None).await.unwrap();
+        let mut a = m.connect_client_as(&k.id, Some("tab-1")).unwrap();
+        run_as(&mut a, "first", "hi").await;
+        let slow = run_as(&mut a, "second", "sleep 200").await;
+        // Parked before the slow cell's reply.
+        drop(a);
+        let mut back = m.connect_client_as(&k.id, Some("tab-1")).unwrap();
+        replies_until(&mut back, &slow).await;
+    }
+
     #[tokio::test]
     async fn another_session_discards_the_buffer() {
         let m = manager(None);

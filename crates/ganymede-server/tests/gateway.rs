@@ -3,6 +3,8 @@
 #![cfg(feature = "gateway")]
 
 use async_trait::async_trait;
+use futures::{SinkExt, StreamExt};
+use ganymede_kernel_host::protocol::{content::ExecuteRequest, ws::v1, Channel, Message};
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelTransport, Kernelspec, KernelspecSource, LaunchOptions,
@@ -15,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as TMsg};
 
 struct App;
 
@@ -177,6 +180,84 @@ async fn kernels_run_on_the_gateway() {
     assert_eq!(code, 204);
     let (_, on_remote) = call(&remote, "r", "GET", "/api/kernels", None).await;
     assert_eq!(on_remote.as_array().unwrap().len(), 0, "{on_remote}");
+
+    stop_local.send(()).await.unwrap();
+    stop_remote.send(()).await.unwrap();
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+/// A kernel's channels websocket, v1 framing.
+async fn channels(addr: &str, token: &str, kernel_id: &str, session_id: &str) -> Socket {
+    let mut req = format!("ws://{addr}/api/kernels/{kernel_id}/channels?session_id={session_id}")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("Sec-WebSocket-Protocol", v1::SUBPROTOCOL.parse().unwrap());
+    req.headers_mut()
+        .insert("Authorization", format!("token {token}").parse().unwrap());
+    tokio_tungstenite::connect_async(req).await.unwrap().0
+}
+
+/// Reads until the `execute_reply` to `request`. No other request's reply
+/// may arrive on the way.
+async fn own_reply(ws: &mut Socket, request: &Message) {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .expect("an execute_reply in time")
+            .unwrap()
+            .unwrap();
+        let TMsg::Binary(b) = frame else { continue };
+        let (channel, msg) = v1::decode(&b).unwrap();
+        if channel == Channel::Shell && msg.msg_type() == "execute_reply" {
+            assert_eq!(msg.parent_id(), Some(request.msg_id()));
+            return;
+        }
+    }
+}
+
+/// The front server sends all its clients' messages to the gateway on one
+/// connection, after a `kernel_info_request` of its own, each client with
+/// its own `header.session` (#1337).
+#[tokio::test(flavor = "multi_thread")]
+async fn each_client_behind_a_gateway_gets_its_replies() {
+    let root = tempfile::tempdir().unwrap();
+    let (remote, stop_remote) =
+        serve(config(root.path(), "remote", "r"), Some(Arc::new(App))).await;
+    let mut cfg = config(root.path(), "local", "t");
+    cfg.gateway_url = Some(format!("http://{remote}/"));
+    cfg.gateway_token = Some("r".into());
+    let (local, stop_local) = serve(cfg, None).await;
+
+    // The gateway's kernelspecs arrive once the first refresh has run.
+    let mut kernel = (0, Value::Null);
+    for _ in 0..100 {
+        let body = Some(json!({"name": "local"}));
+        kernel = call(&local, "t", "POST", "/api/kernels", body).await;
+        if kernel.0 == 201 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(kernel.0, 201, "{}", kernel.1);
+    let id = kernel.1["id"].as_str().unwrap();
+
+    let mut a = channels(&local, "t", id, "tab-a").await;
+    let mut b = channels(&local, "t", id, "tab-b").await;
+    // Twice: the other's reply from the first round would be queued ahead
+    // of a client's own from the second.
+    for _ in 0..2 {
+        let mut sent = Vec::new();
+        for (ws, session) in [(&mut a, "sess-a"), (&mut b, "sess-b")] {
+            let exec = Message::new("execute_request", session, "u", &ExecuteRequest::new("hi"));
+            let frame = v1::encode(Channel::Shell, &exec).unwrap();
+            ws.send(TMsg::Binary(frame.into())).await.unwrap();
+            sent.push(exec);
+        }
+        own_reply(&mut a, &sent[0]).await;
+        own_reply(&mut b, &sent[1]).await;
+    }
 
     stop_local.send(()).await.unwrap();
     stop_remote.send(()).await.unwrap();
