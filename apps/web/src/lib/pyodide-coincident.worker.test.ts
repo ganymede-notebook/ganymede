@@ -87,7 +87,7 @@ describe('pyodide-coincident.worker prototype hooks (#292, #295, #1119)', () => 
         toPyReceived.push({ value, options });
         return value;
       });
-      const setInterruptBuffer = vi.fn(() => {
+      const setInterruptBuffer = vi.fn((_buffer: Int32Array) => {
         callOrder.push('setInterruptBuffer');
       });
       const checkInterrupt = vi.fn();
@@ -101,7 +101,12 @@ describe('pyodide-coincident.worker prototype hooks (#292, #295, #1119)', () => 
       const buf = new Int32Array(new SharedArrayBuffer(4));
       await kernel.initGlobals({ interruptBuffer: buf });
       expect(runPython).toHaveBeenCalledWith(PYODIDE_INSPECTOR_BOOTSTRAP);
-      expect(setInterruptBuffer).toHaveBeenCalledWith(buf);
+      // A signal that arrives between Pyodide's read and its clear is kept.
+      const pyodideBuffer = setInterruptBuffer.mock.calls[0]![0];
+      expect(pyodideBuffer[0]).toBe(0);
+      Atomics.store(buf, 0, 2);
+      pyodideBuffer[0] = 0;
+      expect(Atomics.load(buf, 0)).toBe(2);
       // The inspector, then the subshell interrupt hook (#1277), then SIGINT.
       expect(callOrder).toEqual(['runPython', 'runPython', 'setInterruptBuffer']);
 

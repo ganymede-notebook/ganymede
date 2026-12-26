@@ -201,22 +201,27 @@ test('a cell that catches the interrupt is not cancelled as well', async ({ page
   await expect(output(cell, 'cleaned up')).toBeVisible({ timeout: 30_000 });
 });
 
-// The packages a cell imports load before IPython runs it, so the cancel there
-// is not one IPython reports.
-test('an interrupt ends a cell waiting for a package it imports', async ({ page }) => {
-  test.setTimeout(240_000);
-  let asked = false;
-  // Never answered.
-  await page.context().route('**/pyodide/**/numpy-*.whl', () => {
-    asked = true;
+test.describe('while a package loads', () => {
+  // Playwright's WebKit skips `context.route()` once the service worker has the page.
+  test.use({ serviceWorkers: 'block' });
+
+  // The packages a cell imports load before IPython runs it, so the cancel there
+  // is not one IPython reports.
+  test('an interrupt ends a cell waiting for a package it imports', async ({ page }) => {
+    test.setTimeout(240_000);
+    let asked = false;
+    // Never answered.
+    await page.context().route('**/pyodide/**/numpy-*.whl', () => {
+      asked = true;
+    });
+    await openPyodide(page);
+    const cell = await runCell(page, 'import numpy', 0);
+    await expect.poll(() => asked, { timeout: 120_000 }).toBe(true);
+    await interruptButton(page).click();
+    await expect(output(cell, 'KeyboardInterrupt')).toBeVisible({ timeout: 10_000 });
+    await waitForIdle(page, 30_000);
+    await runsOn(page, 1);
   });
-  await openPyodide(page);
-  const cell = await runCell(page, 'import numpy', 0);
-  await expect.poll(() => asked, { timeout: 120_000 }).toBe(true);
-  await interruptButton(page).click();
-  await expect(output(cell, 'KeyboardInterrupt')).toBeVisible({ timeout: 10_000 });
-  await waitForIdle(page, 30_000);
-  await runsOn(page, 1);
 });
 
 // Without `SharedArrayBuffer` the kernel runs in the Comlink Worker (#1311),
