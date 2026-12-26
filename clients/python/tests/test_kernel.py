@@ -163,13 +163,16 @@ get_ipython().events.register("post_execute", lambda: shown.extend(figures))
 h = await ganymede.host(timeout=30)
 print(h.notebook, await h.notebooks.read({"path": "a"}, timeout=30), shown)
 try:
-    await h.notebooks.run({"path": "slow"}, timeout=120)
+    await h.notebooks.run({"path": "slow"}TIMEOUT)
 finally:
     print("stopped")
 """
 
 
-def test_a_running_cell_gets_replies_on_a_subshell_and_an_interrupt_cancels(kernel):
+@pytest.mark.parametrize("timeout", ["", ", timeout=120"], ids=["default", "timeout"])
+def test_a_running_cell_gets_replies_on_a_subshell_and_an_interrupt_cancels(
+    kernel, timeout
+):
     """This test is the server: it answers on a subshell, as Ganymede does."""
     session, manager = kernel.session, kernel.manager
     request = session.msg("create_subshell_request", {})
@@ -181,7 +184,7 @@ def test_a_running_cell_gets_replies_on_a_subshell_and_an_interrupt_cancels(kern
         message["header"]["subshell_id"] = subshell
         kernel.shell_channel.send(message)
 
-    cell = kernel.execute(HOST)
+    cell = kernel.execute(HOST.replace("TIMEOUT", timeout))
     printed, calls, comm_id = "", [], None
     while True:
         message = kernel.get_iopub_msg(timeout=30)
