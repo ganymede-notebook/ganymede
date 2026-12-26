@@ -57,6 +57,7 @@ const SECRET_FIELD_NAMES = [
   'access_token',
   'refresh_token',
   'id_token',
+  'token',
   'client_secret',
   'password',
   'api_key',
@@ -403,6 +404,8 @@ function learnText(
   }
 }
 
+const unquoted = (text: string) => text.replace(/^"(.*)"$/s, '$1');
+
 /** LEARN from a header of the call, or with `request` false of its answer. */
 function learnHeader(name: string, value: string, request: boolean): void {
   const all = str(value).trim();
@@ -411,20 +414,28 @@ function learnHeader(name: string, value: string, request: boolean): void {
   const strong = request || lower === 'set-cookie';
   remember(all, strong);
   if (/^(proxy-)?authorization$/.test(lower)) {
-    const match = /^(\S+)\s+(.+)$/s.exec(all);
-    if (!match) return;
-    remember(match[2], strong);
-    if (match[1]!.toLowerCase() !== 'basic') return;
-    const decoded = attempt(() =>
-      new TextDecoder().decode(Uint8Array.from(atob(match[2]!), c => c.charCodeAt(0))),
-    );
-    if (decoded !== undefined) rememberUser(decoded, strong);
+    const [, scheme = '', rest = all] = /^(\S+)\s+(.+)$/s.exec(all) ?? [];
+    remember(rest, strong);
+    const decoded =
+      scheme.toLowerCase() === 'basic'
+        ? attempt(() => new TextDecoder().decode(Uint8Array.from(atob(rest), c => c.charCodeAt(0))))
+        : undefined;
+    // Other schemes may send `id:secret` as it is, or `token="secret"`.
+    if ((decoded ?? rest).includes(':')) rememberUser(decoded ?? rest, strong);
+    for (const part of rest.split(',')) {
+      const eq = part.indexOf('=');
+      const name = part.slice(0, Math.max(eq, 0)).trim();
+      if (secretName(name, SECRET_PARAMS)) remember(unquoted(part.slice(eq + 1).trim()), strong);
+    }
   } else if (/^(set-)?cookie$/.test(lower)) {
     const pairs = lower === 'cookie' ? all.split(';') : all.split(';').slice(0, 1);
     for (const pair of pairs) {
       const cookie = pair.slice(pair.indexOf('=') + 1).trim();
-      remember(cookie, strong);
-      remember(cookie.replace(/^"(.*)"$/, '$1'), strong);
+      // A server decodes a cookie before it repeats it.
+      for (const sent of [cookie, unquoted(cookie)]) {
+        remember(sent, strong);
+        remember(decodePart(sent), strong);
+      }
     }
   }
 }
@@ -470,16 +481,12 @@ function learn(value: unknown, names: Set<string>, request: boolean): void {
 /* -------------------------------------------------------------------- hide */
 
 /**
- * Where `secret` is in `text`, overlaps too. A long one is found by Knuth,
- * Morris and Pratt's search: `indexOf` can take the secret's length at every
- * place in a text that repeats itself.
+ * Where a long `secret` is in `text`, overlaps too, by Knuth, Morris and
+ * Pratt's search: `indexOf` can take the secret's length at every place in a
+ * text that repeats itself.
  */
 function* placesOf(text: string, secret: string): Generator<number> {
   const size = secret.length;
-  if (size <= 256) {
-    for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) yield at;
-    return;
-  }
   if (size > text.length) return;
   const back = new Int32Array(size);
   const step = (matched: number, c: string) => {
@@ -495,22 +502,136 @@ function* placesOf(text: string, secret: string): Generator<number> {
   }
 }
 
+/** A secret of up to this length is found by its start, a longer one by its first `HEAD`. */
+const HEAD = 256;
+interface Short {
+  secret: string;
+  /** The longest other one that this one starts with. */
+  within: Short | undefined;
+}
+interface Index {
+  size: number;
+  /** In order, for a binary search. */
+  short: Short[];
+  /** By the hash of their first `HEAD` characters. */
+  long: Map<number, string[]>;
+  /** Which hashes the first `MIN_SECRET` characters of the short ones have. */
+  starts: Uint8Array;
+}
+
+/** A hash of the last `size` characters, that takes one more at a time. */
+class Rolling {
+  value = 0;
+  readonly #size: number;
+  #leaving = 1;
+  constructor(size: number) {
+    this.#size = size;
+    for (let i = 0; i < size; i++) this.#leaving = Math.imul(this.#leaving, 0x01000193);
+  }
+  /** Takes the character at `at`, after all those before it. */
+  take(text: string, at: number): number {
+    let next = Math.imul(this.value, 0x01000193) + text.charCodeAt(at);
+    const out = at - this.#size;
+    if (out >= 0) next -= Math.imul(text.charCodeAt(out), this.#leaving);
+    return (this.value = next | 0);
+  }
+}
+
+function hashOf(text: string, size: number): number {
+  const hash = new Rolling(size);
+  for (let i = 0; i < size; i++) hash.take(text, i);
+  return hash.value;
+}
+
+const slot = (hash: number) => Math.imul(hash, 0x9e3779b1) >>> 12;
+
+let index: Index | undefined;
+
+/** The remembered secrets, so that a text is read once for all of them. */
+function indexed(): Index {
+  if (index?.size === remembered.size) return index;
+  const short: Short[] = [];
+  const long: Index['long'] = new Map();
+  const starts = new Uint8Array(1 << 20);
+  let before: Short | undefined;
+  for (const secret of [...remembered].sort()) {
+    if (secret.length > HEAD) {
+      const hash = hashOf(secret, HEAD);
+      const alike = long.get(hash);
+      if (alike) alike.push(secret);
+      else long.set(hash, [secret]);
+      continue;
+    }
+    while (before && !secret.startsWith(before.secret)) before = before.within;
+    const entry: Short = { secret, within: before };
+    short.push(entry);
+    before = entry;
+    starts[slot(hashOf(secret, MIN_SECRET))] = 1;
+  }
+  return (index = { size: remembered.size, short, long, starts });
+}
+
+/** The longest short secret that `text` has at `at`. */
+function shortAt(short: Short[], text: string, at: number): string | undefined {
+  const here = text.slice(at, at + HEAD);
+  let low = 0;
+  let high = short.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (short[middle]!.secret <= here) low = middle + 1;
+    else high = middle;
+  }
+  // What `here` starts with sorts before it, and starts all that is between.
+  let found: Short | undefined = short[low - 1];
+  while (found && !here.startsWith(found.secret)) found = found.within;
+  return found?.secret;
+}
+
+type Span = [from: number, to: number, mask: string];
+
+/** Where the remembered secrets are in a text. */
+function rememberedIn(text: string): Span[] {
+  const spans: Span[] = [];
+  let run: Span | undefined;
+  // One span for places that run into each other: a text may hold millions.
+  const add = (from: number, size: number) => {
+    if (run && from <= run[1]) run[1] = Math.max(run[1], from + size);
+    else spans.push((run = [from, from + size, MASK]));
+  };
+  const { short, long, starts } = indexed();
+  if (short.length) {
+    const hash = new Rolling(MIN_SECRET);
+    for (let at = 0; at < text.length; at++) {
+      const from = at + 1 - MIN_SECRET;
+      if (!starts[slot(hash.take(text, at))] || from < 0) continue;
+      const found = shortAt(short, text, from);
+      if (found) add(from, found.length);
+    }
+  }
+  if (long.size && text.length > HEAD) {
+    const hash = new Rolling(HEAD);
+    const hashes = new Set<number>();
+    for (let at = 0; at < text.length; at++) {
+      const value = hash.take(text, at);
+      if (at + 1 >= HEAD && long.has(value)) hashes.add(value);
+    }
+    for (const value of hashes) {
+      for (const secret of long.get(value)!) {
+        run = undefined;
+        for (const from of placesOf(text, secret)) add(from, secret.length);
+      }
+    }
+  }
+  return spans;
+}
+
 /**
  * HIDE: `text` with its credentials, and every remembered secret, replaced.
  * Both are found in the text as it is, and what overlaps goes as one.
  */
 function hide(text: string, names: Set<string> | null, form: boolean): string {
-  const spans: [number, number, string][] = credentials(text, names, form).map(
-    ({ from, to, mask }) => [from, to, mask],
-  );
-  for (const secret of remembered) {
-    let last: [number, number, string] | undefined;
-    for (const from of placesOf(text, secret)) {
-      // One span for places that run into each other: a text may hold millions.
-      if (last && from <= last[1]) last[1] = from + secret.length;
-      else spans.push((last = [from, from + secret.length, MASK]));
-    }
-  }
+  const spans = credentials(text, names, form).map(({ from, to, mask }): Span => [from, to, mask]);
+  for (const span of rememberedIn(text)) spans.push(span);
   if (!spans.length) return text;
   spans.sort((a, b) => a[0] - b[0]);
   let out = '';

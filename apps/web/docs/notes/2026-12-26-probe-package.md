@@ -19,8 +19,10 @@ Choices made while building it:
   remembered, both found in the text as it is, so that neither cuts the other.
 - One scanner finds the credentials in a text, for both steps. Separate
   regular expressions for each had let a value be remembered half hidden, and
-  one took quadratic time. A very long remembered value is searched for with
-  Knuth, Morris and Pratt's search, since `indexOf` can be quadratic there.
+  one took quadratic time. A text is read once for all remembered secrets,
+  through an index of them, since an answer can hold thousands. A very long one
+  is then searched for with Knuth, Morris and Pratt's search, since `indexOf`
+  can be quadratic there.
 - What a request carried under a secret name is always remembered. What an
   answer holds is remembered only when it looks like a secret, or a JSON
   schema's `string` or a provider's name spoiled later output.

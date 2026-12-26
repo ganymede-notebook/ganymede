@@ -603,6 +603,7 @@ describe('a credential never shows', () => {
       'access_token',
       'refresh_token',
       'id_token',
+      'token',
       'client_secret',
       'password',
       'api_key',
@@ -2197,6 +2198,34 @@ describe('learns from the value as it arrived', () => {
     expect(echoed(secret)).not.toContain(secret);
   });
 
+  test.each(['', '"'])('a cookie, decoded, sent or set, in quotes: %j', async quote => {
+    const [sent, set] = [`s:${fresh()}.a+b/c`, `s:${fresh()}.a+b/c`];
+    const cookie = (value: string) => `sid=${quote}${encodeURIComponent(value)}${quote}`;
+    await probe.fetch(`${base}/x`, { headers: { cookie: `a=1; ${cookie(sent)}` } });
+    await answered('text/plain', 'in', { 'set-cookie': `${cookie(set)}; Path=/` });
+    expect(echoed(sent)).not.toContain(sent.slice(2));
+    expect(echoed(set)).not.toContain(set.slice(2));
+  });
+
+  test.each([
+    ['ApiKey id9:', ''],
+    ['id9:', ''],
+    ['Token token="', '", nonce="x"'],
+    ['Custom id=9, Signature=', ''],
+  ])('the secret alone in Authorization: %s…%s', async (before, after) => {
+    const secret = word();
+    routes.set('/quiet', (_, out) => json(out, {}));
+    await probe.fetch(`${base}/quiet`, { headers: { authorization: before + secret + after } });
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
+  test('a token that a login answers with', async () => {
+    const secret = fresh();
+    const res = await answered('application/json', JSON.stringify({ token: secret }));
+    expect(both(res)).not.toContain(secret);
+    expect(echoed(secret)).not.toContain(secret);
+  });
+
   test('the reason of an error', async () => {
     const secret = fresh();
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error(`no https://h/?sig=${secret}`));
@@ -2296,6 +2325,46 @@ describe('the other rules of a call', () => {
   });
 });
 
+describe('many secrets', () => {
+  test('are hidden in one pass', async () => {
+    const module = await anew();
+    // As signed URLs and JSON Web Tokens are: many with one start.
+    const rows = Array.from({ length: 4000 }, (_, i) => ({
+      name: `file${i}`,
+      url: `https://h.example/f${i}?X-Amz-Signature=${`${i}`.padStart(8, '0')}${'0a'.repeat(28)}`,
+      password: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${`${i}`.padStart(8, 'x')}${'Zq9'.repeat(120)}`,
+    }));
+    routes.set('/rows', (_, out) => json(out, rows));
+    const res = await module.fetch(`${base}/rows`);
+    const started = performance.now();
+    const out = JSON.stringify(res) + both(module.inspect(res, 'file1'));
+    expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    expect(out).toContain('file3999');
+    expect(out).not.toMatch(/0a0a|Zq9/);
+  }, 30_000);
+
+  test('that start alike, hold each other or run into each other', async () => {
+    const module = await anew();
+    const long = 'Ab3'.repeat(100);
+    const secrets = ['abc123', 'abc123def4', '23def4gh', 'c123de', long, `${long}-1`, `${long}-2x`];
+    for (const password of secrets) text(module.inspect({ password }));
+    for (const [said, shown] of [
+      ['<abc123>', '<••••>'],
+      ['<abc123def>', '<••••f>'],
+      ['<abc123def4gh>', '<••••>'],
+      ['<abc12>', '<abc12>'],
+      ['abc123 abc123def4', '•••• ••••'],
+      [`<${long}>`, '<••••>'],
+      [`<${long}-1>`, '<••••>'],
+      [`<${long}-2>`, '<••••-2>'],
+      [`<${long}-2x>`, '<••••>'],
+      [`<${long.slice(0, 260)}>`, `<${long.slice(0, 260)}>`],
+    ]) {
+      expect(text(module.inspect([said])), said).toContain(`"${shown}"`);
+    }
+  });
+});
+
 /* ------------------------------------------------------- any secret, anywhere */
 
 test('no secret shows, wherever it goes in and however it comes back', async () => {
@@ -2317,8 +2386,18 @@ test('no secret shows, wherever it goes in and however it comes back', async () 
     return `Zs${++count}q7${pick(letters)}${middle}W${pick(letters)}9zTail${count}`;
   };
 
-  type Where = 'header' | 'cookie' | 'userinfo' | 'query' | 'form' | 'json' | 'nested';
-  const places: Where[] = ['header', 'cookie', 'userinfo', 'query', 'form', 'json', 'nested'];
+  type Where =
+    'header' | 'cookie' | 'encoded cookie' | 'userinfo' | 'query' | 'form' | 'json' | 'nested';
+  const places: Where[] = [
+    'header',
+    'cookie',
+    'encoded cookie',
+    'userinfo',
+    'query',
+    'form',
+    'json',
+    'nested',
+  ];
   // A header holds bytes, and `;` ends a cookie.
   const inHeader = awkward.filter(c => c.charCodeAt(0) < 128 && c !== ' ');
 
@@ -2330,6 +2409,8 @@ test('no secret shows, wherever it goes in and however it comes back', async () 
         return [url, { headers: { 'x-api-key': secret } }];
       case 'cookie':
         return [url, { headers: { cookie: `a=1; sid=${secret}` } }];
+      case 'encoded cookie':
+        return [url, { headers: { cookie: `sid=${encodeURIComponent(secret)}` } }];
       case 'userinfo':
         return [`http://ada:${encodeURIComponent(secret)}@api.invalid/x`, {}];
       case 'query':

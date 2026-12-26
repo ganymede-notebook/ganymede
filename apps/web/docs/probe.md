@@ -153,7 +153,7 @@ shows `••••` in place of:
   `secret`, `password`, `client_secret`, `private_key`, `code` or `auth`, and
   Amazon's `X-Amz-Signature`, `X-Amz-Credential` and `X-Amz-Security-Token`
 - fields of an answer named `access_token`, `refresh_token`, `id_token`,
-  `client_secret`, `password`, `api_key`, `secret` or `private_key`
+  `token`, `client_secret`, `password`, `api_key`, `secret` or `private_key`
 
 Case, `-` and `_` make no difference to a name, and `user[password]` is a
 `password`. The names apply wherever `probe` can read them:
@@ -211,7 +211,8 @@ address and a number under 16 digits don't look like one.
 - `probe` can't read a `Blob`, bytes or a stream that you send, so it can't
   hide what is in one.
 - In a URL, a form or a request body, a field named `key` or `code` is
-  hidden even when it is not a credential.
+  hidden even when it is not a credential. So is a field of an answer named
+  `token`, such as one for the next page.
 
 Ganymede will give notebooks their own secrets later
 ([#1319](https://github.com/tlockney/ganymede/issues/1319)). Until then, ask
