@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { fileName, kernelModules, PACKAGES } from './kernel-modules.ts';
+import { fileName, kernelModules, PACKAGES, SOURCES } from './kernel-modules.ts';
 
 // A bundle holds its package's dependencies too, so an update to one of them
 // has to change the URL, or a web view may keep running its cached copy (#1240).
@@ -31,4 +31,31 @@ test("the plugin names each bundle by package-lock.json's text", () => {
       ]),
     ),
   );
+});
+
+// The probe package keeps its version and leaves the lockfile alone, so only
+// its source says that it changed (#1240, #1329).
+test("this repository's package is renamed when only its source changes", () => {
+  const name = '@tlockney/ganymede-probe';
+  const before = fileName(name, '{}', 'export const a = 1;');
+  expect(fileName(name, '{}', 'export const a = 2;')).not.toBe(before);
+  const source = readFileSync(join(process.cwd(), SOURCES[name]), 'utf8');
+  expect(fileName(name, '{}')).toBe(fileName(name, '{}', source));
+});
+
+test('both specifiers of the probe package map to one bundle', () => {
+  const plugin = kernelModules();
+  const source = plugin.load(plugin.resolveId('virtual:kernel-modules'));
+  const map = JSON.parse(source.match(/^export default (.*);$/)[1]);
+  expect(map['@tlockney/ganymede-probe']).toMatch(
+    /tlockney-ganymede-probe-0\.0\.0-[0-9a-f]{8}\.js$/,
+  );
+  expect(map['npm:@tlockney/ganymede-probe']).toBe(map['@tlockney/ganymede-probe']);
+});
+
+test('the dev server watches the source, so the map is loaded again after an edit', () => {
+  const watched = [];
+  const plugin = kernelModules();
+  plugin.load.call({ addWatchFile: path => watched.push(path) }, '\0virtual:kernel-modules');
+  expect(watched).toEqual([join(process.cwd(), 'packages/probe/src/mod.ts')]);
 });

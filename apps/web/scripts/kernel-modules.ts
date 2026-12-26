@@ -1,6 +1,7 @@
 // The chart libraries jupyter.chart imports (vega, vega-lite, linkedom),
 // bundled into the app so charts draw offline (ganymede#747, decision 7),
-// and the DuckDB module jupyter.sql imports. DuckDB's wasm and worker are
+// the DuckDB module jupyter.sql imports, and the probe package a notebook
+// imports to explore an API (ganymede#1329), which is not published. DuckDB's wasm and worker are
 // too big to ship this way: src/lib/duckdb-files.ts pre-fetches them.
 //
 // `virtual:kernel-modules` exports a map from the specifier cdp-kernel
@@ -10,7 +11,9 @@
 // serve it. The build emits them under kernel-modules/,
 // named by version and a hash of the lockfile, as a bundle also changes when
 // only a package inside it does, so a new one is never answered from a
-// cache; the dev server bundles each on its first request.
+// cache. A package of this repository changes with neither, so its name
+// hashes its source too (#1240). The dev server bundles each on its first
+// request, and again after such a source changes.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -27,6 +30,14 @@ export const PACKAGES: { readonly [specifier: string]: string } = {
   'npm:vega-lite@6': 'vega-lite',
   'npm:linkedom@0.18': 'linkedom',
   'npm:@duckdb/duckdb-wasm@1.29.0': '@duckdb/duckdb-wasm',
+  // Two specifiers, one bundle.
+  'npm:@tlockney/ganymede-probe': '@tlockney/ganymede-probe',
+  '@tlockney/ganymede-probe': '@tlockney/ganymede-probe',
+};
+
+/** This repository's packages among them -> their one source file. */
+export const SOURCES: { readonly [name: string]: string } = {
+  '@tlockney/ganymede-probe': 'packages/probe/src/mod.ts',
 };
 
 function version(name: string): string {
@@ -35,9 +46,15 @@ function version(name: string): string {
   return (JSON.parse(readFileSync(path, 'utf8')) as { version: string }).version;
 }
 
+/** The text of a package's source, for those in this repository. */
+function sourceOf(name: string): string {
+  const path = SOURCES[name];
+  return path === undefined ? '' : readFileSync(join(process.cwd(), path), 'utf8');
+}
+
 /** The file each package's bundle is served as, under kernel-modules/. */
-export function fileName(name: string, lockfile: string): string {
-  const hash = createHash('sha256').update(lockfile).digest('hex').slice(0, 8);
+export function fileName(name: string, lockfile: string, source = sourceOf(name)): string {
+  const hash = createHash('sha256').update(lockfile).update(source).digest('hex').slice(0, 8);
   return `${name.replace(/^@/, '').replace('/', '-')}-${version(name)}-${hash}.js`;
 }
 
@@ -79,12 +96,14 @@ export function kernelModules(): Plugin {
   let base = '/';
   let used = false;
   const lockfile = readFileSync(join(process.cwd(), 'package-lock.json'), 'utf8');
-  const files = new Map(Object.values(PACKAGES).map(name => [fileName(name, lockfile), name]));
+  // Read each time: a source in this repository can change under `npm run dev`.
+  const files = () =>
+    new Map(Object.values(PACKAGES).map(name => [fileName(name, lockfile), name]));
   const built = new Map<string, Promise<string>>();
-  const code = (file: string) => {
+  const code = (file: string, name: string) => {
     let pending = built.get(file);
     if (!pending) {
-      pending = bundle(files.get(file)!);
+      pending = bundle(name);
       built.set(file, pending);
     }
     return pending;
@@ -100,6 +119,8 @@ export function kernelModules(): Plugin {
     load(id) {
       if (id !== RESOLVED) return undefined;
       used = true;
+      // The dev server loads the map again, with new names, after an edit.
+      for (const path of Object.values(SOURCES)) this.addWatchFile?.(join(process.cwd(), path));
       const map = Object.fromEntries(
         Object.entries(PACKAGES).map(([specifier, name]) => [
           specifier,
@@ -113,8 +134,9 @@ export function kernelModules(): Plugin {
         const path = (req.url ?? '').split('?')[0];
         const prefix = `${base}${DIR}/`;
         const file = path.startsWith(prefix) ? path.slice(prefix.length) : '';
-        if (!files.has(file)) return next();
-        code(file).then(
+        const name = file && files().get(file);
+        if (!name) return next();
+        code(file, name).then(
           text => {
             res.setHeader('Content-Type', 'text/javascript');
             res.end(text);
@@ -126,8 +148,12 @@ export function kernelModules(): Plugin {
     async generateBundle() {
       // Only builds whose pages import the map (not Quick Look's preview).
       if (!used) return;
-      for (const file of files.keys()) {
-        this.emitFile({ type: 'asset', fileName: `${DIR}/${file}`, source: await code(file) });
+      for (const [file, name] of files()) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `${DIR}/${file}`,
+          source: await code(file, name),
+        });
       }
     },
   };

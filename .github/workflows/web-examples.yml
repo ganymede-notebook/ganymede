@@ -4,8 +4,9 @@ name: Web examples
 # cdp-kernel's browser kernel, the one the apps run, and its Node, Deno
 # and Bun kernels, the ones Ganymede starts outside the apps. Not part of
 # CI: the examples fetch from public APIs and CDNs, so a run depends on
-# them. It runs when a pull request or a push to main changes the
-# examples, their scripts or the kernel versions, and by hand from the
+# them. It also runs the probe package's cells on the local kernels, against
+# a server of its own (#1329). It runs when a pull request or a push to main
+# changes the examples, the package, their scripts or the kernel versions, and by hand from the
 # Actions tab. Moved here from ganymede-ui (#1191): `ganymede run` is this
 # tree's CLI, not a release, so a change to the CLI is tested by ci.yml, not
 # here.
@@ -15,6 +16,10 @@ on:
       - apps/web/examples/**
       - apps/web/scripts/examples.mjs
       - apps/web/scripts/examples-kernels.mjs
+      - apps/web/scripts/ganymede-run.mjs
+      # The probe package, checked on the same kernels (#1329).
+      - apps/web/scripts/probe-kernels.mjs
+      - apps/web/packages/probe/**
       - .github/workflows/web-examples.yml
       # The cdp-kernel version it runs (apps.yml's web-e2e pin,
       # package-lock.json's browser kernel).
@@ -27,6 +32,10 @@ on:
       - apps/web/examples/**
       - apps/web/scripts/examples.mjs
       - apps/web/scripts/examples-kernels.mjs
+      - apps/web/scripts/ganymede-run.mjs
+      # The probe package, checked on the same kernels (#1329).
+      - apps/web/scripts/probe-kernels.mjs
+      - apps/web/packages/probe/**
       - .github/workflows/web-examples.yml
       # The cdp-kernel version it runs (apps.yml's web-e2e pin,
       # package-lock.json's browser kernel).
@@ -119,3 +128,6 @@ jobs:
           cdp-kernel install --runtime "$RUNTIME"
           "$HOME/.local/bin/ganymede" kernelspec list
       - run: node scripts/examples-kernels.mjs -k "cdp-${{ matrix.runtime }}"
+      # Even when an example's public API failed: it needs none.
+      - run: node scripts/probe-kernels.mjs -k "cdp-${{ matrix.runtime }}"
+        if: ${{ !cancelled() }}
