@@ -870,11 +870,34 @@ flight reject `disconnected` and the next call announces again (it
 rejects `disconnected` if no app answers, and calls in the next 10 s
 reject at once rather than announce again).
 
-A frontend that is killed or suspended sends no `comm_close`, so while
-calls are in flight the kernel sends `{ ping: n }` every 5 s and the app
-answers `{ pong: n }`. A comm that has sent nothing for two pings is
-dropped as if closed. A kernel connects once per `jupyter.comm`:
-`connectDevice` from a later cell reuses the link and its target.
+A frontend that is killed or suspended sends no `comm_close`, and
+neither does a page that reloads, so the kernel pings: it sends
+`{ ping: n }` on the calls comm and the app answers `{ pong: n }` at
+once, whether or not it turns calls away. A kernel connects once per
+`jupyter.comm`: `connectDevice` from a later cell reuses the link and its
+target, once the link has been checked.
+
+While calls are in flight the kernel pings every 5 s, and a comm that has
+sent nothing for two pings is dropped as if closed.
+
+While no call is in flight, the kernel pings before it uses the link
+again:
+
+- It pings on every `connectDevice`, and before a call when nothing has
+  arrived on the calls comm for more than 1 s.
+- It waits up to 1 s (no longer than the announce's timeout) for any
+  message on that comm. Any message means the link is good.
+- When the comm closes, the send fails or nothing arrives, it drops the
+  link and announces again at once. If a call went out during the wait,
+  it keeps the link instead and leaves it to the pings above, so that
+  call's dialog isn't lost.
+- Everything that needs the link during the wait shares it: one ping,
+  and at most one announce. A call that is aborted meanwhile rejects at
+  once; the wait goes on for the others.
+
+The 10 s in which calls reject at once applies only after the link is
+gone and an announce went unanswered, never to an open link that is
+being pinged.
 
 A cell awaits the app's answer, so the kernel must read comm messages
 while a cell runs: cdp-kernel 0.8.0 and later do, for comm messages a

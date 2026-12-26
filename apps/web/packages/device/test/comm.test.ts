@@ -1,7 +1,7 @@
 // The remote transport against a fake `jupyter.comm` and a fake app
 // frontend: the announce, the calls comm the app opens back, replies,
 // cancels, a second app turned away, and the app going away.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
   ANNOUNCE_TARGET,
@@ -222,4 +222,191 @@ test("a reconnect stops waiting when the caller's signal aborts", async () => {
   await assert.rejects(call, (err) => err instanceof DeviceError && err.code === "cancelled");
   // Let the announce run out so the test ends cleanly.
   kernel.openCalls();
+});
+
+/** A clock for `performance.now`, so a link goes idle without a sleep. */
+function fakeClock(t: TestContext) {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  return { advance: (ms: number) => (now += ms) };
+}
+
+const pings = (comm: FakeComm) => comm.sent.filter((m) => typeof m.ping === "number").length;
+/** The page went away without a word: its comm takes sends and answers none. */
+const reload = (comm: FakeComm) => (comm.peer = undefined);
+const rejectsWith = (promise: Promise<unknown>, code: string) =>
+  assert.rejects(promise, (err) => err instanceof DeviceError && err.code === code);
+
+test("after a page reload, connectDevice finds the old link silent and announces again", async () => {
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  await connectDevice(kernel.api, { timeoutMs: 30 });
+  reload(kernel.calls[0]);
+  const device = await connectDevice(kernel.api);
+  assert.equal(pings(kernel.calls[0]), 1);
+  assert.equal(kernel.calls[0].closed, true, "the old comm is closed");
+  assert.equal(kernel.announces.length, 2);
+  assert.equal(await device.clipboard.readText(), "ok");
+  assert.equal(kernel.calls[1].sent.at(-1)?.method, "clipboard.readText");
+});
+
+test("after a page reload, a call on an earlier device pings the idle link and reconnects", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const device = await connectDevice(kernel.api, { timeoutMs: 30 });
+  reload(kernel.calls[0]);
+  clock.advance(1001);
+  assert.equal(await device.clipboard.readText(), "ok");
+  assert.deepEqual(kernel.calls[0].sent, [{ ping: 1 }], "the call never went on the old comm");
+  assert.equal(kernel.calls[0].closed, true);
+  assert.equal(kernel.announces.length, 2);
+});
+
+test("a live idle app: connectDevice pings once and reuses the link", async () => {
+  const kernel = fakeKernel();
+  await connectDevice(kernel.api);
+  await connectDevice(kernel.api);
+  assert.equal(pings(kernel.calls[0]), 1);
+  assert.equal(kernel.announces.length, 1);
+  assert.equal(kernel.calls[0].closed, false);
+});
+
+test("calls in quick succession send no ping; one after a second's silence does", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const device = await connectDevice(kernel.api);
+  for (let i = 0; i < 3; i++) {
+    clock.advance(1000);
+    await device.clipboard.readText();
+  }
+  assert.equal(pings(kernel.calls[0]), 0);
+  clock.advance(1001);
+  await device.clipboard.readText();
+  assert.equal(pings(kernel.calls[0]), 1);
+  assert.equal(kernel.announces.length, 1);
+});
+
+test("with a call in flight, neither connectDevice nor another call probes, and the call survives", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => null });
+  const device = await connectDevice(kernel.api, { timeoutMs: 20 });
+  const slow = device.clipboard.readText();
+  await tick();
+  kernel.state.pong = false;
+  clock.advance(5000);
+  await connectDevice(kernel.api);
+  const second = device.clipboard.readText();
+  await tick(40);
+  assert.equal(pings(kernel.calls[0]), 0);
+  assert.equal(kernel.announces.length, 1);
+  kernel.calls[0].receive({ id: 1, result: "answered" });
+  kernel.calls[0].receive({ id: 2, result: "too" });
+  assert.deepEqual([await slow, await second], ["answered", "too"]);
+});
+
+test("a call that goes out while a probe waits keeps the link from being dropped", async () => {
+  const kernel = fakeKernel({ reply: () => null });
+  const device = await connectDevice(kernel.api, { timeoutMs: 20 });
+  kernel.state.pong = false;
+  // The call is past its link check, and not yet sent, when the probe starts.
+  const slow = device.clipboard.readText();
+  await connectDevice(kernel.api);
+  assert.equal(pings(kernel.calls[0]), 1);
+  assert.equal(kernel.calls[0].closed, false);
+  assert.equal(kernel.announces.length, 1);
+  kernel.calls[0].receive({ id: 1, result: "answered" });
+  assert.equal(await slow, "answered");
+});
+
+test("connects and a call during a probe share it: one ping, one announce", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const earlier = await connectDevice(kernel.api, { timeoutMs: 30 });
+  reload(kernel.calls[0]);
+  clock.advance(1001);
+  const first = connectDevice(kernel.api);
+  const second = connectDevice(kernel.api);
+  const value = earlier.clipboard.readText();
+  await Promise.all([first, second]);
+  assert.equal(await value, "ok");
+  assert.equal(pings(kernel.calls[0]), 1);
+  assert.equal(kernel.announces.length, 2);
+  assert.deepEqual(kernel.calls[0].sent, [{ ping: 1 }]);
+});
+
+test("a comm that closes during the probe ends the wait and announces at once", async () => {
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  await connectDevice(kernel.api, { timeoutMs: 60_000 });
+  reload(kernel.calls[0]);
+  const started = performance.now();
+  const again = connectDevice(kernel.api);
+  kernel.calls[0].remoteClose();
+  const device = await again;
+  assert.ok(performance.now() - started < 500, "didn't wait out the 1 s probe");
+  assert.equal(kernel.announces.length, 2);
+  assert.equal(await device.clipboard.readText(), "ok");
+});
+
+test("an abort during a probe rejects that caller at once; the probe goes on for others", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const device = await connectDevice(kernel.api, { timeoutMs: 30 });
+  reload(kernel.calls[0]);
+  clock.advance(1001);
+  const controller = new AbortController();
+  const aborted = device.clipboard.readText({ signal: controller.signal });
+  const other = device.clipboard.readText();
+  controller.abort();
+  await rejectsWith(aborted, "cancelled");
+  assert.equal(kernel.announces.length, 1, "rejected before the probe gave up");
+  assert.equal(await other, "ok");
+  assert.equal(kernel.announces.length, 2);
+  // A pong that comes too late changes nothing.
+  kernel.calls[0].receive({ pong: 1 });
+  assert.equal(await device.clipboard.readText(), "ok");
+  assert.equal(kernel.calls[1].closed, false);
+  assert.equal(kernel.announces.length, 2);
+});
+
+test("after a reload with nothing to answer, connectDevice is unavailable and a call disconnected", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const earlier = await connectDevice(kernel.api, { timeoutMs: 20, retryMs: 10_000 });
+  reload(kernel.calls[0]);
+  kernel.state.answer = false;
+  clock.advance(1001);
+  await rejectsWith(earlier.clipboard.readText(), "disconnected");
+  assert.equal(kernel.announces.length, 2);
+  const gone = await connectDevice(kernel.api);
+  await rejectsWith(gone.clipboard.readText(), "unavailable");
+  // A new page connects well inside the retry window of that failure, and
+  // reloads: the call probes and announces rather than failing at once.
+  kernel.state.answer = true;
+  await connectDevice(kernel.api);
+  reload(kernel.calls[1]);
+  clock.advance(1001);
+  assert.equal(await earlier.clipboard.readText(), "ok");
+  assert.equal(kernel.calls.length, 3);
+});
+
+test("after a reload with nothing to answer, connectDevice gives the unavailable device", async () => {
+  const kernel = fakeKernel();
+  await connectDevice(kernel.api, { timeoutMs: 20 });
+  reload(kernel.calls[0]);
+  kernel.state.answer = false;
+  const device = await connectDevice(kernel.api);
+  await rejectsWith(device.clipboard.readText(), "unavailable");
+});
+
+test("a refused ping drops the link and announces at once", async () => {
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  await connectDevice(kernel.api, { timeoutMs: 60_000 });
+  kernel.calls[0].send = () => {
+    throw new Error("no");
+  };
+  const started = performance.now();
+  const device = await connectDevice(kernel.api);
+  assert.ok(performance.now() - started < 500);
+  assert.equal(kernel.calls[0].closed, true);
+  assert.equal(kernel.announces.length, 2);
+  assert.equal(await device.clipboard.readText(), "ok");
 });

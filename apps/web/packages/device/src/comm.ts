@@ -24,6 +24,11 @@ export const ANNOUNCE_TARGET = "ganymede.device.v1";
 /** The app opens this; the kernel registers it. */
 export const CALLS_TARGET = "ganymede.device.v1.calls";
 
+/** How long a ping on an idle link waits for the app before the link is taken as gone. */
+const PROBE_MS = 1000;
+/** A call pings first when no call is in flight and nothing was heard from the app for this long. */
+const IDLE_MS = 1000;
+
 /** A comm message as cdp-kernel's `jupyter.comm` hands it over. */
 export interface CommMessageLike {
   data: Record<string, unknown>;
@@ -52,13 +57,17 @@ export const REMOTE_METHODS: ReadonlySet<string> = new Set(
 );
 
 export interface ConnectOptions {
-  /** How long to wait for the app to answer an announce; 5000 ms by default. */
+  /**
+   * How long to wait for the app to answer an announce; 5000 ms by
+   * default. A ping on an idle link waits this long too, up to 1000 ms.
+   */
   timeoutMs?: number;
   /**
    * While calls are in flight, how often the kernel pings the app; 5000 ms
    * by default. An app that answers nothing for two of these is taken as
    * gone (killed, suspended, or its network dropped), since a frontend
-   * that goes away sends no `comm_close`.
+   * that goes away sends no `comm_close`. It doesn't set the ping on an
+   * idle link (`timeoutMs`).
    */
   pingMs?: number;
   /** After the app has gone and an announce went unanswered, how long calls fail at once; 10000 ms by default. */
@@ -79,7 +88,9 @@ function remoteHello(hello: DeviceInfo): DeviceInfo {
  * The kernel's end of the link, one per `jupyter.comm`, so the calls
  * target is registered once however often a cell connects. It announces
  * when it has no calls comm, takes the first one the app opens, and
- * announces again after that one closes, on the next call.
+ * announces again after that one closes, on the next call. A page that
+ * reloads closes nothing, so it also pings an idle link before using it
+ * again, and announces again if nothing answers.
  */
 class CommLink {
   #api: CommApiLike;
@@ -93,7 +104,10 @@ class CommLink {
   #failedAt = -Infinity;
   #pending = new Map<number, Pending>();
   #nextId = 0;
+  /** When the app last sent anything on the calls comm. */
   #heardAt = 0;
+  /** Ends the wait for an answer to an idle link's ping, while there is one. */
+  #probing: ((heard: boolean) => void) | undefined;
   #pinger: ReturnType<typeof setInterval> | undefined;
   #pings = 0;
 
@@ -107,11 +121,50 @@ class CommLink {
     return this.#hello;
   }
 
-  /** Resolves once a calls comm is open; rejects `unavailable` when no app answers in time. */
+  /**
+   * Resolves once a calls comm is open and, with no call in flight, the
+   * app has answered on it; rejects `unavailable` when no app answers in
+   * time. With calls in flight, the pinger judges the link.
+   */
   connect(): Promise<void> {
-    if (this.#comm && !this.#comm.closed) return Promise.resolve();
-    this.#connecting ??= this.#announce().finally(() => (this.#connecting = null));
+    return this.#ensure(this.#pending.size === 0);
+  }
+
+  /**
+   * One probe or announce at a time, shared by all who ask while it runs.
+   * `probe` says whether to ping a link that is open.
+   */
+  #ensure(probe: boolean): Promise<void> {
+    if (!this.#connecting) {
+      const comm = this.#comm && !this.#comm.closed ? this.#comm : null;
+      if (comm && !probe) return Promise.resolve();
+      this.#connecting = (comm ? this.#check(comm) : this.#announce()).finally(() => (this.#connecting = null));
+    }
     return this.#connecting;
+  }
+
+  /** Pings the idle link on `comm`; with no answer, drops it and announces again. */
+  async #check(comm: CommLike): Promise<void> {
+    const heard = await this.#probe(comm);
+    // A call that went out while we waited stays: dropping the link would
+    // reject it, and it may have a dialog open. The pinger judges it.
+    if (this.#comm === comm && (heard || this.#pending.size > 0)) return;
+    this.#drop(comm);
+    await this.#announce();
+  }
+
+  /** True once anything arrives on `comm`; false when it closes, refuses the ping, or stays silent. */
+  #probe(comm: CommLike): Promise<boolean> {
+    return new Promise((resolve) => {
+      const end = (heard: boolean) => {
+        clearTimeout(timer);
+        this.#probing = undefined;
+        resolve(heard);
+      };
+      const timer = setTimeout(() => end(false), Math.min(PROBE_MS, this.timeoutMs));
+      this.#probing = end;
+      if (!send(comm, { ping: ++this.#pings })) end(false);
+    });
   }
 
   async call(method: string, params: Record<string, unknown>, options: CallOptions = {}): Promise<unknown> {
@@ -152,13 +205,17 @@ class CommLink {
     });
   }
 
-  /** Connects if needed, watching the caller's signal. */
+  /** Connects, or checks an idle link, if needed, watching the caller's signal. */
   async #reconnect(signal: AbortSignal | undefined): Promise<void> {
-    if (this.#comm && !this.#comm.closed) return;
+    const open = this.#comm !== null && !this.#comm.closed;
+    // Heard from lately, or busy: no ping, so a loop of calls costs no
+    // extra round trips.
+    const idle = open && this.#pending.size === 0 && performance.now() - this.#heardAt > IDLE_MS;
+    if (open && !idle && !this.#connecting) return;
     const linkedBefore = this.#hello !== null;
     // Gone a moment ago and no answer since: fail now rather than make
     // every call in a loop wait out another announce.
-    if (linkedBefore && performance.now() - this.#failedAt < this.retryMs) {
+    if (!open && linkedBefore && performance.now() - this.#failedAt < this.retryMs) {
       throw new DeviceError("disconnected", "the app went away and hasn't answered since");
     }
     let onAbort: (() => void) | undefined;
@@ -167,7 +224,7 @@ class CommLink {
       signal?.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      await Promise.race([this.connect(), aborted]);
+      await Promise.race([this.#ensure(idle), aborted]);
     } catch (err) {
       const error = DeviceError.from(err);
       if (error.code !== "unavailable") throw error;
@@ -233,9 +290,11 @@ class CommLink {
     this.#comm = comm;
     this.#hello = remoteHello(hello);
     this.#heardAt = performance.now();
+    this.#failedAt = -Infinity;
     comm.onMsg(({ data }) => {
       if (this.#comm !== comm) return;
       this.#heardAt = performance.now();
+      this.#probing?.(true);
       const id = typeof data.id === "number" ? data.id : NaN;
       const pending = this.#pending.get(id);
       if (!pending) return;
@@ -263,6 +322,7 @@ class CommLink {
     this.#comm = null;
     this.#failedAt = -Infinity;
     if (!comm.closed) comm.close();
+    this.#probing?.(false);
     const pending = [...this.#pending.values()];
     this.#pending.clear();
     this.#watch();
@@ -281,13 +341,13 @@ class CommLink {
       return;
     }
     if (this.#pinger !== undefined) return;
-    this.#heardAt = performance.now();
+    const since = performance.now();
     this.#pinger = setInterval(() => {
       const comm = this.#comm;
       if (!comm) return this.#watch();
-      // The pinger starts with #heardAt reset, so two pings unanswered is
-      // three intervals.
-      if (performance.now() - this.#heardAt > 3 * this.pingMs) return this.#drop(comm);
+      // Silence counts from when the pinger started at the earliest, so
+      // two pings unanswered is three intervals.
+      if (performance.now() - Math.max(this.#heardAt, since) > 3 * this.pingMs) return this.#drop(comm);
       if (!send(comm, { ping: ++this.#pings })) this.#drop(comm);
     }, this.pingMs);
   }
@@ -313,7 +373,10 @@ const links = new WeakMap<CommApiLike, CommLink>();
  * is offered (REMOTE_METHODS), whatever the app answers. When the app goes
  * away, calls in flight reject `disconnected` and the next call announces
  * again. Run it from a cell: the app matches the announce to the session
- * of the cell that sent it. Calling it again reuses the same link.
+ * of the cell that sent it. Calling it again reuses the same link, after a
+ * ping when no call is in flight: a page that reloaded answers nothing, so
+ * it announces again. A call pings an idle link the same way when the app
+ * has been silent for over a second.
  *
  * `has()` and `info()` reflect the app that answered first; a call checks
  * the app that answers now. The options apply to the shared link, so a
