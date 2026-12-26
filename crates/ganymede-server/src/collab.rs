@@ -247,6 +247,14 @@ impl MountCollab {
         }
     }
 
+    /// The root as the run ledger keys it; `""` when it has none.
+    pub(crate) fn root_key(&self) -> String {
+        self.root
+            .as_deref()
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
     /// Run `f` on this mount's file ids off the async workers.
     async fn with_ids<T: Send + 'static>(
         &self,
@@ -651,6 +659,18 @@ impl Collab {
                 list
             }
         }
+    }
+
+    /// The roots whose run records this server answers for.
+    pub(crate) fn run_roots(&self) -> Vec<crate::ledger::Root> {
+        self.all_mounts()
+            .iter()
+            .map(|m| crate::ledger::Root {
+                key: m.root_key(),
+                mount: m.name.clone(),
+                ids: m.ids.clone(),
+            })
+            .collect()
     }
 
     /// All disk roots (configured and canonical) across active mounts, for

@@ -1377,6 +1377,7 @@ dependencies = [
  "percent-encoding",
  "resvg",
  "rmcp",
+ "rusqlite",
  "security-framework",
  "serde",
  "serde_json",

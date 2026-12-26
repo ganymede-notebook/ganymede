@@ -177,6 +177,7 @@ fn multi_state(specs: &[MountSpec], opts: MultiOptions) -> AppState {
         lsp: None,
         mcp,
         metrics: Default::default(),
+        runs: Default::default(),
         host: Arc::new(opts.host),
         machines: Default::default(),
         mounts: Default::default(),
@@ -3057,4 +3058,50 @@ async fn remove_mount_drains_in_flight_run_and_races_with_session_and_kernel_lau
 
     let _ = stop_tx.send(()).await;
     server.await.unwrap().unwrap();
+}
+
+/// A run in a mount is recorded under its mount (#1303), and listed with
+/// virtual paths, its copy's too.
+#[tokio::test]
+async fn multi_root_runs_are_listed_with_virtual_paths() {
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    write_notebook(
+        &work.path().join("reports/daily.ipynb"),
+        Some("fake"),
+        "1 + 1",
+    );
+    let mut state = multi_state(
+        &[
+            spec("Work", work.path(), false),
+            spec("Home", home.path(), false),
+        ],
+        MultiOptions::default(),
+    );
+    state.runs = Arc::new(ganymede_server::ledger::Ledger::at(
+        data.path().join("runs.db"),
+    ));
+    let app = build_router(state);
+    let (s, _, ran) = call_json(
+        &app,
+        "POST",
+        "/api/notebooks/run",
+        Some(json!({"path": "Work/reports/daily.ipynb", "save": "copy"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ran}");
+    for query in ["", "?path=Work/reports/daily.ipynb"] {
+        let (s, _, listed) = call_json(&app, "GET", &format!("/api/runs{query}"), None).await;
+        assert_eq!(s, StatusCode::OK, "{listed}");
+        assert_eq!(listed["runs"].as_array().unwrap().len(), 1, "{listed}");
+        let run = &listed["runs"][0];
+        assert_eq!(run["path"], "Work/reports/daily.ipynb");
+        assert_eq!(run["copy"], ran["copy"]);
+        assert!(run["copy"].as_str().unwrap().starts_with("Work/runs/"));
+    }
+    for query in ["?path=Home/reports/daily.ipynb", "?path=Gone/a.ipynb"] {
+        let (_, _, listed) = call_json(&app, "GET", &format!("/api/runs{query}"), None).await;
+        assert_eq!(listed, json!({"runs": [], "next": null}), "{query}");
+    }
 }

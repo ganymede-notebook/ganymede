@@ -1023,6 +1023,50 @@ notebook's source and outputs. A leading dot in a folder or
 notebook name becomes `_` in the copy's folder (`.private/nb.ipynb`
 goes to `runs/_private/nb/`), so copies are never hidden files.
 
+#### Run ledger
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+The server records each run of `POST /api/notebooks/run` and the host
+API's `notebooks.run` in `ganymede_runs.db`, a SQLite database in the
+Jupyter data dir, shared by every server of yours. `ganymede execute`
+records no run of its own; the `notebooks.run` calls of the notebooks it
+executes are recorded. [`GET /api/runs`](api.md#list-past-runs) reads the
+records.
+
+A record holds the run's id, the request's `id`, the notebook's path, a
+hash of its source before the run, the kernel, the caller, the
+parameters, the status, the named results, the `expect` checks, a short
+error, the `runs/` copy's path, and when it started and finished. It does
+not hold cell outputs or source.
+
+`"record": false` leaves a run out. A request refused before a kernel is
+started (a bad request, a missing notebook, a read-only mount) is not
+recorded either. A kernel that fails to start, or isn't installed, is
+recorded as `error`.
+
+| Status | The run |
+| --- | --- |
+| `running` | Is going. |
+| `ok` | Ran to its end. |
+| `error` | Had a failing cell or kernel, or its copy couldn't be saved. |
+| `timeout` | Passed its `timeout`. |
+| `cancelled` | Was stopped by `id`, its caller went away, or its server stopped. |
+
+Each root keeps its newest 5,000 records; older ones are removed, but
+never a running one, and never a `runs/` copy. Named results over 1 MiB
+of JSON together are left out, largest first, and named in
+`results_omitted`. Checks over 1 MiB keep only `passed`, with
+`checks_omitted`. An error is cut to 2,000 characters.
+
+Records are kept by root and file id, so a notebook renamed through the
+server keeps its history, and a server lists only the runs of the roots
+it serves. A ledger that can't be opened or written is logged, and the
+run goes on without a `run_id` or with a record still to be written.
+[Security](security.md#run-records) covers what is on disk.
+
 ## Logging
 
 `serve`, `lab` and `ui` log at info level on stderr; `-v` raises it to

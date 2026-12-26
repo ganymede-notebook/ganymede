@@ -129,6 +129,7 @@ fn state_specs(
         lsp: None,
         mcp: None,
         metrics: Default::default(),
+        runs: Default::default(),
         host: Default::default(),
         machines: Default::default(),
         mounts: Default::default(),
@@ -7116,6 +7117,9 @@ async fn the_mcp_token_reaches_only_mcp() {
         refused("POST", "/api/kernels".into(), by_query).await;
         refused("PUT", "/api/host/grants/a.ipynb".into(), by_query).await;
         refused("POST", "/api/notebooks/run".into(), by_query).await;
+        refused("GET", "/api/runs".into(), by_query).await;
+        refused("GET", "/api/runs/x".into(), by_query).await;
+        refused("DELETE", "/api/runs/x".into(), by_query).await;
         refused("POST", "/api/terminals".into(), by_query).await;
         refused("GET", "/api/kernels/k1/channels".into(), by_query).await;
     }
@@ -16695,5 +16699,504 @@ async fn proxied_loopback_requests_count_as_remote() {
                 "trust_xheaders={trust} {headers:?}"
             );
         }
+    }
+}
+
+/// The run ledger (#1303): what `POST /api/notebooks/run` records, and
+/// `/api/runs`.
+mod run_ledger {
+    use super::*;
+    use ganymede_server::ledger::Ledger;
+
+    /// A server on a temp root, recording in a ledger outside it.
+    struct Server {
+        root: tempfile::TempDir,
+        data: tempfile::TempDir,
+        app: axum::Router,
+    }
+
+    fn app_on(root: &std::path::Path, db: std::path::PathBuf) -> axum::Router {
+        let mut state = state(root);
+        state.runs = Arc::new(Ledger::at(db));
+        build_router(state)
+    }
+
+    fn server() -> Server {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let app = app_on(root.path(), data.path().join("runs.db"));
+        Server { root, data, app }
+    }
+
+    fn write(root: &std::path::Path, name: &str, kernel: &str, cells: &[&str]) {
+        let cells: Vec<Value> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, source)| {
+                json!({"cell_type": "code", "execution_count": null, "id": format!("c{i}"),
+                       "metadata": {}, "outputs": [], "source": source})
+            })
+            .collect();
+        let nb = json!({"cells": cells, "nbformat": 4, "nbformat_minor": 5,
+            "metadata": {"kernelspec": {"name": kernel, "display_name": kernel}}});
+        std::fs::write(root.join(name), nb.to_string()).unwrap();
+    }
+
+    async fn run(app: &axum::Router, body: Value) -> (StatusCode, Value) {
+        call(app, "POST", "/api/notebooks/run", Some(body), Some(TOKEN)).await
+    }
+
+    async fn get(app: &axum::Router, path: &str) -> (StatusCode, Value) {
+        // A page can pass the 1 MiB `call` reads.
+        let request = Request::builder()
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("token {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 25)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn delete(app: &axum::Router, id: &str) -> StatusCode {
+        let path = format!("/api/runs/{id}");
+        call(app, "DELETE", &path, None, Some(TOKEN)).await.0
+    }
+
+    /// The records `GET /api/runs{query}` lists.
+    async fn list(app: &axum::Router, query: &str) -> Vec<Value> {
+        let (s, v) = get(app, &format!("/api/runs{query}")).await;
+        assert_eq!(s, StatusCode::OK, "{query}: {v}");
+        v["runs"].as_array().unwrap().clone()
+    }
+
+    fn ids(runs: &[Value]) -> Vec<String> {
+        runs.iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The record the answer `ran` names.
+    async fn record_of(app: &axum::Router, ran: &Value) -> Value {
+        let id = ran["run_id"].as_str().expect("run_id");
+        let (s, v) = get(app, &format!("/api/runs/{id}")).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        v
+    }
+
+    /// Poll until `query` lists a record that passes `ready`.
+    async fn until(app: &axum::Router, query: &str, ready: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..500 {
+            if let Some(run) = list(app, query).await.into_iter().find(&ready) {
+                return run;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never listed: {:?}", list(app, query).await);
+    }
+
+    #[tokio::test]
+    async fn a_run_is_recorded_with_how_it_ended() {
+        let s = server();
+        let root = s.root.path();
+        write(root, "ok.ipynb", "fake", &["result total 42"]);
+        write(root, "fails.ipynb", "fake", &["result first 1", "raise"]);
+        write(
+            root,
+            "slow.ipynb",
+            "fake",
+            &["result early true", "sleep 30000"],
+        );
+        write(root, "absent.ipynb", "absent", &[]);
+
+        let body = json!({"path": "ok.ipynb", "params": {"day": "mon"}, "id": "mine",
+            "save": "copy", "expect": {"results": {"total": 41}}});
+        let (status, ran) = run(&s.app, body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{ran}");
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["status"], "ok", "{record}");
+        assert_eq!(record["request_id"], "mine");
+        assert_eq!(record["path"], "ok.ipynb");
+        assert_eq!(record["kernel"], "fake");
+        assert_eq!(record["caller"], json!({"kind": "http"}));
+        assert_eq!(record["params"], json!({"day": "mon"}));
+        assert_eq!(record["results"], json!({"total": 42}));
+        assert_eq!(record["checks"], ran["checks"]);
+        assert_eq!(record["copy"], ran["copy"]);
+        assert!(record["copy"].is_string(), "{record}");
+        assert!(record["source_hash"].as_str().unwrap().starts_with("v1:"));
+        assert!(record["started_at"].as_str().unwrap().ends_with('Z'));
+        assert!(record["finished_at"].is_string(), "{record}");
+        assert!(record["duration_ms"].is_u64(), "{record}");
+        for absent in ["error", "path_at_run", "results_omitted", "checks_omitted"] {
+            assert!(record.get(absent).is_none(), "{absent}: {record}");
+        }
+
+        // The caller's `id` again: a row of its own.
+        let (_, again) = run(&s.app, body).await;
+        assert_ne!(again["run_id"], ran["run_id"]);
+        assert_eq!(record_of(&s.app, &again).await["request_id"], "mine");
+
+        for (request, status, error) in [
+            (json!({"path": "fails.ipynb"}), "error", "cell 1 failed"),
+            (
+                json!({"path": "slow.ipynb", "timeout": 0.5}),
+                "timeout",
+                "didn't finish",
+            ),
+        ] {
+            let (_, ran) = run(&s.app, request).await;
+            assert_eq!(ran["status"], "error", "the answer is as before: {ran}");
+            let record = record_of(&s.app, &ran).await;
+            assert_eq!(record["status"], status, "{record}");
+            assert!(
+                record["error"].as_str().unwrap().contains(error),
+                "{record}"
+            );
+        }
+
+        // A kernel that isn't installed: the answer is as before, and the
+        // row says why.
+        let (status, ran) = run(&s.app, json!({"path": "absent.ipynb"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{ran}");
+        assert!(ran.get("run_id").is_none());
+        let record = &list(&s.app, "?path=absent.ipynb").await[0];
+        assert_eq!(record["status"], "error", "{record}");
+        assert_eq!(record["error"], ran["message"]);
+
+        // Refused before a kernel: no row.
+        let before = list(&s.app, "").await.len();
+        for request in [
+            json!({"path": "missing.ipynb"}),
+            json!({"path": "ok.ipynb", "params": 1}),
+        ] {
+            run(&s.app, request).await;
+        }
+        assert_eq!(list(&s.app, "").await.len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_or_abandoned_run_is_cancelled() {
+        let s = server();
+        write(s.root.path(), "slow.ipynb", "fake", &["sleep 30000"]);
+        let start = |body: Value| {
+            let app = s.app.clone();
+            tokio::spawn(async move { run(&app, body).await })
+        };
+        let running = |r: &Value| r["status"] == "running";
+
+        let stopped = start(json!({"path": "slow.ipynb", "id": "ledger-stop"}));
+        let row = until(&s.app, "?status=running", running).await;
+        assert_eq!(row["results"], json!({}));
+        assert_eq!(row["finished_at"], Value::Null);
+        assert_eq!(row["duration_ms"], Value::Null);
+        // A running record can't be deleted.
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(delete(&s.app, id).await, StatusCode::CONFLICT);
+        let (status, _) = call(
+            &s.app,
+            "DELETE",
+            "/api/notebooks/run/ledger-stop",
+            None,
+            Some(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, ran) = stopped.await.unwrap();
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["status"], "cancelled", "{record}");
+        assert_eq!(record["error"], "the run was stopped");
+
+        let abandoned = start(json!({"path": "slow.ipynb"}));
+        let row = until(&s.app, "?status=running", running).await;
+        abandoned.abort();
+        let id = row["id"].clone();
+        let record = until(&s.app, "?status=cancelled", |r| r["id"] == id).await;
+        assert_eq!(record["error"], "the caller went away", "{record}");
+
+        assert_eq!(
+            delete(&s.app, id.as_str().unwrap()).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            delete(&s.app, id.as_str().unwrap()).await,
+            StatusCode::NOT_FOUND
+        );
+        let (status, _) = get(&s.app, &format!("/api/runs/{}", id.as_str().unwrap())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn record_false_leaves_no_row_and_anything_else_is_refused() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &["result n 1"]);
+        let (status, ran) = run(&s.app, json!({"path": "a.ipynb", "record": false})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(ran.get("run_id").is_none(), "{ran}");
+        assert_eq!(list(&s.app, "").await, Vec::<Value>::new());
+        for record in [json!("no"), json!(0), json!({})] {
+            let (status, v) = run(&s.app, json!({"path": "a.ipynb", "record": record})).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+            let message = v["message"].as_str().unwrap();
+            assert!(message.starts_with("record must be true or false"), "{v}");
+        }
+        for record in [json!(true), json!(null)] {
+            let (_, ran) = run(&s.app, json!({"path": "a.ipynb", "record": record})).await;
+            assert!(ran["run_id"].is_string(), "{ran}");
+        }
+        assert_eq!(list(&s.app, "").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn runs_are_filtered_and_paged_newest_first() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &["result n 1"]);
+        write(s.root.path(), "b.ipynb", "fake", &["raise"]);
+        let mut made = Vec::new();
+        for path in ["a.ipynb", "b.ipynb", "a.ipynb", "b.ipynb", "a.ipynb"] {
+            let (_, ran) = run(&s.app, json!({"path": path})).await;
+            made.insert(0, ran["run_id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(ids(&list(&s.app, "").await), made);
+        assert_eq!(list(&s.app, "?path=/a.ipynb").await.len(), 3);
+        assert_eq!(list(&s.app, "?path=none.ipynb").await.len(), 0);
+        assert_eq!(list(&s.app, "?status=error").await.len(), 2);
+        assert_eq!(list(&s.app, "?status=ok&path=b.ipynb").await.len(), 0);
+        assert_eq!(list(&s.app, "?caller=http").await.len(), 5);
+        assert_eq!(list(&s.app, "?caller=notebook").await.len(), 0);
+        assert_eq!(list(&s.app, "?caller=cli").await.len(), 0);
+        assert_eq!(list(&s.app, "?since=2020-01-01").await.len(), 5);
+        assert_eq!(list(&s.app, "?since=2999-01-01").await.len(), 0);
+        assert_eq!(list(&s.app, "?since=2999-01-01T00:00:00Z").await.len(), 0);
+        assert_eq!(list(&s.app, "?limit=999999").await.len(), 5);
+        assert_eq!(list(&s.app, "?limit=0").await.len(), 1);
+        for bad in [
+            "cursor=x",
+            "status=done",
+            "caller=me",
+            "since=yesterday",
+            "since=2026-13-01",
+            "limit=-1",
+        ] {
+            let (status, v) = get(&s.app, &format!("/api/runs?{bad}")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {v}");
+            assert!(v["message"].is_string(), "{bad}: {v}");
+        }
+        // Exactly a page: nothing more, no cursor.
+        assert_eq!(
+            get(&s.app, "/api/runs?limit=5").await.1["next"],
+            Value::Null
+        );
+
+        let mut walked = Vec::new();
+        let mut query = "?limit=2".to_string();
+        loop {
+            let (_, page) = get(&s.app, &format!("/api/runs{query}")).await;
+            walked.extend(ids(page["runs"].as_array().unwrap()));
+            // A run made mid-walk is newer than the cursor.
+            run(&s.app, json!({"path": "a.ipynb"})).await;
+            match page["next"].as_str() {
+                Some(next) => query = format!("?limit=2&cursor={next}"),
+                None => break,
+            }
+        }
+        assert_eq!(walked, made);
+    }
+
+    #[tokio::test]
+    async fn a_page_ends_past_4_mib() {
+        let s = server();
+        let big = format!("result big \"{}\"", "x".repeat(900_000));
+        write(s.root.path(), "big.ipynb", "fake", &[&big]);
+        let mut made = Vec::new();
+        for _ in 0..7 {
+            let (status, ran) = run(&s.app, json!({"path": "big.ipynb"})).await;
+            assert_eq!(status, StatusCode::OK);
+            made.insert(0, ran["run_id"].as_str().unwrap().to_string());
+        }
+        let (_, first) = get(&s.app, "/api/runs").await;
+        let mut walked = ids(first["runs"].as_array().unwrap());
+        assert_eq!(walked.len(), 5);
+        let next = first["next"].as_str().expect("next");
+        walked.extend(ids(&list(&s.app, &format!("?cursor={next}")).await));
+        assert_eq!(walked, made);
+    }
+
+    #[tokio::test]
+    async fn history_follows_a_rename_and_outlives_a_delete() {
+        let s = server();
+        write(s.root.path(), "old.ipynb", "fake", &["result n 1"]);
+        let (_, ran) = run(&s.app, json!({"path": "old.ipynb"})).await;
+        let (status, v) = call(
+            &s.app,
+            "PATCH",
+            "/api/contents/old.ipynb",
+            Some(json!({"path": "new.ipynb"})),
+            Some(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["path"], "new.ipynb");
+        assert_eq!(record["path_at_run"], "old.ipynb");
+        assert_eq!(list(&s.app, "?path=new.ipynb").await.len(), 1);
+        assert_eq!(list(&s.app, "?path=old.ipynb").await.len(), 0);
+
+        // A new file at the old path doesn't inherit the history.
+        write(s.root.path(), "old.ipynb", "fake", &["result n 2"]);
+        assert_eq!(list(&s.app, "?path=old.ipynb").await.len(), 0);
+        let (_, second) = run(&s.app, json!({"path": "old.ipynb"})).await;
+        assert_eq!(
+            ids(&list(&s.app, "?path=old.ipynb").await),
+            [second["run_id"].as_str().unwrap()]
+        );
+
+        // Deleted: listed at the path it had.
+        let (status, _) = call(
+            &s.app,
+            "DELETE",
+            "/api/contents/new.ipynb",
+            None,
+            Some(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["path"], "old.ipynb");
+        assert!(record.get("path_at_run").is_none(), "{record}");
+        assert_eq!(list(&s.app, "?path=new.ipynb").await.len(), 0);
+        let (status, _) = call(
+            &s.app,
+            "DELETE",
+            "/api/contents/old.ipynb",
+            None,
+            Some(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(list(&s.app, "?path=old.ipynb").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn another_roots_runs_are_not_this_servers() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &[]);
+        let (_, ran) = run(&s.app, json!({"path": "a.ipynb"})).await;
+        let id = ran["run_id"].as_str().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let other = app_on(other.path(), s.data.path().join("runs.db"));
+        assert_eq!(list(&other, "").await.len(), 0);
+        assert_eq!(list(&other, "?path=a.ipynb").await.len(), 0);
+        assert_eq!(
+            get(&other, &format!("/api/runs/{id}")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(delete(&other, id).await, StatusCode::NOT_FOUND);
+        assert_eq!(list(&s.app, "").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_ledger_that_cant_open_doesnt_fail_the_run() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        write(root.path(), "a.ipynb", "fake", &["result n 1"]);
+        // A directory where the database should be; and no ledger at all.
+        for app in [
+            app_on(root.path(), data.path().into()),
+            build_router(state(root.path())),
+        ] {
+            let (status, ran) = run(&app, json!({"path": "a.ipynb"})).await;
+            assert_eq!(status, StatusCode::OK, "{ran}");
+            assert_eq!(ran["status"], "ok", "{ran}");
+            assert!(ran.get("run_id").is_none(), "{ran}");
+            for (method, path) in [
+                ("GET", "/api/runs"),
+                ("GET", "/api/runs/x"),
+                ("DELETE", "/api/runs/x"),
+            ] {
+                let (status, v) = call(&app, method, path, None, Some(TOKEN)).await;
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {v}");
+                assert!(
+                    !v.to_string().contains(data.path().to_str().unwrap()),
+                    "{v}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_run_routes_need_the_login() {
+        let s = server();
+        for (method, path) in [
+            ("GET", "/api/runs"),
+            ("GET", "/api/runs/x"),
+            ("DELETE", "/api/runs/x"),
+        ] {
+            let (status, _) = call(&s.app, method, path, None, None).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+    }
+
+    /// Parameters, results, checks and error text stay out of the log, also
+    /// when the ledger can't write and says so.
+    #[test]
+    fn parameters_and_results_are_never_logged() {
+        const SECRET: &str = "ledger-secret-9d27";
+        let sink = LogSink::default();
+        let writer = sink.clone();
+        let subscriber = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+        let _logs = tracing::dispatcher::set_default(&subscriber);
+        // The ledger writes on blocking threads: they log here too.
+        let blocking = subscriber.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .on_thread_start(move || {
+                std::mem::forget(tracing::dispatcher::set_default(&blocking));
+            })
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let s = server();
+            let result = format!("result out \"{SECRET}\"");
+            write(s.root.path(), "a.ipynb", "fake", &[&result, "raise"]);
+            let body = json!({"path": "a.ipynb", "params": {"key": SECRET},
+                "expect": {"results": {"out": SECRET}}});
+            let (_, ran) = run(&s.app, body.clone()).await;
+            assert!(ran["run_id"].is_string(), "{ran}");
+            // Now no end can be written.
+            let db = rusqlite::Connection::open(s.data.path().join("runs.db")).unwrap();
+            db.execute_batch(
+                "CREATE TRIGGER refuse BEFORE UPDATE ON runs \
+                 BEGIN SELECT RAISE(FAIL, 'refused'); END",
+            )
+            .unwrap();
+            let (_, ran) = run(&s.app, body.clone()).await;
+            assert!(ran["run_id"].is_string(), "{ran}");
+            list(&s.app, "").await;
+            // Nor a row added.
+            db.execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON runs \
+                 BEGIN SELECT RAISE(FAIL, 'full'); END",
+            )
+            .unwrap();
+            let (_, ran) = run(&s.app, body).await;
+            assert!(ran.get("run_id").is_none(), "{ran}");
+        });
+        let logged = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        assert!(logged.contains("end isn't written yet"), "{logged}");
+        assert!(logged.contains("isn't recorded"), "{logged}");
+        assert!(!logged.contains(SECRET), "{logged}");
     }
 }

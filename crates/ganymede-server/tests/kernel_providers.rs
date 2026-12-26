@@ -332,6 +332,7 @@ fn state(
         lsp: None,
         mcp: None,
         metrics: Default::default(),
+        runs: Default::default(),
         host: Default::default(),
         machines: Default::default(),
         mounts: Default::default(),

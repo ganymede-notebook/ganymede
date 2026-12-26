@@ -73,7 +73,7 @@ pub fn now_iso() -> String {
 
 /// `t` as `YYYY-MM-DDTHH:MM:SS.ffffffZ`: UTC, six fraction digits
 /// (truncated, not rounded), `Z`.
-fn iso_micros(t: jiff::Timestamp) -> String {
+pub fn iso_micros(t: jiff::Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%S.%6fZ").to_string()
 }
 

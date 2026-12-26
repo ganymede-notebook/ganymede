@@ -640,6 +640,87 @@ A notebook that can't be read is `404` before any kernel starts:
 [Parameters and named results](reference.md#parameters-and-named-results)
 has `timeout`, `save` and every status.
 
+## List past runs
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Ganymede's own routes: the record of notebook runs, the [run
+ledger](reference.md#run-ledger). A recorded run's answer holds
+`"run_id"`:
+
+```http
+POST /api/notebooks/run
+Authorization: token tok
+
+{"path": "reports/daily.ipynb", "params": {"day": "2026-11-10"}}
+```
+
+```json
+{"path": "reports/daily.ipynb", "status": "ok",
+ "results": {"weekday_drop": -0.19},
+ "run_id": "0b8f6c1e-5a2d-4c7a-9e55-2f8f6f1f4f0a"}
+```
+
+`"record": false` in the request leaves the run out. `record` is `true`,
+`false` or `null` (the same as `true`); anything else is `400`.
+
+`GET /api/runs` lists the records, newest first:
+
+```http
+GET /api/runs?path=reports/daily.ipynb&status=ok&limit=1
+Authorization: token tok
+```
+
+```json
+{"runs": [{
+   "id": "0b8f6c1e-5a2d-4c7a-9e55-2f8f6f1f4f0a",
+   "path": "reports/daily.ipynb",
+   "source_hash": "v1:5f0c2a9b",
+   "kernel": "cdp-node",
+   "caller": {"kind": "http"},
+   "params": {"day": "2026-11-10"},
+   "status": "ok",
+   "results": {"weekday_drop": -0.19},
+   "started_at": "2026-12-26T08:00:00.120000Z",
+   "finished_at": "2026-12-26T08:00:04.870000Z",
+   "duration_ms": 4750}],
+ "next": "41"}
+```
+
+| Filter | Keeps |
+| --- | --- |
+| `path` | Runs of the notebook at this path now, whatever its path was then. For a deleted notebook's path, the runs recorded at it. |
+| `status` | `running`, `ok`, `error`, `timeout` or `cancelled`. |
+| `caller` | `http`, `notebook` or `cli`. Nothing records `cli` runs yet. |
+| `since` | Runs started at or after an RFC 3339 time, or a date (its midnight in UTC). Write a `+` offset as `%2B`. |
+| `limit` | Records in a page: 50 by default, 1 to 500. |
+| `cursor` | The `next` of the page before. |
+
+`next` is `null` when nothing more matches. A page also ends once its
+records pass 4 MiB of JSON, so it can hold fewer than `limit`. A bad
+filter is `400`.
+
+`GET /api/runs/{id}` answers one record. A record may also hold:
+
+- `request_id`: the request's `id`.
+- `path_at_run`: the path at the run, when the notebook has moved since.
+  `path` is where it is now.
+- `caller.name`: the tailnet login, or for `notebooks.run` the calling
+  notebook's path.
+- `checks`, `error` and `copy`, as the answer had them.
+- `results_omitted` and `checks_omitted`: what was too large to keep
+  ([Run ledger](reference.md#run-ledger)).
+
+While a run is going, `results` is `{}` and `finished_at` and
+`duration_ms` are `null`.
+
+`DELETE /api/runs/{id}` removes a record (`204`). A running one is `409`:
+stop it first. An unknown id, or a run of a root this server doesn't
+serve, is `404`. A server whose ledger can't be opened answers these
+routes `503`; runs still work.
+
 ## Grant a notebook access
 
 Ganymede's own route: what a notebook's cells may reach through the
@@ -725,6 +806,7 @@ What `ganymede serve` answers, beyond the examples above:
   `/api/notebooks/run`, with `DELETE /api/notebooks/run/{id}` to stop a run
   ([Run a notebook](#run-a-notebook),
   [Parameters and named results](reference.md#parameters-and-named-results)),
+  `/api/runs[/{id}]` ([List past runs](#list-past-runs)),
   `/api/update` ([Check for a newer release](#check-for-a-newer-release)),
   `/api/collaboration/rooms`, which lists the open rooms ([Listing open
   rooms](rooms.md#listing-open-rooms)),

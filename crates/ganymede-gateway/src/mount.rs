@@ -103,7 +103,9 @@ fn percent_decode(s: &str) -> Option<String> {
 /// `kernelspecs/{name}/{file}`, exactly that deep, for a kernel's logo, and
 /// `api/host/grants`, a notebook's access settings: a page that may run
 /// code on the machine through this mount adds nothing by setting what its
-/// notebooks may reach (#972). Nothing else, `mcp` and the rest of
+/// notebooks may reach (#972). And `api/runs` and `api/runs/{id}`, the
+/// machine's run records (#1303): that page already runs notebooks and reads
+/// files there. Nothing else, `mcp` and the rest of
 /// `api/host` (the cells' own host API) included.
 pub fn route(rest: &str) -> Result<Kind, Refused> {
     let mut segments = Vec::new();
@@ -136,6 +138,9 @@ pub fn route(rest: &str) -> Result<Kind, Refused> {
         | ["api", "sessions" | "kernelspecs" | "terminals", ..]
         | ["api", "metrics", "v1", "kernel_usage", ..]
         | ["terminals", "websocket", _]
+        // The run records, and one of them (#1303).
+        | ["api", "runs"]
+        | ["api", "runs", _]
         | ["kernelspecs", _, _] => Kind::Other,
         _ => return Err(Refused::NotAllowed),
     };
@@ -1333,6 +1338,8 @@ mod tests {
             "api/terminals/1",
             "terminals/websocket/1",
             "api/notebooks/run",
+            "api/runs",
+            "api/runs/abc",
             "api/metrics/v1/kernel_usage/get_usage/k1",
             "api/events/subscribe",
             "api/nbconvert",
@@ -1362,6 +1369,8 @@ mod tests {
             "api/status/x",
             "api/me/x",
             "api/notebooks/run/x",
+            "api/runs/a/b",
+            "api/runsx",
             "api/notebooks",
             "api/metrics/v1",
             "api/events/subscribe/x",

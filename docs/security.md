@@ -329,6 +329,25 @@ on the same site, such as `app.example.org` calling
 `notebooks.example.org`. It is ignored while `*` is allowed, since every
 page you visit could then act with your session.
 
+## Run records
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+The [run ledger](reference.md#run-ledger) keeps each run's parameters,
+named results, checks and error text in plain text on disk, in
+`ganymede_runs.db` in the Jupyter data dir. The file is readable only by
+you (`0600`, on Unix). Whoever can use the server's API (with its token,
+a login cookie or an allowed tailnet identity) can read and delete the
+records of its roots through `/api/runs`. Parameters and
+results are not written to the log.
+
+For a run with a secret in its parameters or results, send `"record":
+false`. `DELETE /api/runs/{id}` removes a record that was made, and the
+database overwrites the space it held. A `runs/` copy and the notebook
+still hold what they held.
+
 ## Connected machines
 
 An app that embeds the server can mount other Ganymede servers under
@@ -358,6 +377,14 @@ app's own pages:
   a machine's kernels call on the machine, and stays refused. A machine's
   own pages hold no token and run in the sandbox, so a notebook there
   can't set its own grant through the mount.
+- `api/runs` and `api/runs/{id}`, the machine's [run
+  records](#run-records), are on the allowlist: a page that may call the
+  mount already runs notebooks and reads files on that machine.
+
+  > [!NOTE]
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release.
+
 - The page's `Cookie`, token, `Origin`, `Referer` and `_xsrf` are removed
   before forwarding, so no local credential reaches the machine (and its
   tailnet `same_origin` check passes).

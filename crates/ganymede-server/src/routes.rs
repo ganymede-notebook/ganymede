@@ -105,6 +105,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/kernels/{id}/log", get(kernel_log))
         .route("/api/kernels/{id}/executions", get(kernel_executions))
         .route("/api/executions", get(list_executions))
+        .route("/api/runs", get(list_runs))
+        .route("/api/runs/{id}", get(get_run).delete(delete_run))
         .route("/api/metrics/v1", get(crate::metrics::server))
         .route(
             "/api/metrics/v1/kernel_usage/get_usage/{id}",
@@ -1135,6 +1137,130 @@ async fn list_executions(
         .unwrap_or(ganymede_api::executions::DEFAULT_EXECUTIONS_LIMIT)
         .min(ganymede_api::executions::MAX_EXECUTIONS_LIMIT);
     Json(s.kernels.executions(limit))
+}
+
+/// The query of `GET /api/runs`, taken as text so a bad value gets this
+/// server's JSON error.
+#[derive(Deserialize, Default)]
+struct RunsQuery {
+    path: Option<String>,
+    status: Option<String>,
+    caller: Option<String>,
+    since: Option<String>,
+    limit: Option<String>,
+    cursor: Option<String>,
+}
+
+/// Records a page holds, unless `limit` says.
+const DEFAULT_RUNS_LIMIT: usize = 50;
+/// The most a `limit` can ask for.
+const MAX_RUNS_LIMIT: usize = 500;
+
+/// `value`, if it is one of `known`.
+fn one_of(name: &str, value: Option<String>, known: &[&str]) -> HttpResult<Option<String>> {
+    match value {
+        Some(v) if !known.contains(&v.as_str()) => Err(HttpError(
+            400,
+            format!("{name} must be one of {}", known.join(", ")),
+        )),
+        v => Ok(v),
+    }
+}
+
+/// An RFC 3339 timestamp, or a date as its midnight in UTC, in
+/// milliseconds.
+fn parse_since(since: &str) -> Option<i64> {
+    let at = match since.parse::<jiff::Timestamp>() {
+        Ok(at) => at,
+        Err(_) if since.len() == 10 => format!("{since}T00:00:00Z").parse().ok()?,
+        Err(_) => return None,
+    };
+    Some(at.as_millisecond())
+}
+
+/// Run `f` on the run ledger, off the async workers. A ledger that is off or
+/// can't be used is a `503` that names no path.
+async fn with_ledger<T: Send + 'static>(
+    state: &AppState,
+    f: impl FnOnce(&crate::ledger::Ledger, &[crate::ledger::Root]) -> Result<T, crate::ledger::Error>
+        + Send
+        + 'static,
+) -> HttpResult<T> {
+    let unavailable = || HttpError(503, "the run ledger isn't available".into());
+    let (ledger, roots) = (state.runs.clone(), state.collab.run_roots());
+    tokio::task::spawn_blocking(move || f(&ledger, &roots))
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|e| {
+            tracing::warn!("run ledger: {e}");
+            unavailable()
+        })
+}
+
+/// A Ganymede extension: the run records, newest first (`docs/api.md`).
+async fn list_runs(
+    State(s): State<AppState>,
+    Query(q): Query<RunsQuery>,
+) -> HttpResult<Json<Value>> {
+    let bad = |msg: &str| HttpError(400, msg.into());
+    let limit = match q.limit {
+        None => DEFAULT_RUNS_LIMIT,
+        Some(l) => l
+            .parse::<usize>()
+            .map_err(|_| bad("limit must be a whole number"))?
+            .clamp(1, MAX_RUNS_LIMIT),
+    };
+    let mut filter = crate::ledger::Filter {
+        status: one_of(
+            "status",
+            q.status,
+            &["running", "ok", "error", "timeout", "cancelled"],
+        )?,
+        caller: one_of("caller", q.caller, &["http", "notebook", "cli"])?,
+        since_ms: q
+            .since
+            .map(|t| parse_since(&t).ok_or_else(|| bad("since must be an RFC 3339 time or a date")))
+            .transpose()?,
+        before: q
+            .cursor
+            .map(|c| c.parse::<i64>().map_err(|_| bad("unknown cursor")))
+            .transpose()?,
+        limit,
+        ..Default::default()
+    };
+    if let Some(path) = q.path {
+        // An unknown mount, or the virtual root, has no runs.
+        match s.collab.resolve_mount(&path) {
+            Some((mount, rel)) => filter.path = Some((mount.root_key(), rel)),
+            None => return Ok(Json(json!({"runs": [], "next": null}))),
+        }
+    }
+    let page = with_ledger(&s, move |ledger, roots| {
+        ledger.list(roots, &filter, &mut |_, _| true)
+    })
+    .await?;
+    Ok(Json(json!({"runs": page.runs, "next": page.next})))
+}
+
+fn no_run() -> HttpError {
+    HttpError(404, "no such run".into())
+}
+
+async fn get_run(State(s): State<AppState>, Path(id): Path<String>) -> HttpResult<Json<Value>> {
+    let run = with_ledger(&s, move |ledger, roots| ledger.get(roots, &id)).await?;
+    run.map(Json).ok_or_else(no_run)
+}
+
+async fn delete_run(State(s): State<AppState>, Path(id): Path<String>) -> HttpResult<StatusCode> {
+    use crate::ledger::Deleted;
+    match with_ledger(&s, move |ledger, roots| ledger.delete(roots, &id)).await? {
+        Deleted::Done => Ok(StatusCode::NO_CONTENT),
+        Deleted::Missing => Err(no_run()),
+        Deleted::Running => Err(HttpError(
+            409,
+            "the run is still going; stop it first".into(),
+        )),
+    }
 }
 
 async fn delete_kernel(

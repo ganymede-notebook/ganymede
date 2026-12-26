@@ -817,6 +817,16 @@ pub fn file_ids_db() -> Option<std::path::PathBuf> {
     Some(ganymede_kernel_host::kernelspec::jupyter_user_data_dir()?.join("ganymede_file_ids.db"))
 }
 
+/// The run ledger's database ([`crate::ledger`]), shared by every root.
+pub fn runs_db() -> Option<std::path::PathBuf> {
+    Some(ganymede_kernel_host::kernelspec::jupyter_user_data_dir()?.join("ganymede_runs.db"))
+}
+
+/// The ledger kept in [`runs_db`]; off without a Jupyter data dir.
+fn run_ledger() -> Arc<crate::ledger::Ledger> {
+    Arc::new(runs_db().map(crate::ledger::Ledger::at).unwrap_or_default())
+}
+
 /// The host API without a listener (`docs/host-api.md`): how
 /// `ganymede execute` answers its kernels' calls. API paths are relative
 /// to `root_dir`; the grants are a notebook's own, kept with the file ids
@@ -884,6 +894,7 @@ impl LocalHost {
             lsp: None,
             mcp: None,
             metrics: Default::default(),
+            runs: run_ledger(),
             host: Arc::new(cfg.host.clone()),
             machines: Default::default(),
             mounts: Default::default(),
@@ -1431,6 +1442,7 @@ pub async fn run_with(mut cfg: Config, startup: Startup) -> Result<()> {
             )
         }),
         metrics: Default::default(),
+        runs: run_ledger(),
         host: Arc::new(cfg.host.clone()),
         machines: startup.machines.clone().unwrap_or_default(),
         mounts: mounts_registry.clone(),
