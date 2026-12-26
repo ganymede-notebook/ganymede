@@ -148,6 +148,8 @@ export function answerDevice(kernel: KernelConnectionLike, options: AnswerOption
   // Kernel call id → page call id, for what the host hasn't answered.
   const inFlight = new Map<number, number>();
   let comm: KernelComm | null = null;
+  // The comm to take its place, until its subshell is up.
+  let next: KernelComm | null = null;
   let disposed = false;
   let opening = false;
 
@@ -159,12 +161,12 @@ export function answerDevice(kernel: KernelConnectionLike, options: AnswerOption
     inFlight.clear();
   };
 
-  /** Forgets the calls comm, closing it, and cancels what it had in flight. */
+  /** Forgets the calls comm and any about to replace it, closing them, and cancels what was in flight. */
   const drop = () => {
-    const calls = comm;
-    comm = null;
+    const closing = [comm, next];
+    comm = next = null;
     cancelAll();
-    if (calls && !calls.isDisposed) calls.close();
+    for (const calls of closing) if (calls && !calls.isDisposed) calls.close();
   };
 
   // Returns nothing: `@jupyterlab/services` holds every later kernel
@@ -193,20 +195,27 @@ export function answerDevice(kernel: KernelConnectionLike, options: AnswerOption
       if (kernel.supportsSubshells && calls.commsOverSubshells === "disabled") {
         calls.commsOverSubshells = "perCommTarget";
       }
-      // The kernel announces only when it has no link, or an idle one that
-      // didn't answer its ping, so nothing it waits for is in flight here.
-      drop();
-      comm = calls;
+      next = calls;
       // The cell that announced is still running and waits for this open,
       // so it must go on the comm's subshell: one sent before the subshell
       // is up goes on the main shell, behind that cell.
       // An open sent on the main shell would wait behind the cell, so with
       // no subshell in time, give up: the kernel's announce times out.
       if (kernel.supportsSubshells && calls.subshellStarted && !(await within(calls.subshellStarted, SUBSHELL_WAIT_MS))) {
-        if (comm === calls) drop();
+        if (next === calls) {
+          next = null;
+          calls.close();
+        }
         return;
       }
-      if (comm !== calls) return;
+      // Dropped while it waited: the kernel restarted or the page is done.
+      if (next !== calls) return;
+      next = null;
+      // The kernel announces only when it has no link, or an idle one that
+      // didn't answer its ping, so nothing it waits for is in flight here.
+      // Kept until now: with no subshell in time, that one may still work.
+      drop();
+      comm = calls;
       // Returns nothing, as the target does: a promise here would hold the
       // kernel's later messages (pings, cancels) until the host answers.
       calls.onMsg = (m) => {

@@ -523,8 +523,65 @@ test("a suspect comm that spoke and then closed isn't a link when the announce t
   kernel.calls[0].receive({ pong: 1 });
   kernel.calls[0].remoteClose();
   t.mock.timers.tick(5000);
-  await connecting;
+  assert.equal((await connecting).has("clipboard.readText"), false);
+  // The call joined that announce, so it makes one of its own.
+  await flush();
+  assert.equal(kernel.announces.length, 3);
+  t.mock.timers.tick(5000);
   await failed;
+});
+
+test("a cell that joined an unanswered announce makes its own", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const device = await connectDevice(kernel.api, { timeoutMs: 20 });
+  reload(kernel.calls[0]);
+  clock.advance(1001);
+  // A cell from before the reload announces with the old session.
+  kernel.state.answer = false;
+  const old = rejectsWith(device.clipboard.readText(), "disconnected");
+  const aborted = new AbortController();
+  const stopped = rejectsWith(device.clipboard.readText({ signal: aborted.signal }), "cancelled");
+  await tick(25);
+  assert.equal(kernel.announces.length, 2);
+  // The reloaded page's cells come while that one waits.
+  const connecting = connectDevice(kernel.api);
+  const value = device.clipboard.readText();
+  aborted.abort();
+  kernel.state.answer = true;
+  await old;
+  await stopped;
+  assert.equal(await (await connecting).clipboard.readText(), "ok");
+  assert.equal(await value, "ok");
+  assert.equal(kernel.announces.length, 3, "shared by the two that joined");
+});
+
+test("a comm that closes under its ping isn't a link, even with a call still encoding", async () => {
+  const kernel = fakeKernel({ reply: () => ({ result: 0 }) });
+  const device = await connectDevice(kernel.api, { timeoutMs: 20 });
+  kernel.state.pong = false;
+  const call = heldCall(device);
+  const connecting = connectDevice(kernel.api);
+  await tick();
+  kernel.calls[0].remoteClose();
+  await connecting;
+  assert.equal(kernel.calls.length, 2);
+  call.release();
+  assert.equal(await call.value, 0);
+});
+
+test("the pinger counts silence from when the call began", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => null });
+  const device = await connectDevice(kernel.api, { pingMs: 20 });
+  // Heard long ago by pingMs, but not long enough for a ping before the call.
+  clock.advance(900);
+  let settled = false;
+  device.clipboard.readText().catch(() => {}).finally(() => (settled = true));
+  await tick(50);
+  assert.equal(settled, false);
+  assert.equal(kernel.calls[0].closed, false);
+  kernel.calls[0].remoteClose();
 });
 
 test("a suspect comm that closes leaves the announce waiting", async (t) => {

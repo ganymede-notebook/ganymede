@@ -102,7 +102,9 @@ package, which isn't out yet
   the notebook page is noticed too: the next cell that uses `device`
   reconnects to the new page, after about a second. A cell that was
   already running when the page reloaded can't reach the new page, so its
-  calls fail `disconnected`.
+  calls fail `disconnected`. If it made several, the next cell's calls on
+  an earlier `device` can fail too, for up to 10 s; call `connectDevice`
+  again to reconnect at once.
 
 ### From a connected machine
 

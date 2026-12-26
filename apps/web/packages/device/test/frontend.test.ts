@@ -403,6 +403,39 @@ test("a comm the frontend keeps off subshells gets one of its own (JupyterLab 4.
   assert.equal(await device.clipboard.readText(), "from the iPad");
 });
 
+test("an open link outlives an announce whose new comm gets no subshell", async () => {
+  const b = bus();
+  let subshell: () => Promise<void> = () => Promise.resolve();
+  const kernel = b.frontend("app", () => subshell());
+  answerDevice(kernel, { forward: host().forward });
+  await connectDevice(b.api);
+  const link = b.comms.find((c) => c.target === CALLS_TARGET);
+  assert.ok(link);
+  subshell = () => new Promise<void>(() => {});
+  // The kernel got no answer to its ping in time and announces beside the link.
+  b.api.open(ANNOUNCE_TARGET, { protocol: 1 });
+  await tick(20);
+  assert.equal(b.comms.filter((c) => c.target === CALLS_TARGET).length, 2);
+  assert.equal(link.closed, false, "kept while the new comm waits");
+  await tick(3200);
+  assert.equal(link.closed, false, "and after the page gave up on it");
+  assert.equal(b.comms.findLast((c) => c.target === CALLS_TARGET)?.closed, true);
+});
+
+test("a restart while the new comm waits for its subshell closes it unopened", async () => {
+  const b = bus();
+  let start!: () => void;
+  const kernel = b.frontend("app", () => new Promise<void>((resolve) => (start = resolve)));
+  answerDevice(kernel, { forward: host().forward });
+  b.api.open(ANNOUNCE_TARGET, { protocol: 1 });
+  await tick(20);
+  kernel.status("restarting");
+  start();
+  await tick(20);
+  assert.deepEqual(b.opened, []);
+  assert.equal(b.comms.find((c) => c.target === CALLS_TARGET)?.closed, true);
+});
+
 test("with no subshell in time the page gives up, and answers the next announce", async () => {
   const b = bus();
   let subshell: () => Promise<void> = () => new Promise<void>(() => {});

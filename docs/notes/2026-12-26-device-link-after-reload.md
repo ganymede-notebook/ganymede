@@ -19,8 +19,16 @@
   the cell sends its late pong just before it closes the old comm to open
   a new one.
 - The 10 s of failing at once starts only from a call that found no link.
-  A cell that was running when the page reloaded gets no answer, and must
-  not make the next cell fail.
+  A cell that was running when the page reloaded gets no answer, and its
+  first failed call must not make the next cell fail. A second one still
+  can, as before: the kernel can't tell the two cells apart. A new
+  `connectDevice` ignores the 10 s.
+- A cell that joined another's unanswered announce makes its own, since
+  the other cell may be from before the reload.
+- The page keeps its old comm until the new one can open, so a new comm
+  that gets no subshell doesn't cost a link that worked.
+- Closing the comm on `pagehide` would only speed this up, and a killed
+  app never gets to it, so the page doesn't.
 - This is the TypeScript half. #1355 stays open for Python's
   `ganymede.device()`, which gets the same rule, with the same 1 s, in
   #1097.

@@ -138,11 +138,26 @@ class CommLink {
    * time. With calls in flight, the pinger judges the link.
    */
   connect(): Promise<void> {
-    return this.#ensure(!this.#busy);
+    return this.#link(!this.#busy);
   }
 
   get #busy(): boolean {
     return this.#pending.size > 0 || this.#preparing > 0;
+  }
+
+  /**
+   * `#ensure`, and once more when it joined a wait that failed. The app
+   * answers only an announce from a cell it ran, so another cell's (one
+   * from before a page reload) can go unanswered when this cell's wouldn't.
+   */
+  async #link(probe: boolean, signal?: AbortSignal): Promise<void> {
+    const joined = this.#connecting !== null;
+    try {
+      await this.#ensure(probe);
+    } catch (err) {
+      if (!joined || signal?.aborted || DeviceError.from(err).code !== "unavailable") throw err;
+      await this.#ensure(false);
+    }
   }
 
   /**
@@ -253,7 +268,7 @@ class CommLink {
       signal?.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      await Promise.race([this.#ensure(idle), aborted]);
+      await Promise.race([this.#link(idle, signal), aborted]);
     } catch (err) {
       const error = DeviceError.from(err);
       if (error.code !== "unavailable") throw error;

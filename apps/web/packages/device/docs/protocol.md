@@ -905,8 +905,11 @@ again:
     its `hello` if it is still open and sent anything since the
     announce, and the link is good. Otherwise it drops the comm.
 - Everything that needs the link during the ping or the announce shares
-  it: one ping, and at most one announce. A call that is aborted
-  meanwhile rejects at once; the wait goes on for the others.
+  it: one ping, and one announce. A call that is aborted meanwhile
+  rejects at once; the wait goes on for the others.
+- When a shared announce goes unanswered, those that joined it announce
+  once more, together: it may have come from a cell run before a page
+  reload, which the new page doesn't answer.
 
 When an announce goes unanswered after the app had answered before,
 `connectDevice` gives a `device` whose calls reject `unavailable`, and a
