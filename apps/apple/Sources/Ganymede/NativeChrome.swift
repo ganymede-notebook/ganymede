@@ -1369,22 +1369,21 @@ struct NewCommands: View {
         }
         let _ = WorkspaceTabs.useOpener { [openWindow] in openWindow(id: $0) }
         Button("New Notebook") {
-            if let page {
+            WorkspaceTabs.newNotebook(
+                on: page,
                 // The window's folder on its own server: a machine's too.
-                let serverFolder = scope?.serverFolder ?? FolderEntry.serverPath(folder ?? model.root)
-                page.run("new-notebook", arg: serverFolder)
-            } else {
-                WorkspaceTabs.newNotebook(in: scope?.serverFolder) {
-                    if model.backgroundServerStatus == .enabled {
-                        model.verifyThisMacNow()
-                    }
-                    let target = model.routeLocalTarget(WindowTarget.folder(model.root))
-                    WorkspaceTabs.open(
-                        target: target,
-                        alone: true,
-                        newNotebookFolder: FolderEntry.serverPath(target.folder)
-                    ) { openWindow(id: $0) }
+                folder: scope?.serverFolder ?? FolderEntry.serverPath(folder ?? model.root),
+                hostFolder: scope?.serverFolder
+            ) {
+                if model.backgroundServerStatus == .enabled {
+                    model.verifyThisMacNow()
                 }
+                let target = model.routeLocalTarget(WindowTarget.folder(model.root))
+                WorkspaceTabs.open(
+                    target: target,
+                    alone: true,
+                    newNotebookFolder: FolderEntry.serverPath(target.folder)
+                ) { openWindow(id: $0) }
             }
         }
         .keyboardShortcut(AppMenuShortcut.newNotebook)

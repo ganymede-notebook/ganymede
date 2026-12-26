@@ -57,6 +57,7 @@ final class PageTabState: Identifiable {
     @ObservationIgnored var webViewStore: (any PageWebViewRetiring)?
 
     func retireWebView() {
+        page.isRetired = true
         webViewStore?.retire()
         webViewStore = nil
     }

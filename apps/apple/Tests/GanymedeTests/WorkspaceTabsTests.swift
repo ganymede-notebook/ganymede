@@ -204,6 +204,59 @@ final class WorkspaceTabsTests: XCTestCase {
         XCTAssertFalse(fellBack)
     }
 
+    /// #1286: ⌘N just after a window's tabs are restored still has the first
+    /// page they replaced as the menu's page. The notebook opens in the window.
+    func testNewNotebookOnAReplacedPageGoesToTheWindow() throws {
+        let host = window()
+        let root = URL(fileURLWithPath: "/tmp/moons", isDirectory: true)
+        let controller = WorkspaceTabController(target: .folder(root), root: root)
+        controller.attach(to: host)
+        var folders: [String?] = []
+        WorkspaceTabs.registerCustomTabHost(
+            for: host,
+            actions: WorkspaceTabs.CustomTabActions(
+                closeActiveTab: { false },
+                openNewTab: { _ in false },
+                selectNextTab: {},
+                selectPreviousTab: {},
+                newNotebook: { folder in
+                    folders.append(folder)
+                    return true
+                }
+            )
+        )
+        WorkspaceTabs.registerController(controller, for: host)
+        defer {
+            WorkspaceTabs.unregisterCustomTabHost(for: host)
+            WorkspaceTabs.unregisterController(controller, for: host)
+        }
+        func newNotebook(on page: PageModel?) {
+            WorkspaceTabs.newNotebook(on: page, folder: "tmp/moons", hostFolder: "tmp/moons") {
+                XCTFail("There is a window")
+            }
+        }
+
+        let first = try XCTUnwrap(controller.activePage?.page)
+        controller.restore(
+            from: RestorableTabSet(
+                tabs: [.page(
+                    target: .file(root.appendingPathComponent("a.ipynb")),
+                    sidebarRoot: FolderEntry.storageKey(root), file: nil)],
+                selectedIndex: 0),
+            placeResolver: { $0.place }, machineNameResolver: { _ in nil },
+            thisMacRootResolver: { _ in nil }, fallbackRoot: root)
+        let restored = try XCTUnwrap(controller.activePage?.page)
+        XCTAssertFalse(restored === first)
+
+        newNotebook(on: first)
+        XCTAssertEqual(first.pendingCount, 0)
+        XCTAssertEqual(folders, [nil], "in the window's own folder")
+        newNotebook(on: restored)
+        XCTAssertEqual(restored.pendingCount, 1)
+        newNotebook(on: nil)
+        XCTAssertEqual(folders, [nil, "tmp/moons"])
+    }
+
     func testAnUntakenRequestLapses() {
         WorkspaceTabs.open(target: .folder(URL(fileURLWithPath: "/tmp")), alone: true) { _ in }
         XCTAssertNotNil(WorkspaceTabs.pending)
