@@ -495,8 +495,9 @@ extension GanymedeUITestCase {
 
     /// Opens `menu` and waits for its `title` item, opening it again if the
     /// menu didn't show it: a click on the menu bar can open no menu while
-    /// the app keeps running (#1351). If the app is gone instead, it fails
-    /// at once and says so, since opening the menu again can't help.
+    /// the app keeps running (#1351). If the app is gone after a wait, it
+    /// fails without trying again and says so, since opening the menu again
+    /// can't help (the crash is #1361).
     @discardableResult
     func openMenu(_ menu: String, showing title: String, timeout: TimeInterval = 5) -> XCUIElement {
         openMenu(menu, showing: menuItem(menu, title), named: title, timeout: timeout)

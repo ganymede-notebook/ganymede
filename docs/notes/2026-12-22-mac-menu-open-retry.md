@@ -8,9 +8,9 @@ teardown, so the menu didn't open. Why isn't known.
 
 `openMenu(_:showing:)` (by title) and `openMenu(_:showing:named:)` (for an
 item found another way) open a menu and wait for an item, and open the menu
-again, up to three times, when the item isn't there. If the app has quit,
-they fail at once with "the app quit while opening View" (with the menu's name), since another
-try can't help. The helpers (`ensureForeground`, `menuItem`, `openMenu`,
+again, up to three times, when the item isn't there. If the app has quit by
+the end of a wait, they fail without trying again, with "the app quit while
+opening View" (with the menu's name), since another try can't help. The helpers (`ensureForeground`, `menuItem`, `openMenu`,
 `closeMenus`) are an extension of `GanymedeUITestCase`, so every macOS UI
 test has them.
 
@@ -21,5 +21,5 @@ was opened: `MacMachineDeviceAndTerminalUITests.testAnSSHOnlyMachineDimsNewTermi
 were captured a second or two after the click, with
 `+[NSApplication _crashOnException:]` under `-[NSWindow layoutIfNeeded]`, and
 XCTest then logged "Unable to monitor event loop". Those tests use the helper
-too, so a crash there now fails with the message above; the crash itself
-needs its own fix.
+too, so a crash there now fails with the message above; the crash itself is
+#1361.
