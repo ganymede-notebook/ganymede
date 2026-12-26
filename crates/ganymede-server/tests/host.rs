@@ -14,6 +14,7 @@ use ganymede_kernel_host::{
     attach, in_process_pair, KernelTransport, Kernelspec, LaunchOptions, LaunchedKernel,
     Provisioner,
 };
+use ganymede_server::host::Owner;
 use ganymede_server::host::{HostApi, HostConfig};
 use ganymede_server::{build_router, AppState};
 use serde_json::{json, Value};
@@ -126,6 +127,7 @@ fn state_with(
         registered: None,
         update: Default::default(),
         conns: Default::default(),
+        restart: Default::default(),
     }
 }
 
@@ -1935,4 +1937,60 @@ async fn a_notebooks_run_is_recorded_under_its_name() {
         listed["runs"][0]["caller"],
         json!({"kind": "notebook", "name": "index.ipynb"})
     );
+}
+
+/// Between a restart's kernels being adopted and its sessions, a kernel has
+/// the notebook carried for it, or none. One whose session did not arrive
+/// keeps none, rather than that of another session on the kernel (#1307).
+#[tokio::test]
+async fn a_kernels_owner_is_the_one_carried_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    notebooks(dir.path());
+    let (api, caller) = setup(dir.path(), "index.ipynb", &[""]).await;
+    let carried = |session_id: &str| {
+        vec![Owner {
+            kernel_id: caller.kernel_id.clone(),
+            session_id: Some(session_id.into()),
+            path: Some("/journal/a.ipynb".into()),
+        }]
+    };
+    let notebook = |caller: Caller| {
+        let api = &api;
+        async move { api.hello(&caller).await.notebook }
+    };
+    let other = Caller {
+        kernel_id: "other".into(),
+    };
+
+    api.begin_adopting(carried("gone"));
+    assert_eq!(
+        notebook(caller.clone()).await.as_deref(),
+        Some("journal/a.ipynb")
+    );
+    api.begin_adopting(Vec::new());
+    assert_eq!(notebook(caller.clone()).await, None);
+    assert_eq!(notebook(other).await, None);
+
+    api.begin_adopting(carried("gone"));
+    api.adopted();
+    assert_eq!(notebook(caller.clone()).await, None);
+
+    // No notebook and no grant at all: not the defaults, which would let a
+    // notebook read the whole root. Its session on the kernel changes
+    // nothing.
+    let reads = || async {
+        let params = json!({"path": "journal/a.ipynb"});
+        let read = api.call(&caller, "notebooks.read", params).await;
+        read.map(drop).map_err(|e| e.code)
+    };
+    assert!(reads().await.is_err());
+    api.begin_adopting(vec![Owner {
+        kernel_id: caller.kernel_id.clone(),
+        session_id: None,
+        path: None,
+    }]);
+    assert!(reads().await.is_err());
+    api.adopted();
+    assert!(reads().await.is_err());
+    assert_eq!(notebook(caller.clone()).await, None);
 }

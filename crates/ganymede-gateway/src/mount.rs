@@ -1357,6 +1357,8 @@ mod tests {
         for no in [
             "mcp",
             "mcp/",
+            // Restarting a machine is not forwarded.
+            "api/server/restart",
             "api/host",
             "api/host/",
             "api/host/x",

@@ -923,6 +923,26 @@ final class ThisMacChecksTests: XCTestCase {
     }
 
     @MainActor
+    func testLaterKeepsARestartOwedWhileTheQuestionWasOpen() async {
+        let world = providerlessWorld()
+        let log = StaleLog()
+        log.kernels = 2
+        let checks = staleChecks(world, log)
+        var questions = 0
+        checks.askToRestart = { _, _ in
+            questions += 1
+            checks.providerRestart.owe()
+            return false
+        }
+        checks.providerRestart.owe()
+
+        await check(checks)
+        XCTAssertEqual(questions, 1)
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertTrue(checks.providerRestart.isOwed)
+    }
+
+    @MainActor
     func testAYesChecksAgainAsTheFirstCheckAskedWhateverIsOwedByThen() async {
         let world = providerlessWorld()
         let log = StaleLog()

@@ -308,6 +308,10 @@ socket isn't restarted again and again. If you quit before answering, or
 the app can't tell whether the server needs the restart, it tries again.
 A restart that fails shows its error under **Background Server** and isn't
 tried again; use **Restart Server**.
+An unsigned build writes the setting but never restarts the server for it:
+use **Restart Server** yourself, and the server opens its socket. The
+in-app kernels still don't appear there, since an unsigned build can't
+verify the server and registers no kernels with it.
 
 Nothing is written while the background server is off; if turning it on
 fails, the setting written just before stays. With `enabled = false`

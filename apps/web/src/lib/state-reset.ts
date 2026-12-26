@@ -1,7 +1,7 @@
 /**
  * Whether a kernel message says an interrupt reset the kernel's state
  * (#796). cdp-kernel can't stop a busy cell in place on some runtimes (the
- * browser Worker of the in-page and in-app kernel, Bun, workerd, celld),
+ * browser Worker of the in-page and in-app kernel, Bun, workerd),
  * so an interrupt ends the runtime and a new one starts on the next cell,
  * without the earlier cells' variables. Since cdp-kernel#538 the stderr
  * note it prints then carries metadata saying so:

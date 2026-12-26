@@ -319,6 +319,10 @@ pub(crate) async fn run_notebook_as(
     caller: Caller,
 ) -> Result<Value, RunError> {
     let path = &request.path;
+    let mut work = state.restart.work.begin(None).ok_or_else(|| RunError {
+        status: 503,
+        message: crate::execute::RESTARTING.into(),
+    })?;
     let (_running, stop) = match &request.id {
         Some(id) => match Running::enter(id) {
             Some((running, stop)) => (Some(running), Some(stop)),
@@ -440,6 +444,7 @@ pub(crate) async fn run_notebook_as(
             return Err(e);
         }
     };
+    work.set_kernel(&model.id);
     let mut guard = KernelGuard {
         kernels: state.kernels.clone(),
         id: model.id.clone(),
@@ -1179,6 +1184,7 @@ mod tests {
             registered: None,
             update: Default::default(),
             conns: Default::default(),
+            restart: Default::default(),
         };
 
         // Keep an unrelated sibling kernel on MountA running throughout.
