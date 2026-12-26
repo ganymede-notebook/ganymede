@@ -1510,7 +1510,9 @@ async fn patch_contents(
         .path
         .ok_or_else(|| HttpError(400, "PATCH needs {\"path\": ...}".into()))?;
     let new_path = ganymede_contents::normalize_api_path(&new_path);
-    Ok(Json(s.collab.rename(&s.contents, &p, &new_path).await?))
+    Ok(Json(
+        s.collab.rename(&s.contents, &s.runs, &p, &new_path).await?,
+    ))
 }
 
 async fn delete_contents_root(state: State<AppState>) -> HttpResult<StatusCode> {

@@ -19,7 +19,7 @@ pub use kernel_log::{KernelLogLine, KernelLogModel};
 pub use kernels::ZmqTransportFactory;
 pub use kernels::{
     GatewayStatus, KernelManager, KernelManagerConfig, KernelRootResolver, LaunchHold,
-    RunningKernel, StaticKernelspecs, TransportFactory,
+    RequestedStop, RunningKernel, StaticKernelspecs, TransportFactory,
 };
 #[cfg(all(feature = "subprocess", unix))]
 pub use kernels::{HandOff, KernelState};

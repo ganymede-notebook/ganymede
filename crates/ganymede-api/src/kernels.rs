@@ -163,6 +163,37 @@ impl Default for KernelManagerConfig {
     }
 }
 
+/// Why a kernel's work ended because someone asked for it, not because the
+/// kernel died.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestedStop {
+    /// [`KernelManager::shutdown_all`]: the server is stopping.
+    ServerStopping,
+    /// The kernel was shut down or restarted: by a client, a session, the
+    /// removal of its mount, or the idle culler.
+    Kernel,
+}
+
+/// The most requested stops remembered.
+const STOPS_KEPT: usize = 1_000;
+
+/// The kernels stopped on request, for [`KernelManager::requested_stop`].
+#[derive(Default)]
+struct Stops {
+    all: AtomicBool,
+    ids: Mutex<VecDeque<String>>,
+}
+
+impl Stops {
+    fn note(&self, id: &str) {
+        let mut ids = self.ids.lock().unwrap_or_else(|e| e.into_inner());
+        if ids.len() == STOPS_KEPT {
+            ids.pop_front();
+        }
+        ids.push_back(id.to_string());
+    }
+}
+
 /// One kernel the manager owns. `clients` queues every message for each
 /// client and outlives restarts, so a client's connection survives the
 /// session being replaced.
@@ -222,6 +253,8 @@ pub struct RunningKernel {
     /// A client asked the current session's kernel to exit with a
     /// `shutdown_request`, so its exit is not a crash.
     asked_to_exit: AtomicBool,
+    /// The manager's record of requested stops.
+    stops: Arc<Stops>,
     /// Its processes' output and the host's lines about them, across
     /// restarts.
     log: Arc<KernelLog>,
@@ -451,6 +484,7 @@ impl RunningKernel {
     /// sent it is the one starting the next kernel, as `ganymede-engine`
     /// does through a gateway.
     pub(crate) fn asked_to_exit(&self) {
+        self.stops.note(&self.id);
         self.asked_to_exit.store(true, Ordering::SeqCst);
     }
 
@@ -619,6 +653,7 @@ struct Core {
     /// has no `gateway` key.
     gateway: OnceLock<Arc<dyn GatewayStatus>>,
     gate: Arc<LaunchGate>,
+    stops: Arc<Stops>,
 }
 
 /// Which kernels have a process that the map may not show, and whether
@@ -863,6 +898,7 @@ impl KernelManager {
                 host: OnceLock::new(),
                 gateway: OnceLock::new(),
                 gate: Arc::default(),
+                stops: Arc::default(),
             }),
             in_flight: Arc::default(),
             started: now_iso(),
@@ -1061,6 +1097,7 @@ impl KernelManager {
             crashes: Mutex::default(),
             losses: Mutex::default(),
             asked_to_exit: AtomicBool::new(false),
+            stops: self.core.stops.clone(),
             log,
             notebook: Mutex::new(None),
             executions: ExecutionHistory::default(),
@@ -1218,6 +1255,8 @@ impl KernelManager {
             return Ok(false);
         }
         kernel.log.host(&format!("shutting down {why}"));
+        // Before the session ends, so whoever sees it end can tell.
+        self.core.stops.note(id);
         let mut ending = self.core.gate.ending(id);
         self.core.kernels.write().unwrap().remove(id);
         self.core.keep_log(&kernel);
@@ -1308,6 +1347,7 @@ impl KernelManager {
                 format!("kernel {id} was shut down or restarted while restarting"),
             ));
         }
+        self.core.stops.note(id);
         kernel.booting.store(true, Ordering::SeqCst);
         kernel.log.host("restarting at a client's request");
         kernel.announce(
@@ -1376,9 +1416,27 @@ impl KernelManager {
         culled
     }
 
+    /// Why the work on kernel `id` was ended on request, if it was. A kernel
+    /// that died by itself is `None`.
+    pub fn requested_stop(&self, id: &str) -> Option<RequestedStop> {
+        if self.core.stops.all.load(Ordering::SeqCst) {
+            return Some(RequestedStop::ServerStopping);
+        }
+        let ids = self
+            .core
+            .stops
+            .ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        ids.iter()
+            .any(|stopped| stopped == id)
+            .then_some(RequestedStop::Kernel)
+    }
+
     /// Shut every kernel down at once, so N hung kernels take one grace
     /// period, not N, against a service manager's stop timeout.
     pub async fn shutdown_all(&self) {
+        self.core.stops.all.store(true, Ordering::SeqCst);
         let ids: Vec<String> = self.core.kernels.read().unwrap().keys().cloned().collect();
         futures::future::join_all(
             ids.iter()

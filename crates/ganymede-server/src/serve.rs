@@ -939,7 +939,9 @@ impl LocalHost {
 
     /// Stop any run kernels still going.
     pub async fn shutdown(&self) {
+        self.state.runs.server_stopping();
         self.state.kernels.shutdown_all().await;
+        self.state.runs.settle(RUNS_SETTLE).await;
     }
 }
 
@@ -1450,6 +1452,7 @@ pub async fn run_with(mut cfg: Config, startup: Startup) -> Result<()> {
         update: update.clone(),
         conns: conns.clone(),
     };
+    let runs = state.runs.clone();
 
     // Kept here for as long as the server runs: the manager holds it
     // weakly, since it holds the state that holds the manager.
@@ -1646,10 +1649,17 @@ pub async fn run_with(mut cfg: Config, startup: Startup) -> Result<()> {
     }
     #[cfg(unix)]
     drop(kernel_providers);
+    runs.server_stopping();
     kernels.shutdown_all().await;
+    // Runs cut short by that write their records before the process may go.
+    runs.settle(RUNS_SETTLE).await;
     drop(host);
     Ok(())
 }
+
+/// How long runs still going when their kernels are shut down get to write
+/// their records.
+const RUNS_SETTLE: Duration = Duration::from_secs(5);
 
 /// How long open requests get to finish after the first stop signal.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);

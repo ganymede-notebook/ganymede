@@ -531,8 +531,8 @@ or a NUL is a 400:
   [run records](api.md#list-past-runs)
 
 > [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
+> **Unreleased.** Forwarding `api/runs` and `api/runs/{id}` is available
+> only from a build of `main` (HEAD), not in the latest release.
 
 `mcp`, the rest of `api/host` and everything else on the machine are never
 reachable this way. The rest of `api/host` is the cells' own host API, which

@@ -66,6 +66,7 @@ async fn remote(root: &std::path::Path) -> (String, tokio::sync::mpsc::Sender<()
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
     let fakes = Arc::new(Fakes);
+    temp_data_dir();
     tokio::spawn(run_with(
         cfg,
         Startup {
@@ -199,4 +200,19 @@ async fn requests_name_the_gateway_as_a_program() {
         "{head}"
     );
     assert!(!head.contains("authorization:"), "{head}");
+}
+
+/// The Jupyter data dir for this test run's servers: a temp dir, set once
+/// before any of them starts, so their file ids and run records don't go
+/// to the real one.
+fn temp_data_dir() -> std::path::PathBuf {
+    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DATA_DIR
+        .get_or_init(|| {
+            // Kept, not deleted on drop: in use while this binary runs.
+            let dir = tempfile::tempdir().expect("a temp data dir").keep();
+            std::env::set_var("JUPYTER_DATA_DIR", &dir);
+            dir
+        })
+        .clone()
 }

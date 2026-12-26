@@ -308,6 +308,7 @@ async fn local() -> Local {
     let for_server = machines.clone();
     let fakes = Arc::new(Fakes);
     tokio::spawn(async move {
+        temp_data_dir();
         if let Err(e) = run_with(
             cfg,
             Startup {
@@ -632,4 +633,19 @@ async fn a_stock_server_that_refuses_the_password() {
         "{text}"
     );
     assert!(!text.contains("not the password"), "{text}");
+}
+
+/// The Jupyter data dir for this test run's servers: a temp dir, set once
+/// before any of them starts, so their file ids and run records don't go
+/// to the real one.
+fn temp_data_dir() -> std::path::PathBuf {
+    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DATA_DIR
+        .get_or_init(|| {
+            // Kept, not deleted on drop: in use while this binary runs.
+            let dir = tempfile::tempdir().expect("a temp data dir").keep();
+            std::env::set_var("JUPYTER_DATA_DIR", &dir);
+            dir
+        })
+        .clone()
 }

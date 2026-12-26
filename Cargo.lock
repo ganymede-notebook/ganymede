@@ -1134,6 +1134,7 @@ dependencies = [
  "futures",
  "ganymede-contents",
  "ganymede-engine",
+ "ganymede-kernel-host",
  "ganymede-nbformat",
  "ganymede-server",
  "hex",

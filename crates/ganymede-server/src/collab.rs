@@ -1378,15 +1378,17 @@ impl Collab {
 
     /// Renames `old` to `new` through `contents`, and the ids and open
     /// rooms follow, under [`Collab::begin_move_for`]'s lock so no room opens
-    /// on the old path in between (#522). Runs to the end even if the
+    /// on the old path in between (#522). The records in `runs` of the roots
+    /// a renamed folder holds follow after. Runs to the end even if the
     /// caller is dropped, as [`Collab::delete`] does (#586).
     pub(crate) async fn rename(
         self: &Arc<Self>,
         contents: &Arc<dyn Contents>,
+        runs: &Arc<crate::ledger::Ledger>,
         old: &str,
         new: &str,
     ) -> ganymede_contents::Result<ganymede_contents::ContentsModel> {
-        let (collab, contents) = (self.clone(), contents.clone());
+        let (collab, contents, runs) = (self.clone(), contents.clone(), runs.clone());
         let (old, new) = (old.to_string(), new.to_string());
         detached(async move {
             // A rename onto itself moves nothing: the ids and grants stay.
@@ -1426,6 +1428,10 @@ impl Collab {
                 tracing::warn!("{e}");
             }
             collab.restamp_others(others).await;
+            drop((_saving, _no_saves, _moving));
+            if model.kind == ganymede_contents::ContentType::Directory {
+                collab.moved_run_roots(&runs, &old, &model.path).await;
+            }
             Ok(model)
         })
         .await
@@ -1514,6 +1520,28 @@ impl Collab {
         old_mount
             .with_ids(move |ids| ids.moved_in_other_roots(&old_abs, &new_abs))
             .await;
+    }
+
+    /// The run records of the roots at or inside the folder `old`, renamed
+    /// to `new`, take their new root, as [`Collab::moved_in_other_roots`]
+    /// moves their file ids.
+    async fn moved_run_roots(&self, runs: &Arc<crate::ledger::Ledger>, old: &str, new: &str) {
+        let (Some((old_mount, old_rel)), Some((new_mount, new_rel))) = (
+            self.resolve_mount_or_draining(old),
+            self.resolve_mount_or_draining(new),
+        ) else {
+            return;
+        };
+        let (Some(old_abs), Some(new_abs)) =
+            (old_mount.abs_path(&old_rel), new_mount.abs_path(&new_rel))
+        else {
+            return;
+        };
+        let runs = runs.clone();
+        let moved = tokio::task::spawn_blocking(move || runs.moved_roots(&old_abs, &new_abs));
+        if let Err(e) = moved.await {
+            tracing::warn!("run ledger: the records didn't follow a renamed folder: {e}");
+        }
     }
 
     /// `path` was deleted through this root: the ids, and so the grants,
@@ -4672,7 +4700,7 @@ mod join_tests {
                 tokio::spawn(async move {
                     if rename {
                         collab
-                            .rename(&contents, "a.ipynb", "b.ipynb")
+                            .rename(&contents, &Default::default(), "a.ipynb", "b.ipynb")
                             .await
                             .map(drop)
                     } else {
@@ -6922,7 +6950,12 @@ mod multi_root_tests {
 
         // Same-mount rename updates FileIds and open room virtual path, leaving MountB untouched.
         let renamed = collab
-            .rename(&contents, "MountA/a.ipynb", "MountA/renamed.ipynb")
+            .rename(
+                &contents,
+                &Default::default(),
+                "MountA/a.ipynb",
+                "MountA/renamed.ipynb",
+            )
             .await
             .unwrap();
         assert_eq!(renamed.path, "MountA/renamed.ipynb");

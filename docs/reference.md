@@ -1053,7 +1053,9 @@ recorded as `error`.
 | `ok` | Ran to its end. |
 | `error` | Had a failing cell or kernel, or its copy couldn't be saved. |
 | `timeout` | Passed its `timeout`. |
-| `cancelled` | Was stopped by `id`, its caller went away, or its server stopped. |
+| `cancelled` | Was stopped by `id`, its caller went away, its kernel was shut down or restarted (also when its mount is removed), or its server stopped. |
+
+A kernel that dies by itself is `error`.
 
 Each root keeps its newest 5,000 records; older ones are removed, but
 never a running one, and never a `runs/` copy. Named results over 1 MiB
@@ -1063,8 +1065,16 @@ of JSON together are left out, largest first, and named in
 
 Records are kept by root and file id, so a notebook renamed through the
 server keeps its history, and a server lists only the runs of the roots
-it serves. A ledger that can't be opened or written is logged, and the
-run goes on without a `run_id` or with a record still to be written.
+it serves. A folder renamed through the server takes the records of the
+roots at or inside it along. A deleted root's records stay, as a deleted
+notebook's do.
+
+A ledger that can't be opened or written is logged, and the run goes on
+without a `run_id` or with a record still to be written. The server waits
+at most 2 seconds for a busy database, and after giving up doesn't wait
+for the next 10 seconds. An end not yet written is tried again at the next
+use and when the server stops. A stopping server
+waits up to 5 seconds for the records of the runs it cut short.
 [Security](security.md#run-records) covers what is on disk.
 
 ## Logging

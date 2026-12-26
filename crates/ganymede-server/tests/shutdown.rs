@@ -82,6 +82,7 @@ async fn serve(root: &std::path::Path) -> (String, tokio::sync::mpsc::Sender<()>
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
     let app = Arc::new(App);
+    temp_data_dir();
     let server = tokio::spawn(run_with(
         cfg,
         Startup {
@@ -281,6 +282,7 @@ async fn every_socket_hears_goodbye_though_the_runtime_is_dropped_at_once() {
             .build()
             .unwrap();
         let app = Arc::new(App);
+        temp_data_dir();
         let result = rt.block_on(run_with(
             cfg,
             Startup {
@@ -344,4 +346,19 @@ async fn every_socket_hears_goodbye_though_the_runtime_is_dropped_at_once() {
         }
     }
     assert_eq!(heard, SOCKETS, "sockets that heard 1001 with the reason");
+}
+
+/// The Jupyter data dir for this test run's servers: a temp dir, set once
+/// before any of them starts, so their file ids and run records don't go
+/// to the real one.
+fn temp_data_dir() -> std::path::PathBuf {
+    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DATA_DIR
+        .get_or_init(|| {
+            // Kept, not deleted on drop: in use while this binary runs.
+            let dir = tempfile::tempdir().expect("a temp data dir").keep();
+            std::env::set_var("JUPYTER_DATA_DIR", &dir);
+            dir
+        })
+        .clone()
 }

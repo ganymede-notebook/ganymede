@@ -19,3 +19,13 @@ remove the records. The host API's `runs.list` and `runs.get`, and
   drop the POSIX locks SQLite holds in the process, so an existing file is
   only `chmod`ed.
 - Connected machines forward `api/runs` and `api/runs/{id}`.
+- A run cut short because someone asked (the server stopping, a kernel
+  shut down or restarted, a removed mount) is `cancelled`.
+  `KernelManager::requested_stop` tells that from a death, without reading
+  messages. A stopping server waits up to 5 seconds for the records of the
+  runs it cut short.
+- A rename of a folder moves `runs.root` for the roots at or inside it, by
+  path components, as the file ids move.
+- A busy database holds one operation for 2 seconds; the next 10 seconds
+  don't wait. Retried writes never wait, except as the server stops and as
+  the ledger is dropped.

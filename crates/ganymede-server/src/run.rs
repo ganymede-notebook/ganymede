@@ -37,12 +37,12 @@
 //! [`crate::ledger`]) and the answer holds its `run_id`, unless the request
 //! says `"record": false`.
 
-use crate::ledger::{NewRun, Outcome, RunRecord, Status};
+use crate::ledger::{NewRun, Outcome, RunRecord, Status, SERVER_STOPPED};
 use crate::routes::{HttpError, LenientJson};
 use crate::AppState;
 use axum::extract::State;
 use axum::Json;
-use ganymede_api::KernelManager;
+use ganymede_api::{KernelManager, RequestedStop};
 use ganymede_contents::{ContentType, GetOptions};
 use ganymede_exec::{Event, Options};
 use ganymede_nbformat::{
@@ -55,6 +55,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
+
+/// The record's `error` for a run whose kernel was shut down under it.
+const KERNEL_SHUT_DOWN: &str = "the run's kernel was shut down";
+
+/// The record's `error` for a run that failed because `stop` was asked for.
+fn stopped_error(stop: RequestedStop) -> &'static str {
+    match stop {
+        RequestedStop::ServerStopping => SERVER_STOPPED,
+        RequestedStop::Kernel => KERNEL_SHUT_DOWN,
+    }
+}
 
 /// The longest run, and the run's limit when the request names none.
 const MAX_RUN: Duration = Duration::from_secs(3600);
@@ -529,6 +540,17 @@ pub(crate) async fn run_notebook_as(
         () = stopped => (Status::Cancelled, Some("the run was stopped".to_string())),
     };
 
+    // A run that failed because its kernel was stopped on request is
+    // recorded as `cancelled`; the answer says what the run saw. Asked before
+    // this run's own shutdown.
+    let mut recorded_error = None;
+    if ended == Status::Error {
+        if let Some(stop) = state.kernels.requested_stop(&guard.id) {
+            ended = Status::Cancelled;
+            recorded_error = Some(stopped_error(stop).to_string());
+        }
+    }
+
     // Shut the kernel down before answering, so a caller that counts
     // kernels, or waits for a slot, sees it gone. The guard covers a call
     // dropped before this point.
@@ -578,6 +600,9 @@ pub(crate) async fn run_notebook_as(
                     ended = Status::Error;
                 }
                 answer["status"] = "error".into();
+                if let Some(recorded) = &mut recorded_error {
+                    *recorded = format!("{recorded}; the copy wasn't saved: {e}");
+                }
                 let before = answer["error"].as_str().map(|b| format!("{b}; "));
                 answer["error"] =
                     format!("{}the copy wasn't saved: {e}", before.unwrap_or_default()).into();
@@ -590,7 +615,7 @@ pub(crate) async fn run_notebook_as(
             status: ended,
             results,
             checks: answer.get("checks").cloned(),
-            error: answer["error"].as_str().map(str::to_string),
+            error: recorded_error.or_else(|| answer["error"].as_str().map(str::to_string)),
             copy: answer["copy"]
                 .as_str()
                 .and_then(|copy| state.collab.resolve_mount(copy))

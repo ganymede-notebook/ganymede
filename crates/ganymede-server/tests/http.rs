@@ -17083,6 +17083,139 @@ mod run_ledger {
         assert_eq!(list(&s.app, "?path=old.ipynb").await.len(), 2);
     }
 
+    /// Start `body`'s run, and wait for its row and then its kernel to be
+    /// busy. Its row and the request's task.
+    async fn running_run(
+        app: &axum::Router,
+        body: Value,
+    ) -> (Value, tokio::task::JoinHandle<(StatusCode, Value)>) {
+        let request = {
+            let app = app.clone();
+            tokio::spawn(async move { run(&app, body).await })
+        };
+        let row = until(app, "?status=running", |r| r["status"] == "running").await;
+        for _ in 0..500 {
+            let (_, kernels) = get(app, "/api/kernels").await;
+            if kernels[0]["execution_state"] == "busy" {
+                return (row, request);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the run's kernel never got busy");
+    }
+
+    /// The id of the only running kernel.
+    async fn kernel_id(app: &axum::Router) -> String {
+        let (_, kernels) = get(app, "/api/kernels").await;
+        kernels[0]["id"].as_str().expect("a kernel").to_string()
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_kernel_is_shut_down_or_restarted_is_cancelled() {
+        let s = server();
+        write(s.root.path(), "slow.ipynb", "fake", &["sleep 30000"]);
+        for (method, suffix) in [("DELETE", ""), ("POST", "/restart")] {
+            let (row, request) = running_run(&s.app, json!({"path": "slow.ipynb"})).await;
+            let path = format!("/api/kernels/{}{suffix}", kernel_id(&s.app).await);
+            let (status, v) = call(&s.app, method, &path, None, Some(TOKEN)).await;
+            // The run shuts its kernel down once its cell fails, which can
+            // cut the restart short.
+            assert!(status.is_success() || method == "POST", "{method} {v}");
+            let (status, ran) = request.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{ran}");
+            assert_eq!(ran["status"], "error", "the answer is as before: {ran}");
+            assert_eq!(ran["run_id"], row["id"]);
+            let record = record_of(&s.app, &ran).await;
+            assert_eq!(record["status"], "cancelled", "{method} {record}");
+            assert_eq!(record["error"], "the run's kernel was shut down");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_kernel_dies_is_an_error() {
+        let s = server();
+        write(s.root.path(), "dies.ipynb", "fake", &["die"]);
+        let (_, ran) = run(&s.app, json!({"path": "dies.ipynb", "timeout": 30})).await;
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["status"], "error", "{ran} {record}");
+        assert_eq!(record["error"], ran["error"]);
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_copy_cant_be_saved_is_an_error() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &["result n 1"]);
+        // A file where the folder of copies goes.
+        std::fs::write(s.root.path().join("runs"), "").unwrap();
+        let (status, ran) = run(&s.app, json!({"path": "a.ipynb", "save": "copy"})).await;
+        assert_eq!(status, StatusCode::OK, "{ran}");
+        assert_eq!(ran["status"], "error", "{ran}");
+        let record = record_of(&s.app, &ran).await;
+        assert_eq!(record["status"], "error", "{record}");
+        assert_eq!(record["error"], ran["error"]);
+        let error = record["error"].as_str().unwrap();
+        assert!(error.starts_with("the copy wasn't saved"), "{error}");
+        assert!(record.get("copy").is_none(), "{record}");
+    }
+
+    #[tokio::test]
+    async fn a_tailnet_identitys_run_names_its_login() {
+        let s = server();
+        write(s.root.path(), "a.ipynb", "fake", &[]);
+        let tailnet = s
+            .app
+            .clone()
+            .layer(axum::Extension(ganymede_server::auth::TailnetUser(
+                "ann@example.com".into(),
+            )));
+        let (_, ran) = run(&tailnet, json!({"path": "a.ipynb"})).await;
+        assert_eq!(
+            record_of(&s.app, &ran).await["caller"],
+            json!({"kind": "http", "name": "ann@example.com"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_renamed_folder_keeps_the_history_of_the_roots_in_it() {
+        // Not hidden, so a server rooted at `/` can name it.
+        let top = tempfile::Builder::new().prefix("roots").tempdir().unwrap();
+        let top = top.path().canonicalize().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let db = data.path().join("runs.db");
+        for dir in ["proj", "proj/sub", "proj2"] {
+            std::fs::create_dir(top.join(dir)).unwrap();
+            write(&top.join(dir), "a.ipynb", "fake", &[]);
+            let app = app_on(&top.join(dir), db.clone());
+            run(&app, json!({"path": "a.ipynb"})).await;
+        }
+        let count = |dir: std::path::PathBuf| {
+            let app = app_on(&dir, db.clone());
+            async move { list(&app, "").await.len() }
+        };
+        // A server on the parent, and one on the filesystem's root.
+        for (server_root, from, to) in [
+            (top.clone(), "proj".to_string(), "moved".to_string()),
+            (
+                std::path::PathBuf::from("/"),
+                format!("{}/moved", &top.to_str().unwrap()[1..]),
+                format!("{}/again", &top.to_str().unwrap()[1..]),
+            ),
+        ] {
+            let app = app_on(&server_root, db.clone());
+            let path = format!("/api/contents/{from}");
+            let (status, v) =
+                call(&app, "PATCH", &path, Some(json!({"path": to})), Some(TOKEN)).await;
+            assert_eq!(status, StatusCode::OK, "{v}");
+            let name = to.rsplit('/').next().unwrap();
+            assert_eq!(count(top.join(name)).await, 1, "{name}");
+            assert_eq!(count(top.join(name).join("sub")).await, 1, "{name}/sub");
+            assert_eq!(count(top.join("proj2")).await, 1, "proj2");
+        }
+        // A new folder at the old path starts empty.
+        std::fs::create_dir(top.join("proj")).unwrap();
+        assert_eq!(count(top.join("proj")).await, 0);
+    }
+
     #[tokio::test]
     async fn another_roots_runs_are_not_this_servers() {
         let s = server();
