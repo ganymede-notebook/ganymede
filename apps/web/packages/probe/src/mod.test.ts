@@ -797,7 +797,10 @@ describe('shape', () => {
     const wide = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`f${i}`, i]));
     const table = probe.shape(wide);
     expect(table.fields).toHaveLength(205);
-    expect(html(table)).toContain('<th>Has a value</th>');
+    // Its cells don't wrap.
+    expect(html(table)).toContain('<th class="nw">Has a value</th>');
+    expect(html(table)).toContain('<td class="nw">1 of 1</td>');
+    expect(html(table)).toContain('.gm-probe .nw{white-space:nowrap}');
     expect(html(table)).toContain('<td>f199</td>');
     expect(html(table)).not.toContain('<td>f200</td>');
     expect(html(table)).toContain('and 5 more');
@@ -848,8 +851,11 @@ describe('a large answer is cut in the output and whole in the value', () => {
 
   test('about 4000 characters of plain text', () => {
     const view = probe.inspect(Array.from({ length: 50 }, () => 'q'.repeat(200)));
-    expect(text(view).length).toBeLessThan(4020);
-    expect(text(view).endsWith('… (cut)')).toBe(true);
+    expect(text(view).length).toBeLessThan(4000);
+    // Shorter lines, not fewer items.
+    expect(text(view)).toContain('\n  49: "qqq');
+    expect(text(view)).not.toContain('q'.repeat(100));
+    expect(html(view)).toContain('q'.repeat(200));
   });
 
   test('20,000 characters of a text body', async () => {
@@ -1221,6 +1227,622 @@ describe('openApi', () => {
     expect(error.message).toContain('GET /animals');
     expect(() => api.describe('getAnimals')).toThrow('getAnimal');
   });
+});
+
+/* ------------------------------------------------- credentials in an answer */
+
+/** No way out of `res` shows any of `secrets`. */
+function hidden(res: probe.Reply, ...secrets: string[]) {
+  for (const [name, out] of Object.entries(OUTS)) {
+    const output = out(res);
+    for (const secret of secrets) {
+      expect(output.includes(secret), `${name} shows ${secret}`).toBe(false);
+    }
+  }
+}
+
+/** The reply to a GET that answers `body`. */
+async function answered(type: string, body: string, headers: Record<string, string> = {}) {
+  routes.set('/answer', (_, res) => {
+    res.writeHead(200, { 'content-type': type, ...headers });
+    res.end(body);
+  });
+  return probe.fetch(`${base}/answer`);
+}
+
+describe('a credential in an answer never shows', () => {
+  test.each([
+    [
+      'URLs in JSON',
+      'application/json',
+      JSON.stringify({
+        again: 'urlpw-hunter2',
+        url: 'https://b.s3.example/f?X-Amz-Signature=amzsig-0123456789&x=1',
+        next: 'https://u:urlpw-hunter2@h.example/x',
+      }),
+    ],
+    [
+      'URLs in text',
+      'text/plain',
+      'See https://b.s3.example/f?x=1&X-Amz-Signature=amzsig-0123456789. ' +
+        'Or https://u:urlpw-hunter2@h.example/x',
+    ],
+    [
+      'URLs in HTML',
+      'text/html',
+      '<a href="https://u:urlpw-hunter2@h.example/?a=1&amp;token=amzsig-0123456789">x</a>',
+    ],
+    [
+      'URLs in JSON that did not parse',
+      'application/json',
+      '{"u":"https:\\/\\/u:urlpw-hunter2@h.example\\/?a=1\\u0026sig=amzsig-0123456789",',
+    ],
+  ])('%s', async (_, type, body) => {
+    const res = await answered(type, body);
+    expect(JSON.stringify(res.data)).toContain('amzsig-0123456789');
+    hidden(res, 'urlpw-hunter2', 'amzsig-0123456789');
+    expect(text(probe.inspect(res.data))).toContain('••••');
+  });
+
+  test('a URL in any value shown, not only an answer', () => {
+    const value = [{ link: 'https://u:valuepw-31337@h.example/?sig=valuesig-31337' }];
+    for (const out of [
+      both(probe.inspect(value)),
+      both(probe.inspect(value, 'h.example')),
+      both(probe.shape(value)),
+      JSON.stringify(probe.shape(value).fields),
+    ]) {
+      expect(out).toContain('h.example');
+      expect(out).not.toMatch(/valuepw-31337|valuesig-31337/);
+    }
+  });
+
+  test('a secret query value that is JSON', async () => {
+    const res = await probe.fetch(`${base}/x?f=%7B%22password%22%3A%22jq1%22%7D`);
+    expect(res.url).toBe(`${base}/x?f=••••`);
+    expect(text(res)).not.toContain('jq1');
+  });
+
+  test('a secret response header the body echoes', async () => {
+    const res = await answered('application/json', '{"said":"hdr-echo-value-1"}', {
+      'x-session-token': 'hdr-echo-value-1',
+      'set-cookie': 'sid=cookie-echo-value-1; Path=/',
+    });
+    hidden(res, 'hdr-echo-value-1');
+    const cookie = await answered('application/json', '{"said":"cookie-echo-value-2"}', {
+      'set-cookie': 'sid=cookie-echo-value-2; Path=/',
+    });
+    hidden(cookie, 'cookie-echo-value-2');
+    // A count is no credential.
+    const count = await answered('application/json', '{"total":150000}', {
+      'x-ratelimit-limit-tokens': '150000',
+    });
+    expect(text(count)).toContain('total: 150000');
+  });
+
+  test('an answer’s secret field echoed elsewhere', async () => {
+    const res = await answered(
+      'application/json',
+      '{"again":"field-echo-1","access_token":"field-echo-1"}',
+    );
+    hidden(res, 'field-echo-1');
+    expect(text(probe.inspect('field-echo-1'))).toBe('value: "••••"');
+  });
+
+  test('a text answer’s secret echoed later', async () => {
+    await answered('text/plain', 'password=text-echo-pass-1&u=ada');
+    expect(text(probe.inspect(['text-echo-pass-1']))).toContain('0: "••••"');
+  });
+
+  test('a form answer’s secret echoed later, when it does not look like one', async () => {
+    await answered('application/x-www-form-urlencoded', 'password=form-mime-pass&u=ada b');
+    expect(text(probe.inspect(['form-mime-pass']))).toContain('0: "••••"');
+  });
+
+  test('values nested in a secret field', async () => {
+    const res = await answered(
+      'application/json',
+      JSON.stringify({
+        again: 'nested-deep-value-1',
+        also: 'nested-item-value-2',
+        access_token: { value: 'nested-deep-value-1', list: ['nested-item-value-2'] },
+      }),
+    );
+    hidden(res, 'nested-deep-value-1', 'nested-item-value-2');
+  });
+
+  test.each([
+    ['an array', '{"secret":["lines-nested-1", "a]b"]}\n{"x":"lines-nested-1"}\n'],
+    ['an object', '{"secret":{"v":"lines-nested-1","n":[1]}}\n{"x":"lines-nested-1"}\n'],
+    ['one cut short', '{"x":"lines-nested-1"}\n{"secret":{"v":["lines-nested-1'],
+  ])('lines of JSON with %s as the secret', async (_, body) => {
+    const res = await answered('application/x-ndjson', body);
+    expect(res.data).toBe(body);
+    hidden(res, 'lines-nested-1', 'a]b');
+    expect(text(res)).toContain('"secret":"••••"');
+  });
+
+  test.each([
+    ['text/plain', 'password=a1b2c&u=ada'],
+    ['application/x-www-form-urlencoded', 'password=a1b2c&u=ada'],
+    ['application/x-www-form-urlencoded', 'u=ada b&password=a1b2c'],
+    ['text/plain', 'password=a1b2c&u=ada\n'],
+  ])('a short secret in a %s answer', async (type, body) => {
+    const res = await answered(type, body);
+    expect(res.data).toBe(body);
+    hidden(res, 'a1b2c');
+    expect(res.toJSON().data).toContain('password=••••');
+  });
+
+  test('a word under key or code is hidden by name, not everywhere', async () => {
+    const res = await probe.fetch(`${base}/echo?code=statusText&key=headers`, {
+      method: 'POST',
+      body: { key: 'status', code: 'request' },
+    });
+    expect(res.url).toBe(`${base}/echo?code=••••&key=••••`);
+    expect(res.request.body).toEqual({ key: '••••', code: '••••' });
+    expect(text(probe.inspect(['status request headers']))).toContain('status request headers');
+  });
+
+  test.each(['digit4u', 'sixteen-letters-x'])('but %s is remembered', async value => {
+    await probe.fetch(`${base}/x?key=${value}`);
+    expect(text(probe.inspect([value]))).toContain('0: "••••"');
+  });
+
+  test('a Reply’s own field names are never scrubbed', async () => {
+    // A module of its own: these words are ordinary ones for other tests.
+    vi.resetModules();
+    const fresh = await import('./mod.ts');
+    const res = await fresh.fetch(`${base}/echo`, {
+      method: 'POST',
+      body: { password: 'status', secret: 'request', token: 'headers' },
+    });
+    expect(Object.keys(res.toJSON())).toEqual([
+      'status',
+      'statusText',
+      'ok',
+      'url',
+      'ms',
+      'bytes',
+      'request',
+      'headers',
+      'data',
+    ]);
+    expect(Object.keys(res.toJSON().request as object)).toEqual([
+      'method',
+      'url',
+      'headers',
+      'body',
+    ]);
+  });
+
+  test('an image that holds a secret is not drawn', async () => {
+    await probe.fetch(`${base}/x`, { headers: { token: 'inside-image-secret' } });
+    routes.set('/i', (_, res) => reply(res, 'image/png', Buffer.from('PNG inside-image-secret')));
+    const res = await probe.fetch(`${base}/i`);
+    expect(html(res)).not.toContain('<img');
+    expect(text(res)).toContain('bytes of image/png');
+  });
+
+  test('a number that is a secret, in JSON', async () => {
+    await probe.fetch(`${base}/x`, { headers: { token: '424242424' } });
+    const res = await answered('application/json', '{"n":424242424}');
+    expect(JSON.stringify(res)).toContain('"n":"••••"');
+  });
+
+  test('a Map’s secret entries', () => {
+    const map = new Map([['password', 'mp1']]);
+    expect(text(probe.inspect(map))).toBe('value: Map, 1 entry\n  password: ••••');
+  });
+
+  test('not through Deno.customInspect', async () => {
+    const res = await answered('application/json', '{"access_token":"deno-view-token-1"}');
+    const view = (res as unknown as Record<symbol, (i: typeof nodeInspect, o: object) => string>)[
+      Symbol.for('Deno.customInspect')
+    ]!(nodeInspect, { depth: 20 });
+    expect(view).toContain('access_token');
+    expect(view).not.toContain('deno-view-token-1');
+  });
+
+  test('a FormData secret is not sent to another origin', async () => {
+    const api = await probe.openApi(spec([{ url: otherBase }]));
+    const body = new FormData();
+    body.set('password', 'formdata-cross-1');
+    await expect(api.call('POST /animals', { body })).rejects.toThrow('a secret body field');
+  });
+
+  test('nor one inside a query object', async () => {
+    const api = await probe.openApi(spec([{ url: otherBase }]));
+    await expect(
+      api.call('listAnimals', { query: { limit: 1, filter: { password: 'query-obj-cross' } } }),
+    ).rejects.toThrow('would send filter');
+  });
+});
+
+/* ------------------------------------------------ calls and the description */
+
+/** A description of one `POST /x` operation. */
+const one = (operation: object, extra: object = {}) => ({
+  openapi: '3.1.0',
+  paths: { '/x': { post: operation } },
+  ...extra,
+});
+const taking = (...types: string[]) => ({
+  requestBody: { content: Object.fromEntries(types.map(t => [t, {}])) },
+});
+const sentType = () => seen.at(-1)!.headers['content-type'];
+
+describe('a call matches its description', () => {
+  test('needs required headers, cookies and a body', async () => {
+    const api = await probe.openApi(
+      one({
+        parameters: [
+          { name: 'X-Tenant', in: 'header', required: true },
+          { name: 'Authorization', in: 'header', required: true },
+          { name: 'sid', in: 'cookie', required: true },
+        ],
+        requestBody: { required: true, content: { 'application/json': {} } },
+      }),
+      { base },
+    );
+    const before = seen.length;
+    await expect(api.call('POST /x')).rejects.toThrow(
+      'POST /x needs headers.X-Tenant, cookie.sid, body',
+    );
+    expect(seen).toHaveLength(before);
+    await api.call('POST /x', { headers: { 'x-tenant': 'a', Cookie: 'sid=1' }, body: {} });
+    expect(seen).toHaveLength(before + 1);
+  });
+
+  test.each([
+    ['application/merge-patch+json', ['application/merge-patch+json']],
+    ['application/json', ['application/merge-patch+json', 'application/json']],
+    ['application/json', ['multipart/form-data', 'application/json']],
+    ['application/json', ['text/xml']],
+  ])('sends JSON as %s, from %j', async (type, types) => {
+    const api = await probe.openApi(one(taking(...types)), { base });
+    await api.call('POST /x', { body: { a: 1 } });
+    expect(sentType()).toBe(type);
+    expect(seen.at(-1)!.body).toBe('{"a":1}');
+  });
+
+  test('sends a form, or parts, when that is what it takes', async () => {
+    const forms = await probe.openApi(one(taking('application/x-www-form-urlencoded')), { base });
+    const when = new Date(0);
+    await forms.call('POST /x', { body: { at: when } });
+    expect(seen.at(-1)!.body).toBe(`at=${encodeURIComponent(when.toISOString())}`);
+    const parts = await probe.openApi(one(taking('multipart/form-data')), { base });
+    await parts.call('POST /x', {
+      body: { name: 'Ada', at: when, f: new Blob(['abc']), list: [1, 2], o: { a: 1 }, n: null },
+    });
+    expect(sentType()).toMatch(/^multipart\/form-data; boundary=/);
+    const { body } = seen.at(-1)!;
+    for (const part of ['name="name"', 'Ada', when.toISOString(), 'abc', '{"a":1}']) {
+      expect(body).toContain(part);
+    }
+    expect(body.match(/name="list"/g)).toHaveLength(2);
+    expect(body).not.toContain('name="n"');
+  });
+
+  test('lets a given content type win', async () => {
+    const api = await probe.openApi(one(taking('application/json')), { base });
+    await api.call('POST /x', {
+      body: { a: 1 },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+    expect(seen.at(-1)!.body).toBe('a=1');
+    await api.call('POST /x', {
+      body: { a: 1 },
+      headers: { 'content-type': 'multipart/form-data' },
+    });
+    expect(sentType()).toMatch(/boundary=/);
+    await api.call('POST /x', { body: { a: 1 }, headers: { 'content-type': 'text/x-odd' } });
+    expect(sentType()).toBe('text/x-odd');
+  });
+
+  test('encodes a query parameter described by content, and dates, as they say', async () => {
+    const api = await probe.openApi(
+      {
+        openapi: '3.1.0',
+        paths: {
+          '/at/{when}': {
+            get: {
+              parameters: [{ name: 'f', in: 'query', content: { 'application/json': {} } }],
+            },
+          },
+        },
+      },
+      { base },
+    );
+    const when = new Date(0);
+    await api.call('GET /at/{when}', {
+      path: { when },
+      query: { f: ['a', { b: 1 }], since: when, list: [when] },
+    });
+    const iso = encodeURIComponent(when.toISOString());
+    expect(seen.at(-1)!.url).toBe(
+      `/at/${iso}?f=${encodeURIComponent('["a",{"b":1}]')}&since=${iso}&list=${iso}`,
+    );
+  });
+
+  test('takes an empty server URL as "/"', async () => {
+    routes.set('/dir/s.json', (_, res) =>
+      json(res, one({}, { servers: [{ url: '' }], info: { title: 'T' } })),
+    );
+    const api = await probe.openApi(`${base}/dir/s.json`);
+    expect(api.base).toBe(`${base}/`);
+    await api.call('POST /x');
+    expect(seen.at(-1)!.url).toBe('/x');
+  });
+});
+
+describe('a malformed description still shows', () => {
+  const withSchema = (schema: unknown) =>
+    one({
+      parameters: [{ name: 'q', in: 'query', schema }],
+      requestBody: { content: { 'application/json': { schema } } },
+      responses: { 200: { content: { 'application/json': { schema } } } },
+    });
+
+  test.each([
+    ['required: true on a schema', withSchema({ required: true, properties: { a: {} } })],
+    ['required: true in allOf', withSchema({ allOf: [{ required: true, properties: { a: {} } }] })],
+    ['enum not a list', withSchema({ type: 'string', enum: 'a' })],
+    ['enum of nulls', withSchema({ type: 'string', enum: [null, { toString: 1 }] })],
+    ['allOf not a list', withSchema({ allOf: {} })],
+    ['oneOf not a list', withSchema({ oneOf: 5 })],
+    ['anyOf not a list', withSchema({ anyOf: 'x' })],
+    ['a null in oneOf', withSchema({ oneOf: [null] })],
+    ['type not a string', withSchema({ type: [{ toString: 1 }] })],
+    ['a null schema', withSchema(null)],
+    ['null properties', withSchema({ properties: null })],
+    ['properties a list', withSchema({ properties: [1] })],
+    ['a null property', withSchema({ properties: { a: null } })],
+    ['null items', withSchema({ type: 'array', items: null })],
+    ['parameters not a list', one({ parameters: 5 })],
+    ['a null parameter', one({ parameters: [null] })],
+    ['servers not a list', one({}, { servers: 'x' })],
+    ['a null server', one({}, { servers: [null] })],
+    ['a description not text', one({ description: 5 })],
+    ['null answers and body', one({ requestBody: null, responses: { 200: null } })],
+    ['null info and content', one({ responses: { 200: { content: null } } }, { info: null })],
+  ])('%s', async (_, doc) => {
+    const api = await probe.openApi(doc, { base });
+    expect(text(api)).toContain('1 operation');
+    expect(api.operations()).toHaveLength(1);
+    expect(text(api.describe('POST /x'))).toContain('POST /x');
+    await expect(api.call('POST /x', { body: {} })).resolves.toBeDefined();
+  });
+
+  test('shows a $ref’s siblings', async () => {
+    const api = await probe.openApi(
+      one(
+        {
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  $ref: '#/components/schemas/A',
+                  required: ['extra'],
+                  properties: { extra: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+        { components: { schemas: { A: { properties: { a: { type: 'integer' } } } } } },
+      ),
+      { base },
+    );
+    const card = text(api.describe('POST /x'));
+    expect(card).toContain('a | integer |');
+    expect(card).toContain('extra | string | yes');
+  });
+
+  test('folds the fields of the body and the answer, not the parameters', async () => {
+    const api = await probe.openApi(withSchema({ properties: { a: {}, b: {} } }), { base });
+    const card = html(api.describe('POST /x'));
+    expect(card).toContain(
+      '<details><summary>Request body (application/json) · 2 fields</summary><table>',
+    );
+    expect(card).toContain('<details><summary>Fields of the 200 answer · 2 fields</summary>');
+    expect(card).toContain('<div class="m">Parameters</div><table>');
+    expect(card).toContain('<div class="m">Answers</div><table>');
+    expect(card.match(/<details>/g)).toHaveLength(2);
+  });
+});
+
+/* ------------------------------------------------------------ bodies and code */
+
+describe('the body sent, and its code', () => {
+  test('tells curl not to read brackets and braces', async () => {
+    for (const query of ['a[0]=1', 'b={x}']) {
+      const res = await probe.fetch(`${base}/x?${query}`);
+      // The URL is as `URL` writes it, which may encode them.
+      expect(res.as('curl').startsWith('curl --globoff ')).toBe(/[[\]{}]/.test(res.url));
+    }
+    expect((await probe.fetch(`${base}/x?a[0]=1`)).as('curl')).toContain('--globoff');
+    expect((await probe.fetch(`${base}/x`)).as('curl')).not.toContain('--globoff');
+  });
+
+  test('keeps a JSON string as written, unless something in it is hidden', async () => {
+    const big = '{"id": 90071992547409931111}';
+    const res = await probe.fetch(`${base}/x`, { method: 'POST', body: big });
+    expect(res.request.body).toBe(big);
+    for (const kind of ['curl', 'fetch', 'python'] as const) {
+      expect(res.as(kind)).toContain('90071992547409931111');
+    }
+    const secret = '{"id": 90071992547409931111, "password": "pw-in-string"}';
+    const other = await probe.fetch(`${base}/x`, { method: 'POST', body: secret });
+    expect(other.as('curl')).not.toContain('pw-in-string');
+    expect(other.request.body).toMatchObject({ password: '••••' });
+  });
+
+  test('gives a Blob’s own type', async () => {
+    const res = await probe.fetch(`${base}/x`, {
+      method: 'POST',
+      body: new Blob(['abc'], { type: 'text/csv' }),
+    });
+    expect(res.request.headers['content-type']).toBe('text/csv');
+    expect(res.as('curl')).toContain(`-H 'content-type: text/csv'`);
+    expect(sentType()).toBe('text/csv');
+  });
+
+  test('leaves a multipart content type to each tool', async () => {
+    const body = new FormData();
+    body.set('a', '1');
+    const res = await probe.fetch(`${base}/x`, {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=zzz' },
+      body,
+    });
+    for (const kind of ['curl', 'fetch', 'python'] as const) {
+      expect(res.as(kind)).not.toContain('content-type');
+    }
+  });
+
+  test('sends a stream', async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('streamed'));
+        controller.close();
+      },
+    });
+    const res = await probe.fetch(`${base}/x`, { method: 'POST', body });
+    expect(seen.at(-1)!.body).toBe('streamed');
+    expect(res.request.body).toBe('a stream');
+  });
+
+  class Point {
+    x = 1;
+  }
+  class Sealed {
+    #x = 1;
+    get x() {
+      return this.#x;
+    }
+  }
+
+  test.each([
+    ['a class instance', new Point(), '{"x":1}'],
+    ['an object with toJSON', { toJSON: () => ({ y: 2 }) }, '{"y":2}'],
+    [
+      'a class with toJSON',
+      new (class {
+        toJSON = () => [3];
+      })(),
+      '[3]',
+    ],
+  ])('sends %s as JSON', async (_, body, sent) => {
+    await probe.fetch(`${base}/x`, { method: 'POST', body });
+    expect(seen.at(-1)!.body).toBe(sent);
+    const api = await probe.openApi(one(taking('application/json')), { base });
+    await api.call('POST /x', { body });
+    expect(seen.at(-1)!.body).toBe(sent);
+  });
+
+  test.each([
+    ['Map', new Map([['a', 1]])],
+    ['Set', new Set([1])],
+    ['function', () => 1],
+    ['symbol', Symbol('s')],
+    ['Map', { inside: new Map() }],
+    ['function', { f() {} }],
+    ['Sealed', new Sealed()],
+    ['Promise', Promise.resolve(1)],
+  ])('refuses a %s', async (name, body) => {
+    const before = seen.length;
+    await expect(probe.fetch(`${base}/x`, { method: 'POST', body })).rejects.toThrow(
+      `a ${name} can't be sent as a body`,
+    );
+    const api = await probe.openApi(one(taking('multipart/form-data')), { base });
+    await expect(api.call('POST /x', { body })).rejects.toThrow(`a ${name} can't be sent`);
+    expect(seen).toHaveLength(before);
+  });
+});
+
+/* ------------------------------------------------------- a fair tree budget */
+
+describe('a tree shows every key near the top', () => {
+  const value = {
+    '@context': Array.from({ length: 50 }, (_, i) => ({ [`c${i}`]: 'u'.repeat(100), n: [1, 2] })),
+    type: 'FeatureCollection',
+    features: Array.from({ length: 50 }, () => ({
+      a: Array.from({ length: 50 }, () => 'v'.repeat(50)),
+    })),
+    title: 't'.repeat(250),
+    updated: 'now',
+  };
+
+  test('in the card and in its plain text', async () => {
+    const res = await answered('application/json', JSON.stringify(value));
+    for (const key of Object.keys(value)) {
+      expect(text(res)).toContain(`\n  ${key}: `);
+      expect(html(res)).toContain(`<code>${key}`);
+    }
+    expect(text(res).length).toBeLessThanOrEqual(4000);
+    expect(text(res)).not.toContain('… (cut)');
+    // Cuts are said where they are.
+    expect(text(res)).toMatch(/\n {4}… \d+ more/);
+    expect(html(res)).toMatch(/<div class="dim">… \d+ more<\/div>/);
+    // All of one level comes before any of the next.
+    expect(html(res)).toContain('<code>49</code>');
+  });
+
+  test('under a first line longer than all the plain text', async () => {
+    const res = await probe.fetch(`${base}/echo?page=${'9'.repeat(5000)}`);
+    expect(text(res).length).toBeLessThan(4020);
+  });
+
+  test('and takes a text of many letters in no time', () => {
+    const long = `${'a'.repeat(2_000_000)} @`;
+    const started = performance.now();
+    text(probe.inspect([long]));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test('with 50 long keys at the top', () => {
+    const wide = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`key${i}`, 'w'.repeat(300)]),
+    );
+    const out = text(probe.inspect(wide));
+    expect(out).toContain('\n  key49: "w');
+    expect(out.length).toBeLessThanOrEqual(4000);
+  });
+});
+
+/* ------------------------------------------------------------ the other rules */
+
+test('reads a description served as bytes', async () => {
+  routes.set('/bytes', (_, res) => reply(res, 'application/octet-stream', JSON.stringify(one({}))));
+  expect((await probe.openApi(`${base}/bytes`, { base })).operations()).toHaveLength(1);
+});
+
+test('reads text in its charset', async () => {
+  routes.set('/r', (_, res) =>
+    reply(res, 'text/plain; charset=iso-8859-1', Buffer.from([0x63, 0x61, 0x66, 0xe9])),
+  );
+  expect((await probe.fetch(`${base}/r`)).data).toBe('café');
+});
+
+test('keeps shape’s depth between 1 and 32', () => {
+  let deep: unknown = 1;
+  for (let i = 0; i < 40; i++) deep = { d: deep };
+  expect(probe.shape(deep, { depth: 0 }).fields).toHaveLength(1);
+  expect(probe.shape(deep, { depth: 1000 }).fields).toHaveLength(32);
+});
+
+test('shows at most 200 matches, and says how many more', () => {
+  const out = text(
+    probe.inspect(
+      Array.from({ length: 205 }, () => 'm'),
+      'm',
+    ),
+  );
+  expect(out).toContain('205 matches');
+  expect(out).toContain('[199]: "m"');
+  expect(out).not.toContain('[200]: "m"');
+  expect(out).toContain('and 5 more');
 });
 
 test('the module has no imports', async () => {

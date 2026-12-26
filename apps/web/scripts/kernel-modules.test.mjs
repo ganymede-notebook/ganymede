@@ -59,3 +59,25 @@ test('the dev server watches the source, so the map is loaded again after an edi
   plugin.load.call({ addWatchFile: path => watched.push(path) }, '\0virtual:kernel-modules');
   expect(watched).toEqual([join(process.cwd(), 'packages/probe/src/mod.ts')]);
 });
+
+test('the dev server serves the probe bundle, and nothing else there', async () => {
+  const plugin = kernelModules();
+  plugin.configResolved({ base: '/' });
+  let handle;
+  plugin.configureServer({ middlewares: { use: f => (handle = f) } });
+  const source = plugin.load(plugin.resolveId('virtual:kernel-modules'));
+  const map = JSON.parse(source.match(/^export default (.*);$/)[1]);
+  const get = url =>
+    new Promise((resolve, reject) => {
+      const headers = {};
+      const res = {
+        setHeader: (name, value) => (headers[name] = value),
+        end: text => resolve({ headers, text }),
+      };
+      handle({ url }, res, err => (err ? reject(err) : resolve(undefined)));
+    });
+  const served = await get(`${map['@tlockney/ganymede-probe']}?v=1`);
+  expect(served.headers).toEqual({ 'Content-Type': 'text/javascript' });
+  expect(served.text).toContain('Jupyter.display');
+  expect(await get('/kernel-modules/nothing.js')).toBeUndefined();
+}, 60_000);

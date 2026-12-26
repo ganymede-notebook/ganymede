@@ -67,12 +67,16 @@ res.data.features.length;
   the call. An HTTP error status is a card too, not an error.
 - `res.as("curl")`, `res.as("fetch")` and `res.as("python")` give the same
   request as code.
-- A plain object or array as `body` is sent as JSON.
+- A plain object or array as `body` is sent as JSON. So is an object with a
+  `toJSON` method, or a class instance with plain fields. A `Map`, a `Set` or
+  a function is an error.
 - Interrupting the kernel stops the call.
 
-A large answer is cut on screen, and says so: 50 items at each level, 8
-levels, 1,000 entries and 300 characters a string. Plain text stops at about
-4,000 characters. `res.data` is always whole.
+A large answer is cut on screen, and says where: 50 items at each level, 8
+levels, 1,000 entries and 300 characters a string. The tree fills level by
+level, so a large first field doesn't push out the ones after it. Plain text
+has about 4,000 characters, and shortens its lines to fit more of them.
+`res.data` is always whole.
 
 ## The endpoint card
 
@@ -90,7 +94,7 @@ jupyter.table(weather.operations('alert'));
 ```
 
 Show one operation's parameters, request body, answers and the fields of its
-answer:
+answer. The fields of the body and of the answer are folded:
 
 ```ts no-run
 weather.describe('GET /alerts/active');
@@ -104,9 +108,12 @@ const forecast = await weather.call('GET /gridpoints/{wfo}/{x},{y}/forecast', {
 });
 ```
 
-`call` takes `path`, `query`, `headers`, `body` and `signal`. It tells you
-what is missing before it sends anything. An operation's `operationId` works
-in place of `"GET /path"`.
+`call` takes `path`, `query`, `headers`, `body` and `signal`. Before it
+sends anything, it names any required parameter, header or body that is
+missing. An operation's `operationId` works in place of `"GET /path"`.
+
+A plain object as `body` goes in a type the operation lists: JSON first, then
+a form, then multipart. A `content-type` header you give wins.
 
 YAML and Swagger 2.0 descriptions are not supported.
 
@@ -148,9 +155,12 @@ shows `••••` in place of:
 - fields of an answer named `access_token`, `refresh_token`, `id_token`,
   `client_secret`, `password`, `api_key`, `secret` or `private_key`
 
-Case, `-` and `_` make no difference to a name. `probe` also remembers each
-value it hid, and hides it wherever it comes back, such as in an answer that
-repeats your request.
+Case, `-` and `_` make no difference to a name. These rules also apply to
+URLs written inside an answer or any other text shown, and to everything
+inside a field with one of those names.
+
+`probe` also remembers the values it hid, and hides them wherever they come
+back, such as in an answer that repeats your request.
 
 It has limits:
 
@@ -162,9 +172,18 @@ It has limits:
 - A credential under any other name is not hidden: a header such as `X-Key`,
   or a key that is part of a URL's path.
 - A server that repeats a value in another encoding may show it.
+- A value under `key` or `code` is often an ordinary word. It is hidden by
+  its name, but hidden where it comes back only if it has a digit or is 16
+  characters or longer. The same goes for a user name alone in a URL inside a
+  text.
+- A response header that is only a number of up to 15 digits, such as a count
+  of tokens left, is not looked for elsewhere.
+- As with `fetch`, a redirect to another address may carry your own headers
+  along, such as `X-API-Key`.
 - `probe` can't read a `Blob`, bytes or a stream that you send, so it can't
   hide what is in one.
-- A field named `code` is hidden even when it is not a credential.
+- In a URL, a form or a request body, a field named `key` or `code` is
+  hidden even when it is not a credential.
 
 Ganymede will give notebooks their own secrets later
 ([#1319](https://github.com/tlockney/ganymede/issues/1319)). Until then, ask

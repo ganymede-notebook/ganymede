@@ -15,7 +15,13 @@ Choices made while building it:
 
 - Outputs are saved in notebooks, so a credential is hidden by its name and
   its value is remembered and replaced wherever it comes back. Overlapping
-  values are replaced as one.
+  values are replaced as one. Every text shown also has the credentials in
+  its URLs hidden.
+- A word found under `key` or `code` isn't remembered (it needs a digit or 16
+  characters), and neither is a response header that is only a short number:
+  replacing those everywhere spoiled later output.
+- A tree is filled level by level, the plain text within its own budget of
+  characters, so that one large field doesn't hide the ones after it.
 - `Reply.data` is a getter, not an enumerable field. The browser kernel's
   `console.log` lists enumerable fields, so it can't print what an API said
   back. `console.log(reply)` and `JSON.stringify(reply)` elsewhere show a

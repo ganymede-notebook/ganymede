@@ -6,10 +6,10 @@ name: Web examples
 # CI: the examples fetch from public APIs and CDNs, so a run depends on
 # them. It also runs the probe package's cells on the local kernels, against
 # a server of its own (#1329). It runs when a pull request or a push to main
-# changes the examples, the package, their scripts or the kernel versions, and by hand from the
-# Actions tab. Moved here from ganymede-ui (#1191): `ganymede run` is this
-# tree's CLI, not a release, so a change to the CLI is tested by ci.yml, not
-# here.
+# changes the examples, the package, their scripts or the kernel versions,
+# and by hand from the Actions tab. Moved here from ganymede-ui (#1191):
+# `ganymede run` is this tree's CLI, not a release, so a change to the CLI is
+# tested by ci.yml, not here.
 on:
   pull_request:
     paths:
