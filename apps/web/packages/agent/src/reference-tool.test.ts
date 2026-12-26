@@ -539,6 +539,96 @@ describe('reference_read across pages', () => {
   });
 });
 
+describe('reference_read under `jupyter` and `ganymede`', () => {
+  const pageNamed = (ns: string) =>
+    page('jupyter', [
+      `## \`${ns}\``,
+      '',
+      'Helpers.',
+      '',
+      `### \`${ns}.table(value)\``,
+      '',
+      'Show rows.',
+      '',
+      `### \`${ns}.title(text)\``,
+      '',
+      'Set the title.',
+    ]);
+  const widgets = page('widgets', ['## `table`', '', 'Another table.']);
+  const device = page('device', ['## `device`', '', '### `device.share(x)`', '', 'Share.']);
+
+  describe.each([
+    ['jupyter', 'ganymede'],
+    ['ganymede', 'jupyter'],
+  ])('a page that says %s, asked as %s', (written, asked) => {
+    const pages = [pageNamed(written), device];
+
+    it.each([
+      `${asked}.table`,
+      `${asked}.table(value)`,
+      `${asked.toUpperCase()}.TABLE`,
+      `${asked}.tab`,
+      `${asked} > ${asked}.table`,
+      `${asked} > table`,
+      'table',
+    ])('finds %s', async entry => {
+      for (const args of [{ page: 'jupyter', entry }, { entry }]) {
+        const { text, error } = await read(args, pages);
+        expect(error).toBe(false);
+        expect(text).toContain('Show rows.');
+      }
+    });
+
+    it('finds the namespace’s own entry', async () => {
+      const { text, error } = await read({ page: 'jupyter', entry: asked }, pages);
+      expect(error).toBe(false);
+      expect(text).toContain('Helpers.');
+    });
+
+    it('lists close matches under the other name', async () => {
+      const { text } = await read({ page: 'jupyter', entry: `${asked}.t(` }, [
+        page('jupyter', [`## \`x ${written}.t(\``]),
+      ]);
+      expect(text).toContain(`Close matches: x ${written}.t(`);
+    });
+
+    it('does not reach `device.` entries', async () => {
+      for (const args of [
+        { entry: `${asked}.share` },
+        { page: 'device', entry: `${asked}.share` },
+      ]) {
+        expect((await read(args, pages)).error).toBe(true);
+      }
+      expect((await read({ entry: 'device.table' }, pages)).error).toBe(true);
+    });
+  });
+
+  it('prefers the name as written', async () => {
+    const pages = [page('jupyter', ['## `jupyter.a`', '', 'J.', '', '## `ganymede.a`', '', 'G.'])];
+    for (const [entry, body] of [
+      ['jupyter.a', 'J.'],
+      ['ganymede.a', 'G.'],
+    ]) {
+      const { text, error } = await read({ page: 'jupyter', entry }, pages);
+      expect(error).toBe(false);
+      expect(text).toContain(body);
+    }
+  });
+
+  it('takes `ganymede` as the `jupyter` page without listing it', async () => {
+    const pages = [pageNamed('jupyter'), widgets];
+    const named = await read({ page: 'ganymede' }, pages);
+    expect(named.error).toBe(false);
+    expect(named.text).toBe((await read({ page: 'jupyter' }, pages)).text);
+    const one = await read({ page: 'ganymede', entry: 'table' }, pages);
+    expect(one.text).toContain('Show rows.');
+    expect((await read({ page: 'nope' }, pages)).text).toBe(
+      'No reference page "nope". Pages: jupyter, widgets.',
+    );
+    expect((await read({}, pages)).text).not.toMatch(/^ganymede\b/m);
+  });
+});
+
 describe('reference_read clipped ## entries', () => {
   const long = 'x'.repeat(MAX_TEXT + 100);
   const HINT = 'Read single entries with reference_read(page, entry).';

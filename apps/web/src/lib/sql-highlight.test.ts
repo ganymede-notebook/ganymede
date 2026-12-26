@@ -45,6 +45,7 @@ const keywords = (code: string) => sqlTokens(ts() as never, code);
 describe('SQL in template strings', () => {
   it.each([
     ['jupyter.sql', 'await jupyter.sql`select a from t`'],
+    ['ganymede.sql', 'await ganymede.sql`select a from t`'],
     ['a bare tag', 'const r = sql`select a from t`'],
     ['a type argument', 'const r = sql<Row>`select a from t`'],
     ['a deeper member', 'const r = x.y.sql`select a from t`'],
@@ -64,6 +65,7 @@ describe('SQL in template strings', () => {
 
   it.each([
     ['jupyter.sql.query', 'await jupyter.sql.query(`select a from t`)'],
+    ['ganymede.sql.query', 'await ganymede.sql.query(`select a from t`)'],
     ['a type argument', 'await jupyter.sql.query<Row>(`select a from t`)'],
     ['more arguments', 'await jupyter.sql.query(\n  `select a from t`,\n  opts,\n)'],
     ['a line comment first', 'await jupyter.sql.query(\n  // daily rows\n  `select a from t`,\n)'],

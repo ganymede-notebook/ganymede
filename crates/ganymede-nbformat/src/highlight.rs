@@ -8,9 +8,13 @@
 //! In TypeScript, the template literal of a `jupyter.sql` tag or of a
 //! `jupyter.sql.query(...)` call is DuckDB SQL, and is highlighted as
 //! SQL, with each `${...}` in it as TypeScript, the way an editor's
-//! language injection treats a `sql` tag.
+//! language injection treats a `sql` tag. `ganymede`, the same object as
+//! `jupyter`, is read the same way.
 
 use crate::html::esc;
+
+/// The template tags that hold SQL: `ganymede` and `jupyter` are one object.
+const SQL_TAGS: [&str; 2] = ["jupyter.sql", "ganymede.sql"];
 
 /// What a language's code looks like to the highlighter.
 struct Lang {
@@ -229,7 +233,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// Whether a backtick here opens a SQL template: `` jupyter.sql`...` ``,
-    /// or the first argument of `` jupyter.sql.query(`...`) ``.
+    /// or the first argument of `` jupyter.sql.query(`...`) ``, under either
+    /// of the [`SQL_TAGS`].
     fn sql_tagged(&self) -> bool {
         if !std::ptr::eq(self.lang, &TS) {
             return false;
@@ -247,9 +252,11 @@ impl<'a> Lexer<'a> {
         if from < before.len() && before.len() <= to {
             return false;
         }
-        before
-            .strip_suffix("jupyter.sql")
-            .is_some_and(|head| !head.ends_with(|c: char| self.ident_char(c) || c == '.'))
+        SQL_TAGS.iter().any(|tag| {
+            before
+                .strip_suffix(tag)
+                .is_some_and(|head| !head.ends_with(|c: char| self.ident_char(c) || c == '.'))
+        })
     }
 
     fn ident_char(&self, c: char) -> bool {
@@ -754,6 +761,32 @@ mod tests {
 
     fn span(class: &str, text: &str) -> (String, String) {
         (class.to_owned(), text.to_owned())
+    }
+
+    #[test]
+    fn sql_tag_under_both_names() {
+        for code in [
+            "ganymede.sql`select 1`",
+            "await ganymede.sql.query(`select 1`)",
+            "jupyter.sql`select 1`",
+            "jupyter.sql.query(`select 1`)",
+        ] {
+            let html = highlight(code, "ts");
+            assert_eq!(text(&html), code);
+            assert!(spans(&html).contains(&span("hl-k", "select")), "{code}");
+        }
+        for code in [
+            "myganymede.sql`select 1`",
+            "x.ganymede.sql`select 1`",
+            "ganymede.sql.run(`select 1`)",
+            "x.ganymede.sql.query(`select 1`)",
+            "// see ganymede.sql\n`select 1`",
+        ] {
+            assert!(
+                !spans(&highlight(code, "ts")).contains(&span("hl-k", "select")),
+                "{code}"
+            );
+        }
     }
 
     #[test]

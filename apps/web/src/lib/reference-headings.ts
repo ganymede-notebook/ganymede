@@ -40,6 +40,19 @@ export function slugify(heading: string): string {
   );
 }
 
+/**
+ * The same anchor under the other name of the `jupyter` object
+ * (`jupyter-table` for `ganymede-table`), or undefined for an anchor that
+ * names neither. A tab or link saved before cdp-kernel's page was renamed, or
+ * one for the new name against an older page, still reaches its heading.
+ */
+export function otherNamespaceAnchor(anchor: string): string | undefined {
+  const match = /^(jupyter|ganymede)(-|$)/.exec(anchor);
+  if (!match) return undefined;
+  const other = match[1] === 'jupyter' ? 'ganymede' : 'jupyter';
+  return other + anchor.slice(match[1]!.length);
+}
+
 /** Suffixes repeated headings with `-1`, `-2`, … like VitePress. */
 export function uniqueSlug(text: string, seen: Map<string, number>): string {
   const base = slugify(text) || 'section';
