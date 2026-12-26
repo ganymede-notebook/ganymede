@@ -178,7 +178,8 @@ pub struct RunningKernel {
     session: RwLock<KernelSession>,
     launched: Mutex<Option<LaunchedKernel>>,
     /// The host API's comm with the current session, once it has booted
-    /// (`docs/host-api.md`). Its traffic stays out of what clients get.
+    /// (`docs/host-api.md`); none for a kernel on another server. Its
+    /// traffic stays out of what clients get.
     host: Mutex<Option<ganymede_host::HostLink>>,
     pub(crate) clients: Mutex<crate::bridge::Clients>,
     /// False once the manager has shut the kernel down. Clients hold an
@@ -425,6 +426,11 @@ impl RunningKernel {
             unanswered.pop_front();
         }
         unanswered.push_back(header.clone());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_host_link(&self) -> bool {
+        self.host.lock().unwrap().is_some()
     }
 
     /// The ids of the shell requests kept for a crash's answers.
@@ -1473,19 +1479,30 @@ impl Core {
             Ok(()) => {
                 let session = kernel.session();
                 let responder = self.host.get().and_then(|(r, v)| Some((r.upgrade()?, v)));
-                if let Some((responder, version)) = responder {
+                // A kernel on another server gets no comm from this one:
+                // that server answers it, with its own grants. A second
+                // comm would let its code read this machine's notebooks.
+                // The process is asked too: a restart can move a kernel
+                // there whose spec was listed as this machine's.
+                let elsewhere = kernel.spec.gateway
+                    || kernel
+                        .launched
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .is_some_and(|l| l.process.is_remote());
+                {
                     // Stored under the lock the pump checks, so none of the
                     // comm's traffic reaches clients before the link is in.
                     let mut host = kernel.host.lock().unwrap();
-                    let caller = ganymede_host::Caller {
-                        kernel_id: kernel.id.clone(),
-                    };
-                    *host = Some(ganymede_host::attach(
-                        &session,
-                        caller,
-                        responder.clone(),
-                        version,
-                    ));
+                    *host = responder
+                        .filter(|_| !elsewhere)
+                        .map(|(responder, version)| {
+                            let caller = ganymede_host::Caller {
+                                kernel_id: kernel.id.clone(),
+                            };
+                            ganymede_host::attach(&session, caller, responder, version)
+                        });
                 }
                 // The kernel answered, so it is idle unless a client's
                 // request has made it busy since: the statuses for the

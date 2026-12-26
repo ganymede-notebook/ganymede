@@ -450,8 +450,8 @@ mod tests {
     use ganymede_kernel_host::protocol::{content::ExecuteRequest, Channel, Message};
     use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
     use ganymede_kernel_host::{
-        in_process, in_process_pair, KernelTransport, Kernelspec, LaunchOptions, LaunchedKernel,
-        Provisioner,
+        in_process, in_process_pair, KernelProcess, KernelTransport, Kernelspec, LaunchOptions,
+        LaunchedKernel, Provisioner,
     };
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -873,6 +873,76 @@ mod tests {
                         .is_none_or(|p| !p.session.starts_with("ganymede-host-")),
                 "a client saw host traffic: {msg:?}"
             );
+        }
+    }
+
+    /// A kernel whose process runs on another server.
+    struct Elsewhere(std::sync::Arc<dyn KernelProcess>);
+    #[async_trait]
+    impl KernelProcess for Elsewhere {
+        fn pid(&self) -> Option<u32> {
+            None
+        }
+        async fn interrupt(&self) -> ganymede_kernel_host::Result<()> {
+            self.0.interrupt().await
+        }
+        async fn kill(&self) -> ganymede_kernel_host::Result<()> {
+            self.0.kill().await
+        }
+        async fn wait(&self) -> Option<i32> {
+            self.0.wait().await
+        }
+        fn is_alive(&self) -> bool {
+            self.0.is_alive()
+        }
+        fn is_remote(&self) -> bool {
+            true
+        }
+    }
+
+    struct ElsewhereProvisioner;
+    #[async_trait]
+    impl Provisioner for ElsewhereProvisioner {
+        async fn launch(
+            &self,
+            _spec: &Kernelspec,
+            _opts: LaunchOptions,
+        ) -> ganymede_kernel_host::Result<LaunchedKernel> {
+            let mut launched = in_process();
+            launched.process = Arc::new(Elsewhere(launched.process.clone()));
+            Ok(launched)
+        }
+    }
+
+    /// Another server's kernel gets no host comm from this one, whether
+    /// its spec or its process says so, at start or after a restart. The
+    /// comm's subshell request is only sent by the link.
+    #[tokio::test]
+    async fn a_kernel_on_another_server_gets_no_host_comm() {
+        for (gateway, elsewhere) in [(false, false), (true, false), (false, true)] {
+            let transports = Arc::new(FakeTransports::default());
+            transports.host.store(true, Ordering::SeqCst);
+            let mut spec = fake_spec("fake");
+            spec.gateway = gateway;
+            let provisioner: Arc<dyn Provisioner> = if elsewhere {
+                Arc::new(ElsewhereProvisioner)
+            } else {
+                Arc::new(FakeProvisioner)
+            };
+            let m = KernelManager::new(
+                Arc::new(StaticKernelspecs(vec![spec])),
+                provisioner,
+                transports,
+                KernelManagerConfig::default(),
+            );
+            let echo: Arc<dyn ganymede_host::Responder> = Arc::new(Echo);
+            m.set_host(&echo, "1.2.3");
+            let k = started(&m, Some("fake"), None).await.unwrap();
+            let linked = !gateway && !elsewhere;
+            let case = format!("gateway {gateway}, elsewhere {elsewhere}");
+            assert_eq!(m.get(&k.id).unwrap().has_host_link(), linked, "{case}");
+            m.restart(&k.id).await.unwrap();
+            assert_eq!(m.get(&k.id).unwrap().has_host_link(), linked, "{case}");
         }
     }
 

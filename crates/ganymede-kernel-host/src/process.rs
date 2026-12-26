@@ -50,6 +50,11 @@ pub trait KernelProcess: Send + Sync {
     fn is_provider(&self) -> bool {
         false
     }
+    /// Whether this kernel runs on another server, as a gateway's does.
+    /// That server answers its host API calls. False by default.
+    fn is_remote(&self) -> bool {
+        false
+    }
 }
 
 pub struct LaunchedKernel {
