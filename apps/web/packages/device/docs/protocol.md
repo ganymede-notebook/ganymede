@@ -898,13 +898,12 @@ again:
   kernel announces and keeps the comm. It sends no call on it meanwhile.
   - A calls comm that the app opens is taken, and the suspect one is
     closed.
-  - Any message on the suspect comm means the link is good after all.
-    The kernel closes the announce comm, stops waiting and keeps the old
-    comm and its `hello`. A calls comm that arrives later is turned away
-    (`"taken"`).
-  - When the suspect comm closes (the app closes it before it opens a
-    new one), the announce goes on waiting.
-  - When the announce times out, the kernel drops the suspect comm.
+  - A message on the suspect comm, or its closing, doesn't end the
+    announce: a slow page that ran the cell sends its late `pong`, then
+    closes the comm to open a new one.
+  - When the announce times out, the kernel keeps the suspect comm and
+    its `hello` if it is still open and sent anything since the
+    announce, and the link is good. Otherwise it drops the comm.
 - Everything that needs the link during the ping or the announce shares
   it: one ping, and at most one announce. A call that is aborted
   meanwhile rejects at once; the wait goes on for the others.

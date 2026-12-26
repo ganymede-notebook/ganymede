@@ -193,9 +193,8 @@ export function answerDevice(kernel: KernelConnectionLike, options: AnswerOption
       if (kernel.supportsSubshells && calls.commsOverSubshells === "disabled") {
         calls.commsOverSubshells = "perCommTarget";
       }
-      // The kernel announces only when it has no link, so an old one is
-      // gone on its side (it restarted, or dropped the link): what it had
-      // in flight is moot.
+      // The kernel announces only when it has no link, or an idle one that
+      // didn't answer its ping, so nothing it waits for is in flight here.
       drop();
       comm = calls;
       // The cell that announced is still running and waits for this open,

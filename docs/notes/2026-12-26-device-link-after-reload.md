@@ -13,12 +13,11 @@
   counts as in flight.
 - A silent comm is not dropped at once. A live page can take over 1 s to
   answer, and only the page that ran the cell answers an announce. So the
-  kernel keeps the comm while it announces, sends no call on it, and goes
-  back to it if it speaks.
-- Known gap: when the slow page did run the cell, its late pong arrives
-  before it closes the old comm to open a new one. The kernel goes back to
-  the old comm, turns the new one away, and a call sent in between fails
-  `disconnected`. The call after that reconnects.
+  kernel keeps the comm while it announces and sends no call on it. If no
+  new comm came by the end of the announce but the old one spoke, it goes
+  back to the old one. It doesn't go back sooner: a slow page that did run
+  the cell sends its late pong just before it closes the old comm to open
+  a new one.
 - The 10 s of failing at once starts only from a call that found no link.
   A cell that was running when the page reloaded gets no answer, and must
   not make the next cell fail.

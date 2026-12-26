@@ -95,7 +95,8 @@ function remoteHello(hello: DeviceInfo): DeviceInfo {
  * reloads closes nothing, so it also pings an idle link before using it
  * again, and announces again if nothing answers. A silent comm may belong
  * to a page that is only slow, so it is kept as a suspect during that
- * announce: nothing is sent on it, but it is the link again if it speaks.
+ * announce: nothing is sent on it, and it is the link again if it spoke
+ * and no other took its place.
  */
 class CommLink {
   #api: CommApiLike;
@@ -268,10 +269,14 @@ class CommLink {
     }
   }
 
-  /** Resolves when there is a link: the app opened a calls comm, or a suspect one spoke after all. */
+  /**
+   * Resolves when there is a link: the app opened a calls comm, or none
+   * came in time but a suspect one spoke meanwhile.
+   */
   #announce(): Promise<void> {
     return new Promise((resolve, reject) => {
       let announce: CommLike | undefined;
+      let suspectSpoke = false;
       const done = () => {
         clearTimeout(timer);
         this.#waiting = null;
@@ -280,6 +285,7 @@ class CommLink {
       };
       const timer = setTimeout(() => {
         done();
+        if (suspectSpoke) return resolve();
         reject(new DeviceError("unavailable", "no app answered: this notebook isn't open in the Ganymede app"));
       }, this.timeoutMs);
       // Set before the announce goes out, so an app that answers at once is taken.
@@ -291,13 +297,9 @@ class CommLink {
           resolve();
         },
       };
-      // A suspect comm that closes (the app does that before it opens the
-      // next) leaves the announce waiting.
-      this.#onHeard = (heard) => {
-        if (!heard) return;
-        done();
-        resolve();
-      };
+      // Noted, not acted on: a slow page's pong comes just before it answers
+      // the announce, closing the suspect comm to open the next one.
+      this.#onHeard = (heard) => (suspectSpoke = heard);
       try {
         // Anyone may close the announce comm (JupyterLab does); only its
         // open matters.
@@ -319,8 +321,8 @@ class CommLink {
       return;
     }
     // Only an answer to our announce, and only the first: a second app
-    // window, or one late after a timeout or a suspect comm that spoke, is
-    // turned away. While we wait, a comm we still hold is suspect.
+    // window, or one late after a timeout, is turned away. While we wait,
+    // a comm we still hold is suspect.
     if (!this.#waiting) {
       comm.close({ error: this.#comm && !this.#comm.closed ? "taken" : "not waiting" });
       return;

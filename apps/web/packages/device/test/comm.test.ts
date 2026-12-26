@@ -488,9 +488,12 @@ async function suspectLink(t: TestContext) {
   return { kernel, connecting, value };
 }
 
-test("a late answer on the old comm during the announce keeps the link", async (t) => {
+test("a slow page that another client's announce doesn't reach keeps its link", async (t) => {
   const { kernel, connecting, value } = await suspectLink(t);
   kernel.calls[0].receive({ pong: 1 });
+  await flush();
+  assert.equal(kernel.announces[1].closed, false, "its answer to the announce may still come");
+  t.mock.timers.tick(5000);
   await connecting;
   assert.equal(await value, "ok");
   assert.equal(kernel.announces[1].closed, true);
@@ -498,6 +501,30 @@ test("a late answer on the old comm during the announce keeps the link", async (
   t.mock.timers.tick(10_000);
   assert.equal(kernel.calls[0].closed, false);
   assert.equal(kernel.calls[0].sent.at(-1)?.method, "clipboard.readText");
+});
+
+test("a slow page that ran the cell answers late, then swaps the comm: the new one is used", async (t) => {
+  const { kernel, connecting, value } = await suspectLink(t);
+  // What frontend.ts does, in order.
+  kernel.calls[0].receive({ pong: 1 });
+  await flush();
+  kernel.calls[0].remoteClose();
+  await flush();
+  const next = kernel.openCalls();
+  await connecting;
+  assert.equal(await value, "ok");
+  assert.equal(next.sent.at(-1)?.method, "clipboard.readText");
+  assert.deepEqual(kernel.calls[0].sent, [{ ping: 1 }]);
+});
+
+test("a suspect comm that spoke and then closed isn't a link when the announce times out", async (t) => {
+  const { kernel, connecting, value } = await suspectLink(t);
+  const failed = rejectsWith(value, "disconnected");
+  kernel.calls[0].receive({ pong: 1 });
+  kernel.calls[0].remoteClose();
+  t.mock.timers.tick(5000);
+  await connecting;
+  await failed;
 });
 
 test("a suspect comm that closes leaves the announce waiting", async (t) => {
