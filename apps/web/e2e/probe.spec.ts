@@ -148,7 +148,7 @@ test('the browser kernel imports it offline and shows its cards', async ({ page 
   });
   for (const index of [0, 2]) {
     await focusCell(page, index);
-    // The linter's delay, and its answer.
+    // eslint-disable-next-line no-restricted-properties -- the linter's delay and its answer: nothing should appear, so there is nothing to poll for
     await page.waitForTimeout(2_000);
   }
   await expect(page.locator('.cm-lintRange-error')).toHaveCount(1);

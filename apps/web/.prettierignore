@@ -25,3 +25,5 @@ public/fonts/catalog.json
 packages/device
 # The design canvas's boards (#893), kept as the canvas wrote them.
 docs/design/mac-visual-redesign/sources
+# Written by ESLint (eslint --suppress-all, --prune-suppressions).
+eslint-suppressions.json

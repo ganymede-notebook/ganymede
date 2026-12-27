@@ -83,7 +83,7 @@ export function useJournalNotifications(input: {
     const read = () => setFinishedState(key ? notifyFinishedEnabled(key.server, key.path) : false);
     read();
     return subscribeNotifySettings(read);
-  }, [key?.server, key?.path]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key?.server, key?.path]); // eslint-disable-line react-hooks/exhaustive-deps -- the key's two strings stand for it
 
   const send = (event: NotifyEvent, body: string, heading: string) => {
     const where = keyRef.current;
@@ -148,8 +148,7 @@ export function useJournalNotifications(input: {
         titleRef.current,
       );
     }
-    // One run per rooms answer.
-  }, [answer ?? agents]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [answer ?? agents]); // eslint-disable-line react-hooks/exhaustive-deps -- one run per rooms answer
 
   return {
     finished,

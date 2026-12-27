@@ -27,6 +27,28 @@ runs ESLint and Prettier's check
 [docs/shortcuts.md](docs/shortcuts.md) matches `src/lib/shortcuts.ts`;
 `UPDATE_DOCS=1 npx vitest run shortcuts-doc` rewrites its tables.
 
+Beyond the recommended rules, `eslint.config.js` refuses some bug classes
+(ganymede#1378), with type information in `src/` and the packages' `src/`:
+a promise that is neither awaited nor handled (`void` doesn't count), a
+promise where a `void` callback or a non-promise is expected, a throw or
+rejection that isn't an `Error`, a `switch` that misses a case, `sort()`
+without a comparer, an empty `catch` (or a rejection handler that does nothing:
+`.catch(() => undefined)`, `.then(f, () => {})`) with no comment saying why, `JSON.parse`
+outside `parseJson` (`src/lib/parse-json.ts`), and browser storage outside
+the modules listed in `scripts/eslint-rules.mjs`. In `e2e/`, floating
+promises and `waitForTimeout` are refused. A new package's `src/` is covered without being listed;
+`packages/jupyterlab-device/src` is covered too (its types resolve from this install). `packages/device/src` gets the
+promise, throw, switch, sort and empty-`catch` rules only. What was there
+when the rules came is counted per file and rule in
+`eslint-suppressions.json`; a new violation fails. So does a count higher
+than what is left: after fixing one, run `npx eslint . --prune-suppressions`
+and commit the file. Don't add to it (`--suppress-all`) to get a change
+through; fix the line, or disable the rule on it with a comment saying why.
+Every `eslint-disable` or `/* eslint <rule>: off */` comment ends in
+` -- <why>`: `npm run lint` fails one
+without (`scripts/check-disable-reasons.mjs`, which no disable comment
+silences).
+
 `npm run build:e2e && npm run e2e` runs the Playwright suite in `e2e/`
 against a real `ganymede serve` it starts on a copy of
 `e2e/fixtures/Galilean moons.ipynb`. It needs `ganymede` on `PATH` (or

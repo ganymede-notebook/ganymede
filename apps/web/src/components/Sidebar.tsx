@@ -781,7 +781,11 @@ export function Sidebar({
                   <button
                     className="icon-button hover-only"
                     title="Shut Down"
-                    onClick={() => void services?.sessions.shutdown(s.id)}
+                    onClick={() =>
+                      void attempt(`shut down the kernel of ${s.path.split('/').pop()}`, async () =>
+                        services?.sessions.shutdown(s.id),
+                      )
+                    }
                   >
                     <PowerIcon width={14} height={14} />
                   </button>

@@ -73,7 +73,6 @@ export function useModalFocus(
       const free = !now || now === document.body || !!root?.contains(now);
       if (free) opener?.focus();
     };
-    // Mount and unmount only: the sheet's first focus and its opener.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount and unmount only: the sheet's first focus and its opener
   }, []);
 }

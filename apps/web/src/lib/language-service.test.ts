@@ -738,6 +738,18 @@ describe('rename', () => {
     expect(hooks.notify).not.toHaveBeenCalled();
   });
 
+  it('says so when the kernel doesn’t answer', async () => {
+    start();
+    await settle();
+    cursorAt(0, 3);
+    const done = service.rename('sum');
+    await settle();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await done).toBe(false);
+    expect(text(0)).toBe(CELL0);
+    expect(hooks.notify).toHaveBeenCalledWith(expect.stringContaining('didn’t answer'));
+  });
+
   it('applies nothing for an empty list of edits', async () => {
     start({ answer: () => ({ edits: [] }) });
     await settle();

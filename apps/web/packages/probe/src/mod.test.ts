@@ -1029,7 +1029,7 @@ describe('openApi', () => {
   test('takes servers from the operation, then the path, then the root, with variables', async () => {
     const doc = spec([{ url: `{where}/root`, variables: { where: { default: base } } }]) as Record<
       string,
-      any // eslint-disable-line @typescript-eslint/no-explicit-any
+      any // eslint-disable-line @typescript-eslint/no-explicit-any -- an OpenAPI description is JSON of any shape
     >;
     doc.paths['/animals/{id}'].servers = [{ url: '/path' }];
     doc.paths['/animals'].get.servers = [{ url: 'op' }];

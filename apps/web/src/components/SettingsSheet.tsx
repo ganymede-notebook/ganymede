@@ -98,6 +98,9 @@ export function SettingsSheet({
   const [models, setModels] = useState<AgentModels>();
   const [test, setTest] = useState<Test>();
   const [error, setError] = useState<string>();
+  const [keyError, setKeyError] = useState<string>();
+  /** The provider whose key the field stands for: read, or typed. Else Save leaves it alone. */
+  const knownKey = useRef<ProviderId>(undefined);
   const testAbort = useRef<AbortController>(undefined);
   const info = providerInfo(settings.provider);
 
@@ -124,12 +127,24 @@ export function SettingsSheet({
   // The provider's saved key, when the sheet opens and when the provider changes.
   useEffect(() => {
     let cancelled = false;
-    void store.read(settings.provider).then(c => {
-      if (cancelled) return;
-      setKey(c?.type === 'api_key' ? (c.key ?? '') : '');
-      // A provider with no key yet keeps the current tick.
-      if (c) setRemember(store.remembered(settings.provider));
-    });
+    // Not the last provider's key, should this read fail.
+    knownKey.current = undefined;
+    setKey('');
+    setKeyError(undefined);
+    store.read(settings.provider).then(
+      c => {
+        if (cancelled) return;
+        knownKey.current = settings.provider;
+        setKey(c?.type === 'api_key' ? (c.key ?? '') : '');
+        // A provider with no key yet keeps the current tick.
+        if (c) setRemember(store.remembered(settings.provider));
+      },
+      (e: unknown) => {
+        if (cancelled) return;
+        const why = e instanceof Error ? e.message : String(e);
+        setKeyError(`The saved key couldn’t be read: ${why}`);
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -202,10 +217,34 @@ export function SettingsSheet({
   }, [store, enabled]);
 
   const forgetKeys = async () => {
-    for (const { providerId } of await store.list()) await store.delete(providerId);
-    setSavedKeys(0);
-    setKey('');
-    setRemember(false);
+    setError(undefined);
+    const failed: { id: string; why: string }[] = [];
+    try {
+      const saved = await store.list();
+      // Each one tried, whatever happens to the others.
+      for (const { providerId } of saved) {
+        try {
+          await store.delete(providerId);
+        } catch (e) {
+          failed.push({ id: providerId, why: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      // A failed one keeps the link, to try again, even if it can't be listed.
+      setSavedKeys(Math.max((await store.list()).length, failed.length));
+    } catch (e) {
+      setError(`The keys weren't forgotten: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    if (!failed.some(f => f.id === settings.provider)) {
+      setKey('');
+      setRemember(false);
+    }
+    if (failed.length) {
+      const names = failed.map(f => PROVIDERS.find(p => p.id === f.id)?.name ?? f.id);
+      setError(
+        `Couldn’t forget the saved key for ${names.join(', ')}: ${failed[0]!.why}. Any other saved keys were forgotten.`,
+      );
+    }
   };
 
   const trimmed = (): AgentSettings => {
@@ -247,7 +286,10 @@ export function SettingsSheet({
     setError(undefined);
     const next = trimmed();
     try {
-      if (next.enabled) await store.setKey(next.provider, key.trim(), remember);
+      // An empty key removes the saved one: not for a field that never got it.
+      if (next.enabled && (key.trim() || knownKey.current === next.provider)) {
+        await store.setKey(next.provider, key.trim(), remember);
+      }
       saveAgentSettings(next);
       if (reports.owner === 'page') saveCrashReports(sendReports);
       if (loadedTheme.owner === 'page') {
@@ -370,6 +412,7 @@ export function SettingsSheet({
                     onChange={e => {
                       testAbort.current?.abort();
                       setTest(undefined);
+                      knownKey.current = settings.provider;
                       setKey(e.target.value);
                     }}
                   />
@@ -550,6 +593,9 @@ export function SettingsSheet({
           </section>
         )}
 
+        {keyError && settings.enabled && (
+          <p className="sheet-error">{keyError}. Save keeps it unless you type a new one.</p>
+        )}
         {error && <p className="sheet-error">{error}</p>}
 
         <div className="sheet-buttons">
