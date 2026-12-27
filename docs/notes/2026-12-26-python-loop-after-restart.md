@@ -6,12 +6,13 @@ Restart terminate it. In WebKit, `Worker.terminate()` stops JavaScript, and a
 wasm loop that calls a JavaScript function, but not a loop that stays in wasm
 or calls only a host function such as `Math.random`. `while True: pass` is such
 a loop, so its thread kept using the CPU after the restart, and after the page
-closed. This was measured in Playwright's WebKit 27.2 on Linux, not in Safari.
+closed. The loop after a restart was measured in Playwright's WebKit on Linux
+and macOS, not in Safari.
 
 This was found while looking for why `pyodide-kernel.spec.ts` often fails its
-first attempt in WebKit: WebKit gave up on running `/sw.js` after 60 s. On
-Linux, the web processes of the two tests that interrupt a loop on the Comlink
-Worker stayed busy until the browser closed. That takes CPU from the specs
+first attempt in WebKit: WebKit gave up on running `/sw.js` after 60 s. The web
+processes of the two tests that interrupt a loop on the Comlink Worker stayed
+busy until the browser closed. That takes CPU from the specs
 after them on a 3-core runner, until a failed test makes Playwright start a new
 browser, which fits the retries that pass. In six of the eight failed runs
 compared, the slow stretch began at or after the first of those tests
