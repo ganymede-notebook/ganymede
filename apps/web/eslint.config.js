@@ -155,6 +155,12 @@ export default tseslint.config(
     },
   },
   {
+    // Notebooks import probe (#1329) on its own, so it can't use the app's parse helper.
+    files: ['packages/probe/src/**/*.ts'],
+    ignores: testFiles,
+    rules: { 'no-restricted-properties': ['error', ...noStorageProperties] },
+  },
+  {
     files: STORAGE_MODULES,
     rules: {
       'no-restricted-properties': ['error', noJsonParse],
