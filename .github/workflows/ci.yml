@@ -612,6 +612,7 @@ jobs:
           shellcheck scripts/apple-build-number.sh scripts/test-apple-build-number.sh
           shellcheck scripts/build-xcframework.sh scripts/test-build-xcframework.sh
           shellcheck scripts/prepend-changelog.sh scripts/test-prepend-changelog.sh
+          shellcheck scripts/release.sh scripts/test-release.sh scripts/test-changelog.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-ci-changes.sh
       - if: needs.changes.outputs.code != 'false'
@@ -622,6 +623,15 @@ jobs:
         run: scripts/test-build-xcframework.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-prepend-changelog.sh
+      - if: needs.changes.outputs.code != 'false'
+        run: scripts/test-release.sh
+      # For the changelog rules (cliff.toml, apps/web/cliff.toml).
+      - if: needs.changes.outputs.code != 'false'
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: git-cliff@2.14.2
+      - if: needs.changes.outputs.code != 'false'
+        run: scripts/test-changelog.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-install.sh sh
       - if: needs.changes.outputs.code != 'false'

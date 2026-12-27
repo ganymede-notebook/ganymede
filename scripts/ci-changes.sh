@@ -15,7 +15,8 @@
 # which apps.yml tests (#1187), except scripts/apps-ci-changes.sh,
 # which ci.yml lints and tests; site/install.sh can, and anything not listed counts as code. The
 # schedule and manual runs run everything, and so does a push whose
-# base can't be found or diffed.
+# base can't be found or diffed. cliff.toml and apps/web/cliff.toml count
+# as code too: the install-script job tests their rules.
 #
 # ffi is whether the change can affect ganymede-ffi's build, which the
 # macOS ffi cell (the XCFramework) needs (#457): false when only code
@@ -88,10 +89,12 @@ while IFS= read -r f; do
     # Generated from the MCP tools and checked by ganymede-server's
     # tests (src/mcp/reference.rs).
     docs/mcp-tools.md) code=true ;;
+    # The changelog rules, which scripts/test-changelog.sh checks.
+    cliff.toml | apps/web/cliff.toml) code=true ;;
     # Compiled into ganymede-server (and so ganymede-ffi) as the skills
     # it serves over MCP, so before the `*.md` arm.
     plugins/ganymede-journal/skills/*) code=true ffi=true ;;
-    *.md | docs/* | site/* | LICENSE | cliff.toml) ;;
+    *.md | docs/* | site/* | LICENSE) ;;
     # Example notebooks and their data scripts, which the site renders.
     examples/*) ;;
     # Spikes with their own workspace and workflow (v8-spike.yml, #646).

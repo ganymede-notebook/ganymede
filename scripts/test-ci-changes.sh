@@ -88,6 +88,7 @@ run_case "e2e"                                $PR true,false,false,false,false e
 run_case "test-workstation.sh"                $PR true,false,false,false,false scripts/test-workstation.sh
 run_case "test-install.sh"                    $PR true,false,false,false,false scripts/test-install.sh
 run_case "ci.yml"                             $PR true,true,false,false,true .github/workflows/ci.yml
+run_case "changelog rules"                    $PR true,false,false,false,false cliff.toml apps/web/cliff.toml
 run_case "unknown top-level file"             $PR true,true,false,false,false something.toml
 run_case "evals plus a crate"                 $PR true,true,false,false,false evals/x.mjs crates/ganymede-core/src/x.rs
 run_case "docs plus evals"                    $PR true,false,false,false,false docs/guide.md evals/x.mjs
