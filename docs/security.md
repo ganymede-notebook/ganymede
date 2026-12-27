@@ -104,10 +104,6 @@ whose port isn't published. The server logs a warning at start.
 
 ## Restarting in place
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Anyone who can change things on the server (with its token or login
 cookie) can ask it to [restart in
 place](kernels.md#restart-the-server-and-keep-kernels), as they can already
@@ -431,10 +427,6 @@ a loopback check doesn't exclude a proxy:
   with `enabled = true` a signed build adds the `reserve` entries missing
   for those names. A server started by hand reads the same file, so
   once the setting is there it opens the socket too.
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release, where the app doesn't write the setting.
 
 - Unix only. On Windows the server doesn't open the socket; with
   `enabled` set it warns and serves as usual.
