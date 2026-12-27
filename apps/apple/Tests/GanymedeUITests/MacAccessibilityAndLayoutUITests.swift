@@ -206,7 +206,7 @@ final class MacAccessibilityAndLayoutUITests: MacMachineUITestCase {
         let rows = (1...3).map { r in "| " + (1...12).map { "r\(r)c\($0) value" }.joined(separator: " | ") + " |" }
         try putInApp("journal.ipynb", cells: [markdownCell(([header, rule] + rows).joined(separator: "\n"))],
                      metadata: ["ganymede": ["journal": true]])
-        try openOnThisMac("journal.ipynb")
+        try openOnThisMac("journal.ipynb", waitForRun: false)
         let web = app.webViews.firstMatch
         XCTAssertTrue(waitUntil(timeout: 20) { self.hasText("r2c5 value", in: web) }, "The journal shows the table")
         let table = web.tables.firstMatch

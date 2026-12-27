@@ -716,10 +716,11 @@ struct ProjectLine: View {
 /// Three groups at the window's edges, in a fixed order (#892): the title and
 /// the kernel's chip at the leading edge, and Trust, Notebook Access,
 /// Notebook | Journal, Run Cell and the right group in the primary-action
-/// region, which the toolbar lays out at the trailing edge. That placement is
-/// what holds them right: the same items in `.automatic` run on from the
-/// chip, and a flexible spacer between the two regions had no effect, so at
-/// 1440 points they sat in the toolbar's left half with the rest empty. The
+/// region, which the toolbar lays out at the trailing edge. That placement
+/// holds them right only while something stretches before them: the system's
+/// title does, and a notebook's window, which has none, has a `Spacer` as its
+/// `.principal` item instead (#1267). Without it they run on from the chip,
+/// and a flexible `ToolbarSpacer` has no effect. The
 /// groups that come and go (Trust, Access, the journal toggle) arrive at the
 /// front of the run, so nothing after them moves when they do, and nothing
 /// moves when Interrupt enables or the title gains its "Edited" line. The
@@ -821,6 +822,15 @@ struct NotebookToolbar: ToolbarContent {
                 UpdateAvailableButton(available: update)
             }
         }
+        // Fills the middle, so the groups after it stay at the trailing edge
+        // (#1267): the system's title does that, and a notebook's window has
+        // none. A `ToolbarSpacer` there does nothing.
+        if title != nil {
+            ToolbarItem(placement: .principal) {
+                Spacer().accessibilityHidden(true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         // Only while this window's server is muted for the session
         // (ganymede-ui#1222): Unmute answers its kernels' device calls again.
         if KernelHost.mutes.isMuted(place.deviceMuteKey) {
@@ -874,7 +884,24 @@ struct NotebookToolbar: ToolbarContent {
     /// toolbar that has them is hidden under native chrome. Its words stay
     /// for the reader who hears the toolbar and in its help; the capsule
     /// shows the icon (#892).
-    private var shareMenu: some View {
+    ///
+    /// Without a notebook it is a dimmed button, not a dimmed menu (#1264):
+    /// the capsule is an `NSSegmentedControl`, and on macOS 27 SwiftUI passes
+    /// a button's `.disabled` on to its segment but not a menu's.
+    @ViewBuilder private var shareMenu: some View {
+        if page.state.hasNotebook {
+            shareItems
+        } else {
+            Button {} label: { Label("Share", systemImage: "square.and.arrow.up") }
+                .labelStyle(.iconOnly)
+                .accessibilityLabel("Share")
+                .accessibilityIdentifier("share-menu")
+                .help("Download, export or publish the notebook")
+                .disabled(true)
+        }
+    }
+
+    private var shareItems: some View {
         Menu {
             Button("Download Notebook…") { page.run("download") }
             Menu("Export As") {
@@ -894,7 +921,6 @@ struct NotebookToolbar: ToolbarContent {
         .accessibilityLabel("Share")
         .accessibilityIdentifier("share-menu")
         .help("Download, export or publish the notebook")
-        .disabled(!page.state.hasNotebook)
     }
 
     /// The rest, in a fixed order. The journal toggle (#724) is first: the
@@ -1343,22 +1369,21 @@ struct NewCommands: View {
         }
         let _ = WorkspaceTabs.useOpener { [openWindow] in openWindow(id: $0) }
         Button("New Notebook") {
-            if let page {
+            WorkspaceTabs.newNotebook(
+                on: page,
                 // The window's folder on its own server: a machine's too.
-                let serverFolder = scope?.serverFolder ?? FolderEntry.serverPath(folder ?? model.root)
-                page.run("new-notebook", arg: serverFolder)
-            } else {
-                WorkspaceTabs.newNotebook(in: scope?.serverFolder) {
-                    if model.backgroundServerStatus == .enabled {
-                        model.verifyThisMacNow()
-                    }
-                    let target = model.routeLocalTarget(WindowTarget.folder(model.root))
-                    WorkspaceTabs.open(
-                        target: target,
-                        alone: true,
-                        newNotebookFolder: FolderEntry.serverPath(target.folder)
-                    ) { openWindow(id: $0) }
+                folder: scope?.serverFolder ?? FolderEntry.serverPath(folder ?? model.root),
+                hostFolder: scope?.serverFolder
+            ) {
+                if model.backgroundServerStatus == .enabled {
+                    model.verifyThisMacNow()
                 }
+                let target = model.routeLocalTarget(WindowTarget.folder(model.root))
+                WorkspaceTabs.open(
+                    target: target,
+                    alone: true,
+                    newNotebookFolder: FolderEntry.serverPath(target.folder)
+                ) { openWindow(id: $0) }
             }
         }
         .keyboardShortcut(AppMenuShortcut.newNotebook)

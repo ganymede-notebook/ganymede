@@ -208,6 +208,7 @@ private struct IOSEditorChrome: ViewModifier {
                     ToolbarItem(placement: .primaryAction) {
                         Button("Save") { Task { await document.save() } }
                             .disabled(!document.dirty)
+                            .accessibilityIdentifier("editor-save-button")
                     }
                 }
         } else {

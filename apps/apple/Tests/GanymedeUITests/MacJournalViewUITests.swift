@@ -101,16 +101,15 @@ final class MacJournalViewUITests: GanymedeUITestCase {
         XCTAssertTrue(viewMenuHas("Open as Notebook"))
     }
 
-    /// #1203 (#724): while the journal shows, the More menu's Insert and
-    /// Cell Type, and the Cell menu's Clear All Outputs and Insert are off;
+    /// #1203 (#724), #1264: while the journal shows, the toolbar's Run, the
+    /// More menu's Insert and Cell Type, and the Cell menu's Clear All
+    /// Outputs and Insert are off;
     /// in the notebook view they're on.
     func testCellActionsAreOffWhileTheJournalShows() throws {
         try openJournal()
         XCTAssertTrue(waitUntil(timeout: 15) { self.journalShows() }, "The journal shows")
-        // The toolbar's Run stays on in the journal, though it runs
-        // nothing there (`RunMenu`: `if editsCells`). The #1203 line wants it
-        // off; the dev log notes it.
         let run = element("run-button")
+        waitForDisabled(run, timeout: 5)
         let journalMore = moreMenuStates()
         XCTAssertEqual(journalMore.count, 2, "The More menu's Insert items: \(journalMore)")
         XCTAssertTrue(journalMore.values.allSatisfy { !$0 }, "All off in the journal: \(journalMore)")

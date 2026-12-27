@@ -509,10 +509,11 @@
   opacity: 0.4;
 }
 
-/* Read-only / offline notebook (#701, #839): hide cell add and drag affordances. */
+/* Read-only / offline notebook (#701, #839): hide cell add and drag affordances,
+ * on touch screens too, whose rules below show them. */
 .notebook-page.is-readonly .gn-add-cell,
 .notebook-page.is-readonly .gn-cell-drag {
-  display: none;
+  display: none !important;
 }
 
 :root:not(.touch-ui) .notebook-page .gn-run-button:focus-visible {

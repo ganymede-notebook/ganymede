@@ -439,6 +439,25 @@ enum WorkspaceTabs {
         fallback()
     }
 
+    /// ⌘N: a new notebook in `folder` on `page`, the menu's focused page, or
+    /// as `newNotebook(in:)` does without one. Restoring a window's tabs
+    /// replaces its first page, and until the menu is updated, a tenth of a
+    /// second or so, its focused page is the replaced one, which would drop
+    /// the command (#1286): the window then opens a tab of its own for it.
+    /// `hostFolder` came with the replaced page too, so it isn't used then.
+    static func newNotebook(
+        on page: PageModel?,
+        folder: String,
+        hostFolder: String?,
+        fallback: () -> Void
+    ) {
+        if let page, !page.isRetired {
+            page.run("new-notebook", arg: folder)
+            return
+        }
+        newNotebook(in: page == nil ? hostFolder : nil, fallback: fallback)
+    }
+
     private static func frontCustomHostWindow() -> NSWindow? {
         if let app = NSApp as NSApplication? {
             for candidate in [app.keyWindow, app.mainWindow].compactMap({ $0 }) {

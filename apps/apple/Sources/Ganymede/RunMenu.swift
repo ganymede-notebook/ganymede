@@ -27,10 +27,12 @@ struct RunMenuItems: View {
 }
 
 /// Run Cell with its run menu (#812): pressing the button runs the selected
-/// cell and selects the next; the arrow opens the menu. A menu's `.disabled`
-/// would disable the primary action along with its items, so the button
-/// stays enabled with a notebook open and does nothing in the journal view,
-/// which has no cell to run.
+/// cell and selects the next; the arrow opens the menu. On the iPad and
+/// iPhone a menu's `.disabled` would disable the primary action along with
+/// its items, so the button stays enabled with a notebook open and does
+/// nothing in the journal view, which has no cell to run. The Mac's Run is a
+/// button of its own, dimmed there (#1264); its arrow stays on, as Restart
+/// Kernel works in a journal.
 ///
 /// On the Mac it is the toolbar's whole run group (#892): an `HStack` of Run,
 /// its menu's arrow and Interrupt inside the toolbar item's own glass
@@ -52,7 +54,7 @@ struct RunCellMenu: View {
         // and #892 wants one capsule with an orange Run.
         HStack(spacing: 0) {
             Button {
-                if page.state.editsCells { page.run("run") }
+                page.run("run")
             } label: {
                 Label("Run", systemImage: "play.fill")
                     .labelStyle(.titleAndIcon)
@@ -67,7 +69,7 @@ struct RunCellMenu: View {
             .accessibilityLabel("Run Cell")
             .accessibilityIdentifier("run-button")
             .help("Run the selected cell and select the next (⇧↩)")
-            .disabled(!page.state.hasNotebook || page.state.readOnly == true)
+            .disabled(!page.state.editsCells)
 
             Divider().frame(height: 16)
 
