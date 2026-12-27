@@ -945,12 +945,8 @@ async fn dispatch(
                 cli.quiet,
             )?;
             let recorder = args.record.then(Recorder::new);
+            // A refused end gets its last try when the recorder drops.
             let r = execute(&engine, args, verbose, host.as_ref(), recorder.as_ref()).await;
-            // After every way out of `execute`, so a refused end gets its
-            // last try.
-            if let Some(recorder) = &recorder {
-                recorder.settle().await;
-            }
             if let Some(h) = &host {
                 h.shutdown().await;
             }

@@ -75,7 +75,7 @@ pub fn run(args: RunsArgs) -> Result<ExitCode> {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(ExitCode::SUCCESS),
         written => written.context("writing to stdout")?,
     }
-    if listing.more && !args.json {
+    if listing.more {
         eprintln!("older runs are not shown; --limit shows more");
     }
     Ok(ExitCode::SUCCESS)

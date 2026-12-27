@@ -839,6 +839,145 @@ fn linked_paths_find_their_records() {
     assert_eq!(p.count("link/a.ipynb"), 2);
 }
 
+/// A server's record under a linked folder is found by the folder the link
+/// leads to, also when that isn't under the record's root.
+#[cfg(unix)]
+#[test]
+fn records_made_through_a_linked_folder_are_found() {
+    use std::os::unix::fs::symlink;
+    let p = place();
+    for name in ["real/a.ipynb", "other/b.ipynb"] {
+        p.notebook(name, &["1"]);
+    }
+    std::fs::create_dir(p.work.join("sub")).unwrap();
+    symlink("real", p.work.join("link")).unwrap();
+    symlink("../real", p.work.join("other/out")).unwrap();
+    assert!(p.record("", "other/b.ipynb", &[]).status.success());
+    // As a server rooted at the folder, and one rooted at `other`, keep a
+    // notebook run through a link.
+    let ids = p.ids_db();
+    let roots = [
+        (p.work.clone(), "link/a.ipynb"),
+        (p.work.join("other"), "out/a.ipynb"),
+    ];
+    for (root, path) in roots {
+        let (id, _) = ganymede_contents::FileIds::open(&ids, &root).index(path);
+        let root = format!("'{}'", root.display());
+        p.copies(
+            1,
+            &[
+                ("id", format!("'{path}'")),
+                ("root", root),
+                ("file_id", format!("'{id}'")),
+                ("path", format!("'{path}'")),
+            ],
+        );
+    }
+    let listed = |cwd: &str, args: &[&str]| -> Vec<String> {
+        let mut all = vec!["runs", "--json"];
+        all.extend(args);
+        let out = p.output(cwd, &all);
+        let mut ids: Vec<String> = stdout(&out)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let both = ["link/a.ipynb", "out/a.ipynb"];
+    for (cwd, args) in [
+        ("", &["real/a.ipynb"][..]),
+        ("", &["real"]),
+        ("link", &[]),
+        ("link", &["a.ipynb"]),
+        ("sub", &["../link/a.ipynb"]),
+    ] {
+        assert_eq!(listed(cwd, args), both, "{cwd}: {args:?}");
+    }
+    // A folder also holds what a link under it leads to outside it.
+    let under_other = listed("", &["other"]);
+    assert!(
+        under_other.contains(&both[1].to_string()),
+        "{under_other:?}"
+    );
+
+    // Through a linked folder, a record whose path goes on through another
+    // link is found by the path as written.
+    p.notebook("other/c.ipynb", &["1"]);
+    symlink("../other", p.work.join("real/far")).unwrap();
+    let path = "link/far/c.ipynb";
+    let (id, _) = ganymede_contents::FileIds::open(&ids, &p.work).index(path);
+    p.copies(
+        1,
+        &[
+            ("id", format!("'{path}'")),
+            ("file_id", format!("'{id}'")),
+            ("path", format!("'{path}'")),
+        ],
+    );
+    assert_eq!(listed("", &["link"]), [both[0], path, both[1]]);
+}
+
+/// A notebook caller's name is under the root it was recorded with, one
+/// this command knows or not; with no root recorded it is as stored.
+#[test]
+fn a_notebook_callers_name_is_absolute_or_as_stored() {
+    for (root, name) in [("'/elsewhere'", "/elsewhere/v.ipynb"), ("NULL", "v.ipynb")] {
+        let p = place();
+        p.notebook("a.ipynb", &["1"]);
+        assert!(p.record("", "a.ipynb", &[]).status.success());
+        p.sql(&format!(
+            "UPDATE runs SET caller = 'notebook', caller_name = 'v.ipynb', caller_root = {root}"
+        ));
+        assert_eq!(p.only_run()["caller"]["name"], name);
+        let table = stdout(&p.output("", &["runs"]));
+        assert!(table.contains(&format!("  notebook {name}  ")), "{table}");
+    }
+}
+
+/// With `--json` too, stderr says that there are more.
+#[test]
+fn json_says_that_there_are_more() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    for _ in 0..2 {
+        assert!(p.record("", "a.ipynb", &[]).status.success());
+    }
+    let out = p.output("", &["runs", "--json", "--limit", "1"]);
+    assert_eq!(stdout(&out).lines().count(), 1);
+    assert!(stderr(&out).contains("--limit"), "{}", stderr(&out));
+}
+
+/// An end the database refused is tried again before the command exits.
+#[cfg(unix)]
+#[test]
+fn an_end_refused_once_is_written_before_the_command_exits() {
+    use std::io::{BufRead, BufReader};
+    let p = place();
+    p.notebook("a.ipynb", &["sleep 1000"]);
+    let args = ["execute", "--record", "--results", "a.ipynb"];
+    let mut command = p.command("", &args);
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = KillOnDrop(command.spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while p.column("status") != ["running"] {
+        assert!(Instant::now() < deadline, "no row");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let other = rusqlite::Connection::open(p.db()).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The results line comes after the end was tried.
+    let mut line = String::new();
+    BufReader::new(child.0.stdout.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(p.column("status"), ["running"], "{line}");
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(wait(&mut child).0, Some(0));
+    assert_eq!(p.column("status"), ["ok"]);
+}
+
 #[test]
 fn a_folder_that_is_gone_still_lists_its_runs() {
     let p = place();

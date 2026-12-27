@@ -9,17 +9,15 @@ use super::{
 use ganymede_contents::{FileIds, FileIdsDb};
 use ganymede_nbformat::Notebook;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The values a record's `status` takes.
 pub const STATUSES: [&str; 5] = super::STATUSES;
 /// The values a record's `caller.kind` takes.
 pub const CALLERS: [&str; 3] = super::CALLERS;
-
-/// How long [`Recorder::settle`] waits for ends still being written.
-const SETTLE: Duration = Duration::from_secs(5);
 
 /// A record's `source_hash` for `nb`, taken before anything changes it.
 pub fn fingerprint(nb: &Notebook) -> String {
@@ -133,11 +131,6 @@ impl Recorder {
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
     }
-
-    /// Write what is left to write, before the process exits.
-    pub async fn settle(&self) {
-        self.ledger.settle(SETTLE).await;
-    }
 }
 
 impl Record {
@@ -217,6 +210,8 @@ struct Place {
     /// Whether what is under the paths belongs too: a folder, or nothing,
     /// which may have been a folder or a notebook.
     folder: bool,
+    /// The records' folders, each resolved once.
+    dirs: HashMap<PathBuf, PathBuf>,
 }
 
 impl Place {
@@ -233,26 +228,44 @@ impl Place {
         if paths[0] != written {
             paths.push(written);
         }
-        Ok(Place { paths, folder })
-    }
-
-    /// Whether records under `root` can be at this place.
-    fn may_be_under(&self, root: &Path) -> bool {
-        self.paths.iter().any(|p| match self.folder {
-            true => p.starts_with(root) || root.starts_with(p),
-            false => p != root && p.starts_with(root),
+        Ok(Place {
+            paths,
+            folder,
+            dirs: HashMap::new(),
         })
     }
 
     /// Whether a record whose notebook is now at `current` belongs here;
     /// `exists` is whether its file id still has a path.
-    fn holds(&self, current: &Path, exists: bool) -> bool {
-        // By components, so `proj` doesn't hold `proj2`.
-        if self.folder {
-            return self.paths.iter().any(|p| current.starts_with(p));
-        }
+    fn holds(&mut self, current: &Path, exists: bool) -> bool {
         // A new file at a deleted notebook's path lists none of its runs.
-        exists && self.paths.iter().any(|p| current == p)
+        if !self.folder && !exists {
+            return false;
+        }
+        // A record's path may go through a link: a server keeps the path
+        // it ran a notebook by.
+        let resolved = self.resolved(current);
+        [current, &resolved].iter().any(|current| {
+            // By components, so `proj` doesn't hold `proj2`.
+            self.paths.iter().any(|p| match self.folder {
+                true => current.starts_with(p),
+                false => current == p,
+            })
+        })
+    }
+
+    /// [`resolve_dirs`] of `path`, looking at each folder once.
+    fn resolved(&mut self, path: &Path) -> PathBuf {
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return path.to_path_buf();
+        };
+        self.dirs
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| {
+                let resolved = resolve_dirs(path);
+                resolved.parent().unwrap_or(dir).to_path_buf()
+            })
+            .join(name)
     }
 }
 
@@ -283,7 +296,7 @@ pub fn list(query: &Query) -> Result<Listing, String> {
     }
     let cannot = |e: super::Error| format!("can't read {}: {e}", db.display());
     let ledger = Ledger::at(db.clone());
-    let place = Place::of(query.path.as_deref()).map_err(|e| e.to_string())?;
+    let mut place = Place::of(query.path.as_deref()).map_err(|e| e.to_string())?;
     let ids_db = crate::serve::file_ids_db();
     let ids_db = match ids_db {
         Some(path) if exists(&path)? => Some(path),
@@ -294,7 +307,8 @@ pub fn list(query: &Query) -> Result<Listing, String> {
         .map_err(cannot)?
         .into_iter()
         // A mount with no folder on disk has an empty key: no path is there.
-        .filter(|key| !key.is_empty() && place.may_be_under(Path::new(key)))
+        // Every other root: a link under any of them may lead to the place.
+        .filter(|key| !key.is_empty())
         .collect();
     // Only read from: looking a path up makes no id.
     let shared = match &ids_db {

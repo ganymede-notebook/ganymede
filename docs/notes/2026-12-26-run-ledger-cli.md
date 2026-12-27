@@ -22,7 +22,13 @@ and `ganymede runs` reads it with no server. Both go through
   connection each failed once a few hundred folders had records.
 - A path with nothing at it may have been a folder or a notebook, so it is
   matched as both.
-- Both spellings of a path are matched, with its folders resolved and as
-  written: a server keeps the path it ran a notebook by, links included. No
-  stored path holds `..`, so the written one needs no special case for it.
+- A server keeps the path it ran a notebook by, links included, so a
+  record's path is matched both as it is and with its folders resolved. For
+  the same reason no recorded root can be left out by its own path: a link
+  under it may lead to the place asked for.
+- The place asked for has two spellings too, with its folders resolved and
+  as written. No stored path holds `..`, so a written one that does matches
+  nothing as written, and is found by its resolved spelling.
+- A refused end needs no call before the command exits: the ledger tries it
+  again when it is dropped.
 - A killed command's row says the command stopped, not the server.
