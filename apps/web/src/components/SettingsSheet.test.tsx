@@ -316,6 +316,74 @@ describe('SettingsSheet', () => {
     expect(setKey).toHaveBeenCalledWith('anthropic', 'sk-new', false);
   });
 
+  const provider = () => screen.getByRole('combobox', { name: 'Provider' });
+
+  it('doesn’t save one provider’s key as another’s it couldn’t read (#1378)', async () => {
+    saveAgentSettings({ ...DEFAULT_SETTINGS, enabled: true });
+    const { store } = renderSheet();
+    await store.setKey('anthropic', 'sk-ant', false);
+    // Reopened, so the sheet reads the key just stored.
+    await userEvent.selectOptions(provider(), 'google');
+    await userEvent.selectOptions(provider(), 'anthropic');
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText('Anthropic API key')).toHaveValue('sk-ant'),
+    );
+    vi.spyOn(BrowserCredentialStore.prototype, 'read').mockRejectedValue(new Error('locked'));
+    await userEvent.selectOptions(provider(), 'openai');
+    await screen.findByText(/couldn’t be read/);
+    await userEvent.click(save());
+    expect(await store.list()).toEqual([{ providerId: 'anthropic', type: 'api_key' }]);
+  });
+
+  it('keeps a key it read before but couldn’t read again (#1378)', async () => {
+    saveAgentSettings({ ...DEFAULT_SETTINGS, enabled: true });
+    await new BrowserCredentialStore(sessionStorage, localStorage).setKey(
+      'anthropic',
+      'sk-ant',
+      false,
+    );
+    const { store, onClose } = renderSheet();
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText('Anthropic API key')).toHaveValue('sk-ant'),
+    );
+    // Neither the other provider's read nor the second one of this key works.
+    const read = vi
+      .spyOn(BrowserCredentialStore.prototype, 'read')
+      .mockRejectedValue(new Error('locked'));
+    await userEvent.selectOptions(provider(), 'openai');
+    await userEvent.selectOptions(provider(), 'anthropic');
+    await screen.findByText(/couldn’t be read/);
+    await userEvent.click(save());
+    expect(onClose).toHaveBeenCalled();
+    read.mockRestore();
+    expect(await store.read('anthropic')).toEqual({ type: 'api_key', key: 'sk-ant' });
+  });
+
+  it('still offers to forget a key that stayed and can’t be listed (#1378)', async () => {
+    const seed = new BrowserCredentialStore(sessionStorage, localStorage);
+    await seed.setKey('anthropic', 'sk-a', true);
+    vi.spyOn(BrowserCredentialStore.prototype, 'delete').mockRejectedValue(new Error('locked'));
+    renderSheet();
+    const forget = await screen.findByRole('button', { name: 'Forget saved keys' });
+    // Listed to forget, then nothing listed afterwards.
+    vi.spyOn(BrowserCredentialStore.prototype, 'list')
+      .mockResolvedValueOnce([{ providerId: 'anthropic', type: 'api_key' }])
+      .mockResolvedValue([]);
+    await userEvent.click(forget);
+    await screen.findByText(/Couldn’t forget the saved key for Anthropic: locked/);
+    expect(screen.getByRole('button', { name: 'Forget saved keys' })).toBeInTheDocument();
+  });
+
+  it('says when the keys to forget can’t be listed (#1378)', async () => {
+    const seed = new BrowserCredentialStore(sessionStorage, localStorage);
+    await seed.setKey('anthropic', 'sk-a', true);
+    renderSheet();
+    const forget = await screen.findByRole('button', { name: 'Forget saved keys' });
+    vi.spyOn(BrowserCredentialStore.prototype, 'list').mockRejectedValue(new Error('locked'));
+    await userEvent.click(forget);
+    expect(await screen.findByText("The keys weren't forgotten: locked")).toBeInTheDocument();
+  });
+
   it('stays open on a backdrop click', async () => {
     const { onClose } = renderSheet();
     await userEvent.click(document.querySelector('.sheet-backdrop')!);

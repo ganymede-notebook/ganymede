@@ -89,7 +89,7 @@ export default tseslint.config(
       'scripts/**/*.{js,mjs}',
       '*.config.{js,ts}',
       'packages/*/*.config.ts',
-      'packages/*/src/**/*.ts',
+      'packages/*/src/**/*.{ts,tsx}',
     ],
     ignores: device,
     languageOptions: { globals: globals.node },
@@ -114,7 +114,8 @@ export default tseslint.config(
     linterOptions: { reportUnusedDisableDirectives: 'off' },
   },
   {
-    files: ['src/**/*.{ts,tsx}', 'packages/{agent,device,jupyterlab-device}/src/**/*.ts'],
+    // Globs, so a new package is covered without being listed; exceptions are named.
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
@@ -146,8 +147,8 @@ export default tseslint.config(
     rules: { 'no-empty': 'error', 'local/no-silent-catch': 'error' },
   },
   {
-    files: ['src/**/*.{ts,tsx}', 'packages/{agent,jupyterlab-device}/src/**/*.ts'],
-    ignores: testFiles,
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
+    ignores: [...testFiles, ...device],
     rules: {
       'no-restricted-properties': ['error', noJsonParse, ...noStorageProperties],
       'no-restricted-globals': ['error', ...noStorageGlobals],

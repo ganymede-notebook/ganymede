@@ -1550,7 +1550,12 @@ describe('App', () => {
       }) as never;
     const start = async () => {
       mocks.controller = { dirty: false, save: vi.fn(async () => true), kernelName: 'python3' };
-      const fake = fakeServices({ '': [{ name: 'Io.ipynb', type: 'notebook' }] });
+      const fake = fakeServices({
+        '': [
+          { name: 'Io.ipynb', type: 'notebook' },
+          { name: 'Europa.ipynb', type: 'notebook' },
+        ],
+      });
       mocks.connect.mockResolvedValue(fakeBackend(fake.services));
       history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
       render(<App />);
@@ -1617,24 +1622,48 @@ describe('App', () => {
       await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
     });
 
-    it('says nothing of a shutdown that fails after the backend changed (#1378)', async () => {
-      const fake = await start();
-      Object.assign(fake.services, { dispose: vi.fn() });
-      act(() => fake.setRunning([session('s1', 'Io.ipynb')]));
+    /** Picks a shutdown row, and returns what fails the shutdown it left pending. */
+    const pendingShutdown = async (fake: ReturnType<typeof fakeServices>, row: RegExp) => {
       let fail!: (e: Error) => void;
       fake.sessions.shutdown.mockImplementationOnce(() => new Promise((_, r) => (fail = r)));
-      await openPalette('Shut Down Kernel');
-      await userEvent.click(await option(/Shut Down Kernel/));
+      await openPalette(row.source);
+      await userEvent.click(await option(row));
       await waitFor(() => expect(fake.sessions.shutdown).toHaveBeenCalled());
+      return () => act(async () => fail(new Error('server gone')));
+    };
+
+    it('says nothing of a shutdown that fails after another notebook opened (#1378)', async () => {
+      const fake = await start();
+      act(() => fake.setRunning([session('s1', 'Io.ipynb')]));
+      const fail = await pendingShutdown(fake, /Shut Down Kernel/);
+
+      // The same server: only what is open changed.
+      expect(await window.ganymede!.command('open', 'Europa.ipynb')).toBe(true);
+      await waitFor(() => expect(screen.getByTestId('pane')).toHaveTextContent('Europa.ipynb'));
+      await fail();
+      expect(screen.queryByText('Couldn’t shut down the kernel.')).not.toBeInTheDocument();
+    });
+
+    it('says nothing of a shutdown that fails after the backend changed (#1378)', async () => {
+      // No notebook open, before or after: only the backend changes.
+      const fake = fakeServices({ '': [] });
+      Object.assign(fake.services, { dispose: vi.fn() });
+      mocks.connect.mockResolvedValue(fakeBackend(fake.services));
+      history.replaceState(null, '', '/?kernels=server');
+      render(<App />);
+      await waitForBackend();
+      act(() => fake.setRunning([session('s1', 'Io.ipynb')]));
+      const fail = await pendingShutdown(fake, /Shut Down Other Kernels/);
 
       const other = fakeServices({ '': [] });
       mocks.connect.mockResolvedValue(fakeBackend(other.services, { kind: 'browser' }));
       expect(await window.ganymede!.command('connect')).toBe(true);
       await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
-      await waitFor(() => expect(screen.queryByTestId('pane')).toBeNull());
-      await act(async () => fail(new Error('server gone')));
-      expect(screen.queryByText('Couldn’t shut down the kernel.')).not.toBeInTheDocument();
+      await waitFor(() => expect(mocks.connect).toHaveBeenLastCalledWith({ kind: 'browser' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await fail();
+      expect(screen.queryByText('Couldn’t shut down every kernel.')).not.toBeInTheDocument();
     });
 
     it('says when Refresh Kernel List fails, until a retry works (#1378)', async () => {

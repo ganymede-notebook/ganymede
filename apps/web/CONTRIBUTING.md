@@ -36,8 +36,8 @@ without a comparer, an empty `catch` (or a rejection handler that does nothing:
 `.catch(() => undefined)`, `.then(f, () => {})`) with no comment saying why, `JSON.parse`
 outside `parseJson` (`src/lib/parse-json.ts`), and browser storage outside
 the modules listed in `scripts/eslint-rules.mjs`. In `e2e/`, floating
-promises and `waitForTimeout` are refused. `packages/jupyterlab-device/src` is covered too
-(its types resolve from this install). `packages/device/src` gets the
+promises and `waitForTimeout` are refused. A new package's `src/` is covered without being listed;
+`packages/jupyterlab-device/src` is covered too (its types resolve from this install). `packages/device/src` gets the
 promise, throw, switch, sort and empty-`catch` rules only. What was there
 when the rules came is counted per file and rule in
 `eslint-suppressions.json`; a new violation fails. So does a count higher
