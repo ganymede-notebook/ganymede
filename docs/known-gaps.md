@@ -72,6 +72,10 @@ covers problems with the install itself.
   ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
   on the parked list).
 
+  > [!NOTE]
+  > **Unreleased.** The device API for Python is available only from a build
+  > of `main` (HEAD), not in the latest release.
+
 ## Notebooks
 
 - nbformat 1 and 2 notebooks can't be read. nbformat 3 notebooks are
