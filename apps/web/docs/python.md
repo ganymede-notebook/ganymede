@@ -229,7 +229,8 @@ ganymede.table(df, title="Crossings")  # a table that sorts and pages
 ```
 
 `df` is a pandas DataFrame, or any other data `table` takes. The client
-has no host API.
+also has `ganymede.host()`
+([the host API](https://ganymede-server.com/docs/python-client#the-host-api)).
 
 ## While a cell is awaiting
 
@@ -251,14 +252,23 @@ display(button)
 await clicked
 ```
 
+> [!NOTE]
+> **Unreleased.** `ganymede.host()`, below, is available only from a build
+> of `main` (HEAD), not in the latest release.
+
 This is also what the server's
 [host API](https://ganymede-server.com/docs/host-api) needs, so in-app
 Python run by a Ganymede server (as in the Mac, iPad and iPhone apps) can
-call it. Python has no `host` client yet: open a comm to
-`ganymede.host.v1` with the `comm` package and send the
-[messages](https://ganymede-server.com/docs/host-api#transport-a-comm-the-server-opens)
-yourself. A comm opened by the first cell run as the kernel starts can be
-closed with `{"error": "taken"}`; open it again.
+call it with
+[`ganymede.host()`](https://ganymede-server.com/docs/python-client#the-host-api):
+
+```python
+import ganymede
+
+h = await ganymede.host()  # None when no server answers
+if h is not None:
+    entries = await h.notebooks.list()
+```
 
 ## Interrupt and restart
 

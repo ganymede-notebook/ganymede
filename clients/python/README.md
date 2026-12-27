@@ -8,12 +8,16 @@ import ganymede
 day = ganymede.params().get("day", "mon")  # a run's parameters
 ganymede.result("weekday_drop", -0.19)  # a named result
 ganymede.table(df, title="Crossings")  # a table that pages
+
+h = await ganymede.host()  # the server, or None
+if h is not None:
+    entries = await h.notebooks.list()  # its other notebooks
 ```
 
 > [!NOTE]
 > **Unreleased.** The apps' Python has the client only in a build of `main`
-> (HEAD), and the latest release attaches no wheel. Until the next release,
-> install it from a checkout.
+> (HEAD), and the latest release attaches no wheel and has no `host()`.
+> Until the next release, install it from a checkout.
 
 The Ganymede apps' own Python comes with it. For another Python, install a
 release's wheel by URL, or from a checkout with `pip install

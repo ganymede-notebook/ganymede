@@ -67,6 +67,7 @@ describe('python-client-wheel', () => {
     expect(names).toEqual([...names].sort());
     expect(names).toEqual([
       'ganymede/__init__.py',
+      'ganymede/_host.py',
       'ganymede/_paging.py',
       'ganymede/_params.py',
       'ganymede/_results.py',

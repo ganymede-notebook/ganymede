@@ -64,7 +64,7 @@ These variables make the end-to-end tests strict or add to them:
   the `ganymede.host.v1` hello and a call refused without a grant. The
   kernel is a parameter: add an entry to `KERNELS` with its kernelspec and
   the cell source per scenario (cdp-kernel, and `python3` with the
-  [Python client](python-client.md), which has no host API). The Python
+  [Python client](python-client.md)). The Python
   one needs `pip install ./clients/python` in the kernel's Python. It
   runs with the rest of `cargo test --workspace` in the e2e job.
 - `server.rs`: one REST and websocket scenario against `jupyter server`

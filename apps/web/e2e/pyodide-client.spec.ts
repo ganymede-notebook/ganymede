@@ -14,7 +14,8 @@
 // - a table's shape, and paging it over `ganymede.table.v1`, in full;
 // - not `run_contract_through_the_run_endpoint`: the run endpoint starts
 //   server kernels, and the app sends a run's parameters with the start;
-// - not the host API scenario: the client has no host API.
+// - not the host API scenario: it needs a server, so kernel-host-subshells.spec.ts
+//   makes those calls.
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { statusLine, useThisBrowser, waitForIdle, waitForReady } from './helpers';

@@ -159,8 +159,8 @@ export function HostAccessSheet({ name, wants, load, save, onClose }: Props) {
       >
         <h2 id="host-access-title">Access for {name}</h2>
         <p className="hint">
-          What this notebook’s cells may ask the server for, through <code>jupyter.host()</code>.
-          Its cells hold no token, so this is all they get.
+          What this notebook’s cells may ask the server for, through <code>jupyter.host()</code> or,
+          in Python, <code>ganymede.host()</code>. Its cells hold no token, so this is all they get.
         </p>
         {asked.length > 0 && (
           <p className="host-wants" role="note">
