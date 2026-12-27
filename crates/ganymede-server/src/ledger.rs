@@ -534,12 +534,12 @@ impl Ledger {
         let result = (|| {
             let db = &mut open.db;
             // Neither holds this operation up.
-            db.busy_timeout(Duration::ZERO)?;
+            wait_at_most(db, Duration::ZERO)?;
             if let Err(e) = self.apply_moves(db) {
                 tracing::warn!("run ledger: a renamed folder's records haven't moved yet: {e}");
             }
             apply_pending(db, &mut state.pending);
-            db.busy_timeout(wait)?;
+            wait_at_most(db, wait)?;
             op(db, &mut state, path)
         })();
         match &result {
@@ -613,7 +613,7 @@ impl Ledger {
                 return;
             }
         };
-        if let Err(e) = open.db.busy_timeout(self.busy) {
+        if let Err(e) = wait_at_most(&mut open.db, self.busy) {
             tracing::warn!("run ledger: {e}");
         }
         if let Err(e) = self.apply_moves(&mut open.db) {
@@ -922,8 +922,8 @@ fn connect(state: &mut State, path: &Path, busy: Duration) -> Result<Open> {
         // Closed before the other is opened.
         drop(open);
     }
-    let db = open_db(path, busy)?;
-    sweep_or_warn(&db, path, state);
+    let mut db = open_db(path, busy)?;
+    sweep_or_warn(&mut db, path, state);
     Ok(Open {
         file: identity(path),
         db,
@@ -1030,6 +1030,17 @@ fn make_private(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Let `db` wait up to `limit` for a lock. Every wait is set here, so a test
+/// can count them.
+fn wait_at_most(db: &mut Connection, limit: Duration) -> rusqlite::Result<()> {
+    #[cfg(test)]
+    if tests::counting_waits() {
+        // Zero is no wait: no handler.
+        return db.busy_handler((!limit.is_zero()).then_some(tests::count_wait as fn(i32) -> bool));
+    }
+    db.busy_timeout(limit)
+}
+
 fn open_db(path: &Path, busy: Duration) -> Result<Connection> {
     // One open at a time, so a new file is closed before SQLite locks it.
     static OPENING: Mutex<()> = Mutex::new(());
@@ -1039,7 +1050,7 @@ fn open_db(path: &Path, busy: Duration) -> Result<Connection> {
     }
     make_private(path)?;
     let mut db = Connection::open(path)?;
-    db.busy_timeout(busy)?;
+    wait_at_most(&mut db, busy)?;
     // A deleted row's parameters and results don't stay in free pages.
     db.pragma_update(None, "secure_delete", true)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1160,14 +1171,14 @@ fn sweep(db: &Connection, path: &Path, own: &str) -> Result<()> {
     Ok(())
 }
 
-fn sweep_or_warn(db: &Connection, path: &Path, state: &mut State) {
+fn sweep_or_warn(db: &mut Connection, path: &Path, state: &mut State) {
     let own = state.instance.as_ref().map_or("", |(id, _)| id.as_str());
     if let Err(e) = sweep(db, path, own) {
         tracing::warn!("run ledger: cannot end a stopped server's runs: {e}");
         if e.is_busy() {
             // Nor wait again for what `op` does next.
             state.busy_at = Some(Instant::now());
-            if let Err(e) = db.busy_timeout(Duration::ZERO) {
+            if let Err(e) = wait_at_most(db, Duration::ZERO) {
                 tracing::warn!("run ledger: {e}");
             }
         }
@@ -1177,6 +1188,40 @@ fn sweep_or_warn(db: &Connection, path: &Path, state: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The waits for a lock this thread began, once it counts them.
+        static WAITS: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    /// Counts this thread's waits until dropped: with one test thread, the
+    /// next test runs on it too.
+    struct CountWaits;
+
+    impl CountWaits {
+        fn start() -> CountWaits {
+            WAITS.set(Some(0));
+            CountWaits
+        }
+    }
+
+    impl Drop for CountWaits {
+        fn drop(&mut self) {
+            WAITS.set(None);
+        }
+    }
+
+    pub(super) fn counting_waits() -> bool {
+        WAITS.get().is_some()
+    }
+
+    /// A busy handler that counts a wait and ends it at once. Time can't
+    /// tell one wait from two on a slow machine (#1392).
+    pub(super) fn count_wait(_: i32) -> bool {
+        WAITS.set(WAITS.get().map(|n| n + 1));
+        false
+    }
 
     fn roots(keys: &[&str]) -> Vec<Root> {
         keys.iter()
@@ -1560,29 +1605,27 @@ mod tests {
         assert_eq!(Ledger::default().busy, Duration::from_secs(2));
         let (_dir, db) = temp();
         let mut ledger = Ledger::at(db.clone());
-        ledger.busy = Duration::from_secs(1);
+        ledger.backoff = Duration::from_secs(3600);
         let ledger = Arc::new(ledger);
         let record = ledger.begin(new_run("/r")).await.unwrap();
         // A finish left to apply, which no later run may wait for.
         let other = refuse_updates(&db);
         record.finish(outcome(Status::Ok)).await;
+        // The refusal closed the connection, and opening one waits by itself.
+        all(&ledger, "/r");
+        assert!(ledger.lock().db.is_some() && !ledger.lock().pending.is_empty());
         other.execute_batch("BEGIN EXCLUSIVE").unwrap();
 
-        let started = Instant::now();
-        assert!(ledger.begin(new_run("/r")).await.is_none());
-        let first = started.elapsed();
-        assert!(first < Duration::from_millis(1800), "{first:?}");
+        // Not `begin`: the waits are counted on this thread.
+        let begin = || Ledger::insert(OpenRun::new(ledger.clone()), new_run("/r"));
+        let _counting = CountWaits::start();
+        assert!(begin().is_none());
+        assert_eq!(WAITS.get(), Some(1));
         // And the ones after it don't wait at all.
-        let started = Instant::now();
-        let (a, b, c, d) = tokio::join!(
-            ledger.begin(new_run("/r")),
-            ledger.begin(new_run("/r")),
-            ledger.begin(new_run("/r")),
-            ledger.begin(new_run("/r")),
-        );
-        assert!(a.is_none() && b.is_none() && c.is_none() && d.is_none());
-        let rest = started.elapsed();
-        assert!(rest < Duration::from_millis(900), "{rest:?}");
+        for _ in 0..4 {
+            assert!(begin().is_none());
+        }
+        assert_eq!(WAITS.get(), Some(1));
         other.execute_batch("COMMIT; DROP TRIGGER refuse").unwrap();
     }
 
@@ -1771,33 +1814,30 @@ mod tests {
     async fn an_operation_that_did_not_wait_does_not_extend_the_backoff() {
         let (_dir, db) = temp();
         let mut ledger = waiting_a_second(&db);
-        ledger.backoff = Duration::from_millis(600);
+        ledger.backoff = Duration::from_secs(3600);
         let ledger = Arc::new(ledger);
         one(&ledger, "/r", outcome(Status::Ok)).await;
-        let other = hold(&db);
+        let _other = hold(&db);
         assert!(ledger.begin(new_run("/r")).await.is_none());
-        std::thread::sleep(Duration::from_millis(400));
+        let waited = ledger.lock().busy_at;
+        assert!(waited.is_some());
         assert!(ledger.begin(new_run("/r")).await.is_none());
-        std::thread::sleep(Duration::from_millis(300));
-        let release = release_in(other, Duration::from_millis(200));
-        assert!(ledger.begin(new_run("/r")).await.is_some());
-        release.join().unwrap();
+        assert_eq!(ledger.lock().busy_at, waited);
     }
 
     #[tokio::test]
     async fn a_busy_sweep_is_the_only_wait_of_its_operation() {
         let (_dir, db) = temp();
-        let ledger = Arc::new(waiting_a_second(&db));
+        let ledger = Arc::new(Ledger::at(db.clone()));
         let id = one(&ledger, "/r", outcome(Status::Ok)).await;
         let dying = Arc::new(Ledger::at(db.clone()));
         let dead = dying.begin(new_run("/r")).await.unwrap();
         drop(dying.lock().instance.take());
         let other = hold(&db);
-        let started = Instant::now();
+        let _counting = CountWaits::start();
         let deleted = ledger.delete(&roots(&["/r"]), &id);
-        let took = started.elapsed();
         assert!(deleted.is_err_and(|e| e.is_busy()));
-        assert!(took < Duration::from_millis(1800), "{took:?}");
+        assert_eq!(WAITS.get(), Some(1));
         other.execute_batch("COMMIT").unwrap();
         drop(dead);
     }
