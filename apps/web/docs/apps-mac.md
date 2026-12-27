@@ -58,11 +58,6 @@ links, the command line tool and the background server.
 - Ganymede reopens what was open when you quit: each window, its tabs in
   order, the selected tab and each tab's sidebar folder. Terminal tabs start
   fresh shells. The API Reference's own window isn't reopened.
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release. There, tabs come back after Quit only when "Close
-  > windows when quitting an application" is off in System Settings.
   - Ganymede does this whatever the System Settings choice. To turn it off,
     clear Settings > General > "Reopen notebooks when Ganymede starts".
   - After a crash or a force quit, you get the tabs that macOS last saved.

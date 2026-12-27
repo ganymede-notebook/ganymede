@@ -97,10 +97,6 @@ serves MCP only with `--mcp` or `mcp_enabled = true`.
 [Security](security.md) covers what `--ip 0.0.0.0` and `--token ""`
 expose.
 
-> [!NOTE]
-> **Unreleased.** `restart` is available only from a build of `main`
-> (HEAD), not in the latest release.
-
 ## Command flags
 
 Each command's own flags, as its `--help` lists them. `serve` takes only
@@ -726,7 +722,7 @@ given them.
 ```json
 {
   "base_url": "/",
-  "ganymede_version": "0.24.0",
+  "ganymede_version": "0.25.0",
   "hostname": "127.0.0.1",
   "password": false,
   "pid": 41237,
@@ -770,10 +766,6 @@ arguments. Snap and Flatpak browsers, the default Firefox and Chromium on
 Ubuntu 22.04 and later, can't read the runtime dir and show an
 access-denied page; `--no-redirect-file` opens the URL itself instead, as
 `jupyter_server`'s `use_redirect_file = False` does.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 A `serve` that can [restart in
 place](kernels.md#restart-the-server-and-keep-kernels) also writes

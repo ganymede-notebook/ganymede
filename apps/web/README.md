@@ -568,14 +568,6 @@ and one it starts at the new name stays: the older conversation is then left
 at the old name. A trash applied after the conversation was opened again
 leaves it.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release. That keeps a conversation through a rename or move
-> made in the page, or in the iPad and iPhone sidebar for files on the
-> device, but a new notebook at the old name, or at a trashed one's, gets
-> the same conversation. There, trashing one leaves it stored, and one moved
-> by another program starts empty even when reopened.
-
 - **DuckDB:** once SQL, the DuckDB console, a Parquet file or Settings >
   Offline SQL has fetched it, DuckDB's wasm and worker stay in the
   browser's Cache Storage (`duckdb-wasm-<version>`) until you clear the

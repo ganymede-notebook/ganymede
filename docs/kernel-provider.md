@@ -87,10 +87,6 @@ the longer of the two.
   if its config has the setting, as it does when it reads that same file.
   With auth off (`token = ""`) the socket stays closed: anyone who can
   reach the port can run code already, so a provider check adds nothing.
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release, where the app doesn't write the setting.
 - **This user only**, by the file modes above. The server also checks the
   peer's user id (`SO_PEERCRED` on Linux, `getpeereid` on macOS) and
   closes a connection from any other user.

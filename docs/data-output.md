@@ -295,10 +295,6 @@ What a Python notebook gives for the same jobs, and what this design
 takes from it. A Python notebook can write this same table output with
 [the Python client](python-client.md).
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 | Job | Python | This design |
 | --- | --- | --- |
 | Show a DataFrame | pandas: HTML and text, up to 60 rows, past that the first and last 5 (`display.max_rows`, `min_rows`). The Table Schema output exists but is off by default (`display.html.table_schema`). Polars: HTML with the shape, each column's dtype under its name, and head and tail rows. | Table Schema output always, with JSON rows capped at 1,000 and the total; HTML and text fallbacks |

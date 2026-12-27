@@ -243,11 +243,6 @@ if device.available:
 
 ## While a cell is awaiting
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the in-app Python has no kernel subshells:
-> what the page or server sends waits for the cell to end.
-
 Python runs one cell at a time, on one event loop. While a cell waits at
 an `await`, the loop is free, and comm messages reach it: a widget's
 callback runs, and a reply the cell is waiting for arrives. The next cell
@@ -266,6 +261,10 @@ display(button)
 await clicked
 ```
 
+> [!NOTE]
+> **Unreleased.** `ganymede.host()`, below, is available only from a build
+> of `main` (HEAD), not in the latest release.
+
 This is also what the server's
 [host API](https://ganymede-server.com/docs/host-api) needs, so in-app
 Python run by a Ganymede server (as in the Mac, iPad and iPhone apps) can
@@ -281,11 +280,6 @@ if h is not None:
 ```
 
 ## Interrupt and restart
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where Interrupt can't stop an `await` until it
-> finishes, and interrupting `time.sleep` can leave the cell running.
 
 **Interrupt** stops the running cell with `KeyboardInterrupt` and keeps
 your variables, whether the cell is computing, at an `await` or in

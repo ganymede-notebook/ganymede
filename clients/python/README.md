@@ -2,10 +2,6 @@
 
 Ganymede's kernel protocols for Python: `import ganymede` in ipykernel.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ```python
 import ganymede
 
@@ -21,6 +17,11 @@ device = await ganymede.device()  # the app that shows the notebook
 if device.has("ui.confirm"):
     await device.ui.confirm("Go on?")
 ```
+
+> [!NOTE]
+> **Unreleased.** The apps' Python has the client only in a build of `main`
+> (HEAD), and the latest release attaches no wheel and has no `host()`.
+> Until the next release, install it from a checkout.
 
 The Ganymede apps' own Python comes with it. For another Python, install a
 release's wheel by URL, or from a checkout with `pip install

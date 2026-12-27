@@ -101,10 +101,6 @@ When crash reporting is on for the server, kernels it starts get
 reports its own crashes only then. cdp-kernel's own documentation says
 what it sends.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 A [restart in place](kernels.md#restart-the-server-and-keep-kernels)
 reads the setting again. Kernels started after it follow the change. A
 kernel kept across it has the environment it was started with, so it
