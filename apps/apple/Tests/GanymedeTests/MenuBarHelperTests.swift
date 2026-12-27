@@ -1460,6 +1460,147 @@ final class MenuBarHelperTests: XCTestCase {
         XCTAssertNil(controller.restartError)
     }
 
+    // MARK: Restarting in place (ganymede#1308)
+
+    @MainActor
+    private func poll(_ done: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !done(), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(done())
+    }
+
+    @MainActor
+    func testAFullRestartAskedForDuringOneInPlaceWaitsForIt() async throws {
+        let backend = FakeBackend()
+        backend.setStatus(.enabled, for: .server)
+        let controller = makeMCPController(recorded: true, store: FakeConfigStore([:]), backend: backend)
+        var held: CheckedContinuation<Void, Never>?
+        var finished: [Bool] = []
+        let inPlace = Task {
+            await controller.restartInPlace(
+                stillNeeded: { true },
+                perform: {
+                    await withCheckedContinuation { held = $0 }
+                    return .restarted
+                },
+                finished: { finished.append($0) })
+        }
+        try await poll { held != nil }
+        XCTAssertTrue(controller.restartBackgroundServer())
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(backend.ops, [])
+        held?.resume()
+        let outcome = await inPlace.value
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(finished, [true])
+        XCTAssertNil(controller.restartError)
+        await controller.waitForRestarts()
+        XCTAssertEqual(backend.ops, [.unregister(.server), .register(.server)])
+    }
+
+    @MainActor
+    func testARestartInPlaceWaitsItsTurnAndDoesNotCoverAFullOne() async throws {
+        let backend = FakeBackend()
+        backend.setStatus(.enabled, for: .server)
+        let controller = makeMCPController(recorded: true, store: FakeConfigStore([:]), backend: backend)
+        var held: CheckedContinuation<Void, Never>?
+        let first = Task {
+            await controller.restartForUpdate(stillNeeded: {
+                await withCheckedContinuation { held = $0 }
+                return false
+            })
+        }
+        try await poll { held != nil }
+        var asked = 0
+        let inPlace = Task {
+            await controller.restartInPlace(
+                stillNeeded: { asked += 1; return false }, perform: { .restarted })
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(asked, 0)
+        // It may be refused, so it doesn't stand for this full restart.
+        XCTAssertTrue(controller.restartBackgroundServer())
+        held?.resume()
+        _ = await first.value
+        let outcome = await inPlace.value
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertEqual(asked, 1)
+        await controller.waitForRestarts()
+        XCTAssertEqual(backend.ops, [.unregister(.server), .register(.server)])
+    }
+
+    @MainActor
+    func testARestartInPlaceIsCoveredByAWaitingRestartAndNeedsAnEnabledServer() async {
+        let backend = FakeBackend()
+        backend.setStatus(.enabled, for: .server)
+        let controller = makeMCPController(recorded: true, store: FakeConfigStore([:]), backend: backend)
+        XCTAssertTrue(controller.restartBackgroundServer())
+        var asked = 0
+        let covered = await controller.restartInPlace(
+            stillNeeded: { asked += 1; return true }, perform: { .restarted })
+        XCTAssertEqual(covered, .covered)
+        await controller.waitForRestarts()
+        backend.setStatus(.notRegistered, for: .server)
+        let off = await controller.restartInPlace(
+            stillNeeded: { asked += 1; return true }, perform: { .restarted })
+        XCTAssertEqual(off, .covered)
+        XCTAssertEqual(asked, 0)
+    }
+
+    @MainActor
+    func testAServerThatDidNotComeBackShowsTheRestartError() async {
+        let backend = FakeBackend()
+        backend.setStatus(.enabled, for: .server)
+        let controller = makeMCPController(recorded: true, store: FakeConfigStore([:]), backend: backend)
+        var finished: [Bool] = []
+        let outcome = await controller.restartInPlace(
+            stillNeeded: { true }, perform: { .notBack }, finished: { finished.append($0) })
+        XCTAssertEqual(outcome, .notBack)
+        XCTAssertEqual(finished, [true])
+        XCTAssertEqual(controller.restartError, MCPSettingsController.notBackError)
+        // A refusal is no restart.
+        _ = await controller.restartInPlace(
+            stillNeeded: { true }, perform: { .refused }, finished: { finished.append($0) })
+        XCTAssertEqual(finished, [true])
+        XCTAssertEqual(backend.ops, [])
+    }
+
+    @MainActor
+    func testAServerTurnedOffDuringTheWaitIsNoError() async {
+        for ended: RestartInPlaceOutcome in [.lost, .notBack] {
+            let backend = FakeBackend()
+            backend.setStatus(.enabled, for: .server)
+            let controller = makeMCPController(recorded: true, store: FakeConfigStore([:]), backend: backend)
+            var finished: [Bool] = []
+            _ = await controller.restartInPlace(
+                stillNeeded: { true },
+                perform: {
+                    backend.setStatus(.notRegistered, for: .server)
+                    return ended
+                },
+                finished: { finished.append($0) })
+            XCTAssertNil(controller.restartError, "\(ended)")
+            XCTAssertEqual(finished, [true])
+        }
+    }
+
+    @MainActor
+    func testOnlyTheNotBackErrorIsClearedWhenTheServerComesBack() async {
+        let backend = FakeBackend()
+        backend.setStatus(.enabled, for: .server)
+        let controller = makeMCPController(recorded: true, store: FakeConfigStore([:]), backend: backend)
+        _ = await controller.restartInPlace(stillNeeded: { true }, perform: { .notBack })
+        controller.clearNotBackError()
+        XCTAssertNil(controller.restartError)
+
+        var finished: [Bool] = []
+        _ = await controller.restartInPlace(
+            stillNeeded: { true }, perform: { .lost }, finished: { finished.append($0) })
+        XCTAssertEqual(finished, [true])
+        controller.clearNotBackError()
+        XCTAssertEqual(controller.restartError, MCPSettingsController.lostError)
+    }
+
     func testRestartServerIfEnabledChecksStatusItself() throws {
         let backend = FakeBackend()
         backend.setStatus(.requiresApproval, for: .server)

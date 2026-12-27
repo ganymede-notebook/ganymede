@@ -156,6 +156,11 @@ struct BackgroundServerStaleCandidate: Equatable, Sendable {
     var version: String
     /// Whether its info file names a `kernel_providers_socket`.
     var hasKernelProvidersSocket: Bool
+    /// Whether its info file says it can restart in place (ganymede#1308).
+    var restartsInPlace = false
+    /// Its info file's `ganymede_started`: another one for the same pid is
+    /// the server after a restart in place.
+    var started: String? = nil
 }
 
 /// The background server's process when it predates the installed app
@@ -181,6 +186,8 @@ struct StaleBackgroundServer: Equatable, Sendable {
     var runningVersion: String
     var bundledVersion: String?
     var reason: Reason
+    var restartsInPlace = false
+    var started: String? = nil
 
     /// The menu bar's restart item: `Restart to Update (v0.20.0 → v0.21.0)`,
     /// or `Restart to Update` when the versions don't tell the person
@@ -208,7 +215,8 @@ enum StaleBackgroundServerCheck: Equatable, Sendable {
     /// A completed check: launchd named this job pid (or none) and the
     /// process isn't stale. `hasKernelProvidersSocket` when the job's info
     /// file was read and names a provider socket (ganymede#1302).
-    case notStale(jobPID: Int32?, hasKernelProvidersSocket: Bool = false)
+    /// `started` is that file's `ganymede_started`.
+    case notStale(jobPID: Int32?, hasKernelProvidersSocket: Bool = false, started: String? = nil)
     /// Couldn't tell: `launchctl` failed or timed out, or the job's info
     /// file or live server didn't pass.
     case unknown
@@ -264,20 +272,120 @@ enum BackgroundServerStaleness {
             pid: candidate.pid, url: candidate.url, token: candidate.token, root: candidate.root,
             runningVersion: running,
             bundledVersion: (bundled?.isEmpty == false) ? bundled : nil,
-            reason: reason)
+            reason: reason,
+            restartsInPlace: candidate.restartsInPlace,
+            started: candidate.started)
     }
 }
 
-/// What the app does with a stale background server (#1424).
+/// One background server process (ganymede#1308): a restart in place keeps
+/// the pid and gives it another `ganymede_started`.
+struct BackgroundServerProcess: Hashable, Sendable {
+    var pid: Int32
+    var started: String?
+}
+
+extension StaleBackgroundServer {
+    var process: BackgroundServerProcess { BackgroundServerProcess(pid: pid, started: started) }
+}
+
+/// What the person has said yes to losing when a process restarts in place
+/// (ganymede#1308), by what the questions showed.
+struct RestartConsent: Equatable, Sendable {
+    var process: BackgroundServerProcess
+    /// Terminals to end; nil when the question couldn't count them.
+    var terminals: Int? = 0
+    /// Kernels that can't be kept; nil with no yes about kernels.
+    var kernels: Int?
+
+    /// Whether a question that showed `shown` covers losing `now`; nil is a
+    /// count that couldn't be listed. An unknown number shown covers any.
+    static func covers(shown: Int?, now: Int?) -> Bool {
+        if now == 0 { return true }
+        guard let shown else { return true }
+        guard let now else { return false }
+        return now <= shown
+    }
+
+    func covers(terminals now: Int?) -> Bool { Self.covers(shown: terminals, now: now) }
+
+    /// `end_kernels` needs a yes about kernels, whatever the count.
+    func covers(kernels now: Int) -> Bool { kernels.map { now <= $0 } ?? false }
+}
+
+/// The kernels a stale background server lists (ganymede#1308).
+struct StaleServerKernels: Equatable, Sendable {
+    var count: Int
+    /// One is running a cell, starting or restarting.
+    var busy: Bool
+}
+
+/// What the app does with a stale background server (#1424, ganymede#1308).
 enum StaleServerAction: Equatable, Sendable {
-    /// Restart it now: no kernel runs on it.
+    /// Restart it fully now: no kernel and no terminal to lose.
     case restart
-    /// Ask first: kernels run on it, or the kernel list couldn't be read.
+    /// Restart it in place now: its kernels are kept and no terminal is open.
+    case restartInPlace
+    /// Try again later: a kernel is busy, so it can't restart in place.
+    case wait
+    /// Ask first, then restart in place: terminals end with it.
+    case askEndTerminals
+    /// Ask first, then restart fully: it can't restart in place.
     case ask
 
-    /// `kernelCount` is nil when the kernels couldn't be listed.
-    static func decide(kernelCount: Int?) -> StaleServerAction {
-        kernelCount == 0 ? .restart : .ask
+    /// `kernels` and `terminals` are nil when they couldn't be listed.
+    static func decide(
+        kernels: StaleServerKernels?, terminals: Int?, restartsInPlace: Bool
+    ) -> StaleServerAction {
+        // A full restart also picks up a changed LaunchAgent plist.
+        if kernels?.count == 0, terminals == 0 { return .restart }
+        guard restartsInPlace else { return .ask }
+        if kernels?.busy == true { return .wait }
+        return terminals == 0 ? .restartInPlace : .askEndTerminals
     }
+}
+
+/// What the background server's process is while a restart in place is
+/// waited for (ganymede#1308).
+enum BackgroundServerStart: Equatable, Sendable {
+    /// The process ended.
+    case gone
+    /// It runs; `started` is its info file's `ganymede_started`, nil when the
+    /// file can't be read or has none.
+    case running(started: String?)
+}
+
+/// What `POST /api/server/restart` answered (ganymede#1308).
+enum RestartInPlaceAnswer: Equatable, Sendable {
+    /// 202: the restart follows.
+    case accepted
+    /// 409 `busy` or `restarting`.
+    case later
+    /// 409 `would_end`: this many kernels can't be kept.
+    case wouldEnd(Int)
+    /// 422: the new program can't take over; its message, without the token.
+    case unstartable(String)
+    /// Any other answer, or none; the text is for the log.
+    case refused(String)
+}
+
+/// How a restart in place went (ganymede#1308).
+enum RestartInPlaceOutcome: Equatable, Sendable {
+    /// The server is back.
+    case restarted
+    /// Accepted, but the process ended, and its kernels with it.
+    case lost
+    /// Accepted, but the server didn't come back in time.
+    case notBack
+    case later
+    case wouldEnd(Int)
+    /// The new program reported a problem starting.
+    case unstartable(String)
+    /// Refused, or no answer: a full restart is what is left.
+    case refused
+    /// Not needed any more when its turn came.
+    case skipped
+    /// The server is off, or another restart is waiting.
+    case covered
 }
 #endif

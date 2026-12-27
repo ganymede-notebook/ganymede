@@ -975,6 +975,18 @@ final class KernelProviderManager {
         }
     }
 
+    /// The server `pid` restarted in place (ganymede#1308): the same token and
+    /// socket path, but another program, so a refusal and a backoff are
+    /// forgotten. A live connection is left alone: the old one ends by itself.
+    func serverRestarted(pid: Int32) {
+        for (key, target) in desired where key.pid == pid {
+            refusedTokens.removeValue(forKey: key)
+            retries.removeValue(forKey: key)?.cancel()
+            retryAttempts[key] = nil
+            if connections[key] == nil { connect(key: key, target: target) }
+        }
+    }
+
     /// Cleanly disconnects every active provider socket and cancels retries.
     func disconnectAll(synchronous: Bool = false) {
         desired.removeAll()

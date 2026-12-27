@@ -266,18 +266,51 @@ passes the path and signature checks. The process is out of date when it is
 `launchd`'s job for this app's own bundled `ganymede` and its
 `ganymede_version` differs from the bundled tool's, or the update replaced its
 binary (a rebuild with the same version). The app acts only on that job, and
-only in a signed build. It restarts an out-of-date server at once when no kernels run on it.
-When kernels run on it, or the app can't list them, it asks once per process
-per app run (it asks again after the app is relaunched; a check that can't
-tell, such as `launchctl` timing out or an unreadable info file, doesn't make
-it a new process), **Restart Now** or
-**Later**; restarting stops the kernels and clears their
-variables, and saved notebooks are not affected. **Later** leaves the server
-running. The menu bar shows an out-of-date server as **Background Server ·
+only in a signed build. With no kernel running and no terminal open, it
+restarts an out-of-date server fully, at once. Otherwise a server that can
+[restart in place](https://ganymede-server.com/docs/kernels#restart-the-server-and-keep-kernels) does that,
+and its kernels keep running with their variables:
+
+- While a kernel is running a cell or starting, nothing happens yet: the app
+  tries again every minute.
+- With terminals open, or when they can't be listed, it asks first, since a
+  restart ends them.
+- If some kernels can't be kept (on a gateway, or the in-app kernels), it
+  asks first, saying how many.
+- A yes holds while the app waits to try the same server again. It asks again
+  only if more terminals or kernels would end than the question showed.
+- If the new version reports a problem starting, the app shows its message and
+  asks before restarting fully, since the server may then not start until the
+  problem is fixed. **Later** is the default button for this question.
+- If the server refuses for another reason or doesn't answer, the app restarts
+  it fully, asking first as below.
+- If the server accepts and isn't back within 60 seconds, **Background
+  Server** in Settings says so and the app doesn't restart it again by itself.
+  The message goes when the app finds the server running again.
+- If the server's process ends during the restart, its kernels are lost and
+  `launchd` starts the server again. **Background Server** says that the
+  kernels were lost until the next restart or change of the server's status.
+
+A server that can't restart in place, which includes one started by a release
+from before restart in place, is restarted fully: when kernels run on it or
+terminals are open, or the app can't list them, the app asks, naming them.
+Restarting stops the kernels and terminals and clears the kernels' variables.
+Each question offers **Restart Now** or **Later**. **Later** leaves the server
+running, and saved notebooks are not affected. The app asks a question once per
+server process while the app runs, and again only if more would be lost than the
+question showed. After the app is relaunched, it asks again. A check that can't
+read the server's state (`launchctl` timing out, or an unreadable info file)
+doesn't count as a new process. The menu bar shows an out-of-date server as **Background Server ·
 Update Ready**, with **Restart to Update (v0.20.0 → v0.21.0)** (or just
 **Restart to Update** for a rebuild) in place of **Restart Server**, which
 asks for the usual confirmation when kernels are running. It no longer appears
 under **Other Servers**.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, where the app always restarts the server fully: at
+> once when no kernels run on it, without asking about open terminals, else
+> after asking.
 
 When a verified background
 server advertises `kernel_providers_socket` in its `jpserver-<pid>.json`
@@ -299,9 +332,9 @@ Settings writes `[kernel_providers] enabled = true`, with the `reserve`
 entries in a signed build, before the server starts. A Mac where it is
 already on gets the setting when the app starts, or when the app hears
 that the menu bar helper turned it on or that you approved it in Login
-Items. A server that was running without it restarts to pick it up: at
-once when no kernels run on it, else the app asks (**Restart Now** or
-**Later**; restarting stops the kernels). After **Later**, the kernels
+Items. A server that was running without it restarts to pick it up, as an
+out-of-date one does above: in place when it can, else fully. After
+**Later**, the kernels
 appear at the server's next restart (**Restart Server** in the menu
 bar). The app restarts a server for this once, so one that can't open the
 socket isn't restarted again and again. If you quit before answering, or

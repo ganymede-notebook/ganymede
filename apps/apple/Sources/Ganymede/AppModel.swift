@@ -331,8 +331,19 @@ final class AppModel {
         }
         // A background server left over from before an update is restarted
         // when no kernel runs on it, else the person is asked (#1424).
-        thisMacChecks.configureStaleServerHandling { [weak self] stillNeeded in
-            await self?.restartBackgroundServerForUpdate(stillNeeded: stillNeeded) ?? false
+        thisMacChecks.configureStaleServerHandling(
+            restart: { [weak self] stillNeeded in
+                await self?.restartBackgroundServerForUpdate(stillNeeded: stillNeeded) ?? false
+            },
+            restartInPlace: { [weak self] stillNeeded, perform in
+                await self?.restartBackgroundServerInPlace(stillNeeded: stillNeeded, perform: perform)
+                    ?? .skipped
+            })
+        thisMacChecks.onServerRestartedInPlace = { [weak self] pid in
+            self?.kernelProviders.serverRestarted(pid: pid)
+        }
+        thisMacChecks.onLateServerFound = { [weak self] in
+            self?.mcpSettings.clearNotBackError()
         }
         assert(thisMacChecks.isStaleServerHandlingConfigured, "stale background server handling not configured (#1441)")
         // Already on: it may have started without the setting. Before the
@@ -1150,6 +1161,7 @@ final class AppModel {
         stopEmbeddedBridge()
         kernelProviders.disconnectAll(synchronous: true)
         stopThisMacTrust()
+        thisMacChecks.endRetry()
         #endif
         server?.stop()
         server = nil
@@ -1560,6 +1572,19 @@ final class AppModel {
         stillNeeded: @escaping @MainActor () async -> Bool
     ) async -> Bool {
         await mcpSettings.restartForUpdate(stillNeeded: stillNeeded) { [weak self] changed in
+            guard changed else { return }
+            if !UITestHarness.isActive { ServiceControlCLI.postStatusChangedNotification() }
+            self?.backgroundServerStatusChanged()
+        }
+    }
+
+    /// Restarts a stale background server in place (ganymede#1308), through
+    /// the same queue as the full restarts.
+    func restartBackgroundServerInPlace(
+        stillNeeded: @escaping @MainActor () async -> Bool,
+        perform: @escaping @MainActor () async -> RestartInPlaceOutcome
+    ) async -> RestartInPlaceOutcome {
+        await mcpSettings.restartInPlace(stillNeeded: stillNeeded, perform: perform) { [weak self] changed in
             guard changed else { return }
             if !UITestHarness.isActive { ServiceControlCLI.postStatusChangedNotification() }
             self?.backgroundServerStatusChanged()
