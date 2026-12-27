@@ -163,6 +163,16 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
 
     // MARK: Approvals
 
+    /// The Approvals pop-up, once the Model one is there: a pop-up is found
+    /// by its place among them, and Model comes in before Approvals when
+    /// the list of models arrives, which would leave this one naming Model.
+    private func approvalsPopUp(in window: XCUIElement) throws -> XCUIElement {
+        XCTAssertTrue(waitUntil(timeout: 20) { self.popUpsTitled("Model", in: window).count == 1 }, "The Model menu")
+        var found: XCUIElement?
+        XCTAssertTrue(waitUntil(timeout: 15) { found = self.popUp("Approvals", in: window); return found != nil }, "Approvals")
+        return try XCTUnwrap(found)
+    }
+
     /// #1203: Approvals offers Ask every time, Auto-run notebook and Full
     /// auto (guarded). The Pause after N auto-runs stepper is hidden in
     /// Ask and shown in the other two; the footer names the `shell_run`
@@ -171,12 +181,7 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         try openNotebook(keepState: true)
         var settings = openAgentSettings()
         turnAgentOn(in: settings)
-        // The Model menu comes once the provider's models load, and moves the
-        // pop-ups below it; find Approvals after that (#1351).
-        XCTAssertTrue(waitUntil(timeout: 20) { self.popUp("Model", in: settings) != nil }, "The Model menu")
-        var found: XCUIElement?
-        XCTAssertTrue(waitUntil(timeout: 15) { found = self.popUp("Approvals", in: settings); return found != nil }, "Approvals")
-        let approvals = try XCTUnwrap(found)
+        let approvals = try approvalsPopUp(in: settings)
         approvals.click()
         let titles = approvals.menuItems.allElementsBoundByIndex.map(\.title).filter { !$0.isEmpty }
         app.typeKey(.escape, modifierFlags: [])
@@ -206,9 +211,7 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "The app quits")
         try openNotebook(keepState: true)
         settings = openAgentSettings()
-        var foundAgain: XCUIElement?
-        XCTAssertTrue(waitUntil(timeout: 20) { foundAgain = self.popUp("Approvals", in: settings); return foundAgain != nil })
-        let again = try XCTUnwrap(foundAgain)
+        let again = try approvalsPopUp(in: settings)
         XCTAssertTrue(waitUntil(timeout: 10) { (again.value as? String) == "Auto-run notebook" },
                       "Approvals is still Auto-run notebook: \(again.value ?? "nil")")
         XCTAssertTrue(waitUntil(timeout: 10) {

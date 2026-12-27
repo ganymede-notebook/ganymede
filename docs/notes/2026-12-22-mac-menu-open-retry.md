@@ -14,17 +14,17 @@ opening View" (with the menu's name), since another try can't help. The helpers 
 `closeMenus`) are an extension of `GanymedeUITestCase`, so every macOS UI
 test has them.
 
-The branch's own Mac UI run at ed9c1f0 (52000011905) then failed
+The branch's own Mac UI runs at ed9c1f0 (52000011905) and a1bfe8a
+(52017522443) failed
 `MacAgentSettingsUITests.testApprovalsAndTheAutoRunLimitPersistAcrossARelaunch`
-the same way with a pop-up: the test read the Approvals pop-up's items,
-pressed Escape, clicked the pop-up again a quarter of a second later, and
-its menu never showed, with the app still running. The next run (52017522443,
-a1bfe8a) showed why, once `pick(_:in:)` retried: its later clicks landed on
-the Model pop-up. The Model menu shows only once the provider's models load,
-and it moves the pop-ups below it, so the Approvals pop-up found by its row
-before then can be somewhere else by the click. The test now waits for the
-Model menu before it finds Approvals, and `pick(_:in:)` finds its pop-up
-again for each of up to three clicks.
+for another reason: the click meant for the Approvals pop-up landed on the
+Model pop-up. The Model menu shows only once the provider's models load, and
+it comes before Approvals, so a pop-up found by its place among them before
+then names Model by the click. The test now finds Approvals with
+`approvalsPopUp(in:)` (as #1359 does), which waits for the Model menu, at
+first launch and after the relaunch, and `pick(_:in:)` finds its pop-up
+again for each of up to three clicks. The 2026-12-25 Zen full-screen failure
+is still the only menu seen not to open.
 
 Two other failures first read as the same thing were the app crashing as View
 was opened: `MacMachineDeviceAndTerminalUITests.testAnSSHOnlyMachineDimsNewTerminalAndOffersItsSSHTerminal`
