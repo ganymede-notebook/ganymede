@@ -202,7 +202,14 @@ export function SettingsSheet({
   }, [store, enabled]);
 
   const forgetKeys = async () => {
-    for (const { providerId } of await store.list()) await store.delete(providerId);
+    setError(undefined);
+    try {
+      for (const { providerId } of await store.list()) await store.delete(providerId);
+    } catch (e) {
+      // The link stays, to try again.
+      setError(`The keys weren't forgotten: ${e instanceof Error ? e.message : e}`);
+      return;
+    }
     setSavedKeys(0);
     setKey('');
     setRemember(false);

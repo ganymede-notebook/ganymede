@@ -2306,7 +2306,11 @@ export function App() {
       runAppCommand(entry.id.slice('app:'.length));
       return;
     }
-    void runCommand.current(entry.id, arg);
+    void runCommand.current(entry.id, arg).then(ok => {
+      // The app hears `false`; from the palette, only this says it failed.
+      if (!ok && entry.id === 'shutdown-kernel') setNewError('Couldn’t shut down the kernel.');
+      if (!ok && entry.id === 'shutdown-others') setNewError('Couldn’t shut down every kernel.');
+    });
   };
 
   // A key the person assigned to a command of the palette's (#1169): runs

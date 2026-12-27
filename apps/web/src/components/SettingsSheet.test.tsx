@@ -258,6 +258,16 @@ describe('SettingsSheet', () => {
     expect(screen.queryByRole('button', { name: 'Forget saved keys' })).not.toBeInTheDocument();
   });
 
+  it('says so when saved keys can’t be forgotten', async () => {
+    const seed = new BrowserCredentialStore(sessionStorage, localStorage);
+    await seed.setKey('anthropic', 'sk-a', true);
+    vi.spyOn(BrowserCredentialStore.prototype, 'delete').mockRejectedValue(new Error('locked'));
+    renderSheet();
+    await userEvent.click(await screen.findByRole('button', { name: 'Forget saved keys' }));
+    expect(await screen.findByText("The keys weren't forgotten: locked")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Forget saved keys' })).toBeInTheDocument();
+  });
+
   it('stays open on a backdrop click', async () => {
     const { onClose } = renderSheet();
     await userEvent.click(document.querySelector('.sheet-backdrop')!);

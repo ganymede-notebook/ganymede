@@ -1585,6 +1585,12 @@ describe('App', () => {
       expect(fake.sessions.shutdown).not.toHaveBeenCalledWith('s1');
       await closePalette();
 
+      // A shutdown that fails is said, not only returned to the app.
+      fake.sessions.shutdown.mockRejectedValueOnce(new Error('server gone'));
+      await openPalette('Shut Down Other');
+      await userEvent.click(await option(/Shut Down Other Kernels/));
+      expect(await screen.findByText('Couldn’t shut down every kernel.')).toBeInTheDocument();
+
       // Only another notebook's kernel: the open one has none to shut down.
       act(() => fake.setRunning([session('s2', 'Europa.ipynb')]));
       await openPalette('Shut Down Kernel');

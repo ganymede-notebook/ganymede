@@ -197,6 +197,12 @@ describe('Sidebar', () => {
     expect(onOpen).toHaveBeenCalledWith('moons/Io.ipynb');
     await userEvent.click(within(item).getByTitle('Shut Down'));
     expect(fake.sessions.shutdown).toHaveBeenCalledWith('s1');
+
+    fake.sessions.shutdown.mockRejectedValueOnce(new Error('server gone'));
+    await userEvent.click(within(item).getByTitle('Shut Down'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t shut down the kernel of Io.ipynb: server gone',
+    );
   });
 
   it("shows a running kernel's memory from the server (#241)", async () => {

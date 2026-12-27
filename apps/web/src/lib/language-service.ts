@@ -438,7 +438,11 @@ export function createLanguageService(
         cursor: now.cursor,
         newName: name,
       });
-      if (!data || disposed) return false;
+      if (disposed) return false;
+      if (!data) {
+        hooks.notify('Nothing was renamed: the language service didn’t answer.');
+        return false;
+      }
       const answer = toRenameAnswer(now.texts, data);
       if (!answer) {
         hooks.notify('Rename isn’t available yet: the language service can’t tell.');
