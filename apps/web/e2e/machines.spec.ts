@@ -370,11 +370,15 @@ for (const [device, viewport, name] of [
     }) => {
       await openMachineWindow(page, NOTEBOOK);
       const add = page.getByRole('button', { name });
+      // A phone has no drag handle to hide.
+      const drag = page.locator('.gn-cell-drag:visible');
       await expect(add.first()).toBeVisible({ timeout: 60_000 });
+      if (device === 'a tablet') await expect(drag.first()).toBeVisible();
 
       proxy.setDown(true);
       await expect(page.locator('.machine-banner')).toBeVisible();
       await expect(add).toHaveCount(0);
+      await expect(drag).toHaveCount(0);
 
       proxy.setDown(false);
       await expect(page.locator('.machine-banner')).toHaveCount(0, { timeout: 45_000 });
