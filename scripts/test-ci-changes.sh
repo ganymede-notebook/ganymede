@@ -236,6 +236,33 @@ run_apps_case "schedule runs everything"          schedule true,true,true,true,t
 run_apps_case "manual run runs everything"        workflow_dispatch true,true,true,true,true,true,true docs/guide.md
 run_apps_case "no event runs everything"         "" true,true,true,true,true,true,true docs/guide.md
 
+# Moving code into docs/ takes code away, so it isn't a docs-only change
+# (#434, #464). The file is long enough for git to see a rename.
+n=$((n + 1))
+repo=$work/rename
+mkdir -p "$repo/crates/ganymede-core/src" "$repo/docs"
+(
+  cd "$repo"
+  git init -q .
+  git config user.email t@example.invalid
+  git config user.name t
+  git config commit.gpgsign false
+  seq 1 50 > crates/ganymede-core/src/x.rs
+  git add -A
+  git commit -q -m base
+  git mv crates/ganymede-core/src/x.rs docs/x.md
+  git commit -q -m move
+)
+for filter in "$script code" "$(dirname "$script")/apps-ci-changes.sh e2e"; do
+  got=$(cd "$repo" && GITHUB_EVENT_NAME=$PR "${filter% *}" | grep "^${filter##* }=" || true)
+  if [ "$got" = "${filter##* }=true" ]; then
+    echo "ok   code renamed into docs: ${filter##*/}"
+  else
+    echo "FAIL code renamed into docs: ${filter##*/}: got '$got'"
+    fail=1
+  fi
+done
+
 # package.json counts as release metadata when only "version" changes.
 n=$((n + 1))
 repo=$work/appspkg
