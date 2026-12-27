@@ -49,6 +49,7 @@ const uiPlaced: Record<string, string> = {
   "apps-journal": "Journal view",
   "apps-duckdb": "DuckDB console",
   "apps-publish": "Publish, run and export",
+  probe: "Explore and document an API",
   python: "Python in the apps (Pyodide)",
   shortcuts: "Keyboard shortcuts",
   device: "Device API",
@@ -115,6 +116,7 @@ export function groups(has: (name: string) => boolean = () => true, examples: Pa
       items: [
         { text: "Parameters, results and runs", link: "/programs" },
         { text: "The Python client", link: "/python-client" },
+        ...ui("probe", has),
       ],
     },
     {
