@@ -20,7 +20,7 @@ import {
   type Engine,
 } from './parquet';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- DuckDB's CJS node build comes through require, untyped
 type Blocking = any;
 const require = createRequire(import.meta.url);
 

@@ -35,7 +35,39 @@ const noSilentCatch = {
   },
 };
 
-export default { rules: { 'no-silent-catch': noSilentCatch } };
+// The directives ESLint obeys (a `//` comment can't open a disabled block).
+const DIRECTIVE = /^\s*eslint-disable(-next-line|-line)?(?=\s|$)/;
+
+// A suppression nobody explained passes a new rule without a word (#1378).
+// check-disable-reasons.mjs runs this with inline config off, so no comment
+// can silence it.
+const disableReason = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      bare: 'Say why after ` -- ` in this comment: a bare eslint-disable passes new rules unnoticed (#1378).',
+    },
+  },
+  create(context) {
+    return {
+      Program() {
+        for (const comment of context.sourceCode.getAllComments()) {
+          const directive = DIRECTIVE.exec(comment.value);
+          if (!directive || (comment.type === 'Line' && !directive[1])) continue;
+          // ESLint's own separator: what follows it is the description.
+          const reason = comment.value
+            .split(/\s-{2,}\s/)
+            .slice(1)
+            .join(' ');
+          if (!/\p{L}{3}/u.test(reason)) context.report({ loc: comment.loc, messageId: 'bare' });
+        }
+      },
+    };
+  },
+};
+
+export default { rules: { 'no-silent-catch': noSilentCatch, 'disable-reason': disableReason } };
 
 // The modules that wrap a stored value, each catching a blocked store; only
 // they touch browser storage. A new one goes here; one that no longer does

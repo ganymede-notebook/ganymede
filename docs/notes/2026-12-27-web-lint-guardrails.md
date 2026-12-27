@@ -26,3 +26,6 @@ answer.
 Review also found: a palette failure's notice outliving a retry or a server
 switch, Refresh Kernel List failing without a word, Forget saved keys stopping
 at the first failure, and Save removing a key the sheet couldn't read. Fixed.
+
+An `eslint-disable` comment with no ` -- reason` fails `npm run lint`, checked
+by a second ESLint run with inline config off so a blanket disable can't hide it.

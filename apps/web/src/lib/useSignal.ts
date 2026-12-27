@@ -8,6 +8,6 @@ export function useSignals(...signals: (ISignal<unknown, unknown> | undefined)[]
     const live = signals.filter(Boolean) as ISignal<unknown, unknown>[];
     live.forEach(s => s.connect(bump));
     return () => live.forEach(s => s.disconnect(bump));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the signals are the dependencies
   }, signals);
 }

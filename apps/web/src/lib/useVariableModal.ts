@@ -730,8 +730,7 @@ export function useVariableModal({
     return () => {
       cancelled = true;
     };
-    // Intentionally reset only on a newly opened root target or kernel change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only on a newly opened root target or kernel change
   }, [kernel, initialVariable]);
 
   // Lazily load rich/raw representation when switching to Raw view (or Table for a tabular variable).

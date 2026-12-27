@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { RuleTester } from 'eslint';
 import { describe, expect, it } from 'vitest';
+import { reasonLinter } from './check-disable-reasons.mjs';
 import rules, { STORAGE_MODULES } from './eslint-rules.mjs';
 
 RuleTester.describe = describe;
@@ -29,6 +30,51 @@ new RuleTester().run('no-silent-catch', rules.rules['no-silent-catch'], {
     'p.then(f, () => undefined);',
     '// A comment outside does not count.\np.catch(() => {});',
   ].map(code => ({ code, errors: [{ messageId: 'silent' }] })),
+});
+
+describe('check-disable-reasons', () => {
+  const eslint = reasonLinter();
+  const rulesFor = async (code, filePath = 'src/example.ts') => {
+    const [result] = await eslint.lintText(code, { filePath });
+    return result.messages.map(message => message.ruleId);
+  };
+
+  it.each([
+    '// eslint-disable-next-line no-var\nvar a;',
+    'var a; // eslint-disable-line no-var',
+    '/* eslint-disable-next-line no-var */\nvar a;',
+    'var a; /* eslint-disable-line */',
+    '/* eslint-disable */\nvar a;',
+    '/* eslint-disable no-var */\nvar a;',
+    '// eslint-disable-next-line no-var --\nvar a;',
+    '// eslint-disable-next-line no-var -- !!\nvar a;',
+    '// eslint-disable-next-line no-var --why\nvar a;',
+  ])('refuses %j', async code => {
+    expect(await rulesFor(code)).toEqual(['reasons/disable-reason']);
+  });
+
+  it.each([
+    '// eslint-disable-next-line no-var -- the old global needs it\nvar a;',
+    '/* eslint-disable no-var -- the old global needs it */\nvar a;',
+    '/* eslint-disable-next-line no-var --\n   the old global needs it */\nvar a;',
+    '/* eslint-disable -- generated file */\nvar a;',
+    '// eslint-disable is not a directive in a line comment\nvar a;',
+    '/* eslint-enable */',
+  ])('accepts %j', async code => {
+    expect(await rulesFor(code)).toEqual([]);
+  });
+
+  it.each(['scripts/example.mjs', 'e2e/example.ts', 'packages/device/src/example.ts'])(
+    'covers %s',
+    async filePath => {
+      expect(await rulesFor('/* eslint-disable */', filePath)).toEqual(['reasons/disable-reason']);
+    },
+  );
+
+  it('runs in `npm run lint`', () => {
+    const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
+    expect(scripts.lint).toContain('node scripts/check-disable-reasons.mjs');
+  });
 });
 
 describe('STORAGE_MODULES', () => {
