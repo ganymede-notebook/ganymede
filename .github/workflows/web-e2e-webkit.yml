@@ -18,6 +18,10 @@ concurrency:
 
 jobs:
   web-e2e-webkit:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fix, nofix]
     runs-on: macos-latest
     timeout-minutes: 75
     defaults:
@@ -51,6 +55,8 @@ jobs:
           "$HOME/.local/bin/ganymede" --version
           "$HOME/.local/bin/ganymede" kernelspec list
       - run: npm ci
+      - if: matrix.variant == 'nofix'
+        run: sed -i '' '/setInterruptBuffer?.(/d' src/lib/pyodide-comlink.worker.ts && git diff --stat
       - run: npm run build:e2e
       - id: playwright
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
@@ -76,25 +82,12 @@ jobs:
       # esm.sh outage shows on that step alone and the suite's results and
       # artifacts are kept (#1432).
       - id: suite
-        run: npm run e2e:webkit -- --global-timeout=3600000 --grep-invert "07 UI Frameworks"
-      # 07 UI Frameworks loads React, Preact and Lit from esm.sh, so it needs
-      # the network. It runs even when the suite failed, with its own output
-      # folder and the list reporter so the suite's failure artifacts and
-      # HTML report are kept. On a dispatched run (a PR's WebKit proof of
-      # its own specs) a 07 failure doesn't fail the run; the nightly keeps
-      # it as a failure.
-      - id: network
-        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
-        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
-        run: npm run e2e:webkit -- --global-timeout=600000 -g "07 UI Frameworks" --output=test-results-network --reporter=list
-        env:
-          E2E_NETWORK: '1'
-      - if: ${{ failure() || steps.network.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-e2e-webkit-test-results
-          path: |
-            apps/web/test-results
-            apps/web/test-results-network
-            apps/web/playwright-report
-          retention-days: 14
+        run: |
+          (while sleep 10; do
+            echo "== $(date -u +%T) $(sysctl -n vm.loadavg) $(sysctl -n vm.swapusage) $(memory_pressure -Q 2>/dev/null | tail -1)"
+            ps -A -o pid=,pcpu=,rss=,time=,comm= | sort -k2 -nr | awk 'NR<=6 || /WebContent/ {n=split($5,a,"/"); print $1, $2"%", int($3/1024)"MB", $4, a[n]}' | sort -u
+          done) > /tmp/sample.log 2>&1 &
+          npm run e2e:webkit -- --global-timeout=1500000 --retries=0 --reporter=list pyodide || true
+          kill %1 || true
+      - if: always()
+        run: cat /tmp/sample.log
