@@ -169,6 +169,10 @@ one, over the `ganymede.table.v1` comm
 
 ## The host API
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 `await ganymede.host()` is the Ganymede server that runs the kernel, or
 `None` when none answers. Through it a cell lists, reads, searches and
 runs notebooks, and edits its own cells, as far as the notebook's grant

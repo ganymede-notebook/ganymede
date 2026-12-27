@@ -252,6 +252,10 @@ display(button)
 await clicked
 ```
 
+> [!NOTE]
+> **Unreleased.** `ganymede.host()`, below, is available only from a build
+> of `main` (HEAD), not in the latest release.
+
 This is also what the server's
 [host API](https://ganymede-server.com/docs/host-api) needs, so in-app
 Python run by a Ganymede server (as in the Mac, iPad and iPhone apps) can
