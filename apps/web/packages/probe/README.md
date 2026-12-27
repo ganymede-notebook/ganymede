@@ -15,7 +15,7 @@ published to npm yet.
 
 | Kernel                         | Import                                                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| In the apps and in the browser | `import * as probe from "npm:@tlockney/ganymede-probe";`                                                                |
+| In the apps and in the browser | `import * as probe from "npm:@ganymede-notebook/probe";`                                                                |
 | Deno                           | `import * as probe from "https://raw.githubusercontent.com/tlockney/ganymede/main/apps/web/packages/probe/src/mod.ts";` |
 | Node and Bun                   | Save `src/mod.ts` beside the notebook as `probe.ts`, then `import * as probe from "./probe.ts";`                        |
 

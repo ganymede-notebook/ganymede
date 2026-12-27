@@ -110,7 +110,7 @@ test('the browser kernel imports it offline and shows its cards', async ({ page 
 
   await run(
     page,
-    'import * as probe from "npm:@tlockney/ganymede-probe";\n' +
+    'import * as probe from "npm:@ganymede-notebook/probe";\n' +
       `const res = await probe.fetch("${api}/animals", { headers: { Authorization: "Bearer " + "${TOKEN}" } });\n` +
       'res',
   );
@@ -128,7 +128,7 @@ test('the browser kernel imports it offline and shows its cards', async ({ page 
 
   await run(
     page,
-    'import * as bare from "@tlockney/ganymede-probe";\n' +
+    'import * as bare from "@ganymede-notebook/probe";\n' +
       `const zoo = await bare.openApi("${api}/openapi.json");\n` +
       'zoo.describe("GET /animals")',
   );
@@ -161,7 +161,7 @@ test('the browser kernel imports it offline and shows its cards', async ({ page 
   await expect(page.locator('.jp-Completer').getByText('openApi')).toBeVisible();
   // The language service may ask esm.sh for types once the package is there;
   // the module itself comes from the app.
-  expect(away.filter(u => !u.startsWith('https://esm.sh/@tlockney/ganymede-probe/'))).toEqual([]);
+  expect(away.filter(u => !u.startsWith('https://esm.sh/@ganymede-notebook/probe/'))).toEqual([]);
 });
 
 test.describe('on the server', () => {

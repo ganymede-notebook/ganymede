@@ -36,7 +36,7 @@ test("the plugin names each bundle by package-lock.json's text", () => {
 // The probe package keeps its version and leaves the lockfile alone, so only
 // its source says that it changed (#1240, #1329).
 test("this repository's package is renamed when only its source changes", () => {
-  const name = '@tlockney/ganymede-probe';
+  const name = '@ganymede-notebook/probe';
   const before = fileName(name, '{}', 'export const a = 1;');
   expect(fileName(name, '{}', 'export const a = 2;')).not.toBe(before);
   const source = readFileSync(join(process.cwd(), SOURCES[name]), 'utf8');
@@ -47,10 +47,10 @@ test('both specifiers of the probe package map to one bundle', () => {
   const plugin = kernelModules();
   const source = plugin.load(plugin.resolveId('virtual:kernel-modules'));
   const map = JSON.parse(source.match(/^export default (.*);$/)[1]);
-  expect(map['@tlockney/ganymede-probe']).toMatch(
-    /tlockney-ganymede-probe-0\.0\.0-[0-9a-f]{8}\.js$/,
+  expect(map['@ganymede-notebook/probe']).toMatch(
+    /ganymede-notebook-probe-0\.0\.0-[0-9a-f]{8}\.js$/,
   );
-  expect(map['npm:@tlockney/ganymede-probe']).toBe(map['@tlockney/ganymede-probe']);
+  expect(map['npm:@ganymede-notebook/probe']).toBe(map['@ganymede-notebook/probe']);
 });
 
 test('the dev server watches the source, so the map is loaded again after an edit', () => {
@@ -76,7 +76,7 @@ test('the dev server serves the probe bundle, and nothing else there', async () 
       };
       handle({ url }, res, err => (err ? reject(err) : resolve(undefined)));
     });
-  const served = await get(`${map['@tlockney/ganymede-probe']}?v=1`);
+  const served = await get(`${map['@ganymede-notebook/probe']}?v=1`);
   expect(served.headers).toEqual({ 'Content-Type': 'text/javascript' });
   expect(served.text).toContain('Jupyter.display');
   expect(await get('/kernel-modules/nothing.js')).toBeUndefined();

@@ -21,7 +21,7 @@ In the app's own TypeScript kernel (Mac, iPad and iPhone), and in the browser
 kernel:
 
 ```ts no-run
-import * as probe from 'npm:@tlockney/ganymede-probe';
+import * as probe from 'npm:@ganymede-notebook/probe';
 ```
 
 The app serves the package itself, so this works offline.

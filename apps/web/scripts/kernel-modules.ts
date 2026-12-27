@@ -31,13 +31,13 @@ export const PACKAGES: { readonly [specifier: string]: string } = {
   'npm:linkedom@0.18': 'linkedom',
   'npm:@duckdb/duckdb-wasm@1.29.0': '@duckdb/duckdb-wasm',
   // Two specifiers, one bundle.
-  'npm:@tlockney/ganymede-probe': '@tlockney/ganymede-probe',
-  '@tlockney/ganymede-probe': '@tlockney/ganymede-probe',
+  'npm:@ganymede-notebook/probe': '@ganymede-notebook/probe',
+  '@ganymede-notebook/probe': '@ganymede-notebook/probe',
 };
 
 /** This repository's packages among them -> their one source file. */
 export const SOURCES: { readonly [name: string]: string } = {
-  '@tlockney/ganymede-probe': 'packages/probe/src/mod.ts',
+  '@ganymede-notebook/probe': 'packages/probe/src/mod.ts',
 };
 
 function version(name: string): string {

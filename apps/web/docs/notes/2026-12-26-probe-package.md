@@ -1,6 +1,6 @@
 ## 2026-12-26, a package for exploring APIs (#1329)
 
-`packages/probe` (`@tlockney/ganymede-probe`) has the call card
+`packages/probe` (`@ganymede-notebook/probe`) has the call card
 (`probe.fetch`), the endpoint card and calls from an OpenAPI description
 (`probe.openApi`), the field table (`probe.shape`) and a search through a
 value (`probe.inspect`). The guide is [probe.md](../probe.md).

@@ -200,7 +200,7 @@ Three kernels are registered:
 
   The probe package ([`packages/probe`](../packages/probe/),
   [Explore and document an API](probe.md)) is served the same way, under
-  `npm:@tlockney/ganymede-probe` and `@tlockney/ganymede-probe`. It is not
+  `npm:@ganymede-notebook/probe` and `@ganymede-notebook/probe`. It is not
   published and its version does not change, so its bundle's name hashes its
   source too.
 

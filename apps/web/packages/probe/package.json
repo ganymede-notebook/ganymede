@@ -1,5 +1,5 @@
 {
-  "name": "@tlockney/ganymede-probe",
+  "name": "@ganymede-notebook/probe",
   "version": "0.0.0",
   "private": true,
   "description": "Explore and document an HTTP API from a TypeScript notebook",
