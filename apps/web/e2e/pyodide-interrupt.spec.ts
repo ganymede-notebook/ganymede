@@ -21,7 +21,12 @@ import {
   waitForReady,
   waitForServiceWorker,
   watchServiceWorker,
+  toolbarMenu,
 } from './helpers';
+import { watchWebProcesses } from './webkit-helpers';
+
+// Only there can a terminated Worker keep its thread (#1375).
+const NOT_WEBKIT = 'Worker.terminate() stops a looping Worker outside WebKit';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(HERE, '..', 'dist');
@@ -114,8 +119,14 @@ async function startDistServer(
 test.describe('cross-origin isolated Pyodide interrupt', () => {
   test.use({ serviceWorkers: 'allow' });
 
+  let webProcessesIdle: () => Promise<void>;
+  test.beforeEach(({ browserName }) => {
+    if (browserName === 'webkit') webProcessesIdle = watchWebProcesses();
+  });
+
   test('interrupts while True and input() with KeyboardInterrupt in place and preserves state', async ({
     page,
+    browserName,
   }) => {
     test.setTimeout(240_000);
 
@@ -205,6 +216,18 @@ test.describe('cross-origin isolated Pyodide interrupt', () => {
     ).toBeVisible({ timeout: 30_000 });
     await waitForIdle(page, 30_000);
 
+    await test.step('restarting a looping cell leaves nothing running', async step => {
+      step.skip(browserName !== 'webkit', NOT_WEBKIT);
+      const cell5 = await runCell(page, 'print("LOOPING", flush=True)\nwhile True:\n    pass', 5);
+      await expect(
+        cell5.locator('.jp-OutputArea-output').filter({ hasText: 'LOOPING' }),
+      ).toBeVisible({ timeout: 30_000 });
+      await page.keyboard.press('Escape');
+      await toolbarMenu(page, 'More run actions', 'Restart Kernel');
+      await waitForIdle(page, 120_000);
+      await webProcessesIdle();
+    });
+
     // Confirm a reload served through Workbox's precache still stays cross-origin isolated.
     await page.reload();
     await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
@@ -223,6 +246,11 @@ test.describe('cross-origin isolated Pyodide interrupt', () => {
 test.describe('non-isolated Pyodide interrupt fallback', () => {
   test.use({ serviceWorkers: 'allow' });
 
+  let webProcessesIdle: () => Promise<void>;
+  test.beforeEach(({ browserName }) => {
+    if (browserName === 'webkit') webProcessesIdle = watchWebProcesses();
+  });
+
   let server: { url: string; stop(): Promise<void> };
 
   test.beforeAll(async () => {
@@ -235,6 +263,7 @@ test.describe('non-isolated Pyodide interrupt fallback', () => {
 
   test('falls back to restarting the kernel with a notice and recovers cleanly', async ({
     page,
+    browserName,
   }) => {
     test.setTimeout(240_000);
 
@@ -278,6 +307,10 @@ test.describe('non-isolated Pyodide interrupt fallback', () => {
     // 4. Restarted kernel comes back idle, notice stays visible, and new cells run cleanly.
     await waitForIdle(page, 120_000);
     await expect(alert).toContainText('Interrupting Python restarted the kernel.');
+    await test.step('the interrupted loop is no longer running', async step => {
+      step.skip(browserName !== 'webkit', NOT_WEBKIT);
+      await webProcessesIdle();
+    });
 
     const cell2 = await runCell(page, 'print("AFTER", "x" in globals())', 2);
     await expect(
@@ -293,6 +326,11 @@ test.describe('non-isolated Pyodide interrupt fallback', () => {
 test.describe('isolated page without SharedArrayBuffer (#1311)', () => {
   test.use({ serviceWorkers: 'allow' });
 
+  let webProcessesIdle: () => Promise<void>;
+  test.beforeEach(({ browserName }) => {
+    if (browserName === 'webkit') webProcessesIdle = watchWebProcesses();
+  });
+
   let server: { url: string; stop(): Promise<void> };
 
   test.beforeAll(async () => {
@@ -306,7 +344,10 @@ test.describe('isolated page without SharedArrayBuffer (#1311)', () => {
     await server?.stop();
   });
 
-  test('runs cells on the Comlink worker and interrupt restarts the kernel', async ({ page }) => {
+  test('runs cells on the Comlink worker and interrupt restarts the kernel', async ({
+    page,
+    browserName,
+  }) => {
     test.setTimeout(240_000);
 
     const externalRequests: string[] = [];
@@ -349,6 +390,10 @@ test.describe('isolated page without SharedArrayBuffer (#1311)', () => {
       { timeout: 30_000 },
     );
     await waitForIdle(page, 120_000);
+    await test.step('the interrupted loop is no longer running', async step => {
+      step.skip(browserName !== 'webkit', NOT_WEBKIT);
+      await webProcessesIdle();
+    });
 
     // The restarted kernel runs cells again.
     const cell2 = await runCell(page, 'print("RECOVERED", 6*7)', 2);

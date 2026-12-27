@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
@@ -131,4 +132,54 @@ export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     .toBe(true);
+}
+
+const WEB_PROCESS = /WebContent|WPEWebProcess|WebKitWebProcess/;
+
+/**
+ * CPU seconds used so far by each WebKit web process, by pid. `ps` prints the
+ * time as `0:03.29` on macOS and, to the whole second, `00:01:07` on Linux.
+ */
+function webProcessCpu(): Map<string, number> {
+  const ps = execFileSync('ps', ['-A', '-o', 'pid=,time=,command='], {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const cpu = new Map<string, number>();
+  for (const line of ps.split('\n')) {
+    const [pid = '', time = '', ...command] = line.trim().split(/\s+/);
+    if (!WEB_PROCESS.test(command.join(' '))) continue;
+    cpu.set(
+      pid,
+      time.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0),
+    );
+  }
+  return cpu;
+}
+
+/**
+ * Call before the test's page opens. The returned check passes once no web
+ * process started since then goes on using the CPU, closed page or not:
+ * WebKit's `Worker.terminate()` can leave a thread looping in wasm (#1375).
+ */
+export function watchWebProcesses(): () => Promise<void> {
+  // One started earlier that has done next to nothing is a prewarmed one,
+  // which this test's page may take.
+  const earlier = new Set(
+    [...webProcessCpu()].filter(([, seconds]) => seconds >= 1).map(([pid]) => pid),
+  );
+  const mine = () => [...webProcessCpu()].filter(([pid]) => !earlier.has(pid));
+  return async () => {
+    expect(mine().length, 'found no WebKit web process to watch').toBeGreaterThan(0);
+    await expect
+      .poll(
+        async () => {
+          const before = new Map(mine());
+          await new Promise(resolve => setTimeout(resolve, 2_000));
+          return Math.max(0, ...mine().map(([pid, now]) => now - (before.get(pid) ?? 0)));
+        },
+        { message: 'CPU seconds a web process used in 2 s', timeout: 40_000 },
+      )
+      .toBeLessThan(0.5);
+  };
 }

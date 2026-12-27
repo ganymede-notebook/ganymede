@@ -11,6 +11,7 @@
 import { PyodideComlinkKernel } from '@jupyterlite/pyodide-kernel/lib/comlink.worker';
 import { attachPyodideCellHooks } from './pyodide-cell-hooks.worker';
 import { attachPyodideInspector } from './pyodide-inspector';
+import { pyodideTerminateCheckBuffer } from './pyodide-interrupt-buffer';
 import {
   attachPyodideSubshells,
   type SubshellPatchablePrototype,
@@ -20,8 +21,20 @@ const proto = PyodideComlinkKernel.prototype as unknown as {
   initGlobals(options: unknown): Promise<void>;
 };
 
+interface KernelHost {
+  _pyodide?: { setInterruptBuffer?(buffer: Int32Array): void };
+}
+
 attachPyodideInspector(proto);
 // Comm messages beside a running cell keep its output its own (#1277). This
-// Worker has no interrupt buffer: an interrupt terminates it.
+// Worker gets no `SIGINT`: an interrupt terminates it.
 attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
 attachPyodideCellHooks(proto); // `post_execute` after an `await` cell (#1340).
+
+// Last, as in the coincident worker: after the library's `initGlobals` and the
+// patches above. Without it WebKit can't terminate a looping cell (#1375).
+const baseInitGlobals = proto.initGlobals;
+proto.initGlobals = async function (this: KernelHost, options: unknown) {
+  await baseInitGlobals.call(this, options);
+  this._pyodide?.setInterruptBuffer?.(pyodideTerminateCheckBuffer());
+};
