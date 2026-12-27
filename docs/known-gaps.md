@@ -56,6 +56,11 @@ covers problems with the install itself.
   queues behind the running one. A cell calls the host API with
   `ganymede.host()`
   ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
+
+  > [!NOTE]
+  > **Unreleased.** `ganymede.host()` is available only from a build of
+  > `main` (HEAD), not in the latest release.
+
 - The **debugger** (`debug_request` on the control channel) is passed
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
