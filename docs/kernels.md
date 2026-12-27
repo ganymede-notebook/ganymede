@@ -348,6 +348,11 @@ seconds for it, then restarts, and output it sends meanwhile may be lost.
   can't be carried over: it is refused unless you pass `--end-kernels`.
 - A cell's `jupyter.host()` or `ganymede.host()` client from before the
   restart is closed; call it again.
+
+  > [!NOTE]
+  > **Unreleased.** `ganymede.host()` is available only from a build of
+  > `main` (HEAD), not in the latest release.
+
 - Only `ganymede serve` does this, not `lab`, `ui`, `mcp` or the apps, and
   not on Windows.
 
