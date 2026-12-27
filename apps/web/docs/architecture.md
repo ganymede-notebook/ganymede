@@ -249,7 +249,9 @@ Three kernels are registered:
   isolation, `lite.ts` waits briefly for the service worker before starting the
   Comlink Worker for `input()` and DriveFS `open()`, and interrupting Python
   falls back to restarting the kernel with a `state-reset` notice explaining
-  why.
+  why. The Comlink Worker also gets an interrupt buffer, which never holds a
+  signal (`pyodideTerminateCheckBuffer`): Pyodide reads it in JavaScript, and
+  without that WebKit's `Worker.terminate()` doesn't stop a looping cell.
 
   The kernel has subshells (JEP 91), so a waiting cell gets comm messages.
   There is no second thread: `GanymedePyodideKernel` answers the subshell
