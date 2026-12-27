@@ -51,6 +51,9 @@ protocol ThisMacCheckWorld {
     /// socket is stale too (ganymede#1302). Read off the main thread, since it
     /// runs `launchctl` and the bundled tool.
     func staleBackgroundServer(wantsKernelProviders: Bool) async -> StaleBackgroundServerCheck
+    /// Whether `pid` still runs and when its server started, by its info file
+    /// (ganymede#1308).
+    func serverStart(pid: Int32) -> BackgroundServerStart
 }
 
 /// The system's answers (#883, #912): `ThisMacVerifier` for the files and the
@@ -92,6 +95,10 @@ final class SystemThisMacCheckWorld: ThisMacCheckWorld {
         return await Task.detached(priority: .utility) {
             discovery.staleBackgroundServer(in: directory, wantsKernelProviders: wantsKernelProviders)
         }.value
+    }
+
+    func serverStart(pid: Int32) -> BackgroundServerStart {
+        discovery.serverStart(pid: pid, in: directory)
     }
 
     /// A pid's exit, as `kill(pid, 0)` can't see it: a source that fires
@@ -207,12 +214,13 @@ final class ThisMacChecks {
     /// at a time, so a prompt that waits for an answer isn't asked again by
     /// the next scan (#1424).
     @ObservationIgnored private var staleCheck: Task<Void, Never>?
-    /// Stale background server pids already restarted or asked about, so a
-    /// process is handled once per app run (#1424). A pid is forgotten only
-    /// by a completed check that doesn't find it stale (launchd names another
-    /// job pid, or none, or the process is current); a check that couldn't
-    /// tell leaves the set alone (#1441).
-    @ObservationIgnored private(set) var handledStalePIDs: Set<Int32> = []
+    /// Stale background server processes already restarted or asked about, so
+    /// each is handled once per app run (#1424). One is forgotten only by a
+    /// completed check that finds another process or `started` (or none); a
+    /// check that couldn't tell leaves the set alone (#1441), and so does one
+    /// that calls the same process current, since it may be found stale again.
+    @ObservationIgnored private var handledStale: Set<BackgroundServerProcess> = []
+    var handledStalePIDs: Set<Int32> { Set(handledStale.map(\.pid)) }
     /// Whether a server with no provider socket is owed a restart, since the
     /// app wrote `[kernel_providers]` for it (ganymede#1302). Cleared only when
     /// a restart ran or failed, the person chose `Later`, a check sees the job
@@ -220,38 +228,86 @@ final class ThisMacChecks {
     /// and a check that couldn't tell, and a restarted server that can't open
     /// the socket is never restarted again for it.
     @ObservationIgnored let providerRestart: KernelProviderRestart
-    /// How many kernels run on a stale background server, nil when they
-    /// can't be listed (#1424). The default's request runs off the main
-    /// thread.
-    @ObservationIgnored var kernelCount: @MainActor (StaleBackgroundServer) async -> Int? = { stale in
-        await StaleBackgroundServerKernels.count(of: stale)
+    /// The kernels on a stale background server, nil when they can't be
+    /// listed (#1424). The default's request runs off the main thread.
+    @ObservationIgnored var kernelList: @MainActor (StaleBackgroundServer) async -> StaleServerKernels? = { stale in
+        await StaleBackgroundServerKernels.list(of: stale)
     }
+    /// How many terminals are open on it, nil when they can't be listed.
+    @ObservationIgnored var terminalCount: @MainActor (StaleBackgroundServer) async -> Int? = { stale in
+        await StaleBackgroundServerTerminals.count(of: stale)
+    }
+    /// Asks a stale background server to restart in place (ganymede#1308).
+    @ObservationIgnored var postRestart:
+        @MainActor (StaleBackgroundServer, _ endKernels: Bool) async -> RestartInPlaceAnswer = { stale, endKernels in
+            await StaleBackgroundServerRestart.post(to: stale, endKernels: endKernels)
+        }
     /// Restarts the background server unless `stillNeeded` says no when the
     /// restart's turn comes; whether it did (#1424). `AppModel` sets it to
     /// the restart Settings and the MCP settings use, behind the same gate.
     /// Nil until set: nothing restarts.
     @ObservationIgnored var restartBackgroundServer:
         (@MainActor (_ stillNeeded: @escaping @MainActor () async -> Bool) async -> Bool)?
-    /// Asks whether to restart a stale background server that has `count`
-    /// kernels running (nil: unknown) (#1424). `AppModel` shows the alert.
-    /// Nil until set: the answer is no.
-    @ObservationIgnored var askToRestart: (@MainActor (StaleBackgroundServer, Int?) async -> Bool)?
+    /// Runs `perform`, a restart in place, behind the same gate and queue as
+    /// `restartBackgroundServer` (ganymede#1308). Nil until set.
+    @ObservationIgnored var restartBackgroundServerInPlace:
+        (@MainActor (
+            _ stillNeeded: @escaping @MainActor () async -> Bool,
+            _ perform: @escaping @MainActor () async -> RestartInPlaceOutcome
+        ) async -> RestartInPlaceOutcome)?
+    /// Called once a server restarted in place, also one that came back late:
+    /// its pid, token and socket path are the ones it had, so nothing else
+    /// says it is new.
+    @ObservationIgnored var onServerRestartedInPlace: (@MainActor (Int32) -> Void)?
+    /// Asks a question about restarting a stale background server (#1424).
+    /// `AppModel` shows the alert. Nil until set: the answer is no.
+    @ObservationIgnored var askToRestart: (@MainActor (StaleBackgroundServer, StaleServerQuestion) async -> Bool)?
+    /// How long until a restart that a busy server put off is tried again,
+    /// and how a restart in place is waited for.
+    @ObservationIgnored var retryDelay: Duration = .seconds(60)
+    @ObservationIgnored var restartPoll: Duration = .milliseconds(200)
+    @ObservationIgnored var restartLimit: Duration = .seconds(60)
+    /// The one pending retry, and the process it is for.
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var waiting: BackgroundServerProcess?
+    /// How many retry timers were started (tests).
+    @ObservationIgnored private(set) var retriesStarted = 0
+    /// Processes restarted in place. One found out of date again didn't take
+    /// the update that way, so it isn't tried twice.
+    @ObservationIgnored private var restartedInPlace: Set<Int32> = []
+    /// The yes to a restart in place, kept for a later try of that process.
+    @ObservationIgnored private var consent: RestartConsent?
+    /// The process whose restart in place was answered 422, and why.
+    @ObservationIgnored private var startProblem: (process: BackgroundServerProcess, message: String)?
+    /// The process that wasn't back in time from a restart in place, which
+    /// isn't restarted again by itself.
+    @ObservationIgnored private var notBack: BackgroundServerProcess?
+    /// Whether no server has been found since, so its error still shows.
+    @ObservationIgnored private var notBackUnseen = false
+    /// Called once a check finds the server running after one didn't come
+    /// back in time.
+    @ObservationIgnored var onLateServerFound: (@MainActor () -> Void)?
 
     /// Whether `AppModel` has set what a stale background server needs: the
     /// restart and the question.
     var isStaleServerHandlingConfigured: Bool {
-        restartBackgroundServer != nil && askToRestart != nil
+        restartBackgroundServer != nil && restartBackgroundServerInPlace != nil && askToRestart != nil
     }
 
-    /// Sets what a stale background server needs (#1424): the alert, and
-    /// `restart` for the restart itself.
+    /// Sets what a stale background server needs (#1424): the alert, and the
+    /// restarts themselves.
     func configureStaleServerHandling(
-        restart: @escaping @MainActor (_ stillNeeded: @escaping @MainActor () async -> Bool) async -> Bool
+        restart: @escaping @MainActor (_ stillNeeded: @escaping @MainActor () async -> Bool) async -> Bool,
+        restartInPlace: @escaping @MainActor (
+            _ stillNeeded: @escaping @MainActor () async -> Bool,
+            _ perform: @escaping @MainActor () async -> RestartInPlaceOutcome
+        ) async -> RestartInPlaceOutcome
     ) {
-        askToRestart = { stale, kernelCount in
-            StaleServerPrompt.ask(stale, kernelCount: kernelCount)
+        askToRestart = { stale, question in
+            StaleServerPrompt.ask(stale, question)
         }
         restartBackgroundServer = restart
+        restartBackgroundServerInPlace = restartInPlace
     }
 
     /// `world` is the app's own unless a test passes a fake. `providerRestart`
@@ -362,7 +418,12 @@ final class ThisMacChecks {
     /// checks and is never "mismatched". One check is out at a time.
     private func checkStaleBackgroundServer() {
         guard world.isBackgroundServerEnabled else {
-            handledStalePIDs.removeAll()
+            handledStale.removeAll()
+            restartedInPlace.removeAll()
+            forgetAnswers()
+            notBack = nil
+            notBackUnseen = false
+            endRetry()
             // A server started later reads the setting as it starts.
             providerRestart.settle()
             return
@@ -389,7 +450,7 @@ final class ThisMacChecks {
         var answer: StaleBackgroundServerCheck?
     }
 
-    /// Restarts `stale` at once when no kernel runs on it, else asks once:
+    /// Restarts `stale` or asks first, as `StaleServerAction.decide` says:
     /// `Later` leaves it running. The menu bar keeps offering an update's
     /// restart; the in-app kernels appear at the server's next restart (the
     /// menu bar's Restart Server).
@@ -405,59 +466,400 @@ final class ThisMacChecks {
         let stale: StaleBackgroundServer
         switch check {
         case .unknown:
+            if let waiting { scheduleRetry(for: waiting) }
             return
-        case .notStale(let jobPID, let hasKernelProvidersSocket):
-            handledStalePIDs.formIntersection(jobPID.map { [$0] } ?? [])
+        case .notStale(let jobPID, let hasKernelProvidersSocket, let started):
+            if let jobPID { found(pid: jobPID, started: started, current: true) }
+            handledStale = handledStale.filter { $0.pid == jobPID && $0.started == started }
+            restartedInPlace.removeAll()
+            forgetAnswers()
+            endRetry()
             if hasKernelProvidersSocket { providerRestart.settle(ifWrites: writes) }
             return
         case .stale(let server):
             stale = server
-            handledStalePIDs.formIntersection([server.pid])
+            found(pid: server.pid, started: server.started, current: false)
+            handledStale = handledStale.filter { $0 == server.process }
+            restartedInPlace.formIntersection([server.pid])
+            if consent?.process != server.process { consent = nil }
+            if startProblem?.process != server.process { startProblem = nil }
+            if waiting != server.process { endRetry() }
         }
+        // Back late and still out of date: no further restart of it by itself.
+        if notBack?.pid == stale.pid { return }
         guard world.isBackgroundServerEnabled,
-              handledStalePIDs.insert(stale.pid).inserted
+              handledStale.insert(stale.process).inserted
         else { return }
-        let count = await kernelCount(stale)
-        switch StaleServerAction.decide(kernelCount: count) {
-        case .restart:
+        // The provider socket is opened by any restart, so that reason may
+        // try in place again.
+        let inPlace = stale.restartsInPlace
+            && (stale.reason == .kernelProvidersOff || !restartedInPlace.contains(stale.pid))
+        await act(
+            on: stale, restartsInPlace: inPlace,
+            wantsKernelProviders: wantsKernelProviders, writes: writes)
+    }
+
+    /// A running server a check found, after one that wasn't back in time:
+    /// another process, or the same one with another `started`, ends the error.
+    private func found(pid: Int32, started: String?, current: Bool) {
+        guard let late = notBack else { return }
+        let restarted = started != nil && started != late.started
+        guard pid != late.pid || restarted else { return }
+        // Back late and still out of date stays left alone.
+        if pid != late.pid || current { notBack = nil }
+        guard notBackUnseen else { return }
+        notBackUnseen = false
+        onLateServerFound?()
+        if pid == late.pid { onServerRestartedInPlace?(pid) }
+    }
+
+    private func act(
+        on stale: StaleBackgroundServer, restartsInPlace: Bool,
+        wantsKernelProviders: Bool, writes: Int
+    ) async {
+        let kernels = await kernelList(stale)
+        let terminals = await terminalCount(stale)
+        let action = StaleServerAction.decide(
+            kernels: kernels, terminals: terminals, restartsInPlace: restartsInPlace)
+        if action == .wait {
+            tryLater(stale.process)
+            return
+        }
+        // So a retry can't undo a `Later`.
+        endRetry()
+        switch action {
+        case .wait:
             break
+        case .restart:
+            // After a 422 a full restart is never made without asking.
+            if startProblem?.process == stale.process {
+                await askThenRestartFully(
+                    stale, kernels: kernels?.count, terminals: terminals,
+                    wantsKernelProviders: wantsKernelProviders, writes: writes)
+            } else {
+                await restartFully(stale, wantsKernelProviders: wantsKernelProviders, writes: writes)
+            }
         case .ask:
-            guard let askToRestart else { return }
-            guard await askToRestart(stale, count) else {
-                providerRestart.settle(ifWrites: writes)
-                return
+            await askThenRestartFully(
+                stale, kernels: kernels?.count, terminals: terminals,
+                wantsKernelProviders: wantsKernelProviders, writes: writes)
+        case .askEndTerminals:
+            guard await confirmEndTerminals(
+                stale, terminals: terminals,
+                wantsKernelProviders: wantsKernelProviders, writes: writes)
+            else { return }
+            await restartInPlace(
+                stale, endKernels: false, wantsKernelProviders: wantsKernelProviders, writes: writes)
+        case .restartInPlace:
+            await restartInPlace(
+                stale, endKernels: false, wantsKernelProviders: wantsKernelProviders, writes: writes)
+        }
+    }
+
+    /// Whether the person said yes; `Later` settles the owed restart.
+    private func ask(
+        _ stale: StaleBackgroundServer, _ question: StaleServerQuestion, writes: Int
+    ) async -> Bool {
+        guard let askToRestart else { return false }
+        if await askToRestart(stale, question) { return true }
+        consent = nil
+        providerRestart.settle(ifWrites: writes)
+        return false
+    }
+
+    /// Asks before a full restart, and again if by the yes more would be lost
+    /// than the question showed.
+    private func askThenRestartFully(
+        _ stale: StaleBackgroundServer, kernels: Int?, terminals: Int?,
+        wantsKernelProviders: Bool, writes: Int
+    ) async {
+        var stale = stale
+        var kernels = kernels
+        var terminals = terminals
+        while true {
+            let question: StaleServerQuestion
+            if let startProblem, startProblem.process == stale.process {
+                question = .restartMayNotStart(
+                    kernels: kernels, terminals: terminals, problem: startProblem.message)
+            } else {
+                question = .restart(kernels: kernels, terminals: terminals)
+            }
+            guard await ask(stale, question, writes: writes) else { return }
+            // The question may have stood for minutes.
+            let running = await kernelList(stale)?.count
+            let open = await terminalCount(stale)
+            if RestartConsent.covers(shown: kernels, now: running),
+               RestartConsent.covers(shown: terminals, now: open) {
+                break
+            }
+            guard let current = await stillStale(
+                stale, wantsKernelProviders: wantsKernelProviders, writes: writes)
+            else { return }
+            stale = current
+            kernels = running
+            terminals = open
+        }
+        await restartFully(stale, wantsKernelProviders: wantsKernelProviders, writes: writes)
+    }
+
+    /// Whether a yes covers ending the terminals open now, asking until one
+    /// does or the answer is `Later`.
+    private func confirmEndTerminals(
+        _ stale: StaleBackgroundServer, terminals: Int?,
+        wantsKernelProviders: Bool, writes: Int
+    ) async -> Bool {
+        var stale = stale
+        var terminals = terminals
+        while !consent(for: stale).covers(terminals: terminals) {
+            guard await ask(stale, .endsTerminals(terminals), writes: writes) else { return false }
+            var yes = consent(for: stale)
+            yes.terminals = terminals
+            consent = yes
+            // The question may have stood for minutes.
+            terminals = await terminalCount(stale)
+            if !yes.covers(terminals: terminals) {
+                guard let current = await stillStale(
+                    stale, wantsKernelProviders: wantsKernelProviders, writes: writes)
+                else { return false }
+                stale = current
             }
         }
-        guard world.isBackgroundServerEnabled, let restartBackgroundServer else { return }
+        return true
+    }
+
+    private func consent(for stale: StaleBackgroundServer) -> RestartConsent {
+        if let consent, consent.process == stale.process { return consent }
+        return RestartConsent(process: stale.process)
+    }
+
+    /// Drops what was said and heard about a process.
+    private func forgetAnswers() {
+        consent = nil
+        startProblem = nil
+    }
+
+    /// `stale` as a check reads it now; nil when it isn't the one to restart
+    /// any more.
+    private func stillStale(
+        _ stale: StaleBackgroundServer, wantsKernelProviders: Bool, writes: Int
+    ) async -> StaleBackgroundServer? {
+        let answer = await world.staleBackgroundServer(wantsKernelProviders: wantsKernelProviders)
+        if let current = answer.stale, current.process == stale.process, world.isBackgroundServerEnabled {
+            return current
+        }
+        // No check may come by itself.
+        if case .unknown = answer {
+            tryLater(stale.process)
+        } else {
+            notRestarted(stale, answer, writes: writes)
+        }
+        return nil
+    }
+
+    /// Whether `stale`'s process is still the one to restart, asked when a
+    /// queued restart's turn comes.
+    private func recheck(
+        _ stale: StaleBackgroundServer, wantsKernelProviders: Bool, into recheck: Recheck
+    ) -> @MainActor () async -> Bool {
         let world = world
-        let recheck = Recheck()
-        let restarted = await restartBackgroundServer {
+        return {
             // Asked as the first check was, whatever is owed by now.
             let answer = await world.staleBackgroundServer(
                 wantsKernelProviders: wantsKernelProviders)
             recheck.answer = answer
-            return answer.stale?.pid == stale.pid && world.isBackgroundServerEnabled
+            return answer.stale?.process == stale.process && world.isBackgroundServerEnabled
         }
-        // False without the recheck: a restart already queued covers this one
-        // (or the server is off).
-        if !restarted, let answer = recheck.answer {
-            switch answer {
-            case .unknown:
-                // The next check tries this process again. None is asked for
-                // here, which could go round without end.
-                handledStalePIDs.remove(stale.pid)
-                return
-            case .notStale(_, let hasKernelProvidersSocket):
-                if hasKernelProvidersSocket { providerRestart.settle(ifWrites: writes) }
-            case .stale:
-                // Another process, or the server was turned off: the check
-                // that follows handles it.
-                break
-            }
-        } else {
-            providerRestart.settle(ifWrites: writes)
+    }
+
+    /// The recheck said not to restart `stale`.
+    private func notRestarted(
+        _ stale: StaleBackgroundServer, _ answer: StaleBackgroundServerCheck, writes: Int
+    ) {
+        switch answer {
+        case .unknown:
+            // The next check tries this process again. None is asked for
+            // here, which could go round without end.
+            handledStale.remove(stale.process)
+            return
+        case .notStale(_, let hasKernelProvidersSocket, _):
+            if hasKernelProvidersSocket { providerRestart.settle(ifWrites: writes) }
+        case .stale:
+            // Another process or `started`, or the server was turned off:
+            // the check that follows handles it.
+            break
         }
         refresh()
+    }
+
+    private func restartFully(
+        _ stale: StaleBackgroundServer, wantsKernelProviders: Bool, writes: Int
+    ) async {
+        guard world.isBackgroundServerEnabled, let restartBackgroundServer else { return }
+        let answered = Recheck()
+        let restarted = await restartBackgroundServer(
+            recheck(stale, wantsKernelProviders: wantsKernelProviders, into: answered))
+        // False without the recheck: a restart already queued covers this one
+        // (or the server is off).
+        if !restarted, let answer = answered.answer {
+            notRestarted(stale, answer, writes: writes)
+            return
+        }
+        forgetAnswers()
+        providerRestart.settle(ifWrites: writes)
+        refresh()
+    }
+
+    private func restartInPlace(
+        _ stale: StaleBackgroundServer, endKernels: Bool,
+        wantsKernelProviders: Bool, writes: Int
+    ) async {
+        guard world.isBackgroundServerEnabled, let restartBackgroundServerInPlace else { return }
+        let answered = Recheck()
+        let outcome = await restartBackgroundServerInPlace(
+            recheck(stale, wantsKernelProviders: wantsKernelProviders, into: answered),
+            { [weak self] in
+                // The server as read at its turn: its URL and token.
+                await self?.askServerToRestart(answered.answer?.stale ?? stale, endKernels: endKernels)
+                    ?? .skipped
+            })
+        let server = answered.answer?.stale ?? stale
+        switch outcome {
+        case .restarted:
+            // The same pid is now another server.
+            handledStale.remove(server.process)
+            restartedInPlace.insert(server.pid)
+            forgetAnswers()
+            providerRestart.settle(ifWrites: writes)
+            onServerRestartedInPlace?(server.pid)
+            refresh()
+        case .lost:
+            handledStale.remove(server.process)
+            forgetAnswers()
+            providerRestart.settle(ifWrites: writes)
+            refresh()
+        case .notBack:
+            // No further restart of it by itself.
+            notBack = server.process
+            notBackUnseen = true
+            forgetAnswers()
+            providerRestart.settle(ifWrites: writes)
+            refresh()
+        case .later:
+            tryLater(server.process)
+        case .wouldEnd(let count) where !endKernels:
+            // `end_kernels` covers any number, so it is sent only straight
+            // after an answer the yes covers.
+            if consent(for: server).covers(kernels: count) {
+                await restartInPlace(
+                    server, endKernels: true,
+                    wantsKernelProviders: wantsKernelProviders, writes: writes)
+                return
+            }
+            guard await ask(server, .endsKernels(count), writes: writes) else { return }
+            var yes = consent(for: server)
+            yes.kernels = count
+            consent = yes
+            // The question may have stood for minutes: terminals are read
+            // again, and the server says again what would end.
+            let terminals = await terminalCount(server)
+            guard await confirmEndTerminals(
+                server, terminals: terminals,
+                wantsKernelProviders: wantsKernelProviders, writes: writes)
+            else { return }
+            await restartInPlace(
+                server, endKernels: false,
+                wantsKernelProviders: wantsKernelProviders, writes: writes)
+        case .unstartable(let problem):
+            startProblem = (server.process, problem)
+            guard let current = await stillStale(
+                server, wantsKernelProviders: wantsKernelProviders, writes: writes)
+            else { return }
+            let kernels = await kernelList(current)?.count
+            let terminals = await terminalCount(current)
+            await askThenRestartFully(
+                current, kernels: kernels, terminals: terminals,
+                wantsKernelProviders: wantsKernelProviders, writes: writes)
+        case .refused, .wouldEnd:
+            guard let current = await stillStale(
+                server, wantsKernelProviders: wantsKernelProviders, writes: writes)
+            else { return }
+            await act(
+                on: current, restartsInPlace: false,
+                wantsKernelProviders: wantsKernelProviders, writes: writes)
+        case .skipped:
+            // No check may come by itself, unlike after a full restart's.
+            if case .unknown? = answered.answer {
+                tryLater(stale.process)
+            } else if let answer = answered.answer {
+                notRestarted(stale, answer, writes: writes)
+            }
+        case .covered:
+            forgetAnswers()
+            providerRestart.settle(ifWrites: writes)
+            refresh()
+        }
+    }
+
+    /// The request, and after a 202 the wait for the new server: the same pid
+    /// with another `ganymede_started`. No process means it was lost.
+    private func askServerToRestart(
+        _ stale: StaleBackgroundServer, endKernels: Bool
+    ) async -> RestartInPlaceOutcome {
+        switch await postRestart(stale, endKernels) {
+        case .later:
+            return .later
+        case .wouldEnd(let count):
+            return .wouldEnd(count)
+        case .unstartable(let problem):
+            NSLog("Ganymede: the new background server reported a problem starting: %@", problem)
+            return .unstartable(problem)
+        case .refused(let why):
+            NSLog("Ganymede: the background server did not restart in place: %@", why)
+            return .refused
+        case .accepted:
+            break
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: restartLimit)
+        while true {
+            switch world.serverStart(pid: stale.pid) {
+            case .gone:
+                return .lost
+            case .running(let started):
+                if let started, started != stale.started { return .restarted }
+            }
+            if clock.now >= deadline { return .notBack }
+            try? await Task.sleep(for: restartPoll)
+        }
+    }
+
+    // MARK: Trying again
+
+    /// A busy server: the process is forgotten, so any check may try it
+    /// again, and one retry is made in `retryDelay`.
+    private func tryLater(_ process: BackgroundServerProcess) {
+        handledStale.remove(process)
+        scheduleRetry(for: process)
+    }
+
+    private func scheduleRetry(for process: BackgroundServerProcess) {
+        waiting = process
+        guard retry == nil else { return }
+        retriesStarted += 1
+        retry = Task { [weak self, retryDelay] in
+            try? await Task.sleep(for: retryDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.retry = nil
+            if let waiting = self.waiting { self.handledStale.remove(waiting) }
+            self.refresh()
+        }
+    }
+
+    /// Drops the pending retry: nothing waits any more, or the app is quitting.
+    func endRetry() {
+        retry?.cancel()
+        retry = nil
+        waiting = nil
     }
 
     // MARK: Trust
@@ -572,46 +974,150 @@ final class ThisMacChecks {
     }
 }
 
+/// Refuses every redirect, so a request's token goes only to the URL it was
+/// made for.
+final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 /// What the app does about a stale background server (#1424), apart from
-/// `ThisMacChecks`: counting its kernels.
+/// `ThisMacChecks`: listing its kernels. `stale.url` is a trusted loopback
+/// address: `MenuBarServerDiscovery` checked it before naming the server.
 enum StaleBackgroundServerKernels {
     /// A request's answer: the body and the HTTP status.
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
-    /// How many kernels the server lists at `GET /api/kernels`, with the
-    /// token it wrote in its info file; nil on any error (no answer, not a
-    /// 2xx, not a JSON array). `stale.url` is a trusted loopback address:
-    /// `MenuBarServerDiscovery` checked it before naming the server.
-    nonisolated static func count(
-        of stale: StaleBackgroundServer,
-        transport: Transport = { request in
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            return (data, http.statusCode)
-        }
-    ) async -> Int? {
+    static let send: Transport = { request in
+        let (data, response) = try await URLSession.shared.data(for: request, delegate: RefuseRedirects())
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, http.statusCode)
+    }
+
+    /// The kernels the server lists at `GET /api/kernels`, with the token it
+    /// wrote in its info file; nil on any error (no answer, not a 2xx, not a
+    /// JSON array).
+    nonisolated static func list(
+        of stale: StaleBackgroundServer, transport: Transport = StaleBackgroundServerKernels.send
+    ) async -> StaleServerKernels? {
         var request = ServerEndpoint(base: stale.url, token: stale.token).request("api/kernels")
         request.timeoutInterval = 3
         do {
             let (data, status) = try await transport(request)
-            return kernelCount(from: data, status: status)
+            return kernels(from: data, status: status)
         } catch {
             return nil
         }
     }
 
-    /// The number of kernels in a `GET /api/kernels` answer, or nil when it
-    /// isn't a 2xx with a JSON array.
-    nonisolated static func kernelCount(from data: Data, status: Int) -> Int? {
+    /// The kernels in a `GET /api/kernels` answer, or nil when it isn't a 2xx
+    /// with a JSON array.
+    nonisolated static func kernels(from data: Data, status: Int) -> StaleServerKernels? {
         guard (200..<300).contains(status),
               let list = try? JSONSerialization.jsonObject(with: data) as? [Any]
         else { return nil }
-        return list.count
+        let busy = list.contains { kernel in
+            let state = (kernel as? [String: Any])?["execution_state"] as? String
+            return ["busy", "starting", "restarting"].contains(state ?? "")
+        }
+        return StaleServerKernels(count: list.count, busy: busy)
     }
 }
 
+/// The terminals open on a stale background server (ganymede#1304).
+enum StaleBackgroundServerTerminals {
+    /// How many `GET /api/terminals` lists; 0 on a 404, which is terminals
+    /// turned off; nil on any error.
+    nonisolated static func count(
+        of stale: StaleBackgroundServer,
+        transport: StaleBackgroundServerKernels.Transport = StaleBackgroundServerKernels.send
+    ) async -> Int? {
+        var request = ServerEndpoint(base: stale.url, token: stale.token).request("api/terminals")
+        request.timeoutInterval = 3
+        do {
+            let (data, status) = try await transport(request)
+            if status == 404 { return 0 }
+            guard (200..<300).contains(status),
+                  let list = try? JSONSerialization.jsonObject(with: data) as? [Any]
+            else { return nil }
+            return list.count
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// `POST /api/server/restart` (ganymede#1308).
+enum StaleBackgroundServerRestart {
+    nonisolated static func post(
+        to stale: StaleBackgroundServer, endKernels: Bool,
+        transport: StaleBackgroundServerKernels.Transport = StaleBackgroundServerKernels.send
+    ) async -> RestartInPlaceAnswer {
+        var request = ServerEndpoint(base: stale.url, token: stale.token)
+            .request("api/server/restart", method: "POST")
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data((endKernels ? #"{"end_kernels":true}"# : "{}").utf8)
+        // With auth off the server wants an XSRF cookie and the same value in
+        // a header, as `ganymede restart` sends.
+        if stale.token.isEmpty {
+            let xsrf = UUID().uuidString
+            request.httpShouldHandleCookies = false
+            request.setValue("_xsrf=\(xsrf)", forHTTPHeaderField: "Cookie")
+            request.setValue(xsrf, forHTTPHeaderField: "X-XSRFToken")
+        }
+        do {
+            let (data, status) = try await transport(request)
+            return answer(from: data, status: status, token: stale.token)
+        } catch {
+            return .refused("no answer: \(error.localizedDescription)")
+        }
+    }
+
+    nonisolated static func answer(from data: Data, status: Int, token: String) -> RestartInPlaceAnswer {
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if status == 202 { return .accepted }
+        var message = body?["message"] as? String
+        if !token.isEmpty { message = message?.replacingOccurrences(of: token, with: "***") }
+        if status == 422 { return .unstartable(message ?? "") }
+        if status == 409 {
+            switch body?["reason"] as? String {
+            case "busy", "restarting":
+                return .later
+            case "would_end":
+                return .wouldEnd((body?["kernels"] as? [Any])?.count ?? 0)
+            default:
+                break
+            }
+        }
+        var why = "status \(status)"
+        if let message { why += ": " + message }
+        return .refused(why)
+    }
+}
+
+/// What the alert about a stale background server asks (ganymede#1308).
+enum StaleServerQuestion: Equatable, Sendable {
+    /// A full restart: kernels and terminals end. Nil when they couldn't be
+    /// listed.
+    case restart(kernels: Int?, terminals: Int?)
+    /// A full restart after the new version reported `problem` starting.
+    case restartMayNotStart(kernels: Int?, terminals: Int?, problem: String)
+    /// A restart in place: terminals end and the kernels that can be kept run on.
+    case endsTerminals(Int?)
+    /// A restart in place that can't keep this many kernels.
+    case endsKernels(Int)
+}
+
 /// The alert that asks whether to restart a stale background server that may
-/// have kernels running (#1424).
+/// have something to lose (#1424).
 enum StaleServerPrompt {
     static func title(for stale: StaleBackgroundServer) -> String {
         switch stale.reason {
@@ -624,9 +1130,8 @@ enum StaleServerPrompt {
     static let restartButton = "Restart Now"
     static let laterButton = "Later"
 
-    /// The alert's text. `kernelCount` is nil when the kernels couldn't be
-    /// listed.
-    static func message(for stale: StaleBackgroundServer, kernelCount: Int?) -> String {
+    /// The alert's text.
+    static func message(for stale: StaleBackgroundServer, _ question: StaleServerQuestion) -> String {
         let why: String
         switch stale.reason {
         case .versionChanged:
@@ -637,30 +1142,88 @@ enum StaleServerPrompt {
             why = "The background server started before Ganymede turned on the in-app kernels "
                 + "(TypeScript and Python) in ganymede.toml."
         }
-        let kernels: String
-        switch kernelCount {
-        case nil:
-            kernels = "Kernels may be running on it; restarting stops them and clears their variables."
-        case 1?:
-            kernels = "1 kernel is running on it; restarting stops it and clears its variables."
-        case let count?:
-            kernels = "\(count) kernels are running on it; restarting stops them and clears their variables."
+        switch question {
+        case .restart(let kernels, let terminals):
+            return ([why] + losses(kernels: kernels, terminals: terminals) + [saved])
+                .joined(separator: " ")
+        case .restartMayNotStart(let kernels, let terminals, let problem):
+            let quoted = oneLine(problem)
+            let reported = quoted.isEmpty
+                ? "The new version reported a problem starting."
+                : "The new version reported a problem starting: “\(quoted)”."
+            return ([why, reported] + losses(kernels: kernels, terminals: terminals)
+                + ["After the restart the server may not start until that is fixed.", saved])
+                .joined(separator: " ")
+        case .endsTerminals(let terminals):
+            return [why, Self.terminals(terminals), "Kernels that can be kept keep running."]
+                .compactMap { $0 }.joined(separator: " ")
+        case .endsKernels(let count):
+            let lost = count == 1
+                ? "1 kernel can’t be kept across the restart; restarting stops it and clears its variables."
+                : "\(count) kernels can’t be kept across the restart; restarting stops them and clears their variables."
+            return [why, lost, "Other kernels keep running.", saved]
+                .joined(separator: " ")
         }
-        return why + " " + kernels + " Saved notebooks are not affected."
+    }
+
+    private static let saved = "Saved notebooks are not affected."
+
+    /// What a full restart ends.
+    private static func losses(kernels: Int?, terminals: Int?) -> [String] {
+        var parts: [String] = []
+        switch kernels {
+        case nil:
+            parts.append("Kernels may be running on it; restarting stops them and clears their variables.")
+        case 0?:
+            break
+        case 1?:
+            parts.append("1 kernel is running on it; restarting stops it and clears its variables.")
+        case let count?:
+            parts.append("\(count) kernels are running on it; restarting stops them and clears their variables.")
+        }
+        if let sentence = Self.terminals(terminals) { parts.append(sentence) }
+        return parts
+    }
+
+    /// The server's message as one line of at most 300 characters.
+    private static func oneLine(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > 300 ? String(line.prefix(299)) + "…" : line
+    }
+
+    /// Nil when no terminal is open.
+    private static func terminals(_ count: Int?) -> String? {
+        switch count {
+        case nil: "Terminals may be open on it; restarting ends them."
+        case 0?: nil
+        case 1?: "1 terminal is open on it; restarting ends it."
+        case let count?: "\(count) terminals are open on it; restarting ends them."
+        }
     }
 
     /// Shows the alert and answers whether to restart now. UI tests answer
     /// `Later` without showing it.
     @MainActor
-    static func ask(_ stale: StaleBackgroundServer, kernelCount: Int?) -> Bool {
+    static func ask(_ stale: StaleBackgroundServer, _ question: StaleServerQuestion) -> Bool {
         if UITestHarness.isActive { return false }
+        return alert(for: stale, question).runModal() == .alertFirstButtonReturn
+    }
+
+    /// The first button restarts. It is the default except when the new
+    /// version may not start.
+    @MainActor
+    static func alert(for stale: StaleBackgroundServer, _ question: StaleServerQuestion) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = title(for: stale)
-        alert.informativeText = message(for: stale, kernelCount: kernelCount)
-        alert.addButton(withTitle: restartButton)
-        alert.addButton(withTitle: laterButton)
-        return alert.runModal() == .alertFirstButtonReturn
+        alert.informativeText = message(for: stale, question)
+        let restart = alert.addButton(withTitle: restartButton)
+        let later = alert.addButton(withTitle: laterButton)
+        if case .restartMayNotStart = question {
+            restart.keyEquivalent = ""
+            later.keyEquivalent = "\r"
+        }
+        return alert
     }
 }
 #endif

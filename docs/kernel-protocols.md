@@ -104,6 +104,12 @@ output whose bundle holds the MIME type
 `status` is `"ok"` or `"error"`. An error adds `error` (a string), and
 `results` holds what the cells published before it. `"save": "copy"` in
 the request adds `copy`, the path of the executed notebook under `runs/`.
+`POST /api/notebooks/run` and `notebooks.run` also add `run_id`, the run's
+id in the [run ledger](reference.md#run-ledger), when the run was recorded.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 ## Table output
 

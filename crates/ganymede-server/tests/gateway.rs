@@ -2,7 +2,10 @@
 //! a second Ganymede server with in-process kernels).
 #![cfg(feature = "gateway")]
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
 use ganymede_kernel_host::protocol::{content::ExecuteRequest, ws::v1, Channel, Message};
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
@@ -81,6 +84,7 @@ async fn call(
 async fn serve_with(cfg: Config, startup: Startup) -> (String, tokio::sync::mpsc::Sender<()>) {
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
+    temp_data_dir();
     tokio::spawn(run_with(
         cfg,
         Startup {

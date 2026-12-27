@@ -383,6 +383,10 @@ final class PageModel {
     /// Whether the person has had a command queued or run on the page
     /// (#1224): a window that restores its tabs late then keeps this page.
     @ObservationIgnored private(set) var usedByPerson = false
+    /// Mac only (iPad neither sets nor reads it): whether the window dropped
+    /// the page's tab, so nothing the page is asked to do happens. A menu's
+    /// focused page can be one for a moment (#1286).
+    @ObservationIgnored var isRetired = false
     /// The commands the app sends on its own, or to keep the page in step
     /// with its chrome. Every other command counts as the person's.
     private static let appCommands: Set<String> = [

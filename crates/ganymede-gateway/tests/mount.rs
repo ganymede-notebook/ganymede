@@ -2,9 +2,12 @@
 //! Ganymede server forwards an allowlist of routes to another one (kernels
 //! are in-process fakes), or to a stand-in that records what it was sent.
 
+mod common;
+
 use async_trait::async_trait;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
+use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
 use ganymede_gateway::mount::Machines;
 use ganymede_kernel_host::protocol::{
@@ -100,6 +103,7 @@ async fn start_with(adjust: impl FnOnce(&mut Config), machines: Machines) -> Ser
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
     let machines = Arc::new(machines);
     let fakes = Arc::new(Fakes);
+    temp_data_dir();
     tokio::spawn(run_with(
         cfg,
         Startup {
@@ -2749,4 +2753,34 @@ async fn a_session_never_accepted_and_older_than_the_delay_is_replaced_once() {
     // The new one is fresh again: no further login.
     assert_eq!(get(&local, url).send().await.unwrap().status(), 403);
     assert_eq!(jl_counts(&jl), (2, 2));
+}
+
+/// The run records are forwarded (#1303): the list with its query, and one
+/// record.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_run_records_are_forwarded() {
+    let (addr, log) = stand_in().await;
+    let local = start(|_| {}).await;
+    local
+        .machines
+        .add("m", &format!("http://{addr}/"), None)
+        .unwrap();
+    for (method, path) in [
+        (reqwest::Method::GET, "api/runs?status=ok&limit=2"),
+        (reqwest::Method::GET, "api/runs/abc"),
+        (reqwest::Method::DELETE, "api/runs/abc"),
+    ] {
+        let resp = request(&local, method, &format!("/machines/m/{path}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "{path}");
+    }
+    let sent: Vec<(String, String)> = seen(&log).into_iter().map(|s| (s.method, s.uri)).collect();
+    let want = [
+        ("GET", "/api/runs?status=ok&limit=2"),
+        ("GET", "/api/runs/abc"),
+        ("DELETE", "/api/runs/abc"),
+    ];
+    assert_eq!(sent, want.map(|(m, u)| (m.to_string(), u.to_string())));
 }

@@ -29,7 +29,8 @@ final class ScreenshotUITests: GanymedeUITestCase {
             openPath: "2026-11-09-fremont-bridge.ipynb",
             windowSize: "1280x820"
         )
-        waitForNotebookOpen(timeout: 30)
+        // It opens as a journal, where Run is dimmed (#1264).
+        waitFor(element("journal-view-picker"), timeout: 30)
         waitForTextInWebView("Fremont Bridge", timeout: 25)
         trustNotebookIfPromptedMac()
 

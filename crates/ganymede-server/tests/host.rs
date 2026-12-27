@@ -16,7 +16,7 @@ use ganymede_kernel_host::{
 };
 use ganymede_server::host::Owner;
 use ganymede_server::host::{HostApi, HostConfig};
-use ganymede_server::AppState;
+use ganymede_server::{build_router, AppState};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -120,6 +120,7 @@ fn state_with(
         lsp: None,
         mcp: None,
         metrics: Default::default(),
+        runs: Default::default(),
         host: Default::default(),
         machines: Default::default(),
         mounts: Default::default(),
@@ -1885,6 +1886,57 @@ async fn a_replaced_file_renamed_through_the_server_loses_its_grant() {
     let (s, v) = http(&app, "GET", "/api/host/grants/home.ipynb", None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["grant"], json!({}));
+}
+
+/// `notebooks.run` records its run (#1303) as the calling notebook's, and
+/// `record: false` leaves it out.
+#[tokio::test]
+async fn a_notebooks_run_is_recorded_under_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    notebooks(dir.path());
+    let nb = json!({"cells": [], "nbformat": 4, "nbformat_minor": 5,
+        "metadata": {"kernelspec": {"name": "fake", "display_name": "Fake"}}});
+    std::fs::write(dir.path().join("r.ipynb"), nb.to_string()).unwrap();
+    let mut state = state(dir.path());
+    state.runs = Arc::new(ganymede_server::ledger::Ledger::at(
+        data.path().join("runs.db"),
+    ));
+    let session = state
+        .sessions
+        .create(SessionCreate {
+            path: "index.ipynb".into(),
+            name: None,
+            type_: Some("notebook".into()),
+            kernel: Default::default(),
+        })
+        .await
+        .unwrap();
+    let caller = Caller {
+        kernel_id: session.kernel.id.clone(),
+    };
+    let config = HostConfig {
+        run: vec![String::new()],
+        ..Default::default()
+    };
+    let api = HostApi::new(state.clone(), &config);
+    let app = build_router(state);
+
+    let quiet = json!({"path": "r.ipynb", "record": false});
+    let ran = api.call(&caller, "notebooks.run", quiet).await.unwrap();
+    assert!(ran.get("run_id").is_none(), "{ran}");
+    let ran = api
+        .call(&caller, "notebooks.run", json!({"path": "r.ipynb"}))
+        .await
+        .unwrap();
+    let (status, listed) = http(&app, "GET", "/api/runs?caller=notebook", None).await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["runs"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["runs"][0]["id"], ran["run_id"]);
+    assert_eq!(
+        listed["runs"][0]["caller"],
+        json!({"kind": "notebook", "name": "index.ipynb"})
+    );
 }
 
 /// Between a restart's kernels being adopted and its sessions, a kernel has

@@ -924,6 +924,16 @@ pub fn file_ids_db() -> Option<std::path::PathBuf> {
     Some(ganymede_kernel_host::kernelspec::jupyter_user_data_dir()?.join("ganymede_file_ids.db"))
 }
 
+/// The run ledger's database ([`crate::ledger`]), shared by every root.
+pub fn runs_db() -> Option<std::path::PathBuf> {
+    Some(ganymede_kernel_host::kernelspec::jupyter_user_data_dir()?.join("ganymede_runs.db"))
+}
+
+/// The ledger kept in [`runs_db`]; off without a Jupyter data dir.
+fn run_ledger() -> Arc<crate::ledger::Ledger> {
+    Arc::new(runs_db().map(crate::ledger::Ledger::at).unwrap_or_default())
+}
+
 /// The host API without a listener (`docs/host-api.md`): how
 /// `ganymede execute` answers its kernels' calls. API paths are relative
 /// to `root_dir`; the grants are a notebook's own, kept with the file ids
@@ -997,6 +1007,7 @@ impl LocalHost {
             lsp: None,
             mcp: None,
             metrics: Default::default(),
+            runs: run_ledger(),
             host: Arc::new(cfg.host.clone()),
             machines: Default::default(),
             mounts: Default::default(),
@@ -1042,7 +1053,9 @@ impl LocalHost {
 
     /// Stop any run kernels still going.
     pub async fn shutdown(&self) {
+        self.state.runs.server_stopping();
         self.state.kernels.shutdown_all().await;
+        self.state.runs.settle(RUNS_SETTLE).await;
     }
 }
 
@@ -1654,6 +1667,7 @@ pub async fn run_with(
             )
         }),
         metrics: Default::default(),
+        runs: run_ledger(),
         host: Arc::new(cfg.host.clone()),
         machines: startup.machines.clone().unwrap_or_default(),
         mounts: mounts_registry.clone(),
@@ -1662,6 +1676,7 @@ pub async fn run_with(
         conns: conns.clone(),
         restart: restart_control,
     };
+    let runs = state.runs.clone();
 
     // Kept here for as long as the server runs: the manager holds it
     // weakly, since it holds the state that holds the manager.
@@ -1928,6 +1943,11 @@ pub async fn run_with(
     }
     #[cfg(unix)]
     drop(kernel_providers);
+    // For a restart too: the `exec` ends this image, and with it a write
+    // under way or left to try again. It has no run to cut short.
+    if restart.is_some() {
+        runs.settle(RUNS_SETTLE).await;
+    }
     #[cfg(all(unix, feature = "subprocess"))]
     if let (Some(request), Some(program)) = (restart, &in_place) {
         // Returns only if the restart doesn't happen.
@@ -1955,10 +1975,17 @@ pub async fn run_with(
     }
     #[cfg(all(unix, feature = "subprocess"))]
     drop(kept_listener);
+    runs.server_stopping();
     kernels.shutdown_all().await;
+    // Runs cut short by that write their records before the process may go.
+    runs.settle(RUNS_SETTLE).await;
     drop(host);
     Ok(())
 }
+
+/// How long runs still going when their kernels are shut down get to write
+/// their records.
+const RUNS_SETTLE: Duration = Duration::from_secs(5);
 
 /// What [`run_with`] does as it stops serving, before anything is stopped:
 /// the clients are told first, then the server drains, then the kernels go.

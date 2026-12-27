@@ -14,7 +14,7 @@
     "build:quicklook": "vite build --mode quicklook",
     "build:runner": "vite build --mode runner",
     "preview": "vite preview",
-    "check": "tsc -p . && tsc -p e2e && tsc -p packages/agent && node scripts/check-notes.mjs && node scripts/check-unreleased.mjs && node scripts/device-table.mjs && npm run lint && npm run format:check",
+    "check": "tsc -p . && tsc -p e2e && tsc -p packages/agent && tsc -p packages/probe && node scripts/check-notes.mjs && node scripts/check-unreleased.mjs && node scripts/device-table.mjs && npm run lint && npm run format:check",
     "check:agent-reference": "node scripts/check-agent-reference.mjs",
     "lint": "eslint . --max-warnings 0 && node scripts/check-disable-reasons.mjs",
     "format": "prettier --write .",
@@ -119,7 +119,8 @@
   },
   "workspaces": [
     "packages/agent",
-    "packages/device"
+    "packages/device",
+    "packages/probe"
   ],
   "license": "MIT",
   "overrides": {

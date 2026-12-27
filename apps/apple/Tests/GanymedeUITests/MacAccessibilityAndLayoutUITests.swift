@@ -206,7 +206,7 @@ final class MacAccessibilityAndLayoutUITests: MacMachineUITestCase {
         let rows = (1...3).map { r in "| " + (1...12).map { "r\(r)c\($0) value" }.joined(separator: " | ") + " |" }
         try putInApp("journal.ipynb", cells: [markdownCell(([header, rule] + rows).joined(separator: "\n"))],
                      metadata: ["ganymede": ["journal": true]])
-        try openOnThisMac("journal.ipynb")
+        try openOnThisMac("journal.ipynb", waitForRun: false)
         let web = app.webViews.firstMatch
         XCTAssertTrue(waitUntil(timeout: 20) { self.hasText("r2c5 value", in: web) }, "The journal shows the table")
         let table = web.tables.firstMatch
@@ -294,9 +294,8 @@ final class MacAccessibilityAndLayoutUITests: MacMachineUITestCase {
         waitFor(statusBar, timeout: 10)
         waitFor(sidebar, timeout: 10)
 
-        app.menuBars.menuBarItems["View"].click()
         let fullScreen = app.menuBars.menuItems.matching(identifier: "toggleFullScreen:").firstMatch
-        waitFor(fullScreen, timeout: 5).click()
+        openMenu("View", showing: fullScreen, named: "Enter Full Screen").click()
         let window = app.windows.firstMatch
         let screen = try XCTUnwrap(NSScreenFrame.main)
         XCTAssertTrue(waitUntil(timeout: 10) { window.frame.width >= screen.width - 1 }, "The window goes full screen")
@@ -321,8 +320,7 @@ final class MacAccessibilityAndLayoutUITests: MacMachineUITestCase {
         // full screen there. Hovering at the top of the screen shows it.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).hover()
         pause(1.5)
-        app.menuBars.menuBarItems["View"].click()
-        waitFor(app.menuBars.menuItems.matching(identifier: "toggleFullScreen:").firstMatch, timeout: 5).click()
+        openMenu("View", showing: fullScreen, named: "Exit Full Screen").click()
         XCTAssertTrue(waitUntil(timeout: 10) { window.frame.width < screen.width - 1 }, "The window leaves full screen")
         pause(1.5)
 

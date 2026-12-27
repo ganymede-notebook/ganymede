@@ -181,6 +181,78 @@ final class MacWorkspaceUITests: GanymedeUITestCase {
                 ).firstMatch.exists
         }
     }
+
+    /// A run link asks first (#1335): Cancel runs nothing and answers
+    /// `x-cancel`; Run runs the notebook, and its failing cell's message
+    /// goes back in `x-error`.
+    func testARunLinkAsksFirstAndSendsBackAFailingCellsMessage() throws {
+        let ran = rootDir.appendingPathComponent("ran.txt", isDirectory: false)
+        let notebook = try writeNotebook(relativePath: "linked.ipynb", cells: [
+            codeCell("""
+            (await import("node:fs")).writeFileSync(\(String(reflecting: ran.path)), "ran");
+            throw new Error("link-cell-failed");
+            """),
+        ])
+        launchApp(windowSize: "1000x700")
+        waitFor(element("folder-sidebar"), timeout: 25)
+
+        var link = URLComponents()
+        link.scheme = "ganymede"
+        link.host = "x-callback-url"
+        link.path = "/run"
+        link.queryItems = [
+            URLQueryItem(name: "path", value: notebook.path),
+            URLQueryItem(name: "x-success", value: "ganymede-uitest://success"),
+            URLQueryItem(name: "x-error", value: "ganymede-uitest://error"),
+            URLQueryItem(name: "x-cancel", value: "ganymede-uitest://cancel"),
+        ]
+        let url = try XCTUnwrap(link.url)
+
+        try openInBuiltApp(url)
+        waitFor(runLinkPrompt(for: "linked.ipynb"), timeout: 15)
+        XCTAssertEqual(sentCallbacks(), [], "Nothing is answered before the prompt is")
+        app.dialogs.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(waitUntil(timeout: 10) { self.sentCallbacks().count == 1 }, "Cancel is answered")
+        XCTAssertEqual(sentCallbacks(), ["ganymede-uitest://cancel"])
+        // Time for a run that shouldn't have started to show itself.
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), "Cancel runs nothing")
+
+        try openInBuiltApp(url)
+        waitFor(runLinkPrompt(for: "linked.ipynb"), timeout: 15)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), "Nothing runs before the yes")
+        app.dialogs.buttons["Run"].firstMatch.click()
+        XCTAssertTrue(waitUntil(timeout: 60) { self.sentCallbacks().count == 2 }, "The run is answered")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ran.path), "Run runs the cell")
+        let answer = try XCTUnwrap(sentCallbacks().last.flatMap(URLComponents.init(string:)))
+        XCTAssertEqual(answer.host, "error")
+        let message = answer.queryItems?.first { $0.name == "errorMessage" }?.value
+        XCTAssertTrue(message?.contains("link-cell-failed") == true, "errorMessage is the cell's: \(message ?? "none")")
+    }
+
+    private func runLinkPrompt(for name: String) -> XCUIElement {
+        let title = "Run “\(name)” from a link?"
+        return app.dialogs.staticTexts
+            .matching(NSPredicate(format: "value == %@ OR label == %@", title, title)).firstMatch
+    }
+
+    /// The x-callback answers the app would have opened, oldest first.
+    private func sentCallbacks() -> [String] {
+        let file = rootDir.appendingPathComponent("sent-callbacks.txt", isDirectory: false)
+        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    /// Hands `url` to the app under test, whichever app takes its scheme.
+    private func openInBuiltApp(_ url: URL) throws {
+        let builtApp = try XCTUnwrap(Self.builtAppURL(), "Could not locate built Ganymede.app")
+        let openProc = Process()
+        openProc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        openProc.arguments = ["-a", builtApp.path, url.absoluteString]
+        try openProc.run()
+        openProc.waitUntilExit()
+        XCTAssertEqual(openProc.terminationStatus, 0)
+    }
+
     // MARK: - Reopen at launch (#1224)
 
     /// Two notebook tabs in one window and a third in another, ⌘Q, a
@@ -275,10 +347,9 @@ final class MacWorkspaceUITests: GanymedeUITestCase {
             "both tabs are back, not \(elements("workspace-tab").count)")
         waitFor(sidebar, timeout: 15)
         waitFor(panel, timeout: 15)
-        app.menuBars.menuBarItems["View"].click()
-        XCTAssertTrue(
-            app.menuBars.menuBarItems["View"].menuItems["Enter Zen Mode"].waitForExistence(timeout: 5),
-            "Zen mode is off")
+        // Fails, with the menu's name, if Enter Zen Mode never shows: Zen
+        // mode came back on.
+        openMenu("View", showing: "Enter Zen Mode")
         app.typeKey(.escape, modifierFlags: [])
     }
 

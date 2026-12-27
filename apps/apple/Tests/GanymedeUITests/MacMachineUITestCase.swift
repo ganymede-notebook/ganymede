@@ -281,24 +281,7 @@ class MacMachineUITestCase: GanymedeUITestCase {
     /// test server, and waits until it has. A start brings it back on the
     /// same address, token and folders.
     func controlServer(_ action: String, file: StaticString = #filePath, line: UInt = #line) throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let control = env["UITEST_SERVER_CONTROL_URL"], !control.isEmpty,
-              let token = env["UITEST_SERVER_CONTROL_TOKEN"], !token.isEmpty,
-              let url = URL(string: "\(control)/\(action)")
-        else {
-            throw XCTSkip("Run through apps/apple/scripts/run-uitests.sh to stop and start the machine's server")
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 45
-        request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
-        let sem = DispatchSemaphore(value: 0)
-        var status = 0
-        URLSession.shared.dataTask(with: request) { _, response, _ in
-            status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            sem.signal()
-        }.resume()
-        _ = sem.wait(timeout: .now() + 47)
+        let status = try RemoteTestConfig.controlServer(action)
         XCTAssertEqual(status, 200, "run-uitests.sh didn't \(action) the server", file: file, line: line)
         stopped = action == "stop"
         if action == "start" {
@@ -328,15 +311,6 @@ class MacMachineUITestCase: GanymedeUITestCase {
         )
         if openPath == nil { waitFor(element("folder-sidebar"), timeout: 25) }
         return application
-    }
-
-    /// Brings the app under test forward if another app took the front:
-    /// its menus need it there.
-    func ensureForeground() {
-        if app.state != .runningForeground {
-            app.activate()
-            _ = app.wait(for: .runningForeground, timeout: 5)
-        }
     }
 
     /// The place menu of the window in front.
@@ -396,8 +370,8 @@ class MacMachineUITestCase: GanymedeUITestCase {
 
     /// Opens `name` (in this test's folder) on This Mac, in `appearance`.
     /// `waitForRun` waits for Run to enable; a journal opening in its
-    /// journal view leaves Run dimmed on macOS 26, so its test waits for
-    /// the view control instead.
+    /// journal view leaves Run dimmed, so its test waits for the view
+    /// control instead.
     func openOnThisMac(
         _ name: String, appearance: String? = nil, windowSize: String = "1000x700",
         keepState: Bool = false, waitForRun: Bool = true
@@ -446,22 +420,6 @@ class MacMachineUITestCase: GanymedeUITestCase {
         !textSnapshots(text, in: root, exact: exact).isEmpty
     }
 
-    /// A menu bar menu's item, by title.
-    func menuItem(_ menu: String, _ title: String) -> XCUIElement {
-        app.menuBars.menuBarItems[menu].menuItems[title].firstMatch
-    }
-
-    /// Opens `menu` in the menu bar.
-    func openMenu(_ menu: String) {
-        ensureForeground()
-        app.menuBars.menuBarItems[menu].click()
-    }
-
-    func closeMenus() {
-        app.typeKey(.escape, modifierFlags: [])
-        app.typeKey(.escape, modifierFlags: [])
-    }
-
     /// Adds a remote in Settings › Remotes, open in `settings`: its name,
     /// server URL and token, as a person types them.
     func addRemote(in settings: XCUIElement, name: String, url: String, token: String) {
@@ -496,4 +454,61 @@ class MacMachineUITestCase: GanymedeUITestCase {
         return window
     }
 }
+/// Menu bar helpers, for every macOS UI test.
+extension GanymedeUITestCase {
+    /// Brings the app under test forward if another app took the front:
+    /// its menus need it there.
+    func ensureForeground() {
+        if app.state != .runningForeground {
+            app.activate()
+            _ = app.wait(for: .runningForeground, timeout: 5)
+        }
+    }
+
+    /// A menu bar menu's item, by title.
+    func menuItem(_ menu: String, _ title: String) -> XCUIElement {
+        app.menuBars.menuBarItems[menu].menuItems[title].firstMatch
+    }
+
+    /// Opens `menu` in the menu bar.
+    func openMenu(_ menu: String) {
+        ensureForeground()
+        app.menuBars.menuBarItems[menu].click()
+    }
+
+    /// Opens `menu` and waits for its `title` item, opening it again if the
+    /// menu didn't show it: a click on the menu bar can open no menu while
+    /// the app keeps running (#1351). If the app is gone after a wait, it
+    /// fails without trying again and says so, since opening the menu again
+    /// can't help (the crash is #1361).
+    @discardableResult
+    func openMenu(_ menu: String, showing title: String, timeout: TimeInterval = 5) -> XCUIElement {
+        openMenu(menu, showing: menuItem(menu, title), named: title, timeout: timeout)
+    }
+
+    /// Opens `menu` and waits for `item`, as the title form does, for an
+    /// item found another way, such as by its action's identifier.
+    @discardableResult
+    func openMenu(
+        _ menu: String, showing item: XCUIElement, named name: String, timeout: TimeInterval = 5
+    ) -> XCUIElement {
+        for _ in 0..<3 {
+            openMenu(menu)
+            if item.waitForExistence(timeout: timeout) { return item }
+            guard app.state != .notRunning else {
+                XCTFail("the app quit while opening \(menu)")
+                return item
+            }
+            closeMenus()
+        }
+        XCTFail("\(menu) › \(name) never showed")
+        return item
+    }
+
+    func closeMenus() {
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+    }
+}
+
 #endif

@@ -48,6 +48,8 @@ clap.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 anyhow.workspace = true
+# The run ledger (ganymede_runs.db).
+rusqlite.workspace = true
 tempfile.workspace = true
 json5 = "1.3"
 hmac.workspace = true

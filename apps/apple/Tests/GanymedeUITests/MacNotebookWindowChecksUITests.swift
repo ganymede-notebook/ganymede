@@ -440,8 +440,8 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
             "type": "notebook", "format": "json",
             "content": notebookJSON(cells: [logCell("x", "y")], metadataExtra: ["ganymede": ["journal": true]]),
         ])
-        try openOnThisMac("journal.ipynb")
-        waitFor(element("journal-view-picker"), timeout: 15)
+        try openOnThisMac("journal.ipynb", waitForRun: false)
+        waitFor(element("journal-view-picker"), timeout: 30)
         key("t", .command)
         XCTAssertTrue(waitUntil(timeout: 10) { self.tabCount == 2 }, "A second tab")
         let row = sidebarRow("rows.csv", in: element("folder-sidebar"))
@@ -494,7 +494,7 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { !self.pageShows("This notebook asks to run other notebooks") },
                       "The sheet closes")
         waitForDisappear(access, timeout: 15)
-        recordShift(before)
+        assertGroupStayed(before)
     }
 
     // MARK: Trust and Access in the toolbar
@@ -505,11 +505,15 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         ["run-button", "share-menu", "more-menu", "inspector-toggle"].map { element($0).frame.minX }
     }
 
-    /// Notes in the test's log how far the group moved from `before`.
-    private func recordShift(_ before: [CGFloat]) {
+    /// #1267: the group's edges are where they were `before`. On macOS 26
+    /// the capsule left of them going away moves Run's edge, and only that
+    /// one, by 2 pt; the bug moved all four by 36.
+    private func assertGroupStayed(_ before: [CGFloat], file: StaticString = #filePath, line: UInt = #line) {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         let after = groupEdges()
-        XCTContext.runActivity(named: "The group's edges: \(before) → \(after)") { _ in }
+        for (old, new) in zip(before, after) {
+            XCTAssertEqual(old, new, accuracy: 2, "The group's edges: \(before) → \(after)", file: file, line: line)
+        }
     }
 
     /// #1200 (#399): Trust shows only for an untrusted notebook, left of the
@@ -533,18 +537,14 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { confirm.exists || sheetConfirm.exists }, "Trust asks first")
         (confirm.exists ? confirm : sheetConfirm).click()
         waitForDisappear(trust, timeout: 10)
-        // The line says nothing else shifts; on the m4mini the group moves
-        // 36 pt as Trust goes (see the dev log), so that isn't asserted.
-        recordShift(before)
+        assertGroupStayed(before)
     }
 
     // MARK: Share
 
     /// #1200 (#399, #620): the toolbar's Share menu: Download Notebook…,
     /// Export As › Markdown… and Script…, and Publish as Web Page… each open
-    /// with a notebook in front. (With none, the line expects it dimmed; on
-    /// the m4mini it stays enabled and opens, so that half isn't asserted:
-    /// see the dev log.)
+    /// with a notebook in front.
     func testTheShareMenuWorksWithANotebook() throws {
         try putNotebook("share.ipynb", cells: [markdownCell("# Shared"), logCell("x", "y")])
         try openOnThisMac("share.ipynb")
@@ -572,6 +572,40 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         pick(["Export As", "Markdown…"], opens: savePanel, "a save panel")
         pick(["Export As", "Script…"], opens: savePanel, "a save panel")
         pick(["Publish as Web Page…"], opens: { savePanel() || self.pageShows("Publish") }, "its sheet")
+    }
+
+    /// #1264: with the start page in front there is nothing to share, so
+    /// Share is dimmed and a click opens no menu; a notebook enables it.
+    func testTheShareMenuIsOffOnTheStartPage() throws {
+        try putNotebook("share.ipynb", cells: [logCell("x", "y")])
+        launchApp(root: try folderOnThisMac(), windowSize: "1000x700")
+        ensureForeground()
+        let row = sidebarRow("share.ipynb", in: element("folder-sidebar"))
+        waitFor(row, timeout: 25)
+        let share = element("share-menu")
+        waitForDisabled(share, timeout: 15)
+        share.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        // Its own items: File has a Download Notebook… too.
+        let download = share.menuItems["Download Notebook…"].firstMatch
+        XCTAssertFalse(download.waitForExistence(timeout: 2), "A click on the dimmed Share opens nothing")
+        row.click()
+        waitForNotebookOpen(timeout: 30)
+        waitForEnabled(share, timeout: 15)
+        share.click()
+        waitFor(download, timeout: 5)
+        key(.escape)
+    }
+
+    /// #1286: ⌘N on the start page opens the notebook in its tab.
+    func testCommandNOnTheStartPageUsesItsTab() throws {
+        try putNotebook("here.ipynb", cells: [logCell("x", "y")])
+        launchApp(root: try folderOnThisMac(), windowSize: "1000x700")
+        ensureForeground()
+        waitFor(sidebarRow("here.ipynb", in: element("folder-sidebar")), timeout: 25)
+        waitForDisabled(element("share-menu"), timeout: 15)
+        key("n", .command)
+        waitForNotebookOpen(timeout: 30)
+        XCTAssertEqual(tabCount, 1, "No second tab")
     }
 
     // MARK: Find

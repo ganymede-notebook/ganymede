@@ -32,6 +32,7 @@ export default defineConfig({
     include: [
       'src/**/*.test.{ts,tsx}',
       'packages/agent/src/**/*.test.ts',
+      'packages/probe/src/**/*.test.ts',
       'scripts/**/*.test.mjs',
       'e2e/**/*.test.ts',
     ],

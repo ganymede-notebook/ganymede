@@ -350,6 +350,7 @@ final class BackgroundServerRoutingTests: XCTestCase {
 
         func scan() async -> ThisMacScanResult { scanResult }
         func scanNow() -> ThisMacScanResult { scanResult }
+        func serverStart(pid: Int32) -> BackgroundServerStart { .gone }
         func watch(pid: Int32, exit: @escaping @MainActor @Sendable () -> Void) -> any ThisMacWatch {
             exits.append((pid, { exit() }))
             return DummyWatch()
