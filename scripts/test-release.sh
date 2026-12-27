@@ -85,7 +85,7 @@ new_repo() {
   # landing page's free form (#491).
   printf '# Real\n\n> [!NOTE]\n> **Unreleased.** Real note.\n' > docs/real.md
   # shellcheck disable=SC2016 # literal backticks
-  printf '```md\n> [!NOTE]\n> **Unreleased.** Template.\n```\n\nKeep `**Unreleased.**` as is.\n\nThe words **Unreleased.** in prose.\n' \
+  printf '```md\n> [!NOTE]\n> **Unreleased.** Template.\n```\n\nKeep `**Unreleased.**` as is.\n\nThe words **Unreleased.** in prose.\n\n> Keep `**Unreleased.**` in code.\n' \
     > docs/development.md
   echo '<p>Unreleased. Landing note.</p>' > site/index.html
   git add -A
@@ -156,6 +156,7 @@ check "lists real notes (#491)" says '^docs/real.md:4:'
 check "lists the landing page" says '^site/index.html:1:'
 check "not the template or prose (#491)" silent_on 'docs/development.md:'
 pushed=$(git rev-parse HEAD)
+check "main is put back on origin's" test "$(git rev-parse main)" = "$(git rev-parse origin/main)"
 
 : > "$STATE/fail-pr"
 release minor --execute

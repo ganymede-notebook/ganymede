@@ -34,6 +34,18 @@ test('try? on a Keychain or secret store write or delete', () => {
     'try? await self.secretStore.delete(account)',
     'try? kc?.secrets.write(v, to: a)',
     'try? keychain.remove(x)',
+    'try? tokenStore.delete(a)',
+    'try? store.setToken(t, for: id)',
+    'try? store.keychain().set(a)',
+    'try? vault.savePassword(p)',
+    'try? secrets.save(a)',
+    'try? secrets.add(a)',
+    'try? secrets.update(a)',
+    'try? secrets.replace(a)',
+    'try? secrets.store(a)',
+    'try? SecItemAdd(q, nil)',
+    'try? SecItemUpdate(q, a)',
+    'try? await SecItemDelete(q)',
   ]) {
     assert.equal(hits('keychain-try', source), 1, source)
   }
@@ -41,6 +53,9 @@ test('try? on a Keychain or secret store write or delete', () => {
     'try secrets.set(a, b)',
     'try? secrets.read(a)',
     'try? defaults.set(a)',
+    'try? store.save(remotes)',
+    'try? store.move(from: a, to: b)',
+    'guard (try? secrets.set(a, b)) == nil else { return }',
     'guard (try? secrets.set(a, b)) != nil else { return }',
     '// try? Keychain.set(a, b)',
     'let s = "try? secrets.delete(a)"',
@@ -56,6 +71,12 @@ test('a fixed sleep in a test', () => {
     'func testA() {\n  usleep(5)\n}',
     'func testA() {\n  while x { y() }\n  usleep(5)\n}',
     'func testA() {\n  wait(for: [e])\n  if a {\n    usleep(5)\n  }\n}',
+    'func testA() {\n  sleep(2)\n}',
+    'func testA() async {\n  try await ContinuousClock().sleep(for: .seconds(1))\n}',
+    'func testStopWaitsUntilDone() {\n  usleep(5)\n}',
+    'func testA() {\n  run(while: { x })\n  usleep(5)\n}',
+    'func testA() {\n  usleep(5) // allow-sleep: too short\n}',
+    'func testA() {\n  // allow-sleep: on the wrong line\n  usleep(5)\n}',
   ]) {
     assert.equal(hits('test-sleep', source), 1, source)
   }
@@ -64,6 +85,14 @@ test('a fixed sleep in a test', () => {
     'func testA() {\n  for _ in 0..<100 {\n    if done { break }\n    Thread.sleep(forTimeInterval: 0.05)\n  }\n}',
     'func testA() {\n  repeat {\n    usleep(5)\n  } while !done\n}',
     'func waitUntil(_ c: () -> Bool) {\n  usleep(5)\n}',
+    'func pollForIt() {\n  usleep(5)\n}',
+    'func eventually() {\n  usleep(5)\n}',
+    'func untilDone() {\n  usleep(5)\n}',
+    'func testA() {\n  outer: while x {\n    usleep(5)\n  }\n}',
+    'func testA() {\n  while !items.contains(where: { $0.ready }), Date() < end {\n    usleep(5)\n  }\n}',
+    'func testA() {\n  usleep(5) // allow-sleep: the debounce must elapse\n}',
+    'func sleep(for d: Duration) async throws {}',
+    'func testA() async {\n  await clock.sleep(for: d)\n}',
     'let js = "Thread.sleep(1)"',
   ]) {
     assert.equal(hits('test-sleep', source), 0, source)
@@ -72,6 +101,12 @@ test('a fixed sleep in a test', () => {
 })
 
 test('await inside an XCTest assertion', () => {
+  for (const name of [
+    '', 'Equal', 'NotEqual', 'True', 'False', 'Nil', 'NotNil', 'GreaterThan', 'GreaterThanOrEqual', 'LessThan',
+    'LessThanOrEqual', 'Identical', 'NotIdentical', 'ThrowsError', 'NoThrow',
+  ]) {
+    assert.equal(hits('assert-await', `XCTAssert${name}(await a())`), 1, name)
+  }
   assert.equal(hits('assert-await', 'XCTAssertEqual(await a.b(), 1)'), 1)
   assert.equal(hits('assert-await', 'XCTAssertTrue(\n  f(await c))'), 1)
   assert.equal(hits('assert-await', 'XCTAssertEqual(a, 1, "await")\nawait b()'), 0)
@@ -106,6 +141,21 @@ test('the baseline only shrinks', () => {
     assert.match(check(root)[0], /down to 0; lower it from 1/)
     rmSync(join(root, 'apps/apple/A.swift'))
     assert.match(check(root)[0], /lower it/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the device package is scanned, and build output is not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sources-'))
+  try {
+    for (const dir of ['apps/web/packages/device/swift', 'apps/apple/build', 'apps/apple/.build', 'apps/apple/DerivedData', 'apps/apple/node_modules']) {
+      mkdirSync(join(root, dir), { recursive: true })
+      writeFileSync(join(root, dir, 'A.swift'), 'do {} catch {}\n')
+    }
+    const errors = check(root)
+    assert.equal(errors.length, 1, errors.join('\n'))
+    assert.match(errors[0], /^apps\/web\/packages\/device\/swift\/A\.swift:1: empty-catch/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

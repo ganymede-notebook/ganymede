@@ -49,7 +49,10 @@ test('actions are pinned by commit', () => {
   fails(workflow('      - uses: a/b@v1\n'), /pin a\/b@v1/)
   fails(workflow('      - name: x\n        uses: "a/b@main"\n'), /pin a\/b@main/)
   fails(workflow('      - uses: docker://alpine:3\n'), /pin docker/)
+  passes(workflow(`      - uses: docker://alpine@sha256:${'b'.repeat(64)}\n`))
   fails('runs:\n  steps:\n    - uses: a/b@v1\n', /pin/, '.github/actions/x/action.yml')
+  fails('runs:\n  steps:\n    - uses: a/b@v1\n', /pin/, '.github/actions/x/action.yaml')
+  fails(workflow('      - uses: a/b@v1\n'), /pin/, '.github/workflows/a.yaml')
 })
 
 test('playwright system dependencies run under timeout', () => {
@@ -61,6 +64,11 @@ test('playwright system dependencies run under timeout', () => {
   fails(run('npx playwright install-deps chromium'), /under `timeout`/)
   fails(run('timeout 1m true; npx playwright install --with-deps'), /under `timeout`/)
   fails(run('npx playwright install \\\n            --with-deps'), /under `timeout`/)
+  const folded = (...more) => workflow(`      - run: >-\n${more.map((l) => `          ${l}\n`).join('')}`)
+  fails(folded('npx playwright install', '--with-deps'), /a\.yml:9: .*under `timeout`/)
+  passes(folded('timeout 5m npx playwright install', '--with-deps'))
+  // A more indented line keeps its newline, so the timeout doesn't reach it.
+  fails(folded('timeout 1m true', '  npx playwright install --with-deps'), /under `timeout`/)
 })
 
 test('another repository is checked out at a tag or commit', () => {
@@ -72,6 +80,18 @@ test('another repository is checked out at a tag or commit', () => {
   fails(checkout('          repository: o/r\n'), /check out o\/r/)
   fails(checkout('          repository: o/r\n          ref: main\n'), /check out o\/r/)
   fails(checkout('          repository: o/r # workflow-check: allow-branch\n'), /check out o\/r/)
+  passes(checkout('          repository: tlockney/ganymede\n'))
+  passes(checkout('          repository: o/r\n          ref: refs/tags/v1.2.3\n'))
+  passes(checkout('          repository: o/r\n          ref: v1.2.3-rc.1\n'))
+  passes(checkout('          repository: o/r\n          ref: main # workflow-check: allow-branch tests main\n'))
+  const named = (more) =>
+    workflow(`      - name: x\n        uses: actions/checkout@${SHA} # v7\n        with:\n${more}`)
+  fails(named('          repository: o/r\n'), /check out o\/r/)
+  passes(named('          repository: o/r\n          ref: v1.0.0\n'))
+  for (const flow of ['{ repository: o/r, ref: main }', '{fetch-depth: 2}']) {
+    fails(workflow(`      - uses: actions/checkout@${SHA} # v7\n        with: ${flow}\n`), /block style/)
+  }
+  passes(workflow(`      - uses: a/b@${SHA}\n        with: { a: 1 }\n`))
   // A ref in the next step doesn't count.
   fails(checkout(`          repository: o/r\n      - uses: a/b@${SHA}\n        with:\n          ref: v1.0.0\n`), /o\/r/)
 })
@@ -82,6 +102,16 @@ test('git clone of another repository', () => {
   passes(run('git clone https://github.com/o/r dir # workflow-check: allow-branch tests main'))
   fails(run('git clone --depth 1 https://github.com/o/r "$D"'), /check out o\/r/)
   fails(run('git clone -b main https://github.com/o/r.git'), /check out o\/r/)
+  passes(run('git clone -b v1.2.3 https://github.com/o/r.git'))
+  passes(run('git clone --branch=v1.2.3 git@github.com:o/r.git'))
+  passes(run('git clone https://github.com/tlockney/ganymede.git'))
+  fails(run('git clone git@github.com:o/r.git'), /check out o\/r/)
+  fails(run('git -c a=b clone https://github.com/o/r'), /check out o\/r/)
+  fails(run('git -C "$D" -c http.extraheader="A: b c" clone https://github.com/o/r'), /check out o\/r/)
+  fails(run('gh repo clone o/r'), /check out o\/r/)
+  fails(run('gh repo clone https://github.com/o/r.git "$D"'), /check out o\/r/)
+  passes(run('gh repo clone o/r -- --branch v1.2.3'))
+  passes(run('gh repo clone tlockney/ganymede'))
 })
 
 test('a root with nothing to check fails', () => {

@@ -82,28 +82,51 @@ export function strip(source) {
 
 const matches = (code, pattern) => [...code.matchAll(pattern)].map((m) => m.index)
 
-// `try?` on a call that writes to or deletes from the Keychain or a secret
-// store. Comparing the result with nil reads it, so that passes.
+// `try?` on a call that writes to or deletes from the Keychain or a secret or
+// token store, named by its receiver or by the method (`setToken`). Comparing the result with nil reads it, so that passes.
 function ignoredKeychain(code) {
-  const call =
-    /\btry\?\s*(?:await\s+)?[\w.?!]*?(?:keychain|secret)\w*[?!]?\.(?:set|save|write|delete|remove|add|update|replace|store)\w*\(|\btry\?\s*(?:await\s+)?SecItem(?:Add|Update|Delete)\b/gi
+  const verb = '(?:set|save|write|delete|remove|add|update|replace|store)'
+  const calls = [
+    `[\\w.?!]*?(?:keychain|secret|token)\\w*(?:\\(\\))?[?!]?\\.${verb}\\w*\\(`,
+    `[\\w.?!]*?\\b${verb}\\w*(?:keychain|secret|token|password)\\w*\\(`,
+    'SecItem(?:Add|Update|Delete)\\b',
+  ]
+  const call = new RegExp(`\\btry\\?\\s*(?:await\\s+)?(?:${calls.join('|')})`, 'gi')
   return matches(code, call).filter((at) => !/^[^\n]*\)\s*[!=]=\s*nil/.test(code.slice(at)))
 }
 
-// A sleep in a test, unless it paces a poll: inside a loop, or in a
-// function named for waiting.
-function fixedSleep(code, path) {
+// A comment on the sleep's line that says why the wait is deliberate.
+const ALLOW_SLEEP = /\/\/\s*allow-sleep:\s*\S.{8,}\S/
+
+// A sleep in a test, unless it paces a poll: inside a loop, or in a helper
+// (not a `test…` function) named for waiting.
+function fixedSleep(code, path, source) {
   if (!/(^|\/)Tests\//.test(path)) return []
-  return matches(code, /\b(?:Thread\.sleep|usleep|Task\.sleep)\b/g).filter((at) => {
+  const sleep = /\b(?:Thread\.sleep|usleep|Task\.sleep|ContinuousClock\(\)\.sleep)\b|(?<![\w.]|func )sleep\s*\(/g
+  const lines = source.split('\n')
+  return matches(code, sleep).filter((at) => {
+    if (ALLOW_SLEEP.test(lines[code.slice(0, at).split('\n').length - 1])) return false
     const open = []
     let header = 0
+    let parens = 0
     for (let i = 0; i < at; i++) {
-      if (code[i] === '{') open.push(code.slice(header, i))
-      if (code[i] === '}') open.pop()
-      if (code[i] === '{' || code[i] === '}') header = i + 1
+      if (code[i] === '(') parens++
+      else if (code[i] === ')') parens--
+      else if (code[i] === '{') {
+        open.push({ text: code.slice(header, i), header, parens })
+        header = i + 1
+        parens = 0
+      } else if (code[i] === '}') {
+        // A closure inside parentheses doesn't end the header around it.
+        const block = open.pop()
+        parens = block?.parens ?? 0
+        header = parens > 0 ? block.header : i + 1
+      }
     }
     return !open.some(
-      (h) => /(^|\n)[ \t]*(\w+:\s*)?(while|for|repeat)\b/.test(h) || /\bfunc\s+\w*(wait|poll|eventually|until)/i.test(h),
+      ({ text }) =>
+        /(^|\n)[ \t]*(\w+:\s*)?(while|for|repeat)\b/.test(text) ||
+        /\bfunc\s+(?!test)\w*(wait|poll|eventually|until)/i.test(text),
     )
   })
 }
@@ -134,11 +157,11 @@ function emptyCatch(code, path, source) {
 export const RULES = {
   'keychain-try': {
     find: ignoredKeychain,
-    message: 'use do/catch and report it: `try?` drops a failed Keychain write or delete (ganymede-ui#65, #535)',
+    message: 'use do/catch and report it: `try?` drops a failed Keychain write or delete (ganymede-ui#65, ganymede-ui#535)',
   },
   'test-sleep': {
     find: fixedSleep,
-    message: 'poll for the condition in a loop with a deadline instead of sleeping: a fixed wait flakes on CI (#1204)',
+    message: 'poll for the condition in a loop with a deadline instead of sleeping (a fixed wait flakes on CI, #1204), or end the line with `// allow-sleep: <reason>`',
   },
   'assert-await': {
     find: awaitInAssert,

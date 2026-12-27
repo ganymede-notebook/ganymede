@@ -20,13 +20,22 @@ const isBlank = (line) => /^\s*(#.*)?$/.test(line)
 // A value without its quotes or trailing comment.
 const value = (text) => text.replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2')
 
-// The lines with `\` continuations joined, each with its first line number.
+// The lines with `\` continuations and folded `run: >` blocks joined, each
+// with its first line number.
 function commands(lines) {
   const out = []
   for (let i = 0; i < lines.length; i++) {
-    const line = i + 1
+    let line = i + 1
     let text = lines[i]
     if (isBlank(text)) continue
+    if (/^\s*(-\s+)?run:\s*>[-+\d]*\s*(#.*)?$/.test(text) && i + 1 < lines.length) {
+      line = i + 2
+      text = lines[++i]
+      // YAML folds lines at the block's own indentation into one.
+      while (i + 1 < lines.length && !isBlank(lines[i + 1]) && indentOf(lines[i + 1]) === indentOf(lines[i])) {
+        text += ` ${lines[++i].trim()}`
+      }
+    }
     while (text.endsWith('\\') && i + 1 < lines.length) text = text.slice(0, -1) + lines[++i]
     out.push({ line, text })
   }
@@ -85,6 +94,10 @@ function checkouts(lines, report) {
     let end = i + 1
     while (end < lines.length && (isBlank(lines[end]) || indentOf(lines[end]) > indentOf(lines[start]))) end++
     const step = lines.slice(start, end)
+    if (step.some((l) => /^\s*(-\s+)?with:\s*\{/.test(l))) {
+      report(i + 1, 'write `with:` in block style, so its `repository` and `ref` can be checked (ganymede-ui#40)')
+      return
+    }
     const repoAt = step.findIndex((l) => /^\s*repository:/.test(l))
     if (repoAt < 0) return
     const repo = value(step[repoAt].replace(/^\s*repository:/, ''))
@@ -94,7 +107,10 @@ function checkouts(lines, report) {
     if (!FIXED_REF.test(value(refLine.replace(/^\s*ref:/, '')))) report(start + repoAt + 1, branchMessage(repo))
   })
   for (const { line, text } of commands(lines)) {
-    const clone = /\bgit clone\b.*github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?(?=["'\s]|$)/.exec(text)
+    // `git [-c a=b] clone <url>`, or `gh repo clone <url or owner/repo>`.
+    const clone =
+      /\bgit(?:\s+-[cC]\s+(?:"[^"]*"|'[^']*'|[^\s"'])+)*\s+clone\b.*github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?(?=["'\s]|$)/.exec(text) ??
+      /\bgh repo clone\s+["']?(?:\S*github\.com[/:])?([\w.-]+\/[\w.-]+?)(?:\.git)?(?=["'\s]|$)/.exec(text)
     if (!clone || clone[1] === SELF || ALLOW.test(text)) continue
     const ref = /\s(?:--branch|-b)[\s=]+(\S+)/.exec(text)
     if (!ref || !FIXED_REF.test(value(ref[1]))) report(line, branchMessage(clone[1]))

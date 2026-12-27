@@ -121,5 +121,99 @@ test('No test: with a reason, outside HTML comments', () => {
 test('releases and Dependabot are exempt', () => {
   passes(code, { TITLE: 'Release v1.2.3' })
   passes(code, { AUTHOR: 'dependabot[bot]' })
+  passes(code, { TITLE: 'Release 1.2.3' })
   fails(code, { TITLE: 'Released too early' })
+  fails(code, { TITLE: "Release a room's lock" })
+})
+
+test('docs, lockfiles and manifests under a test folder are no test', () => {
+  for (const path of [
+    'apps/web/e2e/README.md',
+    'e2e/wasm-smoke/Cargo.lock',
+    'e2e/wasm-smoke/Cargo.toml',
+    'apps/web/test/package.json',
+    'apps/apple/Tests/Package.swift',
+    'clients/python/tests/pyproject.toml',
+    'apps/web/packages/x/test/package-lock.json',
+  ]) {
+    fails({ ...code, [path]: 'x\n' })
+  }
+})
+
+test('test folders and Rust test files count', () => {
+  for (const path of [
+    'apps/web/src/test/fakes.ts',
+    'apps/web/packages/device/test/fixtures/a.ts',
+    'crates/x/src/tests.rs',
+    'crates/x/src/testing.rs',
+  ]) {
+    passes({ ...code, [path]: 'x\n' })
+  }
+})
+
+test('lines in a #[cfg(test)] module are test, not code', () => {
+  const rs = (top, inner, attrs = '#[cfg(test)]\n') =>
+    `fn a() {\n    ${top}\n}\n\n${attrs}mod tests {\n    fn helper() {\n        ${inner}\n    }\n}\n\nfn b() {}\n`
+  const file = 'crates/x/src/a.rs'
+  const before = { [file]: rs('one();', 'one();') }
+  passes({ [file]: rs('one();', 'two();') }, { before })
+  passes({ [file]: rs('two();', 'two();') }, { before })
+  fails({ [file]: rs('two();', 'one();') }, { before })
+  // After the module is code again.
+  fails({ [file]: rs('one();', 'one();').replace('fn b() {}', 'fn c() {}') }, { before })
+  for (const attrs of ['#[cfg(all(test, unix))]\n', '#[cfg(test)]\n#[allow(unused)]\n// why\n']) {
+    passes({ [file]: rs('one();', 'two();', attrs) }, { before: { [file]: rs('one();', 'one();', attrs) } })
+  }
+  // A comment after the closing brace still ends the module.
+  const closed = (inner) => ({ [file]: rs('one();', 'one();').replace('}\n\nfn b() {}', `} // tests\n\nfn ${inner}() {}`) })
+  fails(closed('c'), { before: closed('b') })
+  // Removing from the module is neither; nor is a comment in it a test.
+  passes({ [file]: rs('one();', '') }, { before })
+  fails({ [file]: rs('two();', '// c') }, { before })
+  // `mod tests;` and a one-line module don't swallow what follows.
+  for (const head of ['#[cfg(test)]\nmod tests;\n', '#[cfg(test)]\nmod tests {}\n']) {
+    fails({ [file]: `${head}fn a() {\n    two();\n}\n` }, { before: { [file]: `${head}fn a() {\n    one();\n}\n` } })
+  }
+})
+
+test('lockfiles, licences and screenshots need none', () => {
+  passes({
+    'apps/web/LICENSE': 'x\n',
+    'crates/x/Cargo.lock': 'x\n',
+    'apps/apple/Package.resolved': '{}\n',
+    'apps/web/screenshots/a.svg': '<svg/>\n',
+    'apps/web/a.png': '\0\0',
+  })
+})
+
+test('comments in CSS, TOML, YAML, Python, HTML and plists need none', () => {
+  passes({
+    'apps/web/a.css': '/* c */\n',
+    'crates/x/Cargo.toml': '# c\n',
+    'apps/apple/project.yml': '# c\n',
+    'plugins/p/a.yaml': '# c\n',
+    'clients/python/a.py': '# c\n',
+    'apps/web/index.html': '<!-- c -->\n',
+    'apps/apple/a.plist': '<!-- c -->\n',
+    'apps/apple/a.xml': '<!-- c -->\n',
+  })
+})
+
+test('an added assert counts only in Rust', () => {
+  fails({ 'apps/web/src/a.ts': 'assert!(a)\n' })
+})
+
+test('a file moved into the code is code', () => {
+  fails({ 'docs/a.sh': null, 'scripts/a.sh': 'echo\n' }, { before: { 'docs/a.sh': 'echo\n' } })
+})
+
+test("an external diff tool doesn't hide the lines, and a path is not a glob", () => {
+  fails(code, { GIT_EXTERNAL_DIFF: 'true' })
+  const out = fails({ 'apps/web/src/[a].ts': '// c\n', 'apps/web/src/a.ts': 'const a = 1\n' })
+  assert.doesNotMatch(out, /\[a\]/)
+})
+
+test('the reason is at least 10 characters', () => {
+  passes(code, { BODY: 'No test: 0123456789' })
+  fails(code, { BODY: 'No test: 012345678' })
 })

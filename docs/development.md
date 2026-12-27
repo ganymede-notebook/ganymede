@@ -237,8 +237,8 @@ prompt on known diffs and scores what it catches (on each change to
   rewrites each action in `.github/actions/` as a workflow and lints
   that (#1203); a finding names the rewritten file and prints the line.
   A pull request runs the job when it changes `.github/workflows/`,
-  `.github/actions/`, or that script or its test (the `changes` job's
-  `workflows` output); the schedule and manual runs lint everything. The
+  `.github/actions/`, or that script or `scripts/check-workflows.mjs`,
+  or either one's test (the `changes` job's `workflows` output); the schedule and manual runs lint everything. The
   scheduled and manual workflows never run on a pull request, so this is
   where a typo in one shows up before the merge. To run it locally, run
   `actionlint` from the repository root with shellcheck installed
@@ -259,20 +259,28 @@ prompt on known diffs and scores what it catches (on each change to
   changes a line of code under `crates/`, `apps/`, `clients/`,
   `scripts/` or `plugins/` (not comments, docs, examples or generated
   files) changes a test, adds a Rust `#[test]` or `assert`, or has a line
-  `No test: <reason>` in its description. Releases and Dependabot are
-  exempt.
-- **Script tests.** The `install-script` job runs `scripts/test-*.sh`:
-  among them `test-release.sh` (`release.sh` with stub tools) and
-  `test-changelog.sh` (the `cliff.toml` rules, with git-cliff). `apps.yml`'s
+  `No test: <reason>` in its description. A test is a file under a
+  `test/`, `tests/`, `Tests/` or `e2e/` folder (docs, lockfiles and
+  manifests there don't count), `*.test.*`, `*.spec.*`, `test-*.sh`,
+  `test_*.py`, `tests.rs`, `testing.rs`, or a line in a Rust file's
+  `#[cfg(test)]` module. Releases and Dependabot are exempt.
+- **Script tests.** The `install-script` job runs the tests of the
+  release, CI and install scripts, among them `test-release.sh`
+  (`release.sh` with stub tools) and `test-changelog.sh` (the
+  `cliff.toml` rules, with git-cliff). Other `scripts/test-*.sh` run in
+  the job that has what they need (`test-lsp.sh`, `test-workstation.sh`,
+  `test-lint-composite-actions.sh`). `apps.yml`'s
   `web-build` job runs `apps/apple/scripts/test-run-uitests.sh`, the
   Simulator scripts with stub `xcrun` and `xcodebuild`.
 - **Swift source checks.** `web-build` also runs
   `apps/apple/scripts/check-sources.mjs`, which needs no Mac: no `try?`
   on a Keychain or secret store write or delete, no fixed sleep in a test
-  outside a polling loop or a `wait…` function, no `await` inside an
-  `XCTAssert…`, and no empty `catch` without a comment. Older hits are
+  outside a polling loop or a `wait…` helper (a `test…` function is not
+  one), no `await` inside an `XCTAssert…`, and no empty `catch` without a comment. Older hits are
   counted per file in `check-sources-baseline.json`; a new one fails, and
-  so does a count that is now too high.
+  so does a count that is now too high. A wait that is deliberate (a
+  debounce that must elapse) says why on its line, in 10 characters or
+  more: `// allow-sleep: <reason>`.
 - **Actions** are pinned by full commit SHA, with the version in a
   comment. Let Dependabot move them; don't hand-edit a tag back in.
 - **Permissions.** Every workflow starts from `contents: read` (or
