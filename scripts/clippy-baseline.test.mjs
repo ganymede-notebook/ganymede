@@ -1,0 +1,135 @@
+// node --test scripts/clippy-baseline.test.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { collect, compare, countedSites, judge, tally } from './clippy-baseline.mjs';
+
+let offset = 0;
+/** A cargo JSON line for `lint` at `file`, highlighting all of `source`. */
+function diagnostic(lint, file, source, { method, at = ++offset, expansion } = {}) {
+  const lines = source.split('\n');
+  return JSON.stringify({
+    reason: 'compiler-message',
+    message: {
+      code: { code: `clippy::${lint}` },
+      message: method ? `use of a disallowed method \`${method}\`` : `about ${lint}`,
+      level: 'warning',
+      children: method ? [{ level: 'note', message: 'use the helper (#74)' }] : [],
+      spans: [
+        {
+          file_name: file,
+          byte_start: at,
+          byte_end: at + source.length,
+          line_start: 3,
+          column_start: 5,
+          is_primary: true,
+          expansion: expansion && { span: expansion },
+          text: lines.map((text, i) => ({
+            text,
+            highlight_start: 1,
+            highlight_end: [...text].length + 1,
+          })),
+        },
+      ],
+    },
+  });
+}
+
+const output = (...lines) => [...lines, '{"reason":"build-finished","success":true}'].join('\n');
+const server = 'crates/ganymede-server/src/a.rs';
+const unwrap = (file, source = 'x.unwrap()') => diagnostic('unwrap_used', file, source);
+
+/** What is counted when `source` is in both runs and `tests` in the second only. */
+const counted = (source, tests = []) =>
+  tally(countedSites(output(...source, ...tests), output(...source)));
+
+test('one span reported by several targets counts once', () => {
+  const line = unwrap(server);
+  assert.equal(collect(output(line, line)).size, 1);
+});
+
+test('test code does not count, except for sleeps, which count only there', () => {
+  const sleep = () =>
+    diagnostic('disallowed_methods', server, 'sleep(d)', { method: 'tokio::time::sleep' });
+  const write = () =>
+    diagnostic('disallowed_methods', server, 'write(p)', { method: 'std::fs::write' });
+  // The first two are source sites (not counted as sleeps), the rest test-only.
+  assert.deepEqual(counted([sleep(), write()], [sleep(), write(), unwrap(server)]), {
+    [server]: {
+      'disallowed_methods(std::fs::write)': 1,
+      'disallowed_methods(tokio::time::sleep)': 1,
+    },
+  });
+});
+
+test('panic lints count only in the crates that parse outside input', () => {
+  const other = 'crates/ganymede-cli/src/a.rs';
+  const found = counted([
+    unwrap(server),
+    unwrap(other),
+    diagnostic('let_underscore_must_use', other, 'let _ = f();'),
+  ]);
+  assert.deepEqual(found, {
+    [other]: { let_underscore_must_use: 1 },
+    [server]: { unwrap_used: 1 },
+  });
+});
+
+test('.lock().unwrap() does not count, however it is wrapped', () => {
+  assert.deepEqual(counted([unwrap(server, 'self.a\n    .lock()\n    .unwrap()')]), {});
+  assert.deepEqual(counted([unwrap(server, 'a.lock().ok().unwrap()')]), {
+    [server]: { unwrap_used: 1 },
+  });
+});
+
+test('a lint inside a macro is counted where the macro is used', () => {
+  const use = { file_name: server, byte_start: 1, byte_end: 2, line_start: 1, column_start: 1 };
+  const line = diagnostic('panic', '/rustc/x/macros.rs', 'panic!()', { expansion: use });
+  assert.deepEqual(counted([line]), { [server]: { panic: 1 } });
+});
+
+test('a clippy.toml entry that refuses nothing fails', () => {
+  const line = diagnostic('disallowed_methods', '/r/scripts/clippy-conf/clippy.toml', 'x');
+  assert.throws(() => collect(output(line)), /fix scripts\/clippy-conf\/clippy.toml/);
+});
+
+test('compare reports both directions', () => {
+  assert.deepEqual(compare({ a: { panic: 2 } }, { b: { panic: 1 } }), {
+    over: [{ file: 'b', key: 'panic', allowed: 0, count: 1 }],
+    under: [{ file: 'a', key: 'panic', allowed: 2, count: 0 }],
+  });
+});
+
+const one = () => {
+  const line = unwrap(server);
+  return countedSites(output(line), output(line));
+};
+
+test('a count above the baseline fails and names the site and the fix', () => {
+  const { status, lines, write } = judge(one(), {});
+  assert.equal(status, 1);
+  assert.equal(write, undefined);
+  assert.match(lines.join('\n'), /src\/a\.rs:3:5: return the error.*#48/);
+});
+
+test('a count equal to the baseline passes', () => {
+  assert.equal(judge(one(), { [server]: { unwrap_used: 1 } }).status, 0);
+});
+
+test('a count below the baseline fails until --update lowers it', () => {
+  const baseline = { [server]: { unwrap_used: 2 } };
+  const check = judge(one(), baseline);
+  assert.equal(check.status, 1);
+  assert.match(check.lines.join('\n'), /--update/);
+  assert.deepEqual(judge(one(), baseline, { update: true }).write, {
+    [server]: { unwrap_used: 1 },
+  });
+});
+
+test('--update raises a count only with --allow-new', () => {
+  const refused = judge(one(), {}, { update: true });
+  assert.equal(refused.status, 1);
+  assert.equal(refused.write, undefined);
+  assert.deepEqual(judge(one(), {}, { update: true, allowNew: true }).write, {
+    [server]: { unwrap_used: 1 },
+  });
+});
