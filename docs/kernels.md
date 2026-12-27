@@ -349,7 +349,6 @@ seconds for it, then restarts, and output it sends meanwhile may be lost.
 - A cell's `jupyter.host()` or `ganymede.host()` client from before the
   restart is closed; call it again.
 
-  > [!NOTE]
   > **Unreleased.** `ganymede.host()` is available only from a build of
   > `main` (HEAD), not in the latest release.
 

@@ -35,3 +35,9 @@
   compiled here.
 - Streams, handles, permissions and the other on-device namespaces are not
   in the client.
+
+The charts and DuckDB examples read the Seattle weather CSV from jsDelivr
+instead of raw.githubusercontent.com. `web-examples-browser` failed twice on
+one commit with no rows from that URL, while the same commit passed on
+another machine at the same time; the log doesn't show the response. The CDN
+serves the same bytes.

@@ -13,7 +13,7 @@ with d3's CSV reader.
 
 ```ts
 import { csvParse, autoType } from "npm:d3-dsv@3";
-const csv = await (await fetch("https://raw.githubusercontent.com/vega/vega-datasets/v2.11.0/data/seattle-weather.csv")).text();
+const csv = await (await fetch("https://cdn.jsdelivr.net/npm/vega-datasets@2.11.0/data/seattle-weather.csv")).text();
 type Day = { date: Date; precipitation: number; temp_max: number; temp_min: number; wind: number; weather: string };
 const days = csvParse(csv, autoType) as unknown as Day[];
 `${days.length} days, ${days[0].date.toISOString().slice(0, 10)} to ${days.at(-1)!.date.toISOString().slice(0, 10)}`;

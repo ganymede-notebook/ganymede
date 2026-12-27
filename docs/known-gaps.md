@@ -57,7 +57,6 @@ covers problems with the install itself.
   `ganymede.host()`
   ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
 
-  > [!NOTE]
   > **Unreleased.** `ganymede.host()` is available only from a build of
   > `main` (HEAD), not in the latest release.
 
@@ -72,7 +71,6 @@ covers problems with the install itself.
   ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
   on the parked list).
 
-  > [!NOTE]
   > **Unreleased.** The device API for Python is available only from a build
   > of `main` (HEAD), not in the latest release.
 
