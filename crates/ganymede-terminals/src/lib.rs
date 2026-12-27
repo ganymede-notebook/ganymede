@@ -828,6 +828,46 @@ mod tests {
         use super::super::*;
         use std::time::Duration;
 
+        /// Both ways of ending terminals and waiting give two shells that
+        /// ignore the hangup five seconds between them, not each.
+        #[tokio::test]
+        async fn ending_terminals_waits_once_for_all_their_shells() {
+            let stubborn = || async {
+                let root = tempfile::tempdir().unwrap();
+                let m = TerminalManager::new(TerminalConfig {
+                    shell: ["/bin/sh", "-c", "trap '' HUP; echo trapped; sleep 14"]
+                        .map(String::from)
+                        .into(),
+                    root_dir: root.path().into(),
+                    ..Default::default()
+                });
+                for _ in 0..2 {
+                    let name = m.create(None, None).unwrap().name;
+                    read_until(&mut m.connect(&name).unwrap(), "trapped").await;
+                }
+                (root, m)
+            };
+            let check = |elapsed: Duration, method: &str| {
+                assert!(
+                    elapsed >= Duration::from_millis(4900) && elapsed < Duration::from_secs(9),
+                    "{method} took {elapsed:?}"
+                );
+            };
+            let ((_root, all), (root, under)) = tokio::join!(stubborn(), stubborn());
+            tokio::join!(
+                async {
+                    let start = tokio::time::Instant::now();
+                    all.shutdown_all_and_wait().await;
+                    check(start.elapsed(), "shutdown_all_and_wait");
+                },
+                async {
+                    let start = tokio::time::Instant::now();
+                    under.shutdown_under_root(root.path()).await;
+                    check(start.elapsed(), "shutdown_under_root");
+                },
+            );
+        }
+
         fn manager(root: &Path) -> TerminalManager {
             TerminalManager::new(TerminalConfig {
                 shell: vec!["/bin/sh".into()],

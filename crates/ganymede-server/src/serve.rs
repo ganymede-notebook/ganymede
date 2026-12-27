@@ -2104,8 +2104,9 @@ fn server_token(
 /// restart in place, as far as can be told: the listening socket is another
 /// one, or the token in the URL is. `kept` is the generated token the server
 /// before had; `token` is this one's, `generated` when none is configured.
-/// A change of `base_url`, or from one configured token to another, isn't
-/// seen: the state carries neither.
+/// A change of `base_url`, from one configured token to another, or from
+/// auth off (`token = ""`) to a configured token isn't seen: the state
+/// carries neither the base URL nor a configured token.
 fn url_changed(
     same_socket: bool,
     kept: Option<&str>,
