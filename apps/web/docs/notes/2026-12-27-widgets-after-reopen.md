@@ -15,12 +15,14 @@ state is written a second after it changes, and on hide, reload and close.
 Two things that are easy to get wrong:
 
 - A kernel answers the restore after the cell it is running, so a first run's
-  widgets arrive during the restore. They count as changes; what the restore
-  loads does not, or opening a notebook would edit it.
+  widgets arrive during the first restore. They count as changes; what that
+  restore loads does not, or opening a notebook would edit it. A reconnect
+  restores again, and what it brings is what changed while the page was away,
+  so it counts too.
 - The live state holds only the models with a comm. Writing it automatically
   would have dropped other cells' saved state after a restart, so a write
   keeps the saved entries that the outputs still show.
 
 `e2e/widget-reopen.spec.ts` covers close and reopen, reload with and without
-the kernel, the Run cell button, and that opening alone leaves the file's
-bytes unchanged.
+the kernel, the Run cell button, a change made while the kernel's socket is
+down, and that opening alone leaves the file's bytes unchanged.

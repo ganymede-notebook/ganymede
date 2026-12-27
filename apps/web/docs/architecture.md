@@ -438,16 +438,20 @@ document context, so the app uses `KernelWidgetManager`, the manager
 JupyterLab uses for consoles, one per kernel. The widget-view renderer
 (`widget-view.ts`) is registered once and draws from whichever manager the
 notebook has, so a kernel that joins after the outputs are drawn redraws
-them in place, without editing the document. A view a kernel drew stays as
-it is when the kernel changes or goes.
+them in place, without editing the document. A view already drawn stays as
+it is when the kernel changes or goes. A kernel that joins after none
+redraws it from its own model, and leaves it where it has none.
 
-Widget state is written to the notebook's metadata a second after it last
-changed (widgets opened, changed or closed; what a restore loads doesn't
-count, so opening a notebook doesn't edit it), when the page hides or
-reloads or the notebook closes, and before each save. A room's server saves
+A kernel's widget state is written to the notebook's metadata a second after
+it last changed (widgets opened, changed or closed), when the page hides or
+reloads or the notebook closes, and before each save. What a manager's first
+restore loads doesn't count, so opening a notebook doesn't edit it; what a
+later one brings, after a dropped connection, does. A room's server saves
 the file by itself, so waiting for the page to save would lose it. A widget
 that never rests is written when the page hides or closes. Nothing is
-written while the notebook can't be edited. A write keeps the saved state
+written while the notebook can't be edited; a write refused then stays
+pending, and is tried again when a lock is lifted, the room is live again,
+or at the next change. A write keeps the saved state
 of widgets that the outputs still show and the kernel no longer has (one
 cell run again after a restart doesn't drop the others').
 
@@ -458,7 +462,7 @@ reaches the kernel. When a kernel starts, its manager also loads the saved
 models the kernel doesn't have, as JupyterLab's notebook manager does. With
 neither a kernel's model nor saved state, an output shows its next richest
 type, or says the widget needs its kernel, with a button that runs the
-cell. The widget-view renderer is not safe, as in JupyterLab (an HTML
+cell where one can be run (the journal view has none). The widget-view renderer is not safe, as in JupyterLab (an HTML
 widget's value is HTML), so a notebook nobody trusted shows its widgets'
 text until Trust Notebook.
 

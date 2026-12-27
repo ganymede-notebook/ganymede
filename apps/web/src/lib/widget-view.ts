@@ -15,6 +15,12 @@ import {
 import { Signal } from '@lumino/signaling';
 import { Panel, Widget } from '@lumino/widgets';
 
+/**
+ * How to run the cell holding `node`: undefined when there is no cell there
+ * (the journal view), null when it can't be run now.
+ */
+export type CellRunner = (node: HTMLElement) => (() => void) | null | undefined;
+
 /** The manager the notebook's widget views draw from, shared by its renderers. */
 export class ManagerHolder {
   /** Undefined with no kernel and no saved widget state. */
@@ -31,8 +37,7 @@ export class ManagerHolder {
 export interface WidgetViewOptions {
   holder: ManagerHolder;
   rendermime: IRenderMimeRegistry;
-  /** Runs the cell holding `node`; undefined when there is none to run. */
-  runner?: (node: HTMLElement) => (() => void) | undefined;
+  runner?: CellRunner;
   /** Whether `manager` may still find a model it doesn't have now. */
   waiting: (manager: LabWidgetManager) => boolean;
 }
@@ -74,6 +79,10 @@ export class WidgetViewRenderer extends Panel implements IRenderMime.IRenderer {
     if (!node) return;
     const button = node.querySelector('button');
     const run = this.options.runner?.(this.node);
+    node.querySelector('p')!.textContent =
+      run === undefined
+        ? 'This widget needs its kernel. Run its cell in the notebook to show it again.'
+        : 'This widget needs its kernel. Run the cell to show it again.';
     if (run && !button) {
       const next = document.createElement('button');
       next.type = 'button';
@@ -106,8 +115,11 @@ export class WidgetViewRenderer extends Panel implements IRenderMime.IRenderer {
   }
 
   private onManagerChanged(_: ManagerHolder, { upgraded }: { upgraded: boolean }): void {
-    // A view a kernel's manager drew stays as it is when the kernel changes.
-    if (this.model && (upgraded || this.pending || !this.view)) void this.draw();
+    // A view stays as it is when the kernel changes or goes; a kernel that
+    // joins after none redraws it.
+    if (this.model && (upgraded || this.pending || !this.view)) {
+      this.draw().catch(e => console.error(e));
+    }
   }
 
   private async draw(): Promise<void> {
@@ -122,6 +134,8 @@ export class WidgetViewRenderer extends Panel implements IRenderMime.IRenderer {
       this.hide();
       return;
     }
+    // Hidden after the kernel closed an earlier view.
+    this.show();
     const manager = holder.manager;
     this.pending = true;
     // Until it is known that there is no model to draw.
@@ -161,7 +175,6 @@ export class WidgetViewRenderer extends Panel implements IRenderMime.IRenderer {
     this.pending = false;
     this.removeView();
     this.clearStand();
-    this.show();
     this.view = widget;
     this.addWidget(widget);
     widget.disposed.connect(this.onViewClosed, this);
@@ -204,10 +217,7 @@ export class WidgetViewRenderer extends Panel implements IRenderMime.IRenderer {
   ): Promise<void> {
     this.pending = false;
     // A view still there (from the saved state, say) beats a message.
-    if (this.view || (this.fallback && this.fallback.manager === manager)) {
-      if (this.fallback) this.fallback.manager = manager;
-      return;
-    }
+    if (this.view || (this.fallback && this.fallback.manager === manager)) return;
     const { rendermime } = this.options;
     const model = this.model!;
     const others = Object.fromEntries(
@@ -227,7 +237,8 @@ export class WidgetViewRenderer extends Panel implements IRenderMime.IRenderer {
       }
       return;
     }
-    const message = text('This widget needs its kernel. Run the cell to show it again.');
+    // `refresh` words it.
+    const message = text('');
     message.addClass('gn-widget-fallback');
     // Enter and Space press the button, not the notebook's shortcuts.
     message.node.dataset.lmSuppressShortcuts = 'true';

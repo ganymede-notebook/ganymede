@@ -16,10 +16,11 @@
  * When a kernel starts, its manager takes over and loads the saved models
  * that the kernel doesn't have, as JupyterLab's notebook manager does.
  *
- * The widgets' state goes into the metadata a second after it changes
- * (models opened, changed or closed; not what a restore loads, so opening a
- * notebook doesn't edit it), when the page hides or closes, and before a
- * save. A room's server saves the file by itself, without asking the page.
+ * A kernel's widgets' state goes into the metadata a second after it
+ * changes (models opened, changed or closed; not what the manager's first
+ * restore loads, so opening a notebook doesn't edit it), when the page hides
+ * or closes, and before a save. A room's server saves the file by itself,
+ * without asking the page.
  *
  * The widget-view renderer is not safe (as in JupyterLab), so outputs of a
  * notebook nobody trusted show their text until it is trusted.
@@ -46,7 +47,8 @@ import {
 } from '@jupyter-widgets/jupyterlab-manager/lib/output';
 import type { IDisposable } from '@lumino/disposable';
 import { ANYWIDGET_MODULE, ANYWIDGET_VERSION } from './anywidget-module';
-import { ManagerHolder, WidgetViewRenderer } from './widget-view';
+import { parseJson } from './parse-json';
+import { type CellRunner, ManagerHolder, WidgetViewRenderer } from './widget-view';
 
 import '@jupyter-widgets/base/css/index.css';
 import '@jupyter-widgets/controls/css/widgets-base.css';
@@ -83,6 +85,8 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
   onChange?: () => void;
   /** The last restore failed. */
   failed?: boolean;
+  /** The first restore has ended, well or not: from then on, changes count. */
+  private restoredOnce?: boolean;
   /** Models the kernel closed: their saved state isn't kept. */
   readonly closed = new Set<string>();
 
@@ -101,26 +105,28 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
 
   register_model(model_id: string, promise: Promise<base.WidgetModel>): void {
     super.register_model(model_id, promise);
-    const restoring = this.restoring;
-    void promise.then(
+    // What the first restore loads is not a change: opening a notebook must
+    // not edit it. A later restore (a reconnect) brings what changed while
+    // the page was away.
+    const counts = this.restoredOnce;
+    promise.then(
       model => {
-        this.closed.delete(model_id);
-        // What a restore loads is not a change: opening a notebook must not
-        // edit it.
         model.on('change', () => {
-          if (!this.restoring) this.onChange?.();
+          if (this.restoredOnce) this.onChange?.();
         });
         model.once('comm:close', () => {
           this.closed.add(model_id);
           this.onChange?.();
         });
-        if (!restoring) this.onChange?.();
+        if (counts) this.onChange?.();
       },
-      () => {},
+      () => {
+        // The manager that asked for the model reports why it isn't there.
+      },
     );
   }
 
-  // A widget the kernel opens counts even during a restore: a first run's
+  // A widget the kernel opens counts even during the first restore: a first run's
   // widgets arrive before the restore, queued behind it, is answered.
   async handle_comm_open(
     ...args: Parameters<KernelWidgetManager['handle_comm_open']>
@@ -144,6 +150,7 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
       console.error('Restoring widgets:', e);
     } finally {
       this._kernelRestoreInProgress = false;
+      this.restoredOnce = true;
     }
     this._restored.emit();
   }
@@ -226,9 +233,11 @@ function createKernelManager(
   return register(new NotebookKernelWidgetManager(kernel, rendermime, () => savedState(model)));
 }
 
+const report = (e: unknown) => console.error('Widgets:', e);
+
 function createSavedStateManager(rendermime: IRenderMimeRegistry, state: SavedState) {
   const manager = register(new SavedStateWidgetManager(rendermime));
-  void manager.load(state);
+  manager.load(state).catch(report);
   return manager;
 }
 
@@ -269,15 +278,18 @@ export interface NotebookWidgets extends IDisposable {
   saveState(model: INotebookModel): void;
   /** Write now what is waiting to be written. */
   flush(): void;
-  /** Whether cells can run has changed: update the outputs' Run buttons. */
+  /**
+   * Whether the notebook can be edited or run has changed: update the
+   * outputs' Run buttons, and try a write that was refused.
+   */
   refresh(): void;
 }
 
 export interface WidgetsOptions {
   /** Whether the notebook may be edited now; a refused write stays pending. */
   canWrite?: () => boolean;
-  /** Runs the cell holding `node`; undefined when there is none to run. */
-  runner?: (node: HTMLElement) => (() => void) | undefined;
+  /** Runs the cell holding a node (`CellRunner`). */
+  runner?: CellRunner;
 }
 
 /**
@@ -316,7 +328,8 @@ export function attachWidgets(
     pending = false;
     clearTimeout(timer);
     if (Object.keys(state).length === 0 && before === undefined) return;
-    const next = JSON.parse(
+    // As the file will hold it, so that it compares equal to what was read.
+    const next = parseJson(
       JSON.stringify({ [WIDGET_STATE_MIMETYPE]: { ...live, state } }),
     ) as ReadonlyPartialJSONValue;
     if (before === undefined || !JSONExt.deepEqual(before, next)) {
@@ -335,8 +348,8 @@ export function attachWidgets(
     pending = true;
     schedule();
   };
-  const onRestored = (restored: unknown) => {
-    if (disposed || restored !== manager) return;
+  const onRestored = () => {
+    if (disposed) return;
     // A write held back by the restore.
     if (pending) schedule();
     holder.changed.emit({ upgraded: false });
@@ -384,11 +397,13 @@ export function attachWidgets(
   );
   update();
   session.kernelChanged.connect(update);
-  void session.ready.then(() => {
-    if (disposed) return;
-    holder.settled = true;
-    holder.changed.emit({ upgraded: false });
-  });
+  session.ready
+    .then(() => {
+      if (disposed) return;
+      holder.settled = true;
+      holder.changed.emit({ upgraded: false });
+    })
+    .catch(report);
   return {
     get isDisposed() {
       return disposed;
@@ -405,6 +420,7 @@ export function attachWidgets(
     flush,
     refresh() {
       renderers.forEach(r => r.refresh());
+      if (pending) schedule();
     },
   };
 }

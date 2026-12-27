@@ -43,6 +43,7 @@ const fakes = vi.hoisted(() => ({
     dispose: () => void;
     saveState: (m: unknown) => void;
     flush: ReturnType<typeof vi.fn>;
+    refresh: ReturnType<typeof vi.fn>;
   }[],
   editing: [] as { dispose: () => void }[],
   /** What a notebook command runs. */
@@ -427,6 +428,10 @@ afterEach(() => {
 const modelOf = () => (fakes.notebooks[0] as { model: NotebookModel }).model;
 /** The model of the notebook built on a reload. */
 const modelOf2 = () => (fakes.notebooks[1] as { model: NotebookModel }).model;
+
+/** What the pane gave `attachWidgets` for the latest notebook. */
+const widgetOptions = async () =>
+  vi.mocked((await import('../lib/widgets')).attachWidgets).mock.lastCall![3]!;
 
 /** The fake notebook's active cell, as JupyterLab's gives it, for going to a cell. */
 function giveActiveCell(notebook: { activeCellIndex?: number; widgets: unknown[] }) {
@@ -3454,6 +3459,20 @@ describe('NotebookPane', () => {
     request.mockRestore();
   });
 
+  it('writes no widget state while locked, and tries again after Unlock (#1383)', async () => {
+    const { latest, change } = await changedOnDisk();
+    const widgets = fakes.widgets[0]!;
+    const { canWrite } = await widgetOptions();
+    change();
+    act(() => modelOf().cells.get(0).sharedModel.setSource('print(2)'));
+    await act(() => latest()!.save());
+    expect(canWrite!()).toBe(false);
+    widgets.refresh.mockClear();
+    await act(() => latest()!.unlock());
+    expect(canWrite!()).toBe(true);
+    expect(widgets.refresh).toHaveBeenCalled();
+  });
+
   it('publishes nothing from a clean notebook locked by a change on disk', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { latest, change } = await changedOnDisk();
@@ -4838,6 +4857,16 @@ describe('NotebookPane room reconnecting read-only (#702)', () => {
   }
 
   afterEach(() => vi.restoreAllMocks());
+
+  it('updates the widgets’ Run buttons as the room drops and returns (#1383)', async () => {
+    const { setLive } = await joinWithLive();
+    const { refresh } = fakes.widgets[0]!;
+    for (const live of [false, true]) {
+      refresh.mockClear();
+      act(() => setLive(live));
+      expect(refresh).toHaveBeenCalled();
+    }
+  });
 
   it('goes read-only with a banner while a non-machine room reconnects, and back when live', async () => {
     const { latest, model, setLive } = await joinWithLive();
@@ -6266,14 +6295,12 @@ describe('NotebookPane and the widgets’ pending state (#1383)', () => {
       document.dispatchEvent(new Event('visibilitychange'));
       visibility.mockRestore();
     });
-  const options = async () =>
-    vi.mocked((await import('../lib/widgets')).attachWidgets).mock.lastCall![3]!;
 
   it('writes it when the page hides and when the notebook closes, before saving', async () => {
     const { latest, fake, unmount } = setup();
     await waitFor(() => expect(latest()).toBeDefined());
     const { flush } = fakes.widgets[0]!;
-    expect((await options()).canWrite!()).toBe(true);
+    expect((await widgetOptions()).canWrite!()).toBe(true);
     flush.mockClear();
     await hide();
     expect(flush).toHaveBeenCalledTimes(1);
@@ -6303,8 +6330,69 @@ describe('NotebookPane and the widgets’ pending state (#1383)', () => {
     }));
     const { latest } = setup(get as never);
     await waitFor(() => expect(latest()?.readOnly).toBe(true));
-    const { canWrite, runner } = await options();
+    const { canWrite, runner } = await widgetOptions();
     expect(canWrite!()).toBe(false);
     expect(runner!(document.body)).toBeUndefined();
+    // A cell that is there, but can't be run.
+    const cell = (fakes.notebooks[0] as { widgets: { node: HTMLElement }[] }).widgets[0]!;
+    expect(runner!(cell.node)).toBeNull();
+  });
+
+  it('gives a widget’s cell a way to run it', async () => {
+    const { latest } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    const cell = (fakes.notebooks[0] as { widgets: { node: HTMLElement }[] }).widgets[0]!;
+    expect((await widgetOptions()).runner!(cell.node)).toBeInstanceOf(Function);
+  });
+
+  it('writes no widget state once the notebook is gone, or being reloaded', async () => {
+    const { latest } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    const { canWrite } = await widgetOptions();
+    // As a delete does, undone if it fails.
+    const undo = latest()!.discard();
+    expect(canWrite!()).toBe(false);
+    undo();
+    expect(canWrite!()).toBe(true);
+    act(() => {
+      latest()!.reload();
+      expect(canWrite!()).toBe(false);
+    });
+  });
+
+  it('writes it before the save for a publish', async () => {
+    const { fake, latest } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    Object.assign(fake.contents, {
+      serverSettings: ServerConnection.makeSettings({ baseUrl: 'http://server/' }),
+    });
+    fakes.widgets[0]!.flush.mockImplementation(() => modelOf().setMetadata('widgets', {}));
+    const request = vi
+      .spyOn(ServerConnection, 'makeRequest')
+      .mockImplementation(async () => new Response('<h1>Io</h1>'));
+    await act(() =>
+      latest()!
+        .publishedPage({ code: 'hidden', byline: '', copy: false })
+        .catch(() => ''),
+    );
+    expect(fake.contents.save).toHaveBeenCalled();
+    request.mockRestore();
+  });
+
+  it('writes it into a download, leaving the notebook marked as edited', async () => {
+    const { latest } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    fakes.widgets[0]!.flush.mockImplementation(() => modelOf().setMetadata('widgets', { a: 1 }));
+    const blobs: Blob[] = [];
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(b => {
+      blobs.push(b as Blob);
+      return 'blob:notebook';
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    act(() => latest()!.download());
+    expect(JSON.parse(await blobs[0]!.text())).toMatchObject({ metadata: { widgets: { a: 1 } } });
+    expect(modelOf().dirty).toBe(true);
+    create.mockRestore();
+    click.mockRestore();
   });
 });

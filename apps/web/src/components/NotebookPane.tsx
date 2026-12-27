@@ -1021,9 +1021,12 @@ export function NotebookPane({
         canWrite: () => !cantEditNow() && !locked.current && !gone.current && !reloading.current,
         // The Run button of a widget that needs its kernel.
         runner: node => {
-          if (cantEditNow()) return undefined;
           const cell = notebook.widgets.find(c => c.node.contains(node));
-          return cell && (() => void runCell(cell));
+          if (!cell) return undefined;
+          if (cantEditNow()) return null;
+          return () => {
+            runCell(cell).catch(e => setNotice(failed('run the cell', e)));
+          };
         },
       });
       // Tables the kernel kept page and sort through it (ganymede#747).
@@ -3119,7 +3122,7 @@ export function NotebookPane({
   }, [open, services]);
 
   const cantEdit = roomOffline || readOnly;
-  useEffect(() => open?.widgets.refresh(), [open, cantEdit]);
+  useEffect(() => open?.widgets.refresh(), [open, cantEdit, isLocked]);
   const guardRef = useRef<ReturnType<typeof createReadOnlyGuard>>(undefined);
   useEffect(() => {
     if (!open) return;

@@ -1,13 +1,16 @@
 // Widgets survive closing, reopening and reloading (ganymede#1383), with no
 // explicit save anywhere.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
 import { openNotebook, openWithToken, removeFromServer, statusLine, waitForIdle } from './helpers';
 
 const FILE = 'Widget Reopen.ipynb';
 const OTHER = 'Widget Reopen Other.ipynb';
+/** Files the reconnect test and the kernel signal each other with. */
+const GO = join(ROOT_DIR, 'widget-reopen-go');
+const ACK = join(ROOT_DIR, 'widget-reopen-ack');
 
 const CODE = `const counter = jupyter.widget({
   esm: \`export default {
@@ -63,6 +66,8 @@ async function shutDownKernels() {
 }
 
 test.afterEach(async () => {
+  rmSync(GO, { force: true });
+  rmSync(ACK, { force: true });
   await shutDownKernels();
   await removeFromServer(FILE, OTHER);
 });
@@ -150,7 +155,7 @@ test('a widget with no state and no kernel says so, and Run cell brings it back'
   await openNotebook(page, FILE);
   // Unsigned, so untrusted: its text, as before.
   await expect(page.getByText(`Widget(${id})`)).toBeVisible();
-  page.on('dialog', dialog => void dialog.accept());
+  page.on('dialog', dialog => dialog.accept());
   await page.getByTitle('Trust Notebook').click();
   await expect(
     page.getByText('This widget needs its kernel. Run the cell to show it again.'),
@@ -160,13 +165,62 @@ test('a widget with no state and no kernel says so, and Run cell brings it back'
   await expect(button(page, 0)).toBeVisible({ timeout: 60_000 });
 });
 
+test('a change the kernel makes while its socket is down is written once it rejoins', async ({
+  page,
+}) => {
+  // Once GO is there, the kernel changes the widget and says so with ACK.
+  const source = CODE.replace(
+    /counter;$/,
+    `const fs = await import("node:fs");
+const watch = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(GO)})) return;
+  clearInterval(watch);
+  counter.set({ count: 5 });
+  fs.writeFileSync(${JSON.stringify(ACK)}, "");
+}, 100);
+counter;`,
+  );
+  writeFileSync(join(ROOT_DIR, FILE), notebook([{ ...cell(), source }]));
+  // The kernel's socket only: the room's stays up.
+  let down = false;
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/api\/kernels\/[^/]+\/channels/, async socket => {
+    if (down) return socket.close();
+    socket.connectToServer();
+    sockets.push(socket);
+  });
+  await makeWidget(page);
+  await expect.poll(savedCount).toBe(1);
+
+  down = true;
+  await Promise.all(sockets.map(socket => socket.close()));
+  writeFileSync(GO, '');
+  await expect.poll(() => existsSync(ACK)).toBe(true);
+  expect(savedCount()).toBe(1);
+  down = false;
+  await expect(button(page, 5)).toBeVisible({ timeout: 60_000 });
+  await expect.poll(savedCount).toBe(5);
+});
+
+/**
+ * Wait for the server to have saved what the page has sent it: an edit made
+ * now in the other notebook reaches its file only after the server's autosave
+ * delay, by when an earlier edit's save has run too.
+ */
+async function serverSaved(page: Page, mark: string) {
+  await page.locator('.jp-CodeCell .cm-content').first().click();
+  await page.keyboard.type(mark);
+  await expect.poll(() => readFileSync(join(ROOT_DIR, OTHER), 'utf8')).toContain(mark);
+}
+
 test('opening and closing without touching a widget leaves the file as it was', async ({
   page,
 }) => {
   await makeWidget(page);
   await expect.poll(savedCount).toBe(1);
-  // Past any write still to come.
-  await page.waitForTimeout(3_000);
+  // Closing writes whatever was still to be written.
+  await openNotebook(page, OTHER);
+  await serverSaved(page, 'first');
   const before = file();
   await page.reload();
   await openNotebook(page, FILE);
@@ -174,7 +228,7 @@ test('opening and closing without touching a widget leaves the file as it was', 
   await openNotebook(page, OTHER);
   await openNotebook(page, FILE);
   await expect(button(page, 1)).toBeVisible();
-  await page.waitForTimeout(3_000);
   await openNotebook(page, OTHER);
+  await serverSaved(page, 'second');
   expect(file()).toBe(before);
 });
