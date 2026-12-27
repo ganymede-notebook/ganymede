@@ -316,10 +316,11 @@ fn an_unusable_ledger_warns_once_and_changes_nothing_else() {
 /// `execute --record` of a cell that doesn't end, once its row is made and
 /// its kernel has had the time to get busy.
 #[cfg(unix)]
-fn start_endless(p: &Place, cell: &str) -> KillOnDrop {
+fn start_endless(p: &Place, cell: &str, more: &[&str]) -> KillOnDrop {
     p.notebook("a.ipynb", &["result m 1", cell]);
     let child = p
         .command("", &["execute", "--record", "-v", "--results", "a.ipynb"])
+        .args(more)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -369,7 +370,7 @@ fn a_run_stopped_by_a_signal_is_recorded_as_cancelled_before_it_exits() {
         (&["INT", "INT"][..], "hang 600000", 130),
     ] {
         let p = place();
-        let mut child = start_endless(&p, cell);
+        let mut child = start_endless(&p, cell, &[]);
         for (i, s) in signals.iter().enumerate() {
             if i > 0 {
                 // Apart, so both are delivered, and within the window.
@@ -392,7 +393,7 @@ fn a_run_stopped_by_a_signal_is_recorded_as_cancelled_before_it_exits() {
 #[test]
 fn a_killed_runs_row_is_cancelled_by_the_next_reader() {
     let p = place();
-    let mut child = start_endless(&p, "sleep 600000");
+    let mut child = start_endless(&p, "sleep 600000", &[]);
     // While it lives, a reader leaves its row alone.
     assert_eq!(p.only_run()["status"], "running");
     signal(&child, "KILL");
@@ -400,6 +401,7 @@ fn a_killed_runs_row_is_cancelled_by_the_next_reader() {
     assert_eq!(p.column("status"), ["running"]);
     let run = p.only_run();
     assert_eq!(run["status"], "cancelled");
+    assert_eq!(run["error"], "the command stopped before the run ended");
     assert!(run["duration_ms"].is_null());
     let table = stdout(&p.output("", &["runs"]));
     assert!(table.contains("cancelled  -  "), "{table}");
@@ -630,4 +632,275 @@ fn json_is_the_apis_record_with_absolute_paths() {
             "{run}"
         );
     }
+}
+
+impl Place {
+    fn sql(&self, sql: &str) {
+        let db = rusqlite::Connection::open(self.db()).unwrap();
+        db.execute_batch(sql).unwrap();
+    }
+
+    /// Add `count` copies of the first row, newer than it, with `set`, SQL
+    /// expressions for columns, in which `n` counts from 1.
+    fn copies(&self, count: u32, set: &[(&str, String)]) {
+        let columns = [
+            "id",
+            "root",
+            "file_id",
+            "path",
+            "source_hash",
+            "kernel",
+            "caller",
+            "params",
+            "status",
+            "results",
+            "checks_omitted",
+            "started_ms",
+            "instance",
+        ];
+        let values: Vec<String> = columns
+            .iter()
+            .map(|c| match set.iter().find(|(name, _)| name == c) {
+                Some((_, value)) => value.clone(),
+                None if *c == "id" => "'copy' || n".into(),
+                None => c.to_string(),
+            })
+            .collect();
+        self.sql(&format!(
+            "WITH RECURSIVE count(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM count \
+             WHERE n < {count}) INSERT INTO runs ({}) SELECT {} FROM runs, count \
+             WHERE seq = 1",
+            columns.join(", "),
+            values.join(", "),
+        ));
+    }
+
+    /// How many records `runs --json` lists for `path`.
+    fn count(&self, path: &str) -> usize {
+        self.runs(&[path]).len()
+    }
+}
+
+/// `execute --record` of `notebooks`, which must run and say once why
+/// none is recorded.
+fn not_recorded(p: &Place) {
+    let plain = stderr(&p.output("", &["execute", "--results", "a.ipynb"]));
+    let out = p.record("", "a.ipynb", &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(line(&out).get("run_id").is_none(), "{}", stdout(&out));
+    let said = stderr(&out);
+    assert_eq!(said.matches("isn't recorded").count(), 1, "{said}");
+    assert!(said.contains("a.ipynb: this run isn't recorded"), "{said}");
+    assert!(said.contains("file ids"), "{said}");
+    // What the command says of the database without `--record`, and no more.
+    let others = |text: &str| text.matches("per-process").count();
+    assert_eq!(others(&said), others(&plain), "a second warning: {said}");
+}
+
+#[test]
+fn a_run_whose_file_id_cannot_be_stored_is_not_recorded() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    std::fs::write(p.ids_db(), "not a database".repeat(100)).unwrap();
+    not_recorded(&p);
+    assert!(p.column("id").is_empty());
+
+    std::fs::remove_file(p.ids_db()).unwrap();
+    ganymede_contents::FileIds::open(&p.ids_db(), &p.work);
+    let other = rusqlite::Connection::open(p.ids_db()).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    not_recorded(&p);
+    assert!(p.column("id").is_empty());
+}
+
+#[test]
+fn a_warning_names_the_notebook_and_comes_again_for_another_reason() {
+    let p = place();
+    for name in ["a.ipynb", "b.ipynb", "c.ipynb"] {
+        p.notebook(name, &["1"]);
+    }
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    p.sql(
+        "CREATE TRIGGER a BEFORE INSERT ON runs WHEN NEW.path = 'a.ipynb' \
+         BEGIN SELECT RAISE(ABORT, 'first reason'); END; \
+         CREATE TRIGGER b BEFORE INSERT ON runs WHEN NEW.path <> 'a.ipynb' \
+         BEGIN SELECT RAISE(ABORT, 'second reason'); END",
+    );
+    let args = ["execute", "--record", "a.ipynb", "b.ipynb", "c.ipynb"];
+    let said = stderr(&run_ok(p.command("", &args)));
+    let warnings: Vec<&str> = said
+        .lines()
+        .filter(|l| l.contains("isn't recorded"))
+        .collect();
+    assert_eq!(warnings.len(), 2, "{said}");
+    assert!(warnings[0].contains("a.ipynb: ") && warnings[0].contains("first reason"));
+    assert!(warnings[1].contains("b.ipynb: ") && warnings[1].contains("second reason"));
+}
+
+/// One connection serves every root: more of them than files may be open.
+#[cfg(unix)]
+#[test]
+fn many_roots_are_read_with_few_files_open() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    p.copies(200, &[("root", "root || '/r' || n".into())]);
+    let mut sh = Command::new("sh");
+    sh.args(["-c", "ulimit -n 64 && exec \"$0\" runs --limit 500 --json"])
+        .arg(ganymede(&[]).get_program())
+        .env("JUPYTER_DATA_DIR", p.data.path())
+        .current_dir(&p.work);
+    let out = sh.output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).lines().count(), 201);
+}
+
+/// A page of the ledger ends at 4 MiB: the list reads on.
+#[test]
+fn large_records_are_listed_up_to_the_limit() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    let params = "'{\"x\":\"' || hex(zeroblob(1 << 19)) || '\"}'";
+    p.copies(9, &[("params", params.into())]);
+    let out = p.output("", &["runs", "--limit", "8"]);
+    assert_eq!(stdout(&out).lines().count(), 8, "{}", stderr(&out));
+    assert!(stderr(&out).contains("--limit"), "{}", stderr(&out));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_table_shows_local_time() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    // 2026-01-02 03:04:05 UTC.
+    p.sql("UPDATE runs SET started_ms = 1767323045000");
+    let out = p.command("", &["runs"]).env("TZ", "Asia/Tokyo").output();
+    let table = stdout(&out.unwrap());
+    assert!(table.starts_with("2026-01-02 12:04:05  "), "{table}");
+}
+
+#[test]
+fn an_unreadable_id_database_is_an_error() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    std::fs::write(p.ids_db(), "not a database".repeat(100)).unwrap();
+    let out = p.output("", &["runs"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let said = stderr(&out);
+    assert!(said.contains("ganymede_file_ids.db"), "{said}");
+}
+
+#[test]
+fn reading_makes_no_id_database() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    std::fs::remove_file(p.ids_db()).unwrap();
+    assert_eq!(p.count("."), 1);
+    assert!(!p.ids_db().exists());
+}
+
+/// A notebook or a folder asked for through a linked folder, a `..` across
+/// a link, and a server's record under a path that goes through one.
+#[cfg(unix)]
+#[test]
+fn linked_paths_find_their_records() {
+    use std::os::unix::fs::symlink;
+    let p = place();
+    for name in ["real/a.ipynb", "other/a.ipynb", "a.ipynb"] {
+        p.notebook(name, &["1"]);
+    }
+    std::fs::create_dir(p.work.join("other/sub")).unwrap();
+    symlink("real", p.work.join("link")).unwrap();
+    symlink("other/sub", p.work.join("deep")).unwrap();
+    for name in ["real/a.ipynb", "other/a.ipynb", "a.ipynb"] {
+        assert!(p.record("", name, &[]).status.success());
+    }
+    assert_eq!(p.count("link/a.ipynb"), 1);
+    assert_eq!(p.count("link"), 1);
+    // `deep/..` is `other`, not the folder `deep` is in.
+    let run = p.runs(&["deep/../a.ipynb"]);
+    assert_eq!(run.len(), 1, "{run:?}");
+    assert_eq!(run[0]["path"], p.at("other/a.ipynb"));
+    assert_eq!(p.count("deep/.."), 1);
+
+    // As a server keeps a notebook run through the link.
+    let (id, _) = ganymede_contents::FileIds::open(&p.ids_db(), &p.work).index("link/a.ipynb");
+    p.copies(
+        1,
+        &[
+            ("file_id", format!("'{id}'")),
+            ("path", "'link/a.ipynb'".into()),
+        ],
+    );
+    assert_eq!(p.count("link/a.ipynb"), 2);
+}
+
+#[test]
+fn a_folder_that_is_gone_still_lists_its_runs() {
+    let p = place();
+    for name in ["proj/a.ipynb", "proj/sub/b.ipynb", "proj2/c.ipynb"] {
+        p.notebook(name, &["1"]);
+        assert!(p.record("", name, &[]).status.success());
+    }
+    std::fs::remove_dir_all(p.work.join("proj")).unwrap();
+    assert_eq!(p.count("proj"), 2);
+    assert_eq!(p.count("proj/sub"), 1);
+}
+
+#[test]
+fn columns_sets_the_tables_width() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    let long = format!("x={}", "y".repeat(200));
+    assert!(p.record("", "a.ipynb", &["-p", &long]).status.success());
+    let out = p.command("", &["runs"]).env("COLUMNS", "70").output();
+    let table = stdout(&out.unwrap());
+    assert_eq!(table.lines().next().unwrap().chars().count(), 70, "{table}");
+}
+
+#[test]
+fn an_errors_colours_are_taken_out() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    p.sql(
+        "UPDATE runs SET status = 'error', \
+         error = char(27) || '[31mBoom' || char(27) || '[0m' || char(10) || 'more'",
+    );
+    let table = stdout(&p.output("", &["runs"]));
+    assert_eq!(table.lines().nth(1), Some("  Boom"), "{table}");
+}
+
+/// `ganymede runs | head`: the reader closes before all is written.
+#[test]
+fn a_closed_pipe_is_not_an_error() {
+    let p = place();
+    p.notebook("a.ipynb", &["1"]);
+    assert!(p.record("", "a.ipynb", &[]).status.success());
+    // More than a pipe holds.
+    let params = "'{\"x\":\"' || hex(zeroblob(1 << 19)) || '\"}'";
+    p.copies(2, &[("params", params.into())]);
+    let mut command = p.command("", &["runs", "--json"]);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_stopped_by_a_signal_keeps_its_checks() {
+    let p = place();
+    std::fs::write(p.work.join("want.json"), r#"{"results": {"n": 2}}"#).unwrap();
+    let mut child = start_endless(&p, "sleep 600000", &["--expect", "want.json"]);
+    signal(&child, "TERM");
+    wait(&mut child);
+    let checks: Value = serde_json::from_str(&p.column("checks")[0]).unwrap();
+    assert_eq!(checks["passed"], false, "{checks}");
 }

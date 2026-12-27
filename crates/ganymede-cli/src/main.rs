@@ -1562,8 +1562,9 @@ async fn execute(
             }
         }
     }
-    // An unusable ledger is said once; the runs go on without records.
-    let mut warned = false;
+    // An unusable ledger is said once for each reason; the runs go on
+    // without records.
+    let mut warned = std::collections::HashSet::new();
     // Like a failing notebook, one that can't be read or started is
     // reported and the rest still run; the exit status says so.
     for path in &args.notebooks {
@@ -1614,11 +1615,12 @@ async fn execute(
             let kernel = target.kernel.clone().unwrap_or_default();
             match begin_record(recorder, path, source_hash, kernel, params.clone()).await {
                 Ok(r) => record = Some(r),
-                Err(e) if !warned => {
-                    eprintln!("ganymede: this run isn't recorded: {e}");
-                    warned = true;
+                Err(e) => {
+                    if warned.insert(e.clone()) {
+                        let path = path.display();
+                        eprintln!("ganymede: {path}: this run isn't recorded: {e}");
+                    }
                 }
-                Err(_) => {}
             }
         }
         let root = record.as_ref().map(|(_, root)| root.clone());

@@ -252,6 +252,37 @@ impl FileIds {
         Self::in_memory()
     }
 
+    /// [`FileIds::open`], failing when the database can't be opened, with
+    /// no warning and no fall back to memory: for a caller that keeps an id
+    /// beyond this process.
+    #[cfg(feature = "sqlite")]
+    pub fn try_open(db: &Path, root: &Path) -> Result<Self, String> {
+        let conn = sqlite::connect(db).map_err(|e| format!("cannot open {}: {e}", db.display()))?;
+        Ok(FileIds {
+            store: Mutex::new(Store {
+                memory: Memory::default(),
+                db: Some((conn, root.to_string_lossy().into_owned())),
+                db_path: Some(db.to_path_buf()),
+            }),
+        })
+    }
+
+    /// The id the database has for `path`, made the first time. Unlike
+    /// [`FileIds::index`], an id the database doesn't keep is an error.
+    #[cfg(feature = "sqlite")]
+    pub fn try_index(&self, path: &str) -> Result<String, String> {
+        let store = &*self.lock();
+        let Some((db, root)) = &store.db else {
+            return Err("file ids are per-process: there is no database".into());
+        };
+        sqlite::index(db, root, path)
+            .map(|(id, _)| id)
+            .or_else(|e| match sqlite::id(db, root, path) {
+                Ok(Some(id)) => Ok(id),
+                _ => Err(e.to_string()),
+            })
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -899,6 +930,34 @@ fn check_locked(
         };
     }
     Outcome::Missing
+}
+
+/// One connection to a file id database, to look ids up under any root:
+/// for a caller that reads many roots and keeps nothing.
+#[cfg(feature = "sqlite")]
+pub struct FileIdsDb(Mutex<rusqlite::Connection>);
+
+#[cfg(feature = "sqlite")]
+impl FileIdsDb {
+    /// Open the database at `db`, as [`FileIds::open`] does.
+    pub fn open(db: &Path) -> Result<Self, String> {
+        let conn = sqlite::connect(db).map_err(|e| e.to_string())?;
+        Ok(FileIdsDb(Mutex::new(conn)))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, rusqlite::Connection> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The id `path` has under `root`, as [`FileIds::try_get`].
+    pub fn try_get(&self, root: &str, path: &str) -> Result<Option<String>, String> {
+        sqlite::id(&self.lock(), root, path).map_err(|e| e.to_string())
+    }
+
+    /// The path an id names under `root`, as [`FileIds::try_path`].
+    pub fn try_path(&self, root: &str, id: &str) -> Result<Option<String>, String> {
+        sqlite::path(&self.lock(), root, id).map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(feature = "sqlite")]

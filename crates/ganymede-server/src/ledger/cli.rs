@@ -3,11 +3,13 @@
 //! server. Every record is of one notebook run; see [`Recorder`] and
 //! [`list`].
 
-use super::{Filter, Ledger, NewRun, OpenRow, OpenRun, Outcome, Root, RunRecord, Status, Subject};
-use ganymede_contents::FileIds;
+use super::{
+    Filter, Ledger, NewRun, OpenRow, OpenRun, Outcome, Root, RootIds, RunRecord, Status, Subject,
+};
+use ganymede_contents::{FileIds, FileIdsDb};
 use ganymede_nbformat::Notebook;
 use serde_json::{Map, Value};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -97,7 +99,11 @@ impl Recorder {
         tokio::task::spawn_blocking(move || {
             // Before the file ids, so an unusable data dir is one error.
             ledger.with_db(|_, _, _| Ok(()))?;
-            let (file_id, _) = crate::serve::file_ids(&run.root).index(&run.path);
+            // An id the database doesn't have would never be found again.
+            let ids = crate::serve::file_ids_db().ok_or(super::Error::Off)?;
+            let file_id = FileIds::try_open(&ids, &run.root)
+                .and_then(|ids| ids.try_index(&run.path))
+                .map_err(super::Error::FileIds)?;
             let id = uuid::Uuid::new_v4().to_string();
             ledger.try_insert(
                 &id,
@@ -188,35 +194,46 @@ pub struct Listing {
     pub more: bool,
 }
 
+/// One root's ids, over the connection all roots share.
+struct SharedIds {
+    db: Arc<FileIdsDb>,
+    root: String,
+}
+
+impl RootIds for SharedIds {
+    fn try_get(&self, path: &str) -> Result<Option<String>, String> {
+        self.db.try_get(&self.root, path)
+    }
+
+    fn try_path(&self, id: &str) -> Result<Option<String>, String> {
+        self.db.try_path(&self.root, id)
+    }
+}
+
 /// The place a query names, in each spelling its records may be under: with
 /// symlinked folders resolved, and as written.
 struct Place {
     paths: Vec<PathBuf>,
+    /// Whether what is under the paths belongs too: a folder, or nothing,
+    /// which may have been a folder or a notebook.
     folder: bool,
-    /// Whether there is a file at a notebook's path.
-    file_exists: bool,
 }
 
 impl Place {
     fn of(path: Option<&Path>) -> std::io::Result<Place> {
         let written = std::path::absolute(path.unwrap_or(Path::new(".")))?;
-        let folder = written.is_dir();
-        let resolved = if folder {
+        let is_dir = written.is_dir();
+        let folder = is_dir || written.symlink_metadata().is_err();
+        let resolved = if is_dir {
             written.canonicalize()?
         } else {
             resolve_dirs(&written)
         };
-        let file_exists = !folder && resolved.symlink_metadata().is_ok();
         let mut paths = vec![resolved];
-        // With `..`, the written form doesn't name a place by itself.
-        if !written.components().any(|c| c == Component::ParentDir) && paths[0] != written {
+        if paths[0] != written {
             paths.push(written);
         }
-        Ok(Place {
-            paths,
-            folder,
-            file_exists,
-        })
+        Ok(Place { paths, folder })
     }
 
     /// Whether records under `root` can be at this place.
@@ -235,7 +252,7 @@ impl Place {
             return self.paths.iter().any(|p| current.starts_with(p));
         }
         // A new file at a deleted notebook's path lists none of its runs.
-        (exists || !self.file_exists) && self.paths.iter().any(|p| current == p)
+        exists && self.paths.iter().any(|p| current == p)
     }
 }
 
@@ -272,29 +289,39 @@ pub fn list(query: &Query) -> Result<Listing, String> {
         Some(path) if exists(&path)? => Some(path),
         _ => None,
     };
-    let mut roots = Vec::new();
-    for key in ledger.recorded_roots().map_err(cannot)? {
+    let keys: Vec<String> = ledger
+        .recorded_roots()
+        .map_err(cannot)?
+        .into_iter()
         // A mount with no folder on disk has an empty key: no path is there.
-        if key.is_empty() || !place.may_be_under(Path::new(&key)) {
-            continue;
+        .filter(|key| !key.is_empty() && place.may_be_under(Path::new(key)))
+        .collect();
+    // Only read from: looking a path up makes no id.
+    let shared = match &ids_db {
+        Some(path) if !keys.is_empty() => {
+            let db =
+                FileIdsDb::open(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
+            Some(Arc::new(db))
         }
-        // Only read from: looking a path up makes no id.
-        let ids = match &ids_db {
-            Some(path) => {
-                let ids = FileIds::open(path, Path::new(&key));
-                if !ids.is_persistent() {
-                    return Err(format!("can't read {}", path.display()));
-                }
-                ids
+        _ => None,
+    };
+    let roots: Vec<Root> = keys
+        .into_iter()
+        .map(|key| {
+            let ids: Arc<dyn RootIds> = match &shared {
+                Some(db) => Arc::new(SharedIds {
+                    db: db.clone(),
+                    root: key.clone(),
+                }),
+                None => Arc::new(FileIds::in_memory()),
+            };
+            Root {
+                mount: key.clone(),
+                key,
+                ids,
             }
-            None => FileIds::in_memory(),
-        };
-        roots.push(Root {
-            mount: key.clone(),
-            key,
-            ids: Arc::new(ids),
-        });
-    }
+        })
+        .collect();
     let mut filter = Filter {
         status: query.status.clone(),
         caller: query.caller.clone(),

@@ -63,6 +63,8 @@ pub(crate) const OUTSIDE_ROOT: &str = "/";
 pub(crate) const STATUSES: [&str; 5] = ["running", "ok", "error", "timeout", "cancelled"];
 /// Who can have asked for a run.
 pub(crate) const CALLERS: [&str; 3] = ["http", "notebook", "cli"];
+/// The `error` of a run by `execute --record` whose command was killed.
+const COMMAND_STOPPED: &str = "the command stopped before the run ended";
 /// The `error` of a run whose server died, or stopped.
 pub(crate) const SERVER_STOPPED: &str = "the server stopped before the run ended";
 /// The `error` of a run whose request was dropped.
@@ -392,13 +394,47 @@ impl Drop for RunRecord {
     }
 }
 
+/// The file ids of one root, as a query looks them up.
+pub(crate) trait RootIds: Send + Sync {
+    /// The id `path` has, without making one.
+    fn try_get(&self, path: &str) -> std::result::Result<Option<String>, String>;
+    /// The path an id names now.
+    fn try_path(&self, id: &str) -> std::result::Result<Option<String>, String>;
+
+    /// [`RootIds::try_get`], taking a failed lookup for no id.
+    fn get(&self, path: &str) -> Option<String> {
+        self.try_get(path).unwrap_or_else(|e| {
+            tracing::warn!("file id for {path}: {e}");
+            None
+        })
+    }
+
+    /// [`RootIds::try_path`], taking a failed lookup for no path.
+    fn path(&self, id: &str) -> Option<String> {
+        self.try_path(id).unwrap_or_else(|e| {
+            tracing::warn!("file id {id}: {e}");
+            None
+        })
+    }
+}
+
+impl RootIds for FileIds {
+    fn try_get(&self, path: &str) -> std::result::Result<Option<String>, String> {
+        FileIds::try_get(self, path)
+    }
+
+    fn try_path(&self, id: &str) -> std::result::Result<Option<String>, String> {
+        FileIds::try_path(self, id)
+    }
+}
+
 /// One of a server's roots: what a query may see.
 pub(crate) struct Root {
     /// As the rows' `root` holds it.
     pub key: String,
     /// The mount's name; `""` in single-root mode.
     pub mount: String,
-    pub ids: Arc<FileIds>,
+    pub ids: Arc<dyn RootIds>,
 }
 
 impl Root {
@@ -1541,9 +1577,10 @@ fn sweep(db: &Connection, path: &Path, own: &str) -> Result<()> {
             Err(_) => continue,
         };
         db.execute(
-            "UPDATE runs SET status = 'cancelled', error = ?2 \
+            "UPDATE runs SET status = 'cancelled', \
+             error = CASE caller WHEN 'cli' THEN ?3 ELSE ?2 END \
              WHERE status = 'running' AND instance = ?1",
-            params![instance, SERVER_STOPPED],
+            params![instance, SERVER_STOPPED, COMMAND_STOPPED],
         )?;
     }
     Ok(())

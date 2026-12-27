@@ -1189,12 +1189,13 @@ own folder. A server lists it only if that folder is one of its roots;
 | Kernel didn't start, a cell failed, the kernel died, or the output couldn't be written | `error`, the message, and the results published before it |
 | A cell passed its time limit | `timeout` |
 | Stopped by SIGTERM, SIGHUP, or a second Ctrl-C | `cancelled`, `stopped by a signal`, written before the process exits |
-| Killed (SIGKILL) | `cancelled`, set by the next reader of the ledger |
+| Killed (SIGKILL) | `cancelled`, `the command stopped before the run ended`, set by the next reader of the ledger |
 
 `copy` is the file `--output` wrote, when it is under the folder the record
 is filed under and isn't the notebook itself; `--inplace` and `-o -` leave
-none. A ledger that can't be used is one warning on stderr: the run and
-its exit status are the same.
+none. A ledger or a file id database that can't be used leaves the run
+unrecorded, with a warning on stderr that names the notebook, said once for
+each reason. The run and its exit status are the same.
 
 ##### Listing runs
 
@@ -1204,7 +1205,8 @@ its exit status are the same.
   server is rooted at `/` and `ganymede serve` at a project folder, so one
   notebook can have records under several roots. It is found by its file
   id in each, so a rename made through a server keeps its history. A path
-  with no file lists the runs of the deleted notebook there.
+  with no file lists the runs of the deleted notebook there; where nothing
+  is at the path, those under it too, as for a folder that is gone.
 - A folder, or no `PATH` (the current directory), lists the runs of every
   notebook now under it. A deleted notebook counts at the path it ran at.
 - Newest first, 20 unless `--limit` says more. `--status`, `--caller` and

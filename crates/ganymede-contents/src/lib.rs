@@ -34,6 +34,8 @@ pub mod trust;
 
 use async_trait::async_trait;
 
+#[cfg(feature = "sqlite")]
+pub use fileid::FileIdsDb;
 pub use fileid::{
     api_file_path, api_file_stamp, file_stamp, held, held_with, roots_with_id, FileIds, Held,
 };
