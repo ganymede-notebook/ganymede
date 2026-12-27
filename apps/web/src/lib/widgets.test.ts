@@ -703,6 +703,20 @@ describe('writing the widget state', () => {
     expect(writes).not.toHaveBeenCalled();
   });
 
+  it('counts changes after a first restore that failed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { model } = await setup();
+    const manager = fakes.managers[0]!;
+    manager.failLoad(new Error('no comms'));
+    await tick();
+    vi.useFakeTimers();
+    manager.state = LIVE;
+    manager.register_model('a', Promise.resolve(fakes.model()));
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    expect(metadata(model)).toEqual(LIVE);
+    error.mockRestore();
+  });
+
   it('saves over the file’s state once a later restore works', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { model, widgets } = await setup({ saved: SAVED });
