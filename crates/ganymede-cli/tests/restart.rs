@@ -8,10 +8,10 @@ mod common;
 use common::*;
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::io::BufRead;
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
@@ -89,6 +89,8 @@ impl Dirs {
 
 struct Server {
     child: Child,
+    /// Its stdout, after the URL it started with. `None` closes the pipe.
+    stdout: Option<BufReader<ChildStdout>>,
     base: String,
     token: String,
     dirs: Dirs,
@@ -156,17 +158,43 @@ impl Server {
             .stderr(log)
             .spawn()
             .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let (base, query) = line.trim().split_once('?').unwrap_or((line.trim(), ""));
+        stdout.read_line(&mut line).unwrap();
+        let (base, token) = url_parts(&line);
         Server {
-            base: base.to_string(),
-            token: query.trim_start_matches("token=").to_string(),
+            base,
+            token,
             child,
+            stdout: Some(stdout),
             dirs,
         }
+    }
+
+    /// Wait for the server to print a URL, and use it from now on.
+    fn printed_url(&mut self) {
+        let mut stdout = self.stdout.take().expect("stdout is open");
+        let (sent, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            let _ = sent.send((stdout, line));
+        });
+        let (stdout, line) = got
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("no URL:\n{}", self.log()));
+        assert!(line.starts_with("http://"), "{line:?}\n{}", self.log());
+        (self.base, self.token) = url_parts(&line);
+        self.stdout = Some(stdout);
+    }
+
+    /// What it printed since the last URL read, once it has exited.
+    fn rest_of_stdout(&mut self) -> String {
+        assert!(!matches!(self.child.try_wait(), Ok(None)), "still running");
+        let mut rest = String::new();
+        let stdout = self.stdout.as_mut().expect("stdout is open");
+        stdout.read_to_string(&mut rest).unwrap();
+        rest
     }
 
     /// A request with the token, or with none when `auth` is false.
@@ -373,6 +401,15 @@ impl Drop for Server {
     }
 }
 
+/// The URL the server prints, as its address and its token.
+fn url_parts(line: &str) -> (String, String) {
+    let (base, query) = line.trim().split_once('?').unwrap_or((line.trim(), ""));
+    (
+        base.to_string(),
+        query.trim_start_matches("token=").to_string(),
+    )
+}
+
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
@@ -501,7 +538,78 @@ fn kernels_live_through_two_restarts() {
         assert!(running(&kernel_pid));
         assert!(s.stop().success(), "{}", s.log());
         assert!(gone(&kernel_pid), "the kernel outlived the server");
+        // The port and token stayed, so there was no new URL to say.
+        assert_eq!(s.rest_of_stdout(), "");
     }
+}
+
+/// A restart that moves the server to another port prints the new URL, and
+/// goes through when no one reads stdout any more.
+#[test]
+fn a_restart_on_another_port_prints_the_new_url() {
+    let rt = runtime();
+    for closed in [false, true] {
+        let (_dir, config) = config_file("");
+        let mut s = Server::start_on(&["--config", config.to_str().unwrap()], &config);
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        std::fs::write(&config, format!("port = {port}\n")).unwrap();
+        if closed {
+            s.stdout = None;
+        }
+        let token = s.token.clone();
+        let new = format!("http://127.0.0.1:{port}/");
+        rt.block_on(async {
+            let started = s.started().await;
+            let (status, answer) = s.post("api/server/restart", json!({})).await;
+            assert_eq!(status, 202, "{answer}\n{}", s.log());
+            if closed {
+                s.base = new.clone();
+            } else {
+                s.printed_url();
+                assert_eq!((&s.base, &s.token), (&new, &token));
+            }
+            s.wait_restarted(&started).await;
+        });
+        assert!(s.stop().success(), "{}", s.log());
+    }
+}
+
+/// A restart that changes the token prints the URL with the new one: a
+/// generated one for a configured one taken away, and a configured one that
+/// replaces it. One that changes neither prints nothing.
+#[test]
+fn a_restart_with_another_token_prints_the_new_url() {
+    let rt = runtime();
+    let (_dir, config) = config_file("port = 0\ntoken = \"first-t0ken\"\n");
+    let args = ["--config", config.to_str().unwrap()];
+    let mut s = Server::launch(None, &[], &args);
+    assert_eq!(s.token, "first-t0ken");
+    let base = s.base.clone();
+    for (text, token) in [
+        ("port = 0\n", None),
+        ("port = 0\ntoken = \"second-t0ken\"\n", Some("second-t0ken")),
+    ] {
+        std::fs::write(&config, text).unwrap();
+        let old = s.token.clone();
+        rt.block_on(async {
+            let started = s.started().await;
+            let (status, answer) = s.post("api/server/restart", json!({})).await;
+            assert_eq!(status, 202, "{answer}\n{}", s.log());
+            s.printed_url();
+            assert_eq!(s.base, base);
+            assert_ne!(s.token, old);
+            match token {
+                Some(token) => assert_eq!(s.token, token),
+                None => assert!(!s.token.is_empty(), "a generated token"),
+            }
+            s.wait_restarted(&started).await;
+        });
+    }
+    rt.block_on(s.restart(json!({})));
+    assert!(s.stop().success(), "{}", s.log());
+    assert_eq!(s.rest_of_stdout(), "");
 }
 
 /// A cell that runs, and a caller who isn't signed in, stop a restart; the

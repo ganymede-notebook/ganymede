@@ -1367,7 +1367,7 @@ pub async fn run_with(
     let kept_token = resume.as_ref().and_then(|r| r.token().map(str::to_string));
     #[cfg(not(all(unix, feature = "subprocess")))]
     let kept_token: Option<String> = None;
-    let (token, generated_token) = server_token(cfg.token.as_deref(), kept_token);
+    let (token, generated_token) = server_token(cfg.token.as_deref(), kept_token.clone());
     // Only a restart in place keeps it.
     #[cfg(not(all(unix, feature = "subprocess")))]
     let _ = generated_token;
@@ -1730,6 +1730,7 @@ pub async fn run_with(
         .and_then(|r| r.take_listener(&cfg.ip, cfg.port));
     #[cfg(not(all(unix, feature = "subprocess")))]
     let inherited: Option<std::net::TcpListener> = None;
+    let same_socket = inherited.is_some();
     let listener = match inherited {
         Some(inherited) => {
             inherited.set_nonblocking(true)?;
@@ -1863,9 +1864,20 @@ pub async fn run_with(
     };
     #[cfg(not(all(unix, feature = "subprocess")))]
     let resumed = false;
-    // Whoever read the URL has it, and may have closed the pipe since.
     if !embedded && !resumed {
         println!("{url}");
+    } else if !embedded
+        && url_changed(
+            same_socket,
+            kept_token.as_deref(),
+            token.as_deref(),
+            generated_token.is_some(),
+        )
+    {
+        // Whoever read the old URL may have closed the pipe since, and
+        // `println!` would panic then.
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), "{url}");
     }
     if let Some(f) = startup.on_listening {
         f(&url);
@@ -2115,6 +2127,28 @@ fn server_token(
     }
 }
 
+/// Whether the URL whoever started the server has no longer works after a
+/// restart in place, as far as can be told: the listening socket is another
+/// one, or the token in the URL is. `kept` is the generated token the server
+/// before had; `token` is this one's, `generated` when none is configured.
+/// A change of `base_url`, from one configured token to another, or from
+/// auth off (`token = ""`) to a configured token isn't seen: the state
+/// carries neither the base URL nor a configured token.
+fn url_changed(
+    same_socket: bool,
+    kept: Option<&str>,
+    token: Option<&str>,
+    generated: bool,
+) -> bool {
+    !same_socket
+        || match (kept, token) {
+            (Some(old), Some(new)) => old != new,
+            (None, Some(_)) => generated,
+            // Auth is off: the old URL's token is ignored.
+            (_, None) => false,
+        }
+}
+
 /// How long open requests get to finish after the first stop signal.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -2253,7 +2287,10 @@ fn stop_signals() -> Result<tokio::sync::mpsc::Receiver<()>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_default_config, serve_until, DefaultConfig, ServeArgs, DEFAULT_CONFIG_FILE};
+    use super::{
+        find_default_config, serve_until, url_changed, DefaultConfig, ServeArgs,
+        DEFAULT_CONFIG_FILE,
+    };
     use std::path::PathBuf;
     use std::time::Duration;
     use tokio::io::AsyncWriteExt;
@@ -2459,6 +2496,22 @@ mod tests {
     /// A server that is never restarted.
     fn no_restarts() -> tokio::sync::mpsc::Receiver<()> {
         tokio::sync::mpsc::channel(1).1
+    }
+
+    #[test]
+    fn the_url_is_new_for_another_socket_or_another_token() {
+        let t = Some("t");
+        // As it was: a generated token kept, a configured one, auth off.
+        assert!(!url_changed(true, t, t, true));
+        assert!(!url_changed(true, None, t, false));
+        assert!(!url_changed(true, None, None, false));
+        // Auth turned off: the old URL still works.
+        assert!(!url_changed(true, t, None, false));
+        // A token made now, or one replacing the generated one.
+        assert!(url_changed(true, None, t, true));
+        assert!(url_changed(true, t, Some("u"), false));
+        assert!(url_changed(false, t, t, true));
+        assert!(url_changed(false, None, None, false));
     }
 
     #[test]

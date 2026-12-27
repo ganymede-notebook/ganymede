@@ -332,8 +332,7 @@ export function Toolbar({
   // open again by itself when the opener comes back (#801).
   useEffect(() => {
     if (open && !anchors[open].current) setOpen(undefined);
-    // The status opener comes and goes with the notebook (`c`); the others stay.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the status opener comes and goes with the notebook (`c`); the others stay
   }, [open, c]);
 
   return (

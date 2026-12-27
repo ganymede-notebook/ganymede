@@ -1,0 +1,821 @@
+{
+  "e2e/agent-panel.spec.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/close-notebook.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "e2e/file-actions.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/ganymede.spec.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/helpers.ts": {
+    "local/no-silent-catch": {
+      "count": 4
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "e2e/journal.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/kernel-host.spec.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/kernel-relay.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "e2e/language-no-comm.spec.ts": {
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "e2e/local-recovery.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    },
+    "local/no-silent-catch": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "e2e/machines.spec.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 6
+    }
+  },
+  "e2e/mcp-client.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "e2e/pyodide-subshells.spec.ts": {
+    "no-restricted-properties": {
+      "count": 3
+    }
+  },
+  "e2e/read-only-lock.spec.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/reading.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "e2e/recovery.spec.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "e2e/tall-output-scrollbars.spec.ts": {
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "e2e/update-notice.spec.ts": {
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "e2e/variable-viewer.spec.ts": {
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "e2e/variables-iphone.spec.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/variables.spec.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "e2e/windows-keys.windows.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "packages/agent/src/controller.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 15
+    }
+  },
+  "packages/agent/src/settings.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 5
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "packages/agent/src/tools.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 3
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "packages/device/src/browser.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 2
+    },
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "packages/device/src/device.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 1
+    }
+  },
+  "packages/device/src/frontend.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    },
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "packages/device/src/host.ts": {
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "packages/device/src/stream.ts": {
+    "local/no-silent-catch": {
+      "count": 3
+    }
+  },
+  "packages/device/src/webkit.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/App.test.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    }
+  },
+  "src/App.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 27
+    },
+    "local/no-silent-catch": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 8
+    }
+  },
+  "src/components/AgentPanel.tsx": {
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/components/AllowNotifications.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/CellMenu.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/DataPane.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    },
+    "local/no-silent-catch": {
+      "count": 2
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/components/DuckdbConsole.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    },
+    "local/no-silent-catch": {
+      "count": 5
+    }
+  },
+  "src/components/ExpandedView.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/components/HostAccessSheet.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/JournalView.test.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/JournalView.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/KeyboardBar.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/NotebookPane.test.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 9
+    },
+    "@typescript-eslint/no-misused-promises": {
+      "count": 6
+    }
+  },
+  "src/components/NotebookPane.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 35
+    },
+    "local/no-silent-catch": {
+      "count": 9
+    }
+  },
+  "src/components/NotebookTitle.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/components/OfflineSqlSection.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/components/Onboarding.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/PublishSheet.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/RecoverySheet.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    }
+  },
+  "src/components/RunSheet.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/SettingsSheet.test.tsx": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    }
+  },
+  "src/components/SettingsSheet.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    }
+  },
+  "src/components/Sidebar.test.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/components/Sidebar.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 9
+    }
+  },
+  "src/components/StartScreen.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/Toolbar.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 9
+    }
+  },
+  "src/components/VariableModal.test.tsx": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 2
+    }
+  },
+  "src/components/VariableModal.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    },
+    "local/no-silent-catch": {
+      "count": 5
+    }
+  },
+  "src/components/VariablesPanel.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 10
+    },
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/kernel-host.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  },
+  "src/lib/agent-data.ts": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 1
+    }
+  },
+  "src/lib/agent-workspace.test.ts": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 1
+    }
+  },
+  "src/lib/agent-workspace.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/app-theme.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/applied-moves.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/backends.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/cdp-kernel.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/cell-controls.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/code-font.ts": {
+    "@typescript-eslint/require-array-sort-compare": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/console-recents.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/data-read.test.ts": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 1
+    }
+  },
+  "src/lib/device-remote.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/duckdb-console.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/lib/duckdb-files.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/lib/examples.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/file-drop.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/journal-notify-settings.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/journal.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/journals.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/lib/jupyterlab.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/lib/kernel-comm.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/lib/kernel-modules.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/kernel-place.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/lib/kernel-refresh.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/lib/kernel-typescript.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/kernel-usage.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    }
+  },
+  "src/lib/keyboard-bar.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/language-editor.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 5
+    }
+  },
+  "src/lib/language-service.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/lite-sw.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 2
+    }
+  },
+  "src/lib/lite.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/local-recovery.ts": {
+    "local/no-silent-catch": {
+      "count": 2
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/markdown-preview-render.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/mixed.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/lib/mounts.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 6
+    }
+  },
+  "src/lib/mounts.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/native-agent.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/native.ts": {
+    "no-restricted-properties": {
+      "count": 10
+    }
+  },
+  "src/lib/output-frames.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/output-frames.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/lib/places.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/lib/preview.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/pyodide-host.test.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 7
+    }
+  },
+  "src/lib/pyodide-host.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    }
+  },
+  "src/lib/pyodide-inspector.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/pyodide-kernel.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 2
+    },
+    "@typescript-eslint/switch-exhaustiveness-check": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/lib/pyodide-settings.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/recents.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/reference.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/reload.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/rename.ts": {
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/lib/room-readonly.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    }
+  },
+  "src/lib/room.ts": {
+    "local/no-silent-catch": {
+      "count": 4
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/run.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/saver.ts": {
+    "local/no-silent-catch": {
+      "count": 7
+    }
+  },
+  "src/lib/search.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/server-capabilities.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/lib/shortcuts.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/source-expand.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/sql-files.ts": {
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
+  "src/lib/sql-languages.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    }
+  },
+  "src/lib/sql-preload.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/lib/sql-preload.ts": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 3
+    }
+  },
+  "src/lib/table-output.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/update-notice.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/lib/useColorScheme.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 3
+    }
+  },
+  "src/lib/useVariableModal.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 11
+    }
+  },
+  "src/lib/useVariables.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 4
+    }
+  },
+  "src/lib/useVariables.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 6
+    }
+  },
+  "src/lib/variable-copy.ts": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 1
+    }
+  },
+  "src/lib/variables.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/vega-output.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/lib/widgets.test.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/lib/xsrf.ts": {
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 3
+    }
+  },
+  "src/main.tsx": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/runner/engine.ts": {
+    "no-restricted-properties": {
+      "count": 1
+    }
+  },
+  "src/runner/polyfills.ts": {
+    "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    },
+    "@typescript-eslint/prefer-promise-reject-errors": {
+      "count": 1
+    },
+    "no-restricted-properties": {
+      "count": 2
+    }
+  }
+}

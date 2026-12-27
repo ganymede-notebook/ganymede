@@ -196,8 +196,7 @@ function useCells(notebook: YNotebook) {
     known.current = next;
     touched.current.clear();
     return list;
-    // `version` is what says the document changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` is what says the document changed
   }, [notebook, version]);
   return { cells, changedAt, othersChangedCells };
 }
@@ -306,8 +305,7 @@ const Rendered = memo(function Rendered({
       cancelled = true;
       renderer.dispose();
     };
-    // The key stands for every input.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for every input
   }, [rendermime, key]);
   return <div ref={host} className="journal-rendered" />;
 });
@@ -801,8 +799,7 @@ export function JournalView({
       if (opening.reason === 'from-notebook' && s && atBottom(s)) setFollow(FOLLOWING);
     }
     reportActiveCell(initial);
-    // Once, when it shows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it shows
   }, []);
   // New cells, and outputs that render later, keep the end in view while following.
   useLayoutEffect(() => {
@@ -859,8 +856,7 @@ export function JournalView({
       window.removeEventListener('pagehide', keep);
       keep();
     };
-    // `key` stands for the position key's two strings.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for the position key's two strings
   }, [key]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const scrollFrame = useRef(0);

@@ -40,8 +40,7 @@ export function ShortcutsOverlay({ onClose, onCustomize }: Props) {
   const appRows = useSyncExternalStore(subscribe, appShortcuts);
   const sections = useMemo(
     () => overlaySections(appRows, nativeChrome(), canRunAppCommands()),
-    // `overrides` is the keys' version: `keysFor` reads it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `overrides` is the keys' version: `keysFor` reads it
     [appRows, overrides],
   );
   const shown = filterSections(sections, query);

@@ -93,7 +93,9 @@ it off; `mcp_read_only` or `mcp_no_execute` without `mcp_enabled` leave
 it off, as for any server. Every other server, with another role or none,
 serves MCP only with `--mcp` or `mcp_enabled = true`.
 
-`serve` prints the URL, with its token, as the only line on stdout.
+`serve` prints the URL, with its token, as the only line on stdout when it
+starts. A [restart in place](kernels.md#restart-the-server-and-keep-kernels)
+can print a new one.
 [Security](security.md) covers what `--ip 0.0.0.0` and `--token ""`
 expose.
 

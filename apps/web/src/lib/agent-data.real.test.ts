@@ -12,7 +12,7 @@ import { fakeBackend, fakeServices } from '../test/fakes';
 import { createAgentDataQuery } from './agent-data';
 import { takeBatches, type ArrowLike, type Engine } from './parquet';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- DuckDB's CJS node build comes through require, untyped
 type Blocking = any;
 const sqlString = (text: string) => `'${text.replaceAll("'", "''")}'`;
 const require = createRequire(import.meta.url);

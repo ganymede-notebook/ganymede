@@ -1338,8 +1338,7 @@ export class Reply {
     this.#redirected = answer.redirected;
   }
 
-  // Any, so that `res.data.items` needs no cast in the next cell.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- `res.data.items` needs no cast in the next cell
   get data(): any {
     return this.#data;
   }
@@ -1740,8 +1739,7 @@ export async function fetch(url: string | URL, init: Init = {}): Promise<Reply> 
 
 /* ---------------------------------------------------------------- OpenAPI */
 
-// An OpenAPI description is JSON of any shape.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- an OpenAPI description is JSON of any shape
 type Json = any;
 
 const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
@@ -2110,7 +2108,9 @@ export class Api {
           show(Object.keys(r?.content ?? {}).join(', ')),
         ]),
       );
-      for (const [status, r] of answers.filter(([s]) => s.startsWith('2')).sort()) {
+      for (const [status, r] of answers
+        .filter(([s]) => s.startsWith('2'))
+        .sort(([a], [b]) => a.localeCompare(b))) {
         const json = Object.entries<Json>(r?.content ?? {}).find(([type]) => /json/i.test(type));
         if (!json) continue;
         const title = `Fields of the ${show(status)} answer`;
