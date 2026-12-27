@@ -229,6 +229,7 @@ final class BackgroundServerTests: XCTestCase {
         }
 
         func scanNow() -> ThisMacScanResult { verifier.scan(in: directory) }
+        func serverStart(pid: Int32) -> BackgroundServerStart { .gone }
         func watch(pid: Int32, exit: @escaping @MainActor @Sendable () -> Void) -> any ThisMacWatch { NoOpWatch() }
         func watchRuntimeDirectory(_ change: @escaping @MainActor @Sendable () -> Void) -> (any ThisMacWatch)? { nil }
         func infoFileDates() -> [String: Date] { AppMCP.infoFileDates(in: directory) }

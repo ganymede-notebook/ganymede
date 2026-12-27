@@ -639,6 +639,103 @@ final class KernelProviderClientTests: XCTestCase {
         manager.disconnectAll(synchronous: true)
     }
 
+    /// A restart in place keeps pid, token and socket path (ganymede#1308):
+    /// a refusal by the program before it doesn't hold for the new one.
+    @MainActor
+    func testARestartInPlaceForgetsARefusal() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        var connectCount = 0
+        let manager = KernelProviderManager(
+            retryDelays: [.milliseconds(40)],
+            onKernelEvent: { _, _, _ in },
+            onDetach: { _ in },
+            makeClient: { server, socketPath, onEvent, onStateChange in
+                connectCount += 1
+                return try KernelProviderClient(
+                    socketPath: socketPath, token: server.token,
+                    spec: AppKernels.providerSpec, onEvent: onEvent, onStateChange: onStateChange)
+            })
+        let server = ThisMacServer(
+            pid: 6006, url: URL(string: "http://127.0.0.1:8888/")!, token: "tok",
+            root: URL(fileURLWithPath: "/Users/me", isDirectory: true), version: "0.21.0",
+            kernelProvidersSocket: listener.path)
+        let key = KernelProviderManager.ConnectionKey(pid: 6006, socketPath: listener.path)
+
+        manager.sync(servers: [server])
+        let accepted = await listener.acceptAsync()
+        let peer = try XCTUnwrap(accepted)
+        defer { Darwin.close(peer) }
+        _ = try readJSONLine(from: peer) // hello
+        try writeJSONLine(["op": "welcome"], to: peer)
+        _ = try readJSONLine(from: peer) // register
+        try writeJSONLine(
+            ["op": "registered", "name": "cdp-browser", "error": "reserved for another program"], to: peer)
+        await eventually("refused") { manager.activeKeys.isEmpty }
+        manager.sync(servers: [server])
+        XCTAssertEqual(connectCount, 1)
+
+        // Another server's restart changes nothing.
+        manager.serverRestarted(pid: 1)
+        XCTAssertEqual(connectCount, 1)
+        manager.serverRestarted(pid: 6006)
+        XCTAssertEqual(connectCount, 2)
+        XCTAssertEqual(manager.activeKeys, [key])
+        let again = await listener.acceptAsync()
+        let peerAgain = try XCTUnwrap(again)
+        defer { Darwin.close(peerAgain) }
+        manager.disconnectAll(synchronous: true)
+    }
+
+    @MainActor
+    func testARestartInPlaceLeavesALiveConnectionAloneAndForgetsABackoff() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        var connectCount = 0
+        var detachedCount = 0
+        // The second delay is longer than this test waits.
+        let manager = KernelProviderManager(
+            retryDelays: [.seconds(1), .seconds(60)],
+            onKernelEvent: { _, _, _ in },
+            onDetach: { _ in detachedCount += 1 },
+            makeClient: { server, socketPath, onEvent, onStateChange in
+                connectCount += 1
+                return try KernelProviderClient(
+                    socketPath: socketPath, token: server.token,
+                    spec: AppKernels.providerSpec, onEvent: onEvent, onStateChange: onStateChange)
+            })
+        let server = ThisMacServer(
+            pid: 7007, url: URL(string: "http://127.0.0.1:8888/")!, token: "tok",
+            root: URL(fileURLWithPath: "/Users/me", isDirectory: true), version: "0.21.0",
+            kernelProvidersSocket: listener.path)
+        let key = KernelProviderManager.ConnectionKey(pid: 7007, socketPath: listener.path)
+
+        manager.sync(servers: [server])
+        let accepted = await listener.acceptAsync()
+        let peer = try XCTUnwrap(accepted)
+        _ = try readJSONLine(from: peer) // hello
+        try writeJSONLine(["op": "welcome"], to: peer)
+        _ = try readJSONLine(from: peer) // register
+        try writeJSONLine(["op": "registered", "name": "cdp-browser"], to: peer)
+        await eventually("registered") { manager.state(for: key) == .registered(name: "cdp-browser") }
+
+        manager.serverRestarted(pid: 7007)
+        XCTAssertEqual(connectCount, 1)
+        XCTAssertEqual(detachedCount, 0)
+
+        Darwin.close(peer)
+        await eventually("the drop") { detachedCount == 1 }
+        manager.serverRestarted(pid: 7007)
+        XCTAssertEqual(connectCount, 2, "without waiting out the backoff")
+
+        // Dropped before it registers: the backoff starts from the first delay.
+        let again = await listener.acceptAsync()
+        let peerAgain = try XCTUnwrap(again)
+        Darwin.close(peerAgain)
+        await eventually("the next try", timeout: 5) { connectCount == 3 }
+        manager.disconnectAll(synchronous: true)
+    }
+
     // MARK: - ThisMacVerifier & ThisMacChecks Discovery Tests
 
     func testVerifierReadsKernelProvidersSocketFromServerInfo() throws {
@@ -686,6 +783,7 @@ final class KernelProviderClientTests: XCTestCase {
                 return ThisMacScanResult(verified: now)
             }
             func scanNow() -> ThisMacScanResult { ThisMacScanResult(verified: now) }
+            func serverStart(pid: Int32) -> BackgroundServerStart { .gone }
             func watch(pid: Int32, exit: @escaping @MainActor @Sendable () -> Void) -> any ThisMacWatch {
                 exits.append((pid, { exit() }))
                 return DummyWatch()

@@ -19,7 +19,7 @@ pub use kernel_log::{KernelLogLine, KernelLogModel};
 pub use kernels::ZmqTransportFactory;
 pub use kernels::{
     GatewayStatus, KernelManager, KernelManagerConfig, KernelRootResolver, LaunchHold,
-    RunningKernel, StaticKernelspecs, TransportFactory,
+    RequestedStop, RunningKernel, StaticKernelspecs, TransportFactory,
 };
 #[cfg(all(feature = "subprocess", unix))]
 pub use kernels::{HandOff, KernelState};
@@ -73,7 +73,7 @@ pub fn now_iso() -> String {
 
 /// `t` as `YYYY-MM-DDTHH:MM:SS.ffffffZ`: UTC, six fraction digits
 /// (truncated, not rounded), `Z`.
-fn iso_micros(t: jiff::Timestamp) -> String {
+pub fn iso_micros(t: jiff::Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%S.%6fZ").to_string()
 }
 

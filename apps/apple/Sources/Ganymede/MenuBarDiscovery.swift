@@ -285,7 +285,22 @@ struct MenuBarServerDiscovery: Sendable {
             return .stale(stale)
         }
         return .notStale(
-            jobPID: jobPID, hasKernelProvidersSocket: candidate.hasKernelProvidersSocket)
+            jobPID: jobPID, hasKernelProvidersSocket: candidate.hasKernelProvidersSocket,
+            started: candidate.started)
+    }
+
+    /// The job's process and its info file's `ganymede_started`, while a
+    /// restart in place is waited for (ganymede#1308). The file gets a scan's
+    /// hygiene checks.
+    func serverStart(
+        pid: Int32, in directory: URL = AppMCP.runtimeDirectory()
+    ) -> BackgroundServerStart {
+        guard probe.isRunning(pid) else { return .gone }
+        let file = directory.appendingPathComponent("jpserver-\(pid).json")
+        guard case .success(let data) = fileSystem.readPrivateInfoFile(at: file),
+              case .success(let candidate) = parseCandidate(data: data, file: file)
+        else { return .running(started: nil) }
+        return .running(started: candidate.started)
     }
 
     /// This app's own helper path when the app has a team identifier and
@@ -463,13 +478,16 @@ struct MenuBarServerDiscovery: Sendable {
         var version: String
         var role: String?
         var hasKernelProvidersSocket: Bool
+        var restartsInPlace: Bool
+        var started: String?
     }
 
     private func staleCandidate(_ candidate: ParsedCandidate) -> BackgroundServerStaleCandidate {
         BackgroundServerStaleCandidate(
             pid: candidate.pid, url: candidate.url, token: candidate.token,
             root: candidate.root, version: candidate.version,
-            hasKernelProvidersSocket: candidate.hasKernelProvidersSocket)
+            hasKernelProvidersSocket: candidate.hasKernelProvidersSocket,
+            restartsInPlace: candidate.restartsInPlace, started: candidate.started)
     }
 
     private func parseCandidate(data: Data, file: URL) -> Result<ParsedCandidate, MenuBarInfoFileRejection> {
@@ -515,6 +533,10 @@ struct MenuBarServerDiscovery: Sendable {
         // As `ThisMacVerifier` reads it: an empty string is no socket.
         let hasKernelProvidersSocket = (fields["kernel_providers_socket"] as? String)?.isEmpty == false
 
+        let started = (fields["ganymede_started"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // With no `ganymede_started` the new server couldn't be told apart.
+        let restartsInPlace = ThisMacVerifier.strictBool(fields["restart_in_place"]) == true && started != nil
+
         return .success(ParsedCandidate(
             file: file,
             pid: pid,
@@ -525,7 +547,9 @@ struct MenuBarServerDiscovery: Sendable {
             root: root,
             version: version,
             role: role,
-            hasKernelProvidersSocket: hasKernelProvidersSocket
+            hasKernelProvidersSocket: hasKernelProvidersSocket,
+            restartsInPlace: restartsInPlace,
+            started: started
         ))
     }
 

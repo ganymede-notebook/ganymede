@@ -110,13 +110,16 @@ while IFS= read -r f; do
     # The JupyterLab extension: nothing else uses it.
     apps/web/packages/jupyterlab-device/*.md) web=true ;;
     apps/web/packages/jupyterlab-device/*) web=true jupyterlab=true ;;
+    # The probe package ships in the apps (the default arm below); its docs
+    # and unit tests are web-build's alone.
+    apps/web/packages/probe/*.md | apps/web/packages/probe/*.test.ts) web=true ;;
     # The example notebooks' Markdown sources are code (#414).
     apps/web/examples/src/*) web=true e2e=true macos=true ;;
     apps/web/*.md | apps/web/docs/* | apps/web/screenshots/* | apps/web/LICENSE | apps/web/cliff.toml | apps/web/.cliffignore)
       web=true ;;
     # Used only by workflows that run on their own, web-examples.yml and
     # release.yml (#558, #1191).
-    apps/web/scripts/examples-kernels.mjs | apps/web/scripts/testflight-notes.mjs | apps/web/scripts/testflight-notes.test.mjs)
+    apps/web/scripts/examples-kernels.mjs | apps/web/scripts/ganymede-run.mjs | apps/web/scripts/probe-kernels.mjs | apps/web/scripts/testflight-notes.mjs | apps/web/scripts/testflight-notes.test.mjs)
       web=true ;;
     apps/web/package.json | apps/web/package-lock.json)
       if ! version_only "$f"; then web=true e2e=true macos=true device=true jupyterlab=true; else web=true; fi ;;

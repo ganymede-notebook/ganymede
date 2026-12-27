@@ -178,7 +178,7 @@ version has these:
 | `notebooks.read` | `{ path }` | `{ notebook, hashes }`: the notebook as nbformat 4 JSON, from its room when one is open, so it includes what isn't saved yet, and each cell's source hash by cell id | Yes, under `read` |
 | `notebooks.search` | `{ query, dir?, outputs?, cell_type?, limit? }` | `{ hits: [{ path, title, index, id, cell_type, in, excerpt }], total, truncated }`, the `notebooks_search` tool's matches as data | Yes, under `read` |
 | `notebooks.results` | `{ path }` | `{ name: value }`: the notebook's named results, from its outputs, read from its room when one is open, like `notebooks.read` | Yes, under `read` |
-| `notebooks.run` | `{ path, params?, save?, timeout?, expect? }` | `{ status, results, error?, path?, copy?, checks? }` | No |
+| `notebooks.run` | `{ path, params?, save?, timeout?, expect?, record? }` | `{ status, results, error?, path?, copy?, checks?, run_id? }` | No |
 | `self.add` | `{ cell_type, source, after? }` | `{ id }` of the new cell in the calling notebook | Yes |
 | `self.edit` | `{ id, source, source_hash }` | `{}`, or `failed` with `source_mismatch` when the cell changed since it was read | Yes |
 | `self.delete` | `{ id, source_hash }` | `{}`, with the same check | Yes |
@@ -214,9 +214,17 @@ Later, on the same channel and the same grants:
   grant. Not needed by the notebooks-from-notebooks use cases yet.
 - `secrets.get`: a named secret the notebook is granted, from a store
   the server keeps. Its reply is the reason replies stay on shell.
-- `runs.list`: the run ledger, once it exists.
+- `runs.list`: reading the [run ledger](reference.md#run-ledger).
 
 #### `notebooks.run`
+
+A run is recorded in the [run ledger](reference.md#run-ledger) under the
+calling notebook, and answers with its `run_id`, unless the call says
+`record: false`.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 Runs another notebook in a fresh kernel, with parameters, and returns
 its status and named results. It is one front door to
@@ -226,7 +234,8 @@ HTTP endpoint, so it waits on that contract's first step.
 - The notebook's own kernelspec runs it. A TypeScript notebook can run a
   Python one if the server has a Python kernel.
 - `save` is `false` by default: the run's outputs go nowhere but the
-  result. `"copy"` writes the executed notebook under `runs/` and
+  result, and into the run's record, which keeps the named results.
+  `"copy"` writes the executed notebook under `runs/` and
   returns its path as `copy`
   ([Run copies](reference.md#run-copies)), only when the calling
   notebook may read the notebook it runs as well as run it. Writing back into the

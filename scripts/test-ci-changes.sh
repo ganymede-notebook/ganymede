@@ -200,6 +200,9 @@ run_apps_case "jupyterlab extension: no macOS"    $PR true,false,false,false,fal
 run_apps_case "jupyterlab extension docs: web only" $PR true,false,false,false,false,false,false apps/web/packages/jupyterlab-device/README.md
 run_apps_case "example kernels script: web only"      $PR true,false,false,false,false,false,false apps/web/scripts/examples-kernels.mjs
 run_apps_case "testflight notes: web only"        $PR true,false,false,false,false,false,false apps/web/scripts/testflight-notes.mjs apps/web/scripts/testflight-notes.test.mjs
+run_apps_case "probe docs and tests"              $PR true,false,false,false,false,false,false apps/web/packages/probe/README.md apps/web/packages/probe/src/mod.test.ts
+run_apps_case "probe source"                      $PR true,true,true,false,false,false,false apps/web/packages/probe/src/mod.ts
+run_apps_case "kernel check scripts"              $PR true,false,false,false,false,false,false apps/web/scripts/probe-kernels.mjs apps/web/scripts/ganymede-run.mjs
 run_apps_case "device tests"                      $PR true,false,false,false,true,false,false apps/web/packages/device/test/a.test.ts
 run_apps_case "device reference"                  $PR true,true,true,false,true,false,false apps/web/packages/device/docs/reference.md
 run_apps_case "device sources"                    $PR true,true,true,false,true,false,true apps/web/packages/device/src/a.ts

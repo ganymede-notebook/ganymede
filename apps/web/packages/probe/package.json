@@ -1,0 +1,20 @@
+{
+  "name": "@ganymede-notebook/probe",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Explore and document an HTTP API from a TypeScript notebook",
+  "license": "MIT",
+  "author": "Thomas Lockney <thomas@lockney.net>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tlockney/ganymede.git",
+    "directory": "apps/web/packages/probe"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": "./src/mod.ts"
+  }
+}

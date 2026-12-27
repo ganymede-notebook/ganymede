@@ -16,70 +16,13 @@
  * The notebooks are not changed: their saved outputs come from the
  * browser kernel.
  */
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { parseArgs, run } from './ganymede-run.mjs';
 import { sources } from './examples.mjs';
 
-const KERNELS = ['cdp-node', 'cdp-deno', 'cdp-bun'];
-
-const args = process.argv.slice(2);
-const kernels = [];
-let filter;
-const usage = 'usage: node scripts/examples-kernels.mjs [-k KERNEL]... [FILTER]';
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === '-k' || args[i] === '--kernel') {
-    if (!args[i + 1]) throw new Error(usage);
-    kernels.push(args[++i]);
-  } else if (args[i].startsWith('-') || filter !== undefined) {
-    throw new Error(usage);
-  } else {
-    filter = args[i];
-  }
-}
-const ganymede = process.env.GANYMEDE || 'ganymede';
-
-/** Per cell `{ status, ename, evalue }`, from `ganymede run --json`'s lines. */
-function run(kernel, codes) {
-  const dir = mkdtempSync(join(tmpdir(), 'examples-'));
-  try {
-    const files = codes.map((code, i) => {
-      const path = join(dir, `cell-${i + 1}.ts`);
-      writeFileSync(path, code);
-      return path;
-    });
-    const res = spawnSync(
-      ganymede,
-      [
-        '-q',
-        'run',
-        '-k',
-        kernel,
-        '--cwd',
-        dir,
-        '--json',
-        '--keep-going',
-        '--timeout',
-        '180',
-        ...files.flatMap(f => ['-f', f]),
-      ],
-      { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
-    );
-    if (res.error) throw res.error;
-    const results = [];
-    for (const line of res.stdout.split('\n')) {
-      if (!line.startsWith('{')) continue;
-      const r = JSON.parse(line);
-      results[r.cell] = r;
-    }
-    if (!results.length)
-      console.log(`    ${res.stderr.trim().split('\n').slice(-3).join('\n    ')}`);
-    return results;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+const { kernels, filter } = parseArgs(
+  process.argv.slice(2),
+  'usage: node scripts/examples-kernels.mjs [-k KERNEL]... [FILTER]',
+);
 
 /** What went wrong in each cell whose result isn't the one its fence asks for. */
 function check(code, results) {
@@ -103,7 +46,7 @@ const selected = sources().filter(s => !filter || s.stem.includes(filter));
 if (!selected.length) throw new Error(`No example matches "${filter}".`);
 
 let failed = 0;
-for (const kernel of kernels.length ? kernels : KERNELS) {
+for (const kernel of kernels) {
   console.log(kernel);
   for (const { stem, cells } of selected) {
     const code = cells.filter(c => c.cell_type === 'code' && c.run);
@@ -116,13 +59,13 @@ for (const kernel of kernels.length ? kernels : KERNELS) {
     // failed gets one more run. One that timed out or lost its kernel
     // doesn't, so a hang can't double the job's time.
     const sourcesOf = code.map(c => c.source);
-    const results = run(kernel, sourcesOf);
+    const results = await run(kernel, sourcesOf);
     let bad = check(code, results);
     const finished =
       results.length === code.length && results.every(r => r?.status !== 'incomplete');
     if (bad.length && finished) {
       console.log(`  … ${stem} failed; running it again`);
-      bad = check(code, run(kernel, sourcesOf));
+      bad = check(code, await run(kernel, sourcesOf));
     }
     console.log(`  ${bad.length ? '✗' : '✓'} ${stem}${bad.length ? `\n${bad.join('\n')}` : ''}`);
     failed += bad.length ? 1 : 0;

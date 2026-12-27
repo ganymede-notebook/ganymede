@@ -198,6 +198,12 @@ Three kernels are registered:
   cdp-kernel's specifiers to them with the kernel's `modules` option, so
   charts draw offline. The apps' kernel page does the same.
 
+  The probe package ([`packages/probe`](../packages/probe/),
+  [Explore and document an API](probe.md)) is served the same way, under
+  `npm:@ganymede-notebook/probe` and `@ganymede-notebook/probe`. It is not
+  published and its version does not change, so its bundle's name hashes its
+  source too.
+
   `jupyter.sql` works the same way for DuckDB's module, which is served
   from `kernel-modules/` too. DuckDB's wasm and worker are 36 MB, so
   they don't ship in the app. Instead,
