@@ -172,8 +172,12 @@ prompt on known diffs and scores what it catches (on each change to
   `clients/python` and runs its tests on Python 3.10 and 3.13, some of
   them in a real ipykernel. Its version is the workspace's, which `cargo
   release` moves. The e2e and coverage jobs install it into the
-  `python3` kernel's Python, where `conformance.rs` runs it. A change
-  under `clients/` builds no ganymede-ffi and no app.
+  `python3` kernel's Python, where `conformance.rs` runs it. The web app
+  bundles it for its in-app Python
+  (`apps/web/scripts/python-client-wheel.ts`, which the `python-client` job
+  checks against the built wheel), so a change to its sources also runs
+  the web jobs in `apps.yml`. It builds no ganymede-ffi and no macOS or
+  iOS app.
 - **The apps.** `apps/` (the web app in `apps/web/`, the Apple apps in
   `apps/apple/`) builds and tests in its own workflow, `apps.yml`, not
   in `ci.yml`: `scripts/ci-changes.sh` counts `apps/` as not Rust, and

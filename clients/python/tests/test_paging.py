@@ -365,3 +365,11 @@ def test_a_changed_index_is_the_error(manager):
 def test_messages_without_a_table_pass_through(manager):
     for msg in [{}, {"content": {"transient": {}, "data": {}}}, None]:
         assert _paging._keep_display_id(msg) is msg
+
+
+@pytest.mark.parametrize("name", ["richInspectVariables", "_rich_inspect_variables"])
+def test_a_variable_inspector_is_recognised(name):
+    # ipykernel's, and the Ganymede apps' own Python kernel's.
+    scope = {"inspecting": _paging.inspecting}
+    exec(f"def {name}():\n    return inspecting()", scope)
+    assert scope[name]() == "running"

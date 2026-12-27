@@ -23,6 +23,7 @@
 import { PyodideCoincidentKernel } from '@jupyterlite/pyodide-kernel/lib/coincident.worker';
 import type { IPyodideWorkerKernel } from '@jupyterlite/pyodide-kernel/lib/tokens';
 import { decodeCoincidentMessage, encodeCoincidentBuffers } from './coincident-buffers';
+import { attachPyodideMessages, type MessagesPatchablePrototype } from './pyodide-messages.worker';
 import { attachPyodideInspector, type PyodideInspectorRuntime } from './pyodide-inspector';
 import { attachPyodideCellHooks } from './pyodide-cell-hooks.worker';
 import { pyodideInterruptBuffer } from './pyodide-interrupt-buffer';
@@ -63,6 +64,8 @@ const proto = PyodideCoincidentKernel.prototype as unknown as {
 attachPyodideInspector(proto);
 // Also before `setInterruptBuffer`: comm parents and interrupting an await (#1277).
 attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
+// JSON's numbers and nulls in both directions, and display hooks (#1096).
+attachPyodideMessages(proto as unknown as MessagesPatchablePrototype);
 attachPyodideCellHooks(proto); // `post_execute` after an `await` cell (#1340).
 
 const baseInitGlobals = proto.initGlobals;

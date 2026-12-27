@@ -42,6 +42,7 @@ cached.
 
 These come with the app and work offline:
 
+- `ganymede`, [the Ganymede client](#the-ganymede-client)
 - `numpy`, `pandas`, `matplotlib` and `ipywidgets`
 - what they need, such as `pillow`, `python-dateutil`, `pytz`,
   `contourpy`, `kiwisolver`, `fonttools` and `pyparsing`
@@ -57,6 +58,10 @@ import pandas as pd
 
 Starting Python and importing bundled packages never makes a request to
 PyPI or a CDN.
+
+> [!NOTE]
+> **Unreleased.** `ganymede` is bundled only in a build of `main` (HEAD),
+> not in the latest release.
 
 > [!TIP]
 > A bundled package loads only when Python can parse the cell that
@@ -200,9 +205,31 @@ In the Mac, iPad and iPhone apps, when a run passes parameters, the
 kernel sets `GANYMEDE_PARAMS` in `os.environ`, as any kernel does. Read
 it and publish named results the same way as in other Python kernels;
 [Getting started](https://ganymede-server.com/docs/getting-started#parameters-and-named-results)
-shows how. The browser web app doesn't offer runs with parameters.
+shows how, and [the Ganymede client](#the-ganymede-client) does it in one
+call each. The browser web app doesn't offer runs with parameters.
 
 The [device API](device.md) (`device`) is for TypeScript cells only.
+
+## The Ganymede client
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+The app comes with the
+[Python client](https://ganymede-server.com/docs/python-client), at the
+app's version. It needs no install:
+
+```python
+import ganymede
+
+day = ganymede.params().get("day", "mon")  # the run's parameters, or {}
+ganymede.result("weekday_drop", -0.19)  # a named result
+ganymede.table(df, title="Crossings")  # a table that sorts and pages
+```
+
+`df` is a pandas DataFrame, or any other data `table` takes. The client
+has no host API.
 
 ## While a cell is awaiting
 

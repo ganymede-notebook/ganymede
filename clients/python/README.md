@@ -10,8 +10,15 @@ ganymede.result("weekday_drop", -0.19)  # a named result
 ganymede.table(df, title="Crossings")  # a table that pages
 ```
 
-Install it from a checkout with `pip install ./clients/python`. It is not on
-PyPI. [The Python client](../../docs/python-client.md) has the rest.
+> [!NOTE]
+> **Unreleased.** The apps' Python has the client only in a build of `main`
+> (HEAD), and the latest release attaches no wheel. Until the next release,
+> install it from a checkout.
+
+The Ganymede apps' own Python comes with it. For another Python, install a
+release's wheel by URL, or from a checkout with `pip install
+./clients/python`. It is not on PyPI. [The Python
+client](../../docs/python-client.md) has the rest.
 
 To work on it:
 
