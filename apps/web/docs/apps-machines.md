@@ -138,10 +138,6 @@ password:
 
 ## Waiting for a machine
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release. There, the Connect sheet opens instead.
-
 A machine's window or tab can load before the machine answers, as when
 Ganymede has just started. On Mac, iPad and iPhone the page then says
 "Couldn't reach _machine_." and names the notebook it will open. It keeps

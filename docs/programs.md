@@ -35,10 +35,6 @@ the Python version). The server knows no language; it passes JSON in and
 reads JSON out. [The Python client](python-client.md) does both in one
 call each.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 A run writes nothing back into the notebook unless you ask it to, so the
 file on disk keeps its defaults.
 
