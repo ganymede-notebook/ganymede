@@ -80,6 +80,7 @@ while IFS= read -r f; do
     .github/workflows/* | .github/actions/*) workflows=true ;;
     # The job's own script and its test (#1203).
     scripts/lint-composite-actions.sh | scripts/test-lint-composite-actions.sh) workflows=true ;;
+    scripts/check-workflows.mjs | scripts/check-workflows.test.mjs) workflows=true ;;
   esac
   case $f in
     site/install.sh) code=true ;;

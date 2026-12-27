@@ -46,7 +46,7 @@ jobs:
       - name: Build cdp-kernel from main
         id: kernel
         run: |
-          git clone --depth 1 https://github.com/tlockney/cdp-kernel "$RUNNER_TEMP/cdp-kernel"
+          git clone --depth 1 https://github.com/tlockney/cdp-kernel "$RUNNER_TEMP/cdp-kernel" # workflow-check: allow-branch tests cdp-kernel's main
           cd "$RUNNER_TEMP/cdp-kernel"
           commit=$(git rev-parse HEAD)
           echo "cdp-kernel main at $commit"

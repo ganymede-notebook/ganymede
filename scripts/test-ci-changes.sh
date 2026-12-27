@@ -100,6 +100,7 @@ run_case "apple-build-number.sh and its test" $PR true,false,false,false,false s
 run_case "composite action alone"             $PR false,false,false,false,true .github/actions/ganymede-cli/action.yml
 run_case "composite action lint script"       $PR true,false,false,false,true scripts/lint-composite-actions.sh
 run_case "composite action lint test"         $PR true,false,false,false,true scripts/test-lint-composite-actions.sh
+run_case "workflow rules and their test"        $PR true,false,false,false,true scripts/check-workflows.mjs scripts/check-workflows.test.mjs
 run_case "pages.yml alone"                    $PR true,false,false,false,true .github/workflows/pages.yml
 run_case "apps.yml and its actions"            $PR false,false,false,false,true .github/workflows/apps.yml .github/actions/apple-setup/action.yml
 run_case "apps filter script"                 $PR true,false,false,false,false scripts/apps-ci-changes.sh

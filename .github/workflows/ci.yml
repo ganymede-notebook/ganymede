@@ -388,7 +388,7 @@ jobs:
           python-version: "3.13"
       - name: Install cdp-kernel from main, and the reference implementation
         run: |
-          git clone --depth 1 https://github.com/tlockney/cdp-kernel "$RUNNER_TEMP/cdp-kernel"
+          git clone --depth 1 https://github.com/tlockney/cdp-kernel "$RUNNER_TEMP/cdp-kernel" # workflow-check: allow-branch tests cdp-kernel's main
           cd "$RUNNER_TEMP/cdp-kernel"
           git log -1 --format='cdp-kernel main at %H'
           npm ci
@@ -583,6 +583,14 @@ jobs:
           shellcheck scripts/lint-composite-actions.sh scripts/test-lint-composite-actions.sh
           scripts/test-lint-composite-actions.sh
           scripts/lint-composite-actions.sh
+      # Rules actionlint doesn't have: write permissions per job (#538),
+      # bounded `playwright install-deps` (#686), other repositories at a
+      # tag or commit (ganymede-ui#40), actions pinned by commit.
+      - name: workflow rules
+        if: ${{ !cancelled() }}
+        run: |
+          node --test scripts/check-workflows.test.mjs
+          node scripts/check-workflows.mjs
 
   # site/install.sh against a stub release served over file://, under sh,
   # bash, and dash, then once more installing cdp-kernel
