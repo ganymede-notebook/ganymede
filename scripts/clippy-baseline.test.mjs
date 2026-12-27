@@ -1,7 +1,10 @@
 // node --test scripts/clippy-baseline.test.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { collect, compare, countedSites, judge, tally } from './clippy-baseline.mjs';
+import { collect, compare, countedSites, judge, main, readRun, tally } from './clippy-baseline.mjs';
 
 let offset = 0;
 /** A cargo JSON line for `lint` at `file`, highlighting all of `source`. */
@@ -81,6 +84,35 @@ test('.lock().unwrap() does not count, however it is wrapped', () => {
   });
 });
 
+test('.lock().expect("...") does not count, a later expect does', () => {
+  const expect = source => diagnostic('expect_used', server, source);
+  assert.deepEqual(counted([expect('a\n.lock()\n.expect("say \\"why\\"")')]), {});
+  assert.deepEqual(counted([expect('a.lock().expect("a").take().expect("b")')]), {
+    [server]: { expect_used: 1 },
+  });
+  assert.deepEqual(counted([expect('a.read().expect("a")')]), { [server]: { expect_used: 1 } });
+});
+
+test('unreachable counts in the parsing crates', () => {
+  assert.deepEqual(counted([diagnostic('unreachable', server, 'unreachable!()')]), {
+    [server]: { unreachable: 1 },
+  });
+});
+
+test('a lint that is not in LINTS is ignored', () => {
+  assert.equal(collect(output(diagnostic('needless_return', server, 'return'))).size, 0);
+});
+
+test('paths are normalised', () => {
+  for (const file of [
+    'crates\\ganymede-server\\src\\a.rs',
+    './crates/ganymede-server/src/a.rs',
+    'crates/ganymede-cli/../ganymede-server/src/a.rs',
+  ]) {
+    assert.deepEqual(counted([unwrap(file)]), { [server]: { unwrap_used: 1 } }, file);
+  }
+});
+
 test('a lint inside a macro is counted where the macro is used', () => {
   const use = { file_name: server, byte_start: 1, byte_end: 2, line_start: 1, column_start: 1 };
   const line = diagnostic('panic', '/rustc/x/macros.rs', 'panic!()', { expansion: use });
@@ -115,14 +147,28 @@ test('a count equal to the baseline passes', () => {
   assert.equal(judge(one(), { [server]: { unwrap_used: 1 } }).status, 0);
 });
 
-test('a count below the baseline fails until --update lowers it', () => {
+test('a count below the baseline passes with a notice, and --update lowers it', () => {
   const baseline = { [server]: { unwrap_used: 2 } };
   const check = judge(one(), baseline);
-  assert.equal(check.status, 1);
-  assert.match(check.lines.join('\n'), /--update/);
+  assert.equal(check.status, 0);
+  assert.equal(check.write, undefined);
+  assert.match(check.lines.join('\n'), /^::notice .*--update/m);
   assert.deepEqual(judge(one(), baseline, { update: true }).write, {
     [server]: { unwrap_used: 1 },
   });
+});
+
+test('only the sites of the failing file and lint are listed', () => {
+  const other = 'crates/ganymede-server/src/b.rs';
+  const lines = [unwrap(server), diagnostic('panic', server, 'panic!()'), unwrap(other)];
+  const sites = countedSites(output(...lines), output(...lines));
+  const { lines: said } = judge(sites, {
+    [server]: { panic: 1 },
+    [other]: { unwrap_used: 1 },
+  });
+  assert.equal(said.length, 2);
+  assert.match(said[0], /src\/a\.rs: unwrap_used: 1 found/);
+  assert.match(said[1], /src\/a\.rs:3:5: /);
 });
 
 test('--update raises a count only with --allow-new', () => {
@@ -132,4 +178,55 @@ test('--update raises a count only with --allow-new', () => {
   assert.deepEqual(judge(one(), {}, { update: true, allowNew: true }).write, {
     [server]: { unwrap_used: 1 },
   });
+});
+
+/** A directory with `baseline` as its baseline file, and that file's path. */
+function root(t, baseline) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clippy-baseline-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  const file = path.join(dir, 'scripts/clippy-baseline.json');
+  fs.writeFileSync(file, JSON.stringify(baseline));
+  return { dir, file };
+}
+
+test('a failed build never writes or passes', t => {
+  const baseline = { [server]: { unwrap_used: 2 } };
+  const { dir, file } = root(t, baseline);
+  const failed = { status: 101, stdout: output() };
+  for (const argv of [[], ['--update'], ['--update', '--allow-new']]) {
+    assert.throws(
+      () => main(argv, { platform: 'linux', root: dir, spawn: () => failed }),
+      /cargo clippy failed \(101\)/
+    );
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), baseline);
+  assert.throws(() => readRun({ status: null, signal: 'SIGKILL', stdout: '' }), /SIGKILL/);
+  assert.throws(() => readRun({ error: new Error('no cargo') }), /no cargo/);
+});
+
+test('refuses to run off Linux, before running cargo', t => {
+  const { dir } = root(t, {});
+  const error = t.mock.method(console, 'error', () => {});
+  const spawn = () => assert.fail('cargo ran');
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(main(['--update'], { platform, root: dir, spawn }), 2);
+  }
+  assert.match(error.mock.calls[0].arguments[0], /only on Linux, not darwin/);
+});
+
+test('the lints are forced, so an #[allow] cannot hide a site', t => {
+  const { dir } = root(t, {});
+  t.mock.method(console, 'log', () => {});
+  const runs = [];
+  const spawn = (_, args) => {
+    runs.push(args);
+    return { status: 0, stdout: output() };
+  };
+  assert.equal(main([], { platform: 'linux', root: dir, spawn }), 0);
+  assert.equal(runs.length, 2);
+  for (const args of runs) {
+    assert.equal(args[args.indexOf('clippy::expect_used') - 1], '--force-warn');
+    assert.ok(!args.includes('-W'));
+  }
 });

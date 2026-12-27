@@ -97,6 +97,7 @@ jobs:
       - run: cargo clippy -p ganymede-kernel-host --all-targets --target x86_64-pc-windows-gnu -- -D warnings
       # Lints today's code already breaks, held to a count that can only
       # shrink (#1378, scripts/clippy-baseline.mjs).
+      - run: node --test scripts/clippy-baseline.test.mjs
       - run: node scripts/clippy-baseline.mjs
       - name: cargo doc (warnings are errors)
         run: cargo doc --workspace --no-deps
@@ -664,8 +665,6 @@ jobs:
           tool: git-cliff@2.14.2
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-changelog.sh
-      - if: needs.changes.outputs.code != 'false'
-        run: node --test scripts/clippy-baseline.test.mjs
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-install.sh sh
       - if: needs.changes.outputs.code != 'false'

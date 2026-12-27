@@ -18,24 +18,31 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 CI then holds some lints that today's code already breaks to a count per
-file that can only go down (#1378): in-place file writes, unbounded
-channels, sleeps in tests, errors dropped with `let _ =`, and, in the
-crates that parse outside input, indexing, string slicing, `unwrap` and
-`panic!`. Run it with Node:
+file that can only go down (#1378): in-place file writes, copies and
+truncating opens, unbounded channels, sleeps in tests, errors dropped with
+`let _ =`, and, in the crates that parse outside input, indexing, string
+slicing, `unwrap`, `expect`, `panic!` and `unreachable!`. Run it with Node,
+on Linux:
 
 ```sh
 node scripts/clippy-baseline.mjs
 ```
 
-It fails when a file has more sites than
-`scripts/clippy-baseline.json` allows, and prints them with what to use
-instead. It also fails when a file has fewer: run it with `--update` and
-commit the new baseline. `--update` never raises a count; a moved file, or
-a use that has to stay, needs `--update --allow-new` and a reason in the
-pull request. The methods refused are in
+It fails when a file has more sites than `scripts/clippy-baseline.json`
+allows, and prints them with what to use instead. When a file has fewer it
+passes with a notice: run it with `--update` and commit the new baseline.
+Until then the file can gain that many sites unnoticed. `--update` never
+raises a count; a moved file, or a use that has to stay, needs `--update
+--allow-new` and a reason in the pull request.
+
+An `#[allow]` or `#[expect]` doesn't take a site out of the count, since
+the script forces the lints on. The methods refused are in
 `scripts/clippy-conf/clippy.toml`, which only this script reads, so plain
-`cargo clippy` says nothing about them. It doesn't see code behind a
-feature or target that a default build leaves out.
+`cargo clippy` says nothing about them.
+
+The script runs only on Linux, because the baseline holds Linux's counts.
+It doesn't see code behind a feature or target that a default build leaves
+out.
 
 CI also type-checks the kernel host's Windows code from Linux. To run the
 same check, add the target once:

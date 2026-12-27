@@ -1,18 +1,23 @@
 // Clippy lints that today's code already breaks, held to a baseline that can
 // only shrink (#1378): a count above scripts/clippy-baseline.json fails, and
-// so does one below it until the baseline is updated.
+// one below it is a notice to update the baseline. That is no failure, so two
+// pull requests that lower one count, or a newer clippy, don't turn main red.
+//
+// Linux only: what is compiled, and so what is counted, differs by platform.
 //
 // Usage: node scripts/clippy-baseline.mjs [--update [--allow-new]]
 //
 // What is counted, per file and lint:
 //   disallowed_methods (scripts/clippy-conf/clippy.toml): sleeps in test
 //     code, everything else outside it
-//   indexing_slicing, string_slice, unwrap_used, panic: non-test code of the
-//     crates that parse outside input, except `.lock().unwrap()`
+//   indexing_slicing, string_slice, unwrap_used, expect_used, panic,
+//     unreachable: non-test code of the crates that parse outside input,
+//     except `.lock().unwrap()` and `.lock().expect("...")`
 //   let_underscore_must_use: non-test code of every crate
 //
 // Test code is what only `cargo clippy --all-targets` compiles, so clippy
-// runs twice: without it and with it.
+// runs twice: without it and with it. The lints are forced, so an
+// `#[allow]` in the source doesn't hide a site from the count.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,18 +34,27 @@ const PARSING_CRATES = [
   'server',
 ].map(name => `crates/ganymede-${name}/`);
 
-const PANIC_LINTS = ['indexing_slicing', 'string_slice', 'unwrap_used', 'panic'];
+const PANIC_LINTS = [
+  'indexing_slicing',
+  'string_slice',
+  'unwrap_used',
+  'expect_used',
+  'panic',
+  'unreachable',
+];
 export const LINTS = ['disallowed_methods', 'let_underscore_must_use', ...PANIC_LINTS];
 
 const SLEEPS = ['std::thread::sleep', 'tokio::time::sleep'];
 
 // What to do instead. disallowed_methods says it in clippy.toml.
 const HINTS = {
-  indexing_slicing: 'use .get() and handle None: outside input must not panic (#48, #476)',
-  string_slice: 'use str::get() and handle None: a byte offset inside a character panics (#478)',
-  unwrap_used: 'return the error: outside input must not panic (#48, #476)',
-  panic: 'return an error: outside input must not panic (#48, #476)',
-  let_underscore_must_use: 'handle or log the error instead of dropping it (#58)',
+  indexing_slicing: 'use .get() and handle None: outside input must not panic (#48)',
+  string_slice: 'use str::get() and handle None: a byte offset inside a character panics',
+  unwrap_used: 'return the error: outside input must not panic (#48)',
+  expect_used: 'return the error: outside input must not panic (#48)',
+  panic: 'return an error: outside input must not panic (#48)',
+  unreachable: 'return an error: outside input must not panic (#48)',
+  let_underscore_must_use: 'handle or log the error instead of dropping it',
 };
 
 /** The highlighted source of a span, all whitespace removed. */
@@ -95,6 +109,9 @@ export function collect(output) {
   return sites;
 }
 
+// Only a literal message, so a later `.expect()` on the guard still counts.
+const LOCK_EXPECT = /\.lock\(\)\.expect\("(?:[^"\\]|\\.)*",?\)$/;
+
 /** Whether a site counts against the baseline. */
 export function counts(site, isTest) {
   if (site.lint === 'disallowed_methods') return SLEEPS.includes(site.method) === isTest;
@@ -102,6 +119,7 @@ export function counts(site, isTest) {
   if (!PANIC_LINTS.includes(site.lint)) return true;
   // A poisoned std Mutex means another thread already panicked.
   if (site.lint === 'unwrap_used' && site.snippet.endsWith('.lock().unwrap()')) return false;
+  if (site.lint === 'expect_used' && LOCK_EXPECT.test(site.snippet)) return false;
   return PARSING_CRATES.some(dir => site.file.startsWith(dir));
 }
 
@@ -168,20 +186,17 @@ export function judge(sites, baseline, { update = false, allowNew = false } = {}
   for (const { file, key, allowed, count } of under) {
     lines.push(`${file}: ${key}: ${count} found, the baseline still allows ${allowed}`);
   }
-  if (under.length) lines.push('Lower the baseline: node scripts/clippy-baseline.mjs --update');
-  return { status: over.length || under.length ? 1 : 0, lines };
+  if (under.length) {
+    lines.push(
+      '::notice file=scripts/clippy-baseline.json::Counts are below the baseline. ' +
+        'Lower it: node scripts/clippy-baseline.mjs --update'
+    );
+  }
+  return { status: over.length ? 1 : 0, lines };
 }
 
-function clippy(root, extra) {
-  const args = ['clippy', '--workspace', ...extra, '--message-format=json', '--'];
-  args.push(...LINTS.flatMap(lint => ['-W', `clippy::${lint}`]));
-  const run = spawnSync('cargo', args, {
-    cwd: root,
-    env: { ...process.env, CLIPPY_CONF_DIR: path.join(root, 'scripts/clippy-conf') },
-    encoding: 'utf8',
-    maxBuffer: 1 << 30,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
+/** The stdout of a `cargo clippy` run. Throws if the run failed. */
+export function readRun(run) {
   if (run.error) throw run.error;
   // A build that fails reports too few sites, which must not read as progress.
   if (run.status !== 0) {
@@ -189,21 +204,44 @@ function clippy(root, extra) {
       const { message } = JSON.parse(line);
       if (message?.level === 'error') process.stderr.write(message.rendered);
     }
-    throw new Error(`cargo clippy failed (${run.status})`);
+    throw new Error(`cargo clippy failed (${run.status ?? run.signal})`);
   }
   return run.stdout;
 }
 
-function main(argv) {
+function clippy(root, extra, spawn) {
+  const args = ['clippy', '--workspace', ...extra, '--message-format=json', '--'];
+  // Not -W: an `#[allow]` in the source would override that.
+  args.push(...LINTS.flatMap(lint => ['--force-warn', `clippy::${lint}`]));
+  return readRun(
+    spawn('cargo', args, {
+      cwd: root,
+      env: { ...process.env, CLIPPY_CONF_DIR: path.join(root, 'scripts/clippy-conf') },
+      encoding: 'utf8',
+      maxBuffer: 1 << 30,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+  );
+}
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+export function main(argv, { platform = process.platform, spawn = spawnSync, root = ROOT } = {}) {
   const unknown = argv.filter(a => a !== '--update' && a !== '--allow-new');
   if (unknown.length) {
     console.error('usage: clippy-baseline.mjs [--update [--allow-new]]');
     return 2;
   }
-  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  if (platform !== 'linux') {
+    console.error(
+      `clippy-baseline.mjs runs only on Linux, not ${platform}: the baseline holds ` +
+        "Linux's counts, and other platforms compile other code. Run it on Linux or leave it to CI."
+    );
+    return 2;
+  }
   const file = path.join(root, 'scripts/clippy-baseline.json');
   const baseline = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-  const sites = countedSites(clippy(root, ['--all-targets']), clippy(root, []));
+  const sites = countedSites(clippy(root, ['--all-targets'], spawn), clippy(root, [], spawn));
   const { status, lines, write } = judge(sites, baseline, {
     update: argv.includes('--update'),
     allowNew: argv.includes('--allow-new'),
