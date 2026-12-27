@@ -10,6 +10,11 @@ it.
 
 ## Install
 
+> [!NOTE]
+> **Unreleased.** The apps' Python has the client only in a build of `main`
+> (HEAD), and the latest release attaches no wheel. Until the next release,
+> install it from a checkout.
+
 The Ganymede apps' own Python needs no install: `import ganymede` works
 there, offline, at the app's version.
 
