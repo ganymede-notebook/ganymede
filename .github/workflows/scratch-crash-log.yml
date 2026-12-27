@@ -55,6 +55,7 @@ jobs:
           /tmp/crash/Ganymede.app/Contents/MacOS/Ganymede > /tmp/crash/stdout.txt 2> /tmp/crash/stderr.txt &
           pid=$!
           for i in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          set +e
           wait "$pid"; echo "app exit status: $?"
           sleep 20
           echo "== stderr"; cat /tmp/crash/stderr.txt
