@@ -1,0 +1,78 @@
+# Scratch check for #1384 (#1361): does `log show` hold AppKit's message for
+# an exception thrown in a view's layout, on the hosted macOS runner? Not for
+# merge.
+name: Scratch crash log check
+on:
+  push:
+    branches: [claude/scratch-crash-log]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Build and crash a tiny AppKit app named Ganymede
+        run: |
+          sw_vers
+          mkdir -p /tmp/crash/Ganymede.app/Contents/MacOS
+          cat > /tmp/crash/main.swift <<'SWIFT'
+          import AppKit
+          final class Thrower: NSView {
+              override func layout() {
+                  super.layout()
+                  NSException(name: .internalInconsistencyException,
+                              reason: "SCRATCH-1361 thrown in layout", userInfo: nil).raise()
+              }
+          }
+          final class Delegate: NSObject, NSApplicationDelegate {
+              var window: NSWindow!
+              func applicationDidFinishLaunching(_ note: Notification) {
+                  window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+                  window.contentView = Thrower(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+                  window.makeKeyAndOrderFront(nil)
+              }
+          }
+          let app = NSApplication.shared
+          let delegate = Delegate()
+          app.delegate = delegate
+          app.setActivationPolicy(.regular)
+          app.run()
+          SWIFT
+          cat > /tmp/crash/Ganymede.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>Ganymede</string>
+          <key>CFBundleIdentifier</key><string>test.scratch.Ganymede</string>
+          <key>CFBundleName</key><string>Ganymede</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>NSApplicationCrashOnExceptions</key><true/>
+          </dict></plist>
+          PLIST
+          swiftc -o /tmp/crash/Ganymede.app/Contents/MacOS/Ganymede /tmp/crash/main.swift
+          /tmp/crash/Ganymede.app/Contents/MacOS/Ganymede > /tmp/crash/stdout.txt 2> /tmp/crash/stderr.txt &
+          pid=$!
+          for i in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          wait "$pid"; echo "app exit status: $?"
+          sleep 20
+          echo "== stderr"; cat /tmp/crash/stderr.txt
+          echo "== the step's command"
+          log show --last 10m --style compact \
+            --predicate 'process == "Ganymede" AND (eventMessage CONTAINS[c] "exception" OR eventMessage BEGINSWITH "***")' 2>&1 | tail -n 60
+          echo "log show exit status: ${PIPESTATUS[0]}"
+          echo "== all Ganymede lines"
+          log show --last 10m --style compact --predicate 'process == "Ganymede"' 2>&1 | tail -n 40
+          echo "== crash report"
+          ls -la ~/Library/Logs/DiagnosticReports/ | grep -i ganymede || true
+          for f in ~/Library/Logs/DiagnosticReports/Ganymede*.ips; do
+            python3 - "$f" <<'PY'
+          import json, sys
+          t = open(sys.argv[1]).read().split("\n", 1)
+          b = json.loads(t[1])
+          print("exception:", b.get("exception"))
+          print("asi:", b.get("asi"))
+          print("lastExceptionBacktrace frames:", len(b.get("lastExceptionBacktrace") or []))
+          PY
+          done
