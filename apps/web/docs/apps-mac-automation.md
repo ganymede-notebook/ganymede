@@ -341,6 +341,10 @@ socket isn't restarted again and again. If you quit before answering, or
 the app can't tell whether the server needs the restart, it tries again.
 A restart that fails shows its error under **Background Server** and isn't
 tried again; use **Restart Server**.
+An unsigned build writes the setting but never restarts the server for it:
+use **Restart Server** yourself, and the server opens its socket. The
+in-app kernels still don't appear there, since an unsigned build can't
+verify the server and registers no kernels with it.
 
 Nothing is written while the background server is off; if turning it on
 fails, the setting written just before stays. With `enabled = false`
@@ -355,19 +359,6 @@ kernels only with its own verified servers. `ganymede` 0.18.0 and earlier
 refuse a `ganymede.toml` with `[kernel_providers]`, so update a
 separately installed copy. If the file can't be read or written, Settings
 says so under **Background Server**.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the app doesn't write `[kernel_providers]`.
-> There, add this to `ganymede.toml` and restart the background server:
->
-> ```toml
-> [kernel_providers]
-> enabled = true
-> ```
->
-> The next version adds the `reserve` entries, which keep other programs
-> from claiming the in-app kernel names.
 
 When the background server is enabled and verified as a This Mac server,
 local folders and notebooks under its root open through the background

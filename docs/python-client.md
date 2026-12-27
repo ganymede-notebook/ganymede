@@ -9,10 +9,6 @@ include it yet
 ([tlockney/ganymede#1096](https://github.com/tlockney/ganymede/issues/1096)
 has that step).
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ## Install
 
 It is not on PyPI, on purpose. Don't `pip install ganymede-client` by

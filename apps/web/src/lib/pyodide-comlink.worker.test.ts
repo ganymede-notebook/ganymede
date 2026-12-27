@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { PYODIDE_CELL_HOOKS_BOOTSTRAP } from './pyodide-cell-hooks.worker';
 import {
   PYODIDE_DEBUG_REPLY_KEY,
   PYODIDE_DEBUG_REQUEST_KEY,
@@ -42,6 +43,7 @@ describe('pyodide-comlink.worker prototype hooks (#1119)', () => {
       expect(runPython).toHaveBeenCalledWith(PYODIDE_INSPECTOR_BOOTSTRAP);
       // A comm message beside a cell must keep the cell's parent here too (#1277).
       expect(runPython).toHaveBeenCalledWith(PYODIDE_SUBSHELL_BOOTSTRAP);
+      expect(runPython).toHaveBeenCalledWith(PYODIDE_CELL_HOOKS_BOOTSTRAP);
 
       globalThis.dispatchEvent(
         new MessageEvent('message', {

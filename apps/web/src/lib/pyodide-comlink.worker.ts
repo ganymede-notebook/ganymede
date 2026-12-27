@@ -9,6 +9,7 @@
  * colliding with Comlink's RPC envelope.
  */
 import { PyodideComlinkKernel } from '@jupyterlite/pyodide-kernel/lib/comlink.worker';
+import { attachPyodideCellHooks } from './pyodide-cell-hooks.worker';
 import { attachPyodideInspector } from './pyodide-inspector';
 import {
   attachPyodideSubshells,
@@ -23,3 +24,4 @@ attachPyodideInspector(proto);
 // Comm messages beside a running cell keep its output its own (#1277). This
 // Worker has no interrupt buffer: an interrupt terminates it.
 attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
+attachPyodideCellHooks(proto); // `post_execute` after an `await` cell (#1340).

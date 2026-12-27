@@ -701,10 +701,6 @@ downloaded or installed; a person runs `ganymede update`.
 
 ## Restart the server
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `ganymede serve` on Linux and macOS runs its program again and keeps its
 kernels ([Restart the server and keep
 kernels](kernels.md#restart-the-server-and-keep-kernels)). It takes the

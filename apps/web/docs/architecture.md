@@ -251,10 +251,6 @@ Three kernels are registered:
   falls back to restarting the kernel with a `state-reset` notice explaining
   why.
 
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
-
   The kernel has subshells (JEP 91), so a waiting cell gets comm messages.
   There is no second thread: `GanymedePyodideKernel` answers the subshell
   requests, and comm, `comm_info` and `kernel_info` messages on a subshell
@@ -565,11 +561,6 @@ settings button, or a `ganymede:show-settings` window event).
   The pages of one origin note the ids applied in local storage, so what is
   kept by path moves once at a load; each page posts the ids back as
   `heardMoves`, and the app forgets those from a page on its usual port.
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release, which leaves the database behind and doesn't keep
-  > such a move.
 
 - `index.ts` and `tools.ts` are the spike's harness and notebook tools
   (ganymede-ui#124); the agent panel that uses them comes next.
