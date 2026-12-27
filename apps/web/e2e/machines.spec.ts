@@ -357,3 +357,28 @@ test.describe('on a touch screen', () => {
     await expect(page.locator('.machine-banner')).toHaveCount(0, { timeout: 30_000 });
   });
 });
+
+for (const [device, viewport, name] of [
+  ['a phone', { width: 390, height: 844 }, /^Add Cell (Below|at End)$/],
+  ['a tablet', { width: 1024, height: 768 }, /^Add (Code|Text) Cell$/],
+] as const) {
+  test.describe(`on ${device}`, () => {
+    test.use({ viewport, hasTouch: true, isMobile: true });
+
+    test('the add-cell buttons go while the machine is away and come back with it', async ({
+      page,
+    }) => {
+      await openMachineWindow(page, NOTEBOOK);
+      const add = page.getByRole('button', { name });
+      await expect(add.first()).toBeVisible({ timeout: 60_000 });
+
+      proxy.setDown(true);
+      await expect(page.locator('.machine-banner')).toBeVisible();
+      await expect(add).toHaveCount(0);
+
+      proxy.setDown(false);
+      await expect(page.locator('.machine-banner')).toHaveCount(0, { timeout: 45_000 });
+      await expect(add.first()).toBeVisible();
+    });
+  });
+}

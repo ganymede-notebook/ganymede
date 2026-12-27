@@ -175,8 +175,12 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         waitForTextInWebView("ios-offline-cell", timeout: 25)
 
         let web = selectedWebView(timeout: 25)
-        let addCode = web.buttons.matching(NSPredicate(format: "label == 'Add Code Cell'")).firstMatch
-        waitFor(addCode, timeout: 15)
+        // The iPad has Add Code Cell; the iPhone has one Add cell button,
+        // named for where it adds.
+        let addCell = web.buttons
+            .matching(NSPredicate(format: "label IN %@", ["Add Code Cell", "Add Cell Below", "Add Cell at End"]))
+            .firstMatch
+        waitFor(addCell, timeout: 15)
         // A clean stop says the server isn't running; other drops, that
         // the machine went offline (#1383).
         let banner = app.webViews.staticTexts
@@ -188,11 +192,11 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
 
         try controlServer("stop")
         waitFor(banner, timeout: 45)
-        XCTAssertTrue(waitUntil(timeout: 10) { !addCode.exists }, "The notebook is read-only: no Add Code Cell")
+        XCTAssertTrue(waitUntil(timeout: 10) { !addCell.exists }, "The notebook is read-only: no button to add a cell")
 
         try controlServer("start")
         XCTAssertTrue(waitUntil(timeout: 60) { !banner.exists }, "The banner goes when the machine is back")
-        XCTAssertTrue(waitUntil(timeout: 15) { self.isHittableNow(addCode) }, "The notebook takes edits again")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.isHittableNow(addCell) }, "The notebook takes edits again")
         let cell = web.textViews.firstMatch
         cell.tap()
         cell.typeText("IOS_EDIT_AFTER_RESTART")

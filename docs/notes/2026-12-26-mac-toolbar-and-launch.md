@@ -41,3 +41,7 @@
   `apps/web/e2e/jupyter-math-plots.spec.ts` (#1335). The plot's HTML loads
   plotly.js from its CDN, pinned by its hash, so that test runs only with
   `E2E_NETWORK=1`, in the nightly WebKit run's network step.
+- On iPhone and iPad, the buttons that add a cell stayed on screen while a
+  machine's notebook was read-only, and did nothing (#1335). The touch rules
+  that show them came later in `jupyter.css` than the read-only rule and won;
+  that rule is now `!important`.
