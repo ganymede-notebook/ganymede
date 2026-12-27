@@ -11,12 +11,15 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use tokio::sync::broadcast;
+use std::time::Duration;
+use tokio::sync::{broadcast, watch};
 
 /// How much output a terminal keeps for clients that attach later.
 const HISTORY_BYTES: usize = 128 * 1024;
 /// Output chunks queued per client before a slow one starts losing them.
 const CLIENT_QUEUE: usize = 1024;
+/// How long ending terminals waits for their shells, all together.
+const EXIT_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -230,7 +233,7 @@ impl TerminalManager {
     }
 
     /// [`Self::shutdown_all`], then waits for the shells to exit and be
-    /// reaped, five seconds each at most: for a host about to `exec`.
+    /// reaped, five seconds at most: for a host about to `exec`.
     pub async fn shutdown_all_and_wait(&self) {
         let terms = std::mem::take(&mut *self.inner.terminals.lock().unwrap());
         let waiters: Vec<_> = terms
@@ -241,16 +244,13 @@ impl TerminalManager {
                 rx
             })
             .collect();
-        for mut rx in waiters {
-            let _ =
-                tokio::time::timeout(std::time::Duration::from_secs(5), rx.wait_for(|done| *done))
-                    .await;
-        }
+        wait_for_exits(waiters).await;
     }
 
     /// Ends every terminal whose `server_root` or initial `cwd` lies inside
-    /// `root` and waits for their shells to exit so no child process holds a
-    /// working-directory descriptor inside an unmounted folder.
+    /// `root` and waits for their shells to exit, five seconds at most, so
+    /// no child process holds a working-directory descriptor inside an
+    /// unmounted folder.
     pub async fn shutdown_under_root(&self, root: &Path) {
         let doomed: Vec<Arc<Terminal>> = {
             let mut terms = self.inner.terminals.lock().unwrap();
@@ -275,11 +275,7 @@ impl TerminalManager {
             t.kill();
             waiters.push(rx);
         }
-        for mut rx in waiters {
-            let _ =
-                tokio::time::timeout(std::time::Duration::from_secs(5), rx.wait_for(|done| *done))
-                    .await;
-        }
+        wait_for_exits(waiters).await;
     }
 
     fn find(&self, name: &str) -> Result<Arc<Terminal>> {
@@ -297,6 +293,16 @@ impl Drop for TerminalManager {
     fn drop(&mut self) {
         self.shutdown_all();
     }
+}
+
+/// Waits until each shell has exited, [`EXIT_LIMIT`] at most for all.
+async fn wait_for_exits(waiters: Vec<watch::Receiver<bool>>) {
+    let ended = async {
+        for mut rx in waiters {
+            let _ = rx.wait_for(|done| *done).await;
+        }
+    };
+    let _ = tokio::time::timeout(EXIT_LIMIT, ended).await;
 }
 
 /// `$SHELL -l`, as `jupyter_server` starts a login shell when it isn't
@@ -384,7 +390,7 @@ struct Terminal {
     process: pty::Process,
     input: std::sync::mpsc::Sender<Vec<u8>>,
     tx: broadcast::Sender<Output>,
-    exited: tokio::sync::watch::Sender<bool>,
+    exited: watch::Sender<bool>,
     history: Mutex<History>,
     last_activity: Mutex<String>,
 }
@@ -775,6 +781,22 @@ mod tests {
         assert_eq!(d.push(&[b'a', snow[0]]), "a");
         assert_eq!(d.push(&snow[1..]), "☃");
         assert_eq!(d.push(&[0xff, b'b']), "\u{FFFD}b");
+    }
+
+    /// One deadline for all the shells, not one each; an exited one takes
+    /// none of it.
+    #[tokio::test(start_paused = true)]
+    async fn shells_that_never_exit_share_one_deadline() {
+        let waited = |exited: &'static [bool]| async move {
+            let shells: Vec<_> = exited.iter().map(|&e| watch::channel(e)).collect();
+            let waiters = shells.iter().map(|(_, rx)| rx.clone()).collect();
+            let start = tokio::time::Instant::now();
+            wait_for_exits(waiters).await;
+            start.elapsed()
+        };
+        assert_eq!(waited(&[false, false, false]).await, EXIT_LIMIT);
+        assert_eq!(waited(&[true, false, true]).await, EXIT_LIMIT);
+        assert_eq!(waited(&[true, true]).await, Duration::ZERO);
     }
 
     #[test]

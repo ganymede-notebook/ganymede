@@ -326,7 +326,8 @@ the new address and exits without asking it what it kept.
 The server starts again with the arguments it was started with, at the
 same path, so it runs whatever program is there now. Kernel and session
 ids, the port and the token stay, unless the config file changes the
-address or the token. Before it stops anything, it asks that program
+address or the token. When the address or a generated token changes, the
+server prints its new URL. Before it stops anything, it asks that program
 whether it can start with those arguments and the config as it is now,
 open its log file and, for a changed `ip` or `port`, listen there; if not,
 nothing changes. Clients' websockets close and they connect again, and

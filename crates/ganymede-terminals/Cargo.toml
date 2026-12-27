@@ -19,5 +19,5 @@ jiff.workspace = true
 portable-pty = "0.9"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "test-util"] }
 tempfile.workspace = true

@@ -705,7 +705,7 @@ mod tests {
             kept: 0,
             ended: 0,
             _hold: s.kernels.hold_launches(),
-            _work: s.restart.work.hold().0,
+            _work: s.restart.work.hold(),
             _flag: crate::restart::Control::default().take().unwrap(),
         };
         let over = Handover {

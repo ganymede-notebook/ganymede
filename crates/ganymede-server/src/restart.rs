@@ -1,6 +1,7 @@
 //! Restarting `ganymede serve` in place, keeping its kernels (#1307):
-//! `POST /api/server/restart` checks the new program, holds launches and
-//! tells [`serve::run_with`](crate::serve::run_with), which stops serving,
+//! `POST /api/server/restart` checks the new program, then, if nothing is
+//! under way, holds launches and runs and tells
+//! [`serve::run_with`](crate::serve::run_with), which stops serving,
 //! writes a state file and `exec`s the program again
 //! ([`ganymede_kernel_host::handoff`]). The new image reads the file
 //! ([`resume_from_env`]) and adopts the kernels and sessions.
@@ -14,6 +15,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+#[cfg(all(unix, feature = "subprocess"))]
+use ganymede_api::{KernelManager, LaunchHold};
 use serde::Deserialize;
 use serde_json::json;
 use std::ffi::OsString;
@@ -238,39 +241,17 @@ pub(crate) async fn route(
     if let Err(why) = checked.await {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, None, why, None);
     }
-    let hold = s.kernels.hold_launches();
-    // Held and looked at in one step: a run is in `runs`, or is refused.
-    let (work, runs) = s.restart.work.hold();
-    let mut busy = s.kernels.busy();
-    if !busy.is_empty() || runs.is_some() {
-        busy.extend(runs.into_iter().flatten());
-        busy.sort();
-        busy.dedup();
-        return refuse(
-            StatusCode::CONFLICT,
-            Some("busy"),
-            "kernels are busy or starting, or cells are queued or a run is under way; try again \
-             once they are done"
-                .into(),
-            Some(busy),
-        );
-    }
-    // Only its ids are wanted here; the pipes are dropped with it.
-    let (kept, ended) = {
-        let handed = s.kernels.hand_off();
-        let kept: Vec<String> = handed.kernels.iter().map(|k| k.id.clone()).collect();
-        (kept, handed.left)
+    // Decided and held in one step: a run is seen under way, or begins
+    // after the answer and is refused only if the restart is accepted.
+    let decided = s.restart.work.hold_if(|runs| {
+        hold_launches_if(&s.kernels, || {
+            look(&s.kernels, runs.clone(), body.end_kernels)
+        })
+    });
+    let (work, (hold, (kept, ended))) = match decided {
+        Ok(decided) => decided,
+        Err(refusal) => return *refusal,
     };
-    if !ended.is_empty() && !body.end_kernels {
-        return refuse(
-            StatusCode::CONFLICT,
-            Some("would_end"),
-            "some kernels can't be kept across a restart (on a gateway or a kernel provider); \
-             pass end_kernels to end them"
-                .into(),
-            Some(ended),
-        );
-    }
     let request = Request {
         kept: kept.len(),
         ended: ended.len(),
@@ -287,6 +268,64 @@ pub(crate) async fn route(
         Json(json!({"kept": kept, "ended": ended})),
     )
         .into_response()
+}
+
+/// Look, and only if that allows the restart hold launches and look again,
+/// since one may have come between. A refusal by the first look never holds
+/// launches, so none fails for it and a crashed kernel is still restarted.
+#[cfg(all(unix, feature = "subprocess"))]
+fn hold_launches_if<T, E>(
+    kernels: &KernelManager,
+    mut look: impl FnMut() -> Result<T, E>,
+) -> Result<(LaunchHold, T), E> {
+    look()?;
+    let hold = kernels.hold_launches();
+    let seen = look()?;
+    Ok((hold, seen))
+}
+
+/// The ids of the kernels a restart would keep and of those it would end, or
+/// the refusal: for `runs` or busy kernels, then for kernels that would end
+/// without `end_kernels`.
+#[cfg(all(unix, feature = "subprocess"))]
+fn look(
+    kernels: &KernelManager,
+    runs: Option<Vec<String>>,
+    end_kernels: bool,
+) -> Result<(Vec<String>, Vec<String>), Box<Response>> {
+    // Only its ids are wanted here; the pipes are dropped with it. Taken
+    // before `busy`: without launches held, a kernel whose launch starts in
+    // between is then busy, not one that can't be kept.
+    let (kept, ended) = {
+        let handed = kernels.hand_off();
+        let kept: Vec<String> = handed.kernels.iter().map(|k| k.id.clone()).collect();
+        (kept, handed.left)
+    };
+    let mut busy = kernels.busy();
+    if !busy.is_empty() || runs.is_some() {
+        busy.extend(runs.into_iter().flatten());
+        busy.sort();
+        busy.dedup();
+        return Err(Box::new(refuse(
+            StatusCode::CONFLICT,
+            Some("busy"),
+            "kernels are busy or starting, or cells are queued or a run is under way; try again \
+             once they are done"
+                .into(),
+            Some(busy),
+        )));
+    }
+    if !ended.is_empty() && !end_kernels {
+        return Err(Box::new(refuse(
+            StatusCode::CONFLICT,
+            Some("would_end"),
+            "some kernels can't be kept across a restart (on a gateway or a kernel provider); \
+             pass end_kernels to end them"
+                .into(),
+            Some(ended),
+        )));
+    }
+    Ok((kept, ended))
 }
 
 /// Ask the program whether it can take over from this one: whether it reads
@@ -666,7 +705,7 @@ mod tests {
             run.set_kernel("k");
         }
         drop(run);
-        // The refusals let go of everything.
+        // The refusals held nothing.
         assert_ne!(launch().await, 503);
         assert!(state.restart.work.begin(None).is_some());
 
@@ -710,8 +749,45 @@ mod tests {
         assert_eq!(std::fs::read_to_string(checks).unwrap().lines().count(), 1);
     }
 
+    /// Launches are held only once the first look allows the restart, and
+    /// let go when the second refuses it.
+    #[cfg(all(unix, feature = "subprocess"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refusal_by_the_first_look_holds_no_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = testing::Fake::new(dir.path()).state;
+        let kernels = &state.kernels;
+        let launch = || {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    match kernels.start(Some("fake"), None).await {
+                        Ok(kernel) => {
+                            kernels.shutdown(&kernel.id).await.unwrap();
+                            201
+                        }
+                        Err(e) => e.status,
+                    }
+                })
+            })
+        };
+        for refused_at in [1, 2] {
+            let mut launches = Vec::new();
+            let decided = hold_launches_if(kernels, || {
+                launches.push(launch());
+                (launches.len() < refused_at).then_some(()).ok_or(())
+            });
+            assert!(decided.is_err());
+            assert_eq!(launches, [201, 503][..refused_at]);
+            assert_eq!(launch(), 201, "the hold was let go");
+        }
+        let held = hold_launches_if(kernels, || Ok::<_, ()>(()));
+        assert_eq!(launch(), 503);
+        drop(held);
+        assert_eq!(launch(), 201);
+    }
+
     /// Every way the server runs a notebook's cells counts as under way,
-    /// and is refused while a restart is being decided or done.
+    /// and is refused while runs are held.
     #[tokio::test]
     async fn every_run_is_seen_and_is_refused_while_held() {
         use ganymede_host::Responder;
@@ -722,8 +798,8 @@ mod tests {
         let kernel = state.kernels.start(Some("fake"), None).await.unwrap().id;
         state.kernels.wait_started(&kernel).await.unwrap();
 
-        let (hold, runs) = state.restart.work.hold();
-        assert_eq!(runs, None);
+        assert_eq!(state.restart.work.under_way(), None);
+        let hold = state.restart.work.hold();
         let timeout = Duration::from_secs(20);
         let queued = || {
             crate::execute::run_and_wait(
@@ -779,7 +855,7 @@ mod tests {
         drop(hold);
 
         // Queued cells count under their kernel, until they have all run.
-        let seen = || state.restart.work.hold().1;
+        let seen = || state.restart.work.under_way();
         let run = queued();
         tokio::pin!(run);
         loop {
