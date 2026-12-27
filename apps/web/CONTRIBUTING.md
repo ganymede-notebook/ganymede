@@ -32,10 +32,12 @@ Beyond the recommended rules, `eslint.config.js` refuses some bug classes
 a promise that is neither awaited nor handled (`void` doesn't count), a
 promise where a `void` callback or a non-promise is expected, a throw or
 rejection that isn't an `Error`, a `switch` that misses a case, `sort()`
-without a comparer, an empty `catch` with no comment saying why, `JSON.parse`
+without a comparer, an empty `catch` (or a rejection handler that does nothing:
+`.catch(() => undefined)`, `.then(f, () => {})`) with no comment saying why, `JSON.parse`
 outside `parseJson` (`src/lib/parse-json.ts`), and browser storage outside
 the modules listed in `scripts/eslint-rules.mjs`. In `e2e/`, floating
-promises and `waitForTimeout` are refused. `packages/device/src` gets the
+promises and `waitForTimeout` are refused. `packages/jupyterlab-device/src` is covered too
+(its types resolve from this install). `packages/device/src` gets the
 promise, throw, switch, sort and empty-`catch` rules only. What was there
 when the rules came is counted per file and rule in
 `eslint-suppressions.json`; a new violation fails. So does a count higher

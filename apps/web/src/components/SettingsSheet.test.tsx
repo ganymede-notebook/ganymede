@@ -45,6 +45,10 @@ function renderSheet() {
 const toggle = () => screen.getByRole('checkbox', { name: 'Turn on the agent' });
 const save = () => screen.getByRole('button', { name: 'Save' });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
@@ -258,14 +262,58 @@ describe('SettingsSheet', () => {
     expect(screen.queryByRole('button', { name: 'Forget saved keys' })).not.toBeInTheDocument();
   });
 
-  it('says so when saved keys can’t be forgotten', async () => {
+  it('tries every provider’s key, and says which stayed (#1378)', async () => {
     const seed = new BrowserCredentialStore(sessionStorage, localStorage);
     await seed.setKey('anthropic', 'sk-a', true);
-    vi.spyOn(BrowserCredentialStore.prototype, 'delete').mockRejectedValue(new Error('locked'));
+    await seed.setKey('openai', 'sk-o', true);
+    const real = BrowserCredentialStore.prototype.delete;
+    const spy = vi.spyOn(BrowserCredentialStore.prototype, 'delete').mockImplementation(function (
+      this: BrowserCredentialStore,
+      id,
+    ) {
+      return id === 'anthropic' ? Promise.reject(new Error('locked')) : real.call(this, id);
+    });
+    const { store } = renderSheet();
+    const forget = () => screen.findByRole('button', { name: 'Forget saved keys' });
+    await userEvent.click(await forget());
+    expect(
+      await screen.findByText(
+        'Couldn’t forget the saved key for Anthropic: locked. Any other saved keys were forgotten.',
+      ),
+    ).toBeInTheDocument();
+    expect(await store.read('openai')).toBeUndefined();
+    // The field shows what is still saved.
+    await userEvent.click(toggle());
+    expect(screen.getByPlaceholderText('Anthropic API key')).toHaveValue('sk-a');
+    await userEvent.click(toggle());
+
+    spy.mockRestore();
+    await userEvent.click(await forget());
+    await waitFor(() => expect(screen.queryByText(/forget the saved key/)).toBeNull());
+    expect(await store.list()).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Forget saved keys' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a saved key it couldn’t read (#1378)', async () => {
+    saveAgentSettings({ ...DEFAULT_SETTINGS, enabled: true });
+    vi.spyOn(BrowserCredentialStore.prototype, 'read').mockRejectedValue(new Error('locked'));
+    const setKey = vi.spyOn(BrowserCredentialStore.prototype, 'setKey');
+    const { onClose } = renderSheet();
+    expect(await screen.findByText(/The saved key couldn’t be read: locked/)).toBeInTheDocument();
+    await userEvent.click(save());
+    expect(onClose).toHaveBeenCalled();
+    expect(setKey).not.toHaveBeenCalled();
+  });
+
+  it('saves a key typed over one it couldn’t read (#1378)', async () => {
+    saveAgentSettings({ ...DEFAULT_SETTINGS, enabled: true });
+    vi.spyOn(BrowserCredentialStore.prototype, 'read').mockRejectedValue(new Error('locked'));
+    const setKey = vi.spyOn(BrowserCredentialStore.prototype, 'setKey');
     renderSheet();
-    await userEvent.click(await screen.findByRole('button', { name: 'Forget saved keys' }));
-    expect(await screen.findByText("The keys weren't forgotten: locked")).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Forget saved keys' })).toBeInTheDocument();
+    await screen.findByText(/couldn’t be read/);
+    await userEvent.type(screen.getByPlaceholderText('Anthropic API key'), 'sk-new');
+    await userEvent.click(save());
+    expect(setKey).toHaveBeenCalledWith('anthropic', 'sk-new', false);
   });
 
   it('stays open on a backdrop click', async () => {

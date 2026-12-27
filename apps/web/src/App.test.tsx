@@ -1585,18 +1585,72 @@ describe('App', () => {
       expect(fake.sessions.shutdown).not.toHaveBeenCalledWith('s1');
       await closePalette();
 
-      // A shutdown that fails is said, not only returned to the app.
-      fake.sessions.shutdown.mockRejectedValueOnce(new Error('server gone'));
-      await openPalette('Shut Down Other');
-      await userEvent.click(await option(/Shut Down Other Kernels/));
-      expect(await screen.findByText('Couldn’t shut down every kernel.')).toBeInTheDocument();
-
       // Only another notebook's kernel: the open one has none to shut down.
       act(() => fake.setRunning([session('s2', 'Europa.ipynb')]));
       await openPalette('Shut Down Kernel');
       await waitFor(async () =>
         expect(await option(/Shut Down Kernel/)).toHaveAttribute('aria-disabled', 'true'),
       );
+    });
+
+    it.each([
+      ['Shut Down Kernel', /Shut Down Kernel/, 'Couldn’t shut down the kernel.'],
+      ['Shut Down Other', /Shut Down Other Kernels/, 'Couldn’t shut down every kernel.'],
+    ])('says when %s fails, until a retry works (#1378)', async (query, row, notice) => {
+      const fake = await start();
+      act(() => fake.setRunning([session('s1', 'Io.ipynb'), session('s2', 'Europa.ipynb')]));
+      const pick = async () => {
+        await openPalette(query);
+        await waitFor(async () => expect(await option(row)).not.toHaveAttribute('aria-disabled'));
+        await userEvent.click(await option(row));
+      };
+      // A success says nothing.
+      await pick();
+      await waitFor(() => expect(fake.sessions.shutdown).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+      fake.sessions.shutdown.mockRejectedValueOnce(new Error('server gone'));
+      await pick();
+      expect(await screen.findByText(notice)).toBeInTheDocument();
+
+      await pick();
+      await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
+    });
+
+    it('says nothing of a shutdown that fails after the backend changed (#1378)', async () => {
+      const fake = await start();
+      Object.assign(fake.services, { dispose: vi.fn() });
+      act(() => fake.setRunning([session('s1', 'Io.ipynb')]));
+      let fail!: (e: Error) => void;
+      fake.sessions.shutdown.mockImplementationOnce(() => new Promise((_, r) => (fail = r)));
+      await openPalette('Shut Down Kernel');
+      await userEvent.click(await option(/Shut Down Kernel/));
+      await waitFor(() => expect(fake.sessions.shutdown).toHaveBeenCalled());
+
+      const other = fakeServices({ '': [] });
+      mocks.connect.mockResolvedValue(fakeBackend(other.services, { kind: 'browser' }));
+      expect(await window.ganymede!.command('connect')).toBe(true);
+      await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+      await waitFor(() => expect(screen.queryByTestId('pane')).toBeNull());
+      await act(async () => fail(new Error('server gone')));
+      expect(screen.queryByText('Couldn’t shut down the kernel.')).not.toBeInTheDocument();
+    });
+
+    it('says when Refresh Kernel List fails, until a retry works (#1378)', async () => {
+      const fake = await start();
+      const refreshSpecs = vi.fn(async () => {});
+      Object.assign(fake.services.kernelspecs, { refreshSpecs });
+      const pick = async () => {
+        await openPalette('Refresh Kernel');
+        await userEvent.click(await option(/Refresh Kernel List/));
+      };
+      refreshSpecs.mockRejectedValueOnce(new Error('server gone'));
+      await pick();
+      const notice = 'Couldn’t refresh the kernel list.';
+      expect(await screen.findByText(notice)).toBeInTheDocument();
+      await pick();
+      await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
     });
 
     it('dims Stop Agent while the agent is idle, and New Agent Conversation until it has loaded', async () => {

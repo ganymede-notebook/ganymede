@@ -24,7 +24,7 @@
   },
   "e2e/helpers.ts": {
     "local/no-silent-catch": {
-      "count": 2
+      "count": 4
     },
     "no-restricted-properties": {
       "count": 2
@@ -138,7 +138,7 @@
       "count": 1
     },
     "local/no-silent-catch": {
-      "count": 14
+      "count": 15
     }
   },
   "packages/agent/src/settings.ts": {
@@ -146,7 +146,7 @@
       "count": 1
     },
     "local/no-silent-catch": {
-      "count": 4
+      "count": 5
     },
     "no-restricted-properties": {
       "count": 2
@@ -157,7 +157,7 @@
       "count": 1
     },
     "local/no-silent-catch": {
-      "count": 1
+      "count": 3
     },
     "no-restricted-properties": {
       "count": 2
@@ -220,6 +220,9 @@
     "@typescript-eslint/no-floating-promises": {
       "count": 27
     },
+    "local/no-silent-catch": {
+      "count": 1
+    },
     "no-restricted-properties": {
       "count": 8
     }
@@ -255,7 +258,7 @@
       "count": 5
     },
     "local/no-silent-catch": {
-      "count": 1
+      "count": 5
     }
   },
   "src/components/ExpandedView.tsx": {
@@ -296,7 +299,7 @@
       "count": 35
     },
     "local/no-silent-catch": {
-      "count": 6
+      "count": 9
     }
   },
   "src/components/NotebookTitle.tsx": {
@@ -336,7 +339,7 @@
   },
   "src/components/SettingsSheet.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 6
+      "count": 5
     }
   },
   "src/components/Sidebar.test.tsx": {
@@ -369,7 +372,7 @@
       "count": 5
     },
     "local/no-silent-catch": {
-      "count": 3
+      "count": 5
     }
   },
   "src/components/VariablesPanel.tsx": {
@@ -377,7 +380,7 @@
       "count": 10
     },
     "local/no-silent-catch": {
-      "count": 1
+      "count": 2
     }
   },
   "src/kernel-host.ts": {
@@ -462,6 +465,9 @@
     }
   },
   "src/lib/examples.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    },
     "no-restricted-properties": {
       "count": 1
     }
@@ -550,6 +556,9 @@
     }
   },
   "src/lib/local-recovery.ts": {
+    "local/no-silent-catch": {
+      "count": 2
+    },
     "no-restricted-properties": {
       "count": 1
     }
@@ -659,6 +668,11 @@
       "count": 1
     }
   },
+  "src/lib/rename.ts": {
+    "local/no-silent-catch": {
+      "count": 2
+    }
+  },
   "src/lib/room-readonly.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 4
@@ -666,20 +680,23 @@
   },
   "src/lib/room.ts": {
     "local/no-silent-catch": {
-      "count": 3
+      "count": 4
     },
     "no-restricted-properties": {
       "count": 1
     }
   },
   "src/lib/run.ts": {
+    "local/no-silent-catch": {
+      "count": 1
+    },
     "no-restricted-properties": {
       "count": 1
     }
   },
   "src/lib/saver.ts": {
     "local/no-silent-catch": {
-      "count": 3
+      "count": 7
     }
   },
   "src/lib/search.ts": {
@@ -690,6 +707,9 @@
   "src/lib/server-capabilities.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 1
+    },
+    "local/no-silent-catch": {
+      "count": 2
     }
   },
   "src/lib/shortcuts.ts": {
@@ -705,6 +725,11 @@
   "src/lib/sql-files.ts": {
     "local/no-silent-catch": {
       "count": 2
+    }
+  },
+  "src/lib/sql-languages.ts": {
+    "local/no-silent-catch": {
+      "count": 1
     }
   },
   "src/lib/sql-preload.test.ts": {

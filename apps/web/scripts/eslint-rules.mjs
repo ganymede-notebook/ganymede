@@ -1,26 +1,34 @@
 // The app's own lint rules (eslint.config.js), tested in eslint-rules.test.mjs.
 
-/** `.catch(() => {})` with nothing in it, not even a comment saying why. */
+/**
+ * A rejection handler that does nothing: `.catch(() => {})`, `.catch(() => undefined)`
+ * or the same as `.then`'s second argument, with no comment saying why.
+ */
 const noSilentCatch = {
   meta: {
     type: 'problem',
     schema: [],
     messages: {
       silent:
-        'Report the failure, or say in a comment inside the braces why it is safe to drop: a failed action must not go unsaid (ganymede-ui#461).',
+        'Report the failure, or say in a comment inside the handler why it is safe to drop: a failed action must not go unsaid (ganymede-ui#461).',
     },
   },
   create(context) {
+    const doesNothing = body =>
+      body.type === 'BlockStatement'
+        ? body.body.length === 0
+        : body.type === 'Identifier' && body.name === 'undefined';
     return {
       CallExpression(node) {
         const { callee } = node;
-        if (callee.type !== 'MemberExpression' || callee.property.name !== 'catch') return;
-        const handler = node.arguments[0];
+        if (callee.type !== 'MemberExpression') return;
+        const { name } = callee.property;
+        if (name !== 'catch' && name !== 'then') return;
+        const handler = node.arguments[name === 'catch' ? 0 : 1];
         if (handler?.type !== 'ArrowFunctionExpression' && handler?.type !== 'FunctionExpression')
           return;
-        const { body } = handler;
-        if (body.type !== 'BlockStatement' || body.body.length > 0) return;
-        if (context.sourceCode.getCommentsInside(body).length > 0) return;
+        if (!doesNothing(handler.body)) return;
+        if (context.sourceCode.getCommentsInside(handler).length > 0) return;
         context.report({ node: handler, messageId: 'silent' });
       },
     };

@@ -295,6 +295,13 @@ function isSidebarServer(config: BackendConfig): boolean {
   return root ? isThisMacPage(config, root) : isAppServer(config);
 }
 
+/** What the page says when one of these, run from the palette, resolves false. */
+const PALETTE_FAILURES: Partial<Record<string, string>> = {
+  'shutdown-kernel': 'Couldn’t shut down the kernel.',
+  'shutdown-others': 'Couldn’t shut down every kernel.',
+  'refresh-kernels': 'Couldn’t refresh the kernel list.',
+};
+
 export function App() {
   const scheme = useColorScheme();
   useJupyterLabTheme(scheme);
@@ -2306,10 +2313,16 @@ export function App() {
       runAppCommand(entry.id.slice('app:'.length));
       return;
     }
+    const failure = PALETTE_FAILURES[entry.id];
+    // The last try's notice isn't about this one.
+    if (failure) setNewError(undefined);
+    const on = backendRef.current;
+    const path = openPathRef.current;
     void runCommand.current(entry.id, arg).then(ok => {
       // The app hears `false`; from the palette, only this says it failed.
-      if (!ok && entry.id === 'shutdown-kernel') setNewError('Couldn’t shut down the kernel.');
-      if (!ok && entry.id === 'shutdown-others') setNewError('Couldn’t shut down every kernel.');
+      // Not once the person has moved on.
+      if (ok || !failure) return;
+      if (backendRef.current === on && openPathRef.current === path) setNewError(failure);
     });
   };
 

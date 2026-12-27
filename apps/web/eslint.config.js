@@ -114,7 +114,7 @@ export default tseslint.config(
     linterOptions: { reportUnusedDisableDirectives: 'off' },
   },
   {
-    files: ['src/**/*.{ts,tsx}', 'packages/{agent,device}/src/**/*.ts'],
+    files: ['src/**/*.{ts,tsx}', 'packages/{agent,device,jupyterlab-device}/src/**/*.ts'],
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
@@ -146,7 +146,7 @@ export default tseslint.config(
     rules: { 'no-empty': 'error', 'local/no-silent-catch': 'error' },
   },
   {
-    files: ['src/**/*.{ts,tsx}', 'packages/agent/src/**/*.ts'],
+    files: ['src/**/*.{ts,tsx}', 'packages/{agent,jupyterlab-device}/src/**/*.ts'],
     ignores: testFiles,
     rules: {
       'no-restricted-properties': ['error', noJsonParse, ...noStorageProperties],
