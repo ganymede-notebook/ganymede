@@ -55,12 +55,25 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { self.isOn(toggle) }, "The agent is on")
     }
 
-    /// Picks `title` from the pop-up `picker`.
-    private func pick(_ title: String, in picker: XCUIElement) {
-        picker.click()
-        let item = picker.menuItems[title].firstMatch
-        waitFor(item, timeout: 5)
-        item.click()
+    /// Picks `title` from the pop-up `picker`, clicking it again if its menu
+    /// didn't open (#1351). `picker` is found again for each try, since the
+    /// form's pop-ups can move while it loads.
+    private func pick(_ title: String, in picker: @autoclosure () -> XCUIElement) {
+        for _ in 0..<3 {
+            let popUp = picker()
+            popUp.click()
+            let item = popUp.menuItems[title].firstMatch
+            if item.waitForExistence(timeout: 5) {
+                item.click()
+                return
+            }
+            guard app.state != .notRunning else {
+                XCTFail("the app quit while opening the pop-up for \(title)")
+                return
+            }
+            closeMenus()
+        }
+        XCTFail("\(title) never showed in its pop-up")
     }
 
     /// The form's pop-ups titled `title`: by their label, or, for one with
@@ -150,6 +163,16 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
 
     // MARK: Approvals
 
+    /// The Approvals pop-up, once the Model one is there: a pop-up is found
+    /// by its place among them, and Model comes in before Approvals when
+    /// the list of models arrives, which would leave this one naming Model.
+    private func approvalsPopUp(in window: XCUIElement) throws -> XCUIElement {
+        XCTAssertTrue(waitUntil(timeout: 20) { self.popUpsTitled("Model", in: window).count == 1 }, "The Model menu")
+        var found: XCUIElement?
+        XCTAssertTrue(waitUntil(timeout: 15) { found = self.popUp("Approvals", in: window); return found != nil }, "Approvals")
+        return try XCTUnwrap(found)
+    }
+
     /// #1203: Approvals offers Ask every time, Auto-run notebook and Full
     /// auto (guarded). The Pause after N auto-runs stepper is hidden in
     /// Ask and shown in the other two; the footer names the `shell_run`
@@ -158,24 +181,22 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         try openNotebook(keepState: true)
         var settings = openAgentSettings()
         turnAgentOn(in: settings)
-        var found: XCUIElement?
-        XCTAssertTrue(waitUntil(timeout: 15) { found = self.popUp("Approvals", in: settings); return found != nil }, "Approvals")
-        let approvals = try XCTUnwrap(found)
+        let approvals = try approvalsPopUp(in: settings)
         approvals.click()
         let titles = approvals.menuItems.allElementsBoundByIndex.map(\.title).filter { !$0.isEmpty }
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertEqual(titles, ["Ask every time", "Auto-run notebook", "Full auto (guarded)"])
 
         let stepper = settings.steppers.firstMatch
-        pick("Ask every time", in: approvals)
+        pick("Ask every time", in: self.popUp("Approvals", in: settings) ?? approvals)
         XCTAssertTrue(waitUntil(timeout: 5) { !stepper.exists }, "No stepper in Ask")
         XCTAssertTrue(waitUntil(timeout: 5) {
             settings.staticTexts.containing(NSPredicate(format: "value CONTAINS 'shell_run'")).firstMatch.exists
         }, "The footer names the shell_run check")
 
-        pick("Full auto (guarded)", in: approvals)
+        pick("Full auto (guarded)", in: self.popUp("Approvals", in: settings) ?? approvals)
         XCTAssertTrue(stepper.waitForExistence(timeout: 5), "A stepper in Full auto")
-        pick("Auto-run notebook", in: approvals)
+        pick("Auto-run notebook", in: self.popUp("Approvals", in: settings) ?? approvals)
         XCTAssertTrue(stepper.waitForExistence(timeout: 5), "A stepper in Auto-run notebook")
         let pause = settings.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'Pause after'")).firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 5), "Pause after N auto-runs")
@@ -190,9 +211,7 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 20), "The app quits")
         try openNotebook(keepState: true)
         settings = openAgentSettings()
-        var foundAgain: XCUIElement?
-        XCTAssertTrue(waitUntil(timeout: 20) { foundAgain = self.popUp("Approvals", in: settings); return foundAgain != nil })
-        let again = try XCTUnwrap(foundAgain)
+        let again = try approvalsPopUp(in: settings)
         XCTAssertTrue(waitUntil(timeout: 10) { (again.value as? String) == "Auto-run notebook" },
                       "Approvals is still Auto-run notebook: \(again.value ?? "nil")")
         XCTAssertTrue(waitUntil(timeout: 10) {
