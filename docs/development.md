@@ -246,6 +246,33 @@ prompt on known diffs and scores what it catches (on each change to
   `scripts/lint-composite-actions.sh`, which also needs Mike Farah's yq.
   A finding is fixed, or silenced with a `# shellcheck disable=SCxxxx`
   line and the reason.
+  The same job runs `scripts/check-workflows.mjs` over the workflows and
+  composite actions: no workflow without `permissions` or with a
+  workflow-level `write` (#538), `playwright install-deps` (and
+  `install --with-deps`) only under `timeout` (#686), another repository
+  checked out or cloned only at a tag or commit (ganymede-ui#40), and
+  every action pinned by commit. A job that tests another repository's
+  branch on purpose says so on that line:
+  `# workflow-check: allow-branch <reason>`.
+- **A change to code changes a test (#1378).** The `PR links an issue`
+  check also runs `scripts/check-pr-tests.mjs`. A pull request that
+  changes a line of code under `crates/`, `apps/`, `clients/`,
+  `scripts/` or `plugins/` (not comments, docs, examples or generated
+  files) changes a test, adds a Rust `#[test]` or `assert`, or has a line
+  `No test: <reason>` in its description. Releases and Dependabot are
+  exempt.
+- **Script tests.** The `install-script` job runs `scripts/test-*.sh`:
+  among them `test-release.sh` (`release.sh` with stub tools) and
+  `test-changelog.sh` (the `cliff.toml` rules, with git-cliff). `apps.yml`'s
+  `web-build` job runs `apps/apple/scripts/test-run-uitests.sh`, the
+  Simulator scripts with stub `xcrun` and `xcodebuild`.
+- **Swift source checks.** `web-build` also runs
+  `apps/apple/scripts/check-sources.mjs`, which needs no Mac: no `try?`
+  on a Keychain or secret store write or delete, no fixed sleep in a test
+  outside a polling loop or a `wait…` function, no `await` inside an
+  `XCTAssert…`, and no empty `catch` without a comment. Older hits are
+  counted per file in `check-sources-baseline.json`; a new one fails, and
+  so does a count that is now too high.
 - **Actions** are pinned by full commit SHA, with the version in a
   comment. Let Dependabot move them; don't hand-edit a tag back in.
 - **Permissions.** Every workflow starts from `contents: read` (or
