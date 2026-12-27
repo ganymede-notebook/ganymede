@@ -46,6 +46,8 @@ describe('check-disable-reasons', () => {
     'var a; /* eslint-disable-line */',
     '/* eslint-disable */\nvar a;',
     '/* eslint-disable no-var */\nvar a;',
+    '/* eslint no-var: off */\nvar a;',
+    '/* eslint reasons/disable-reason: off */\nvar a;',
     '// eslint-disable-next-line no-var --\nvar a;',
     '// eslint-disable-next-line no-var -- !!\nvar a;',
     '// eslint-disable-next-line no-var --why\nvar a;',
@@ -58,6 +60,8 @@ describe('check-disable-reasons', () => {
     '/* eslint-disable no-var -- the old global needs it */\nvar a;',
     '/* eslint-disable-next-line no-var --\n   the old global needs it */\nvar a;',
     '/* eslint-disable -- generated file */\nvar a;',
+    '/* eslint no-var: off -- generated file */\nvar a;',
+    '// eslint is not a directive in a line comment\nvar a;',
     '// eslint-disable is not a directive in a line comment\nvar a;',
     '/* eslint-enable */',
   ])('accepts %j', async code => {

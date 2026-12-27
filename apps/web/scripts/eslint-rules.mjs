@@ -36,7 +36,8 @@ const noSilentCatch = {
 };
 
 // The directives ESLint obeys (a `//` comment can't open a disabled block).
-const DIRECTIVE = /^\s*eslint-disable(-next-line|-line)?(?=\s|$)/;
+// `eslint-disable`, or `/* eslint <rule>: off */`, which does the same.
+const DIRECTIVE = /^\s*eslint(?:-disable(-next-line|-line)?)?(?=\s|$)/;
 
 // A suppression nobody explained passes a new rule without a word (#1378).
 // check-disable-reasons.mjs runs this with inline config off, so no comment
@@ -46,7 +47,7 @@ const disableReason = {
     type: 'problem',
     schema: [],
     messages: {
-      bare: 'Say why after ` -- ` in this comment: a bare eslint-disable passes new rules unnoticed (#1378).',
+      bare: 'Say why after ` -- ` in this comment: a bare eslint directive passes new rules unnoticed (#1378).',
     },
   },
   create(context) {

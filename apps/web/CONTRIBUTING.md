@@ -44,7 +44,8 @@ when the rules came is counted per file and rule in
 than what is left: after fixing one, run `npx eslint . --prune-suppressions`
 and commit the file. Don't add to it (`--suppress-all`) to get a change
 through; fix the line, or disable the rule on it with a comment saying why.
-Every `eslint-disable` comment ends in ` -- <why>`: `npm run lint` fails one
+Every `eslint-disable` or `/* eslint <rule>: off */` comment ends in
+` -- <why>`: `npm run lint` fails one
 without (`scripts/check-disable-reasons.mjs`, which no disable comment
 silences).
 
