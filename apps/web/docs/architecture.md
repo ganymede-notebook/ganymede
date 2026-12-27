@@ -46,16 +46,16 @@ Jupyter server that speaks the same REST and websocket API.
 
 ![The shell and notebook use one ServiceManager, built by one of three backends](images/backends.svg)
 
-| Part                             | Where                                                                                                                                                                                                                  |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backends                         | [`src/lib/backends.ts`](../src/lib/backends.ts)                                                                                                                                                                        |
-| In-page server and kernels       | [`src/lib/lite.ts`](../src/lib/lite.ts), [`src/lib/cdp-kernel.ts`](../src/lib/cdp-kernel.ts), [`src/lib/pyodide-kernel.ts`](../src/lib/pyodide-kernel.ts), [`scripts/pyodide-assets.ts`](../scripts/pyodide-assets.ts) |
-| Service-worker relay             | [`src/lib/lite-sw.ts`](../src/lib/lite-sw.ts), [`public/lite-service-worker.js`](../public/lite-service-worker.js)                                                                                                     |
-| Notebook                         | [`src/components/NotebookPane.tsx`](../src/components/NotebookPane.tsx), [`src/lib/jupyterlab.ts`](../src/lib/jupyterlab.ts), [`src/lib/widgets.ts`](../src/lib/widgets.ts)                                            |
-| Shell                            | [`src/App.tsx`](../src/App.tsx), [`src/components/`](../src/components/), [`src/styles/`](../src/styles/)                                                                                                              |
-| Build and PWA                    | [`vite.config.ts`](../vite.config.ts)                                                                                                                                                                                  |
-| Agent (optional, off by default) | [`packages/agent/`](../packages/agent/), [`src/components/SettingsSheet.tsx`](../src/components/SettingsSheet.tsx)                                                                                                     |
-| Mac and iPad app                 | [`apple/`](../../apple/README.md)                                                                                                                                                                                      |
+| Part                             | Where                                                                                                                                                                                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backends                         | [`src/lib/backends.ts`](../src/lib/backends.ts)                                                                                                                                                                                    |
+| In-page server and kernels       | [`src/lib/lite.ts`](../src/lib/lite.ts), [`src/lib/cdp-kernel.ts`](../src/lib/cdp-kernel.ts), [`src/lib/pyodide-kernel.ts`](../src/lib/pyodide-kernel.ts), [`scripts/pyodide-assets.ts`](../scripts/pyodide-assets.ts)             |
+| Service-worker relay             | [`src/lib/lite-sw.ts`](../src/lib/lite-sw.ts), [`public/lite-service-worker.js`](../public/lite-service-worker.js)                                                                                                                 |
+| Notebook                         | [`src/components/NotebookPane.tsx`](../src/components/NotebookPane.tsx), [`src/lib/jupyterlab.ts`](../src/lib/jupyterlab.ts), [`src/lib/widgets.ts`](../src/lib/widgets.ts), [`src/lib/widget-view.ts`](../src/lib/widget-view.ts) |
+| Shell                            | [`src/App.tsx`](../src/App.tsx), [`src/components/`](../src/components/), [`src/styles/`](../src/styles/)                                                                                                                          |
+| Build and PWA                    | [`vite.config.ts`](../vite.config.ts)                                                                                                                                                                                              |
+| Agent (optional, off by default) | [`packages/agent/`](../packages/agent/), [`src/components/SettingsSheet.tsx`](../src/components/SettingsSheet.tsx)                                                                                                                 |
+| Mac and iPad app                 | [`apple/`](../../apple/README.md)                                                                                                                                                                                                  |
 
 ## Backends
 
@@ -429,18 +429,32 @@ also drives the shortcuts sheet and stores custom keys in `localStorage`.
 ipywidgets load with the first notebook, as their own chunk
 (`widgets.ts`). JupyterLab's widget plugin needs the application and a
 document context, so the app uses `KernelWidgetManager`, the manager
-JupyterLab uses for consoles, one per kernel. Widget state is written to
-the notebook's metadata before each save.
+JupyterLab uses for consoles, one per kernel. The widget-view renderer
+(`widget-view.ts`) is registered once and draws from whichever manager the
+notebook has, so a kernel that joins after the outputs are drawn redraws
+them in place, without editing the document. A view a kernel drew stays as
+it is when the kernel changes or goes.
+
+Widget state is written to the notebook's metadata a second after it last
+changed (widgets opened, changed or closed; what a restore loads doesn't
+count, so opening a notebook doesn't edit it), when the page hides or
+reloads or the notebook closes, and before each save. A room's server saves
+the file by itself, so waiting for the page to save would lose it. A widget
+that never rests is written when the page hides or closes. Nothing is
+written while the notebook can't be edited. A write keeps the saved state
+of widgets that the outputs still show and the kernel no longer has (one
+cell run again after a restart doesn't drop the others').
 
 Without a kernel, widgets render from that saved state, as nbviewer and VS
 Code show them and JupyterLab doesn't: a manager with no kernel builds the
 models without comms, so a slider moves and `jslink` holds, but nothing
-reaches the kernel. When a kernel starts, its manager renders new outputs
-and also loads the saved models the kernel doesn't have, as JupyterLab's
-notebook manager does, so a save keeps them. Widget outputs drawn from the
-saved state render again then, so a kernel the session rejoins drives them. The widget-view renderer is
-not safe, as in JupyterLab (an HTML widget's value is HTML), so a notebook
-nobody trusted shows its widgets' text until Trust Notebook.
+reaches the kernel. When a kernel starts, its manager also loads the saved
+models the kernel doesn't have, as JupyterLab's notebook manager does. With
+neither a kernel's model nor saved state, an output shows its next richest
+type, or says the widget needs its kernel, with a button that runs the
+cell. The widget-view renderer is not safe, as in JupyterLab (an HTML
+widget's value is HTML), so a notebook nobody trusted shows its widgets'
+text until Trust Notebook.
 
 Trust follows Jupyter's model: the server marks cells trusted when it serves
 a signed notebook, and Trust Notebook in the toolbar calls

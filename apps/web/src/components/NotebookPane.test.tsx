@@ -39,7 +39,11 @@ import { resetAppKeyboardForTests, setAppKeyboardUp } from '../lib/on-screen-key
 const fakes = vi.hoisted(() => ({
   sessions: [] as unknown[],
   notebooks: [] as unknown[],
-  widgets: [] as { dispose: () => void; saveState: (m: unknown) => void }[],
+  widgets: [] as {
+    dispose: () => void;
+    saveState: (m: unknown) => void;
+    flush: ReturnType<typeof vi.fn>;
+  }[],
   editing: [] as { dispose: () => void }[],
   /** What a notebook command runs. */
   execute: vi.fn(async () => {}),
@@ -275,7 +279,13 @@ const runStatusOptions = () => runStatus.options!;
 
 vi.mock('../lib/widgets', () => ({
   attachWidgets: vi.fn(() => {
-    const widgets = { dispose: vi.fn(), isDisposed: false, saveState: vi.fn() };
+    const widgets = {
+      dispose: vi.fn(),
+      isDisposed: false,
+      saveState: vi.fn(),
+      flush: vi.fn(),
+      refresh: vi.fn(),
+    };
     fakes.widgets.push(widgets);
     return widgets;
   }),
@@ -6246,5 +6256,55 @@ describe('NotebookPane insert-snippet (#1186)', () => {
     const before = modelOf().cells.length;
     expect(view.latest()!.insert('code', 'x()')).toBe(false);
     expect(modelOf().cells.length).toBe(before);
+  });
+});
+
+describe('NotebookPane and the widgets’ pending state (#1383)', () => {
+  const hide = () =>
+    act(async () => {
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockRestore();
+    });
+  const options = async () =>
+    vi.mocked((await import('../lib/widgets')).attachWidgets).mock.lastCall![3]!;
+
+  it('writes it when the page hides and when the notebook closes, before saving', async () => {
+    const { latest, fake, unmount } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    const { flush } = fakes.widgets[0]!;
+    expect((await options()).canWrite!()).toBe(true);
+    flush.mockClear();
+    await hide();
+    expect(flush).toHaveBeenCalledTimes(1);
+
+    // A write that the flush makes is saved by the teardown.
+    flush.mockClear();
+    flush.mockImplementation(() => modelOf().setMetadata('widgets', {}));
+    unmount();
+    expect(flush).toHaveBeenCalled();
+    await waitFor(() => expect(fake.contents.save).toHaveBeenCalled());
+  });
+
+  it('writes it before a reload the page starts', async () => {
+    const { latest, fake } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    fakes.widgets[0]!.flush.mockImplementation(() => modelOf().setMetadata('widgets', {}));
+    const reload = vi.fn();
+    expect(await act(() => reloadPage(reload, () => false))).toBe(true);
+    expect(fake.contents.save).toHaveBeenCalled();
+  });
+
+  it('refuses writes and Run buttons in a read-only notebook', async () => {
+    const get = vi.fn(async () => ({
+      path: 'moons/Io.ipynb',
+      writable: false,
+      content: structuredClone(NOTEBOOK),
+    }));
+    const { latest } = setup(get as never);
+    await waitFor(() => expect(latest()?.readOnly).toBe(true));
+    const { canWrite, runner } = await options();
+    expect(canWrite!()).toBe(false);
+    expect(runner!(document.body)).toBeUndefined();
   });
 });
