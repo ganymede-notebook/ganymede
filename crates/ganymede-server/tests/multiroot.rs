@@ -3320,3 +3320,148 @@ async fn multi_root_run_records_of_links_and_gone_notebooks() {
         assert_eq!(got, seen, "{read:?}");
     }
 }
+
+/// A single-root server on `root`, with file ids in `ids`.
+fn single_state(root: &Path, ids: &Path) -> AppState {
+    let root = root.canonicalize().unwrap();
+    let mut state = multi_state(&[spec("Unused", &root, false)], MultiOptions::default());
+    let collab = Arc::new(Collab::new(FileIds::open(ids, &root), Some(root.clone())));
+    state.contents =
+        ganymede_server::serve::contents_for(&root, FsOptions::default(), &collab).unwrap();
+    state.collab = collab;
+    let spec = Kernelspec {
+        name: "fake".into(),
+        resource_dir: root.clone(),
+        gateway: false,
+        argv: vec!["fake".into()],
+        display_name: "Fake".into(),
+        language: "fake".into(),
+        interrupt_mode: ganymede_kernel_host::InterruptMode::Message,
+        env: Default::default(),
+        metadata: Default::default(),
+        extra: Default::default(),
+    };
+    let kernels = Arc::new(KernelManager::new(
+        Arc::new(StaticKernelspecs(vec![spec])),
+        Arc::new(FakeProvisioner),
+        Arc::new(FakeTransports),
+        KernelManagerConfig {
+            startup_timeout: Duration::from_secs(5),
+            root_dir: root,
+            ..Default::default()
+        },
+    ));
+    state.sessions = Arc::new(SessionManager::new(kernels.clone()));
+    state.kernels = kernels;
+    state
+}
+
+/// The `caller.name`s of the one notebook-caller record of `id`, as REST and
+/// the host API of `state` answer them to a notebook at `at`.
+async fn caller_names(state: &AppState, at: &str, id: &str) -> (Value, Value) {
+    let app = build_router(state.clone());
+    let (s, _, rest) = call_json(&app, "GET", &format!("/api/runs/{id}"), None).await;
+    assert_eq!(s, StatusCode::OK, "{rest}");
+    let session = state
+        .sessions
+        .create(ganymede_api::SessionCreate {
+            path: at.into(),
+            name: Some(uuid::Uuid::new_v4().to_string()),
+            type_: Some("notebook".into()),
+            kernel: Default::default(),
+        })
+        .await
+        .unwrap();
+    let caller = Caller {
+        kernel_id: session.kernel.id,
+    };
+    let config = HostConfig {
+        read: vec![String::new()],
+        ..Default::default()
+    };
+    let api = HostApi::new(state.clone(), &config);
+    let host = api
+        .call(&caller, "runs.get", json!({ "id": id }))
+        .await
+        .unwrap();
+    (
+        rest["caller"]["name"].clone(),
+        host["caller"]["name"].clone(),
+    )
+}
+
+/// The id of a run of `target` that the notebook `from` asked for on
+/// `state`.
+async fn run_from(state: &AppState, from: &str, target: &str) -> String {
+    let session = state
+        .sessions
+        .create(ganymede_api::SessionCreate {
+            path: from.into(),
+            name: None,
+            type_: Some("notebook".into()),
+            kernel: Default::default(),
+        })
+        .await
+        .unwrap();
+    let caller = Caller {
+        kernel_id: session.kernel.id,
+    };
+    let config = HostConfig {
+        read: vec![String::new()],
+        run: vec![String::new()],
+        ..Default::default()
+    };
+    let api = HostApi::new(state.clone(), &config);
+    let ran = api
+        .call(&caller, "notebooks.run", json!({ "path": target }))
+        .await
+        .unwrap();
+    ran["run_id"].as_str().unwrap().to_string()
+}
+
+/// A calling notebook is named by the reader's own path for it, and not at
+/// all when its root isn't one of the reader's (#1303).
+#[tokio::test]
+async fn a_callers_name_is_the_readers_path_for_it() {
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    for root in [work.path(), home.path()] {
+        write_notebook(&root.join("v.ipynb"), Some("fake"), "1");
+    }
+    write_notebook(&work.path().join("a.ipynb"), Some("fake"), "1 + 1");
+    let ids = data.path().join("ids.db");
+    let ledger = |mut state: AppState| {
+        state.runs = Arc::new(ganymede_server::ledger::Ledger::at(
+            data.path().join("runs.db"),
+        ));
+        state
+    };
+    let multi = |names: &[(&str, &Path)]| {
+        let specs: Vec<_> = names.iter().map(|(n, p)| spec(n, p, false)).collect();
+        let options = MultiOptions {
+            file_ids_db: Some(ids.clone()),
+            ..Default::default()
+        };
+        ledger(multi_state(&specs, options))
+    };
+    let both = multi(&[("Work", work.path()), ("Home", home.path())]);
+    let renamed = multi(&[("Proj", work.path())]);
+    let single = ledger(single_state(work.path(), &ids));
+
+    let by_multi = run_from(&both, "Work/v.ipynb", "Work/a.ipynb").await;
+    let by_single = run_from(&single, "v.ipynb", "a.ipynb").await;
+    let from_home = run_from(&both, "Home/v.ipynb", "Work/a.ipynb").await;
+    let named = |name: &str| (json!(name), json!(name));
+    for (state, at, id, expected) in [
+        (&both, "Work/v.ipynb", &by_multi, named("Work/v.ipynb")),
+        (&renamed, "Proj/v.ipynb", &by_multi, named("Proj/v.ipynb")),
+        (&single, "v.ipynb", &by_multi, named("v.ipynb")),
+        (&both, "Work/v.ipynb", &by_single, named("Work/v.ipynb")),
+        (&renamed, "Proj/v.ipynb", &by_single, named("Proj/v.ipynb")),
+        (&both, "Work/v.ipynb", &from_home, named("Home/v.ipynb")),
+        (&single, "v.ipynb", &from_home, (Value::Null, Value::Null)),
+    ] {
+        assert_eq!(caller_names(state, at, id).await, expected, "{at} {id}");
+    }
+}

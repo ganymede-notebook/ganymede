@@ -708,7 +708,8 @@ filter is `400`.
 - `path_at_run`: the path at the run, when the notebook has moved since.
   `path` is where it is now.
 - `caller.name`: the tailnet login, or for `notebooks.run` the calling
-  notebook's path.
+  notebook's path as this server has it. It is left out when this server
+  doesn't serve the root that notebook is in.
 - `checks`, `error` and `copy`, as the answer had them.
 - `results_omitted` and `checks_omitted`: what was too large to keep
   ([Run ledger](reference.md#run-ledger)).

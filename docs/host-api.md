@@ -323,7 +323,7 @@ a notebook is now:
 | A notebook inside the `read` grant, with symlinks resolved (for a run, every grant up the chain) | Yes |
 | The caller's own notebook, whatever its grant | Yes |
 | A notebook outside the grant | No |
-| A run that went through a symlink | Only if the grant also covers where the link led then, even after the link is gone. Outside the root, only a grant of the whole root does |
+| A run that went through a symlink | Only if the grant also covers where the link led then, even after the link is gone. Outside the root, only a grant of the whole root does, and so too when the link was changed while the run loaded the notebook |
 | A file replaced outside Ganymede (`rm` and a new file, `git`) | As the notebook at that path: it keeps its file id, so the earlier runs are still its |
 | A notebook that is gone: deleted, removed outside Ganymede with nothing in its place, or a dangling link | Only if the caller's grants (every one up the chain) cover the whole root. Its last path isn't known, so this holds for one at the caller's own path too |
 | Another server root's notebook | No |
@@ -333,8 +333,10 @@ not read is `denied`; `runs.get` of a record it may not see fails as for an
 unknown id, `failed` with `no such run`. When the server can't look up where
 a notebook is now, both calls are `unavailable`.
 
-In a record it does see, `path_at_run`, `copy` and the calling notebook's
-`caller.name` are left out when they name a path it may not read. A
+In a record it does see, the calling notebook's `caller.name` is the path
+this server has for it, and is left out when the server doesn't serve the
+root it is in. That name, `path_at_run` and `copy` are also left out when
+they name a path the notebook may not read. A
 person's login in `caller.name` is always left out. Parameters, results,
 checks and error text are as recorded.
 

@@ -198,7 +198,11 @@ pub(crate) struct NewRun {
     pub kernel: String,
     /// `http`, `notebook` or `cli`.
     pub caller: &'static str,
+    /// A person's login, or the calling notebook's path relative to
+    /// `caller_root`.
     pub caller_name: Option<String>,
+    /// The disk root of the calling notebook's mount, as `root` is.
+    pub caller_root: Option<String>,
     pub params: Map<String, Value>,
 }
 
@@ -451,12 +455,22 @@ pub(crate) enum Deleted {
 
 /// The columns [`record`] reads.
 const COLUMNS: &str = "seq, id, root, file_id, path, request_id, source_hash, kernel, caller, \
-     caller_name, params, status, results, results_omitted, checks, checks_omitted, error, copy, \
+     caller_name, caller_root, params, status, results, results_omitted, checks, checks_omitted, error, copy, \
      started_ms, finished_ms, duration_ms";
 
-/// A row as the API answers it, given the path (relative to the root) its
-/// notebook's file id has `now`.
-fn record(row: &rusqlite::Row<'_>, root: &Root, now: Option<&str>) -> rusqlite::Result<Value> {
+/// A row as the API answers it to a reader with `roots`, given the path
+/// (relative to `root`) its notebook's file id has `now`. A calling
+/// notebook is named by the reader's path for it, or not at all when its
+/// root isn't one of `roots`. A row that holds no root for it (schema
+/// version 1) holds the recording server's own path, which only a reader
+/// that decides nothing by it (`as_stored`) is given.
+fn record(
+    row: &rusqlite::Row<'_>,
+    roots: &[Root],
+    root: &Root,
+    now: Option<&str>,
+    as_stored: bool,
+) -> rusqlite::Result<Value> {
     let parsed = |text: String| serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
     let time = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
@@ -483,9 +497,20 @@ fn record(row: &rusqlite::Row<'_>, root: &Root, now: Option<&str>) -> rusqlite::
     }
     put("source_hash", row.get::<_, String>("source_hash")?.into());
     put("kernel", row.get::<_, String>("kernel")?.into());
-    let mut caller = json!({"kind": row.get::<_, String>("caller")?});
+    let kind: String = row.get("caller")?;
+    let mut caller = json!({"kind": kind});
     if let Some(name) = row.get::<_, Option<String>>("caller_name")? {
-        caller["name"] = name.into();
+        let name = match row.get::<_, Option<String>>("caller_root")? {
+            _ if kind != "notebook" => Some(name),
+            Some(key) => roots
+                .iter()
+                .find(|r| r.key == key)
+                .map(|r| r.to_virtual(&name)),
+            None => as_stored.then_some(name),
+        };
+        if let Some(name) = name {
+            caller["name"] = name.into();
+        }
     }
     put("caller", caller);
     put("params", parsed(row.get("params")?));
@@ -579,7 +604,7 @@ impl Ledger {
         match &result {
             // Anything else but a busy database may be this connection's
             // fault: close it, and open another at the next use.
-            Err(e) if !e.is_busy() && !matches!(e, Error::FileIds(_)) => drop(open),
+            Err(e) if !e.is_busy() => drop(open),
             _ => state.db = Some(open),
         }
         if let Err(e) = &result {
@@ -730,9 +755,9 @@ impl Ledger {
             tx.execute(
                 "INSERT INTO runs (id, root, file_id, path, request_id, source_hash, kernel, \
                  caller, caller_name, params, status, results, checks_omitted, started_ms, \
-                 instance, leads_to) \
+                 instance, leads_to, caller_root) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'running', '{}', 0, ?11, ?12, \
-                 ?13)",
+                 ?13, ?14)",
                 params![
                     id,
                     run.root,
@@ -747,6 +772,7 @@ impl Ledger {
                     jiff::Timestamp::now().as_millisecond(),
                     instance,
                     run.leads_to,
+                    run.caller_root,
                 ],
             )?;
             // Keep the newest rows of this root; a running one is never
@@ -794,12 +820,12 @@ impl Ledger {
         filter: &Filter,
         keep: Option<&mut Keep<'_>>,
     ) -> Result<Page> {
-        self.read(|db| page_of(db, roots, filter, keep))
+        self.page_of(roots, filter, keep)
     }
 
     /// The record `id`, if it is under one of `roots`.
     pub(crate) fn get(&self, roots: &[Root], id: &str) -> Result<Option<Value>> {
-        self.read(|db| get_in(db, roots, id, None))
+        self.get_in(roots, id, None)
     }
 
     /// As [`Ledger::get`], if `keep` shows it, with lookups as
@@ -810,7 +836,7 @@ impl Ledger {
         id: &str,
         keep: &mut Keep<'_>,
     ) -> Result<Option<Value>> {
-        self.read(|db| get_in(db, roots, id, Some(keep)))
+        self.get_in(roots, id, Some(keep))
     }
 
     /// Delete the record `id`, if it is under one of `roots` and its run has
@@ -851,186 +877,281 @@ impl Lookups {
     }
 }
 
-/// Reads the rows a query has chosen: the large columns only of those it
-/// shows.
-struct Rows<'db> {
-    record: rusqlite::Statement<'db>,
-    leads_to: rusqlite::Statement<'db>,
+/// What a query reads of a row before it decides anything: small columns,
+/// which SQLite gets without reading through the large ones.
+struct Candidate {
+    seq: i64,
+    id: String,
+    root: String,
+    file_id: String,
 }
 
-impl<'db> Rows<'db> {
-    fn new(db: &'db Connection) -> Result<Self> {
-        Ok(Rows {
-            record: db.prepare(&format!("SELECT {COLUMNS} FROM runs WHERE seq = ?1"))?,
-            leads_to: db.prepare("SELECT leads_to FROM runs WHERE seq = ?1")?,
-        })
-    }
+/// A candidate the reader may see so far.
+struct Passed<'r> {
+    row: Candidate,
+    root: &'r Root,
+    now: Option<String>,
+}
 
-    /// Whether `keep` shows row `seq` of `root`, whose file id has the
-    /// path `now`.
-    fn kept(
-        &mut self,
-        seq: i64,
-        root: &Root,
-        now: Option<&str>,
-        keep: &mut Keep<'_>,
-    ) -> Result<bool> {
-        let path = now.map(|rel| root.to_virtual(rel));
-        let file = now
-            .filter(|_| !root.key.is_empty())
-            .map(|rel| Path::new(&root.key).join(rel));
-        let mut subject = Subject {
-            mount: &root.mount,
-            path: path.as_deref(),
-            file: file.as_deref(),
-            leads_to: None,
-        };
-        if !keep(&subject) {
-            return Ok(false);
-        }
-        // The last column: SQLite reads through the row's large values to
-        // get to it, so only for a row whose notebook passed.
-        let leads_to: Option<String> = self.leads_to.query_row([seq], |row| row.get(0))?;
-        let Some(leads_to) = leads_to else {
-            return Ok(true);
-        };
-        let leads_to = if leads_to == OUTSIDE_ROOT {
-            leads_to
+/// Ask `keep` about a row of `root` whose file id has the path `now`, and
+/// that led to `leads_to`, as the row holds it.
+fn ask(root: &Root, now: Option<&str>, leads_to: Option<&str>, keep: &mut Keep<'_>) -> bool {
+    let path = now.map(|rel| root.to_virtual(rel));
+    let file = now
+        .filter(|_| !root.key.is_empty())
+        .map(|rel| Path::new(&root.key).join(rel));
+    let leads_to = leads_to.map(|to| {
+        if to == OUTSIDE_ROOT {
+            to.to_string()
         } else {
-            root.to_virtual(&leads_to)
-        };
-        subject.leads_to = Some(&leads_to);
-        Ok(keep(&subject))
-    }
-
-    fn record(&mut self, seq: i64, root: &Root, now: Option<&str>) -> Result<Value> {
-        Ok(self.record.query_row([seq], |row| record(row, root, now))?)
-    }
+            root.to_virtual(to)
+        }
+    });
+    keep(&Subject {
+        mount: &root.mount,
+        path: path.as_deref(),
+        file: file.as_deref(),
+        leads_to: leads_to.as_deref(),
+    })
 }
 
-/// [`Ledger::list`], on the open database.
-fn page_of(
+/// Where row `id` of `root` led; `None` when the row is no longer there.
+fn read_leads_to(db: &Connection, id: &str, root: &str) -> Result<Option<Option<String>>> {
+    Ok(db
+        .prepare("SELECT leads_to FROM runs WHERE id = ?1 AND root = ?2")?
+        .query_row([id, root], |row| row.get(0))
+        .optional()?)
+}
+
+/// The record of `passed`; `None` when its row is no longer there, or no
+/// longer has `status`.
+fn read_record(
     db: &Connection,
     roots: &[Root],
-    filter: &Filter,
-    mut keep: Option<&mut Keep<'_>>,
-) -> Result<Page> {
-    let mut lookups = Lookups::new(keep.is_some());
-    let mut page = Page {
-        runs: Vec::new(),
-        next: None,
-    };
-    // No large column: those are read for the rows the page shows.
-    let mut sql = "SELECT seq, root, file_id FROM runs WHERE ".to_string();
-    let mut args: Vec<rusqlite::types::Value> = Vec::new();
-    let mut arg = |value: rusqlite::types::Value| {
-        args.push(value);
-        format!("?{}", args.len())
-    };
-    // A file id's runs, whatever its path was. A file with no id has never
-    // run; where there is no file (deleted), the runs at that path whose own
-    // file is gone too.
-    let mut gone_only = false;
-    match &filter.path {
-        Some((key, rel)) => {
-            let Some(root) = roots.iter().find(|r| &r.key == key) else {
-                return Ok(page);
-            };
-            sql += &format!("root = {}", arg(key.clone().into()));
-            let id = match keep {
-                Some(_) => root.ids.try_get(rel).map_err(Error::FileIds)?,
-                None => root.ids.get(rel),
-            };
-            match id {
-                Some(id) => sql += &format!(" AND file_id = {}", arg(id.into())),
-                None => {
-                    if !key.is_empty() && Path::new(key).join(rel).symlink_metadata().is_ok() {
-                        return Ok(page);
+    passed: &Passed<'_>,
+    status: Option<&str>,
+    as_stored: bool,
+) -> Result<Option<Value>> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM runs WHERE id = ?1 AND root = ?2 AND (?3 IS NULL OR status = ?3)"
+    );
+    Ok(db
+        .prepare(&sql)?
+        .query_row(params![passed.row.id, passed.row.root, status], |row| {
+            record(row, roots, passed.root, passed.now.as_deref(), as_stored)
+        })
+        .optional()?)
+}
+
+impl Ledger {
+    /// [`Ledger::list`]. The ledger's lock, and SQLite's read lock with it,
+    /// are held only while rows are read: never while a file id is looked
+    /// up or `keep` decides, which may wait for a slow disk. So rows are
+    /// taken in batches, and one deleted in between is left out.
+    fn page_of(
+        &self,
+        roots: &[Root],
+        filter: &Filter,
+        mut keep: Option<&mut Keep<'_>>,
+    ) -> Result<Page> {
+        // Opens the database, and ends the rows of servers that died.
+        self.read(|_| Ok(()))?;
+        let mut page = Page {
+            runs: Vec::new(),
+            next: None,
+        };
+        // No large column: those are read for the rows the page shows.
+        let mut sql = "SELECT seq, id, root, file_id FROM runs WHERE ".to_string();
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        let mut arg = |value: rusqlite::types::Value| {
+            args.push(value);
+            format!("?{}", args.len())
+        };
+        // A file id's runs, whatever its path was. A file with no id has
+        // never run; where there is no file (deleted), the runs at that
+        // path whose own file is gone too.
+        let mut gone_only = false;
+        match &filter.path {
+            Some((key, rel)) => {
+                let Some(root) = roots.iter().find(|r| &r.key == key) else {
+                    return Ok(page);
+                };
+                sql += &format!("root = {}", arg(key.clone().into()));
+                let id = match keep {
+                    Some(_) => root.ids.try_get(rel).map_err(Error::FileIds)?,
+                    None => root.ids.get(rel),
+                };
+                match id {
+                    Some(id) => sql += &format!(" AND file_id = {}", arg(id.into())),
+                    None => {
+                        if !key.is_empty() && Path::new(key).join(rel).symlink_metadata().is_ok() {
+                            return Ok(page);
+                        }
+                        gone_only = true;
+                        sql += &format!(" AND path = {}", arg(rel.clone().into()));
                     }
-                    gone_only = true;
-                    sql += &format!(" AND path = {}", arg(rel.clone().into()));
+                }
+            }
+            None if roots.is_empty() => return Ok(page),
+            None => {
+                let marks: Vec<String> = roots.iter().map(|r| arg(r.key.clone().into())).collect();
+                sql += &format!("root IN ({})", marks.join(", "));
+            }
+        }
+        if let Some(status) = &filter.status {
+            sql += &format!(" AND status = {}", arg(status.clone().into()));
+        }
+        if let Some(caller) = &filter.caller {
+            sql += &format!(" AND caller = {}", arg(caller.clone().into()));
+        }
+        if let Some(since) = filter.since_ms {
+            sql += &format!(" AND started_ms >= {}", arg(since.into()));
+        }
+        // The batch's cursor and size.
+        let size = filter.limit.saturating_add(1).clamp(50, 500);
+        sql += &format!(
+            " AND seq < ?{} ORDER BY seq DESC LIMIT {size}",
+            args.len() + 1
+        );
+
+        let mut lookups = Lookups::new(keep.is_some());
+        let as_stored = keep.is_none();
+        let mut before = filter.before.unwrap_or(i64::MAX);
+        let (mut bytes, mut last) = (0, 0);
+        loop {
+            let batch: Vec<Candidate> = self.with_db(|db, _, _| {
+                let mut chosen = db.prepare(&sql)?;
+                let cursor = rusqlite::types::Value::from(before);
+                let rows = chosen
+                    .query_map(
+                        rusqlite::params_from_iter(args.iter().chain([&cursor])),
+                        |row| {
+                            Ok(Candidate {
+                                seq: row.get("seq")?,
+                                id: row.get("id")?,
+                                root: row.get("root")?,
+                                file_id: row.get("file_id")?,
+                            })
+                        },
+                    )?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(rows)
+            })?;
+            let full_batch = batch.len() == size;
+            if let Some(row) = batch.last() {
+                before = row.seq;
+            }
+
+            let mut passed = Vec::new();
+            for row in batch {
+                let Some(root) = roots.iter().find(|r| r.key == row.root) else {
+                    continue;
+                };
+                let now = lookups.path(root, row.file_id.clone())?;
+                if gone_only && now.is_some() {
+                    continue;
+                }
+                if let Some(keep) = keep.as_deref_mut() {
+                    if !ask(root, now.as_deref(), None, keep) {
+                        continue;
+                    }
+                }
+                passed.push(Passed { row, root, now });
+            }
+
+            // Where a run led is past the row's large values: read only for
+            // those whose notebook passed, and asked about once let go.
+            if let Some(keep) = keep.as_deref_mut() {
+                let led = self.with_db(|db, _, _| {
+                    passed
+                        .iter()
+                        .map(|p| read_leads_to(db, &p.row.id, &p.row.root))
+                        .collect::<Result<Vec<_>>>()
+                })?;
+                passed = passed
+                    .into_iter()
+                    .zip(led)
+                    .filter(|(p, led)| match led {
+                        None => false,
+                        Some(None) => true,
+                        Some(to) => ask(p.root, p.now.as_deref(), to.as_deref(), keep),
+                    })
+                    .map(|(p, _)| p)
+                    .collect();
+            }
+
+            let full_page = self.with_db(|db, _, _| {
+                for p in &passed {
+                    // `next` only when something more matches.
+                    if page.runs.len() >= filter.limit || bytes > PAGE_BYTES {
+                        page.next = Some(last.to_string());
+                        return Ok(true);
+                    }
+                    let status = filter.status.as_deref();
+                    let Some(run) = read_record(db, roots, p, status, as_stored)? else {
+                        continue;
+                    };
+                    bytes += run.to_string().len();
+                    last = p.row.seq;
+                    page.runs.push(run);
+                }
+                Ok(false)
+            })?;
+            if full_page || !full_batch {
+                return Ok(page);
+            }
+        }
+    }
+
+    /// [`Ledger::get`] and [`Ledger::get_kept`], holding the lock as
+    /// [`Ledger::page_of`] does.
+    fn get_in(
+        &self,
+        roots: &[Root],
+        id: &str,
+        keep: Option<&mut Keep<'_>>,
+    ) -> Result<Option<Value>> {
+        let found: Option<Candidate> = self.read(|db| {
+            Ok(db
+                .query_row(
+                    "SELECT seq, id, root, file_id FROM runs WHERE id = ?1",
+                    [id],
+                    |row| {
+                        Ok(Candidate {
+                            seq: row.get(0)?,
+                            id: row.get(1)?,
+                            root: row.get(2)?,
+                            file_id: row.get(3)?,
+                        })
+                    },
+                )
+                .optional()?)
+        })?;
+        let Some(row) = found else {
+            return Ok(None);
+        };
+        let Some(root) = roots.iter().find(|r| r.key == row.root) else {
+            return Ok(None);
+        };
+        let as_stored = keep.is_none();
+        let now = Lookups::new(!as_stored).path(root, row.file_id.clone())?;
+        if let Some(keep) = keep {
+            if !ask(root, now.as_deref(), None, keep) {
+                return Ok(None);
+            }
+            match self.with_db(|db, _, _| read_leads_to(db, &row.id, &row.root))? {
+                None => return Ok(None),
+                Some(None) => {}
+                Some(to) => {
+                    if !ask(root, now.as_deref(), to.as_deref(), keep) {
+                        return Ok(None);
+                    }
                 }
             }
         }
-        None if roots.is_empty() => return Ok(page),
-        None => {
-            let marks: Vec<String> = roots.iter().map(|r| arg(r.key.clone().into())).collect();
-            sql += &format!("root IN ({})", marks.join(", "));
-        }
+        let passed = Passed { row, root, now };
+        self.with_db(|db, _, _| read_record(db, roots, &passed, None, as_stored))
     }
-    if let Some(status) = &filter.status {
-        sql += &format!(" AND status = {}", arg(status.clone().into()));
-    }
-    if let Some(caller) = &filter.caller {
-        sql += &format!(" AND caller = {}", arg(caller.clone().into()));
-    }
-    if let Some(since) = filter.since_ms {
-        sql += &format!(" AND started_ms >= {}", arg(since.into()));
-    }
-    if let Some(before) = filter.before {
-        sql += &format!(" AND seq < {}", arg(before.into()));
-    }
-    sql += " ORDER BY seq DESC";
-
-    let mut chosen = db.prepare(&sql)?;
-    let mut read = Rows::new(db)?;
-    let mut rows = chosen.query(rusqlite::params_from_iter(args))?;
-    let (mut bytes, mut last) = (0, 0);
-    while let Some(row) = rows.next()? {
-        let key: String = row.get("root")?;
-        let Some(root) = roots.iter().find(|r| r.key == key) else {
-            continue;
-        };
-        let seq: i64 = row.get("seq")?;
-        let now = lookups.path(root, row.get("file_id")?)?;
-        if gone_only && now.is_some() {
-            continue;
-        }
-        if let Some(keep) = keep.as_deref_mut() {
-            if !read.kept(seq, root, now.as_deref(), keep)? {
-                continue;
-            }
-        }
-        // `next` only when something more matches.
-        if page.runs.len() >= filter.limit || bytes > PAGE_BYTES {
-            page.next = Some(last.to_string());
-            break;
-        }
-        let run = read.record(seq, root, now.as_deref())?;
-        bytes += run.to_string().len();
-        last = seq;
-        page.runs.push(run);
-    }
-    Ok(page)
-}
-
-fn get_in(
-    db: &Connection,
-    roots: &[Root],
-    id: &str,
-    keep: Option<&mut Keep<'_>>,
-) -> Result<Option<Value>> {
-    let found: Option<(i64, String, String)> = db
-        .query_row(
-            "SELECT seq, root, file_id FROM runs WHERE id = ?1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((seq, key, file_id)) = found else {
-        return Ok(None);
-    };
-    let Some(root) = roots.iter().find(|r| r.key == key) else {
-        return Ok(None);
-    };
-    let now = Lookups::new(keep.is_some()).path(root, file_id)?;
-    let mut read = Rows::new(db)?;
-    if let Some(keep) = keep {
-        if !read.kept(seq, root, now.as_deref(), keep)? {
-            return Ok(None);
-        }
-    }
-    Ok(Some(read.record(seq, root, now.as_deref())?))
 }
 
 fn delete_in(db: &mut Connection, roots: &[Root], id: &str) -> Result<Deleted> {
@@ -1094,8 +1215,12 @@ fn connect(state: &mut State, path: &Path, busy: Duration) -> Result<Open> {
 /// Only those begun by then: a new folder at the old path keeps its own.
 fn move_roots(db: &mut Connection, to_move: &Move) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Where notebooks ran, and where those that asked for a run were.
     let roots: Vec<String> = tx
-        .prepare("SELECT DISTINCT root FROM runs")?
+        .prepare(
+            "SELECT root FROM runs UNION \
+             SELECT caller_root FROM runs WHERE caller_root IS NOT NULL",
+        )?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for root in roots {
@@ -1109,10 +1234,12 @@ fn move_roots(db: &mut Connection, to_move: &Move) -> Result<()> {
         } else {
             to_move.new.join(rest)
         };
-        tx.execute(
-            "UPDATE runs SET root = ?2 WHERE root = ?1 AND started_ms <= ?3",
-            params![root, to.to_string_lossy(), to_move.at_ms],
-        )?;
+        for column in ["root", "caller_root"] {
+            tx.execute(
+                &format!("UPDATE runs SET {column} = ?2 WHERE {column} = ?1 AND started_ms <= ?3"),
+                params![root, to.to_string_lossy(), to_move.at_ms],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(())
@@ -1253,6 +1380,7 @@ fn open_db(path: &Path, busy: Duration) -> Result<Connection> {
     if version < 2 {
         tx.execute_batch(
             "ALTER TABLE runs ADD COLUMN leads_to TEXT;
+             ALTER TABLE runs ADD COLUMN caller_root TEXT;
              PRAGMA user_version = 2;",
         )?;
     }
@@ -1446,6 +1574,7 @@ mod tests {
             kernel: "fake".into(),
             caller: "http",
             caller_name: None,
+            caller_root: None,
             params: Map::new(),
         }
     }
@@ -2161,7 +2290,10 @@ mod tests {
     fn as_version_1(db: &Path) -> Connection {
         let other = Connection::open(db).unwrap();
         other
-            .execute_batch("ALTER TABLE runs DROP COLUMN leads_to; PRAGMA user_version = 1")
+            .execute_batch(
+                "ALTER TABLE runs DROP COLUMN leads_to; \
+                 ALTER TABLE runs DROP COLUMN caller_root; PRAGMA user_version = 1",
+            )
             .unwrap();
         other
     }
@@ -2192,7 +2324,7 @@ mod tests {
         other
             .execute_batch(
                 "BEGIN IMMEDIATE; ALTER TABLE runs ADD COLUMN leads_to TEXT; \
-                 PRAGMA user_version = 2",
+                 ALTER TABLE runs ADD COLUMN caller_root TEXT; PRAGMA user_version = 2",
             )
             .unwrap();
         let release = release_in(other, Duration::from_millis(200));
@@ -2235,5 +2367,240 @@ mod tests {
         assert_eq!(all(&ledger, "/r").len(), 1);
         std::fs::remove_dir(lock.with_extension("new")).unwrap();
         assert!(ledger.begin(new_run("/r")).await.is_some());
+    }
+
+    /// A root mounted at `mount`, with file ids in memory.
+    fn mounted(key: &str, mount: &str) -> Root {
+        Root {
+            key: key.to_string(),
+            mount: mount.to_string(),
+            ids: Arc::new(FileIds::in_memory()),
+        }
+    }
+
+    fn any(limit: usize) -> Filter {
+        Filter {
+            limit,
+            ..Default::default()
+        }
+    }
+
+    /// A run a notebook asked for, `v.ipynb` in the root `caller_root`.
+    async fn asked_by(ledger: &Arc<Ledger>, root: &str, caller_root: &str) -> String {
+        let mut run = new_run(root);
+        run.caller = "notebook";
+        run.caller_name = Some("v.ipynb".into());
+        run.caller_root = Some(caller_root.into());
+        let record = ledger.begin(run).await.expect("recorded");
+        record.id().to_string()
+    }
+
+    /// A version 1 row holds the recording server's API path for the calling
+    /// notebook: a reader that decides by paths isn't given it.
+    #[tokio::test]
+    async fn a_callers_name_with_no_root_is_given_only_as_stored() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        let id = asked_by(&ledger, "/r", "/r").await;
+        Connection::open(&db)
+            .unwrap()
+            .execute("UPDATE runs SET caller_root = NULL", [])
+            .unwrap();
+        let roots = [mounted("/r", "Work")];
+        let stored = ledger.get(&roots, &id).unwrap().unwrap();
+        assert_eq!(stored["caller"]["name"], "v.ipynb");
+        let mut keep = |_: &Subject| true;
+        let kept = ledger.get_kept(&roots, &id, &mut keep).unwrap().unwrap();
+        assert_eq!(kept["caller"], json!({"kind": "notebook"}));
+        let listed = ledger.list(&roots, &any(10), Some(&mut keep)).unwrap();
+        assert_eq!(listed.runs[0]["caller"], json!({"kind": "notebook"}));
+    }
+
+    /// A renamed folder takes the root a caller was named under too.
+    #[tokio::test]
+    async fn a_renamed_folder_takes_the_callers_root() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db));
+        let id = asked_by(&ledger, "/r", "/t/proj").await;
+        moved(&ledger, "/t/proj", "/t/new");
+        let run = ledger.get(&roots(&["/r", "/t/new"]), &id).unwrap().unwrap();
+        assert_eq!(run["caller"]["name"], "v.ipynb");
+    }
+
+    /// A link that led out of the root stays so in a mount: it isn't made a
+    /// path of the mount, which a grant of the mount would cover.
+    #[tokio::test]
+    async fn outside_the_root_stays_outside_in_a_mount() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db));
+        let mut run = new_run("/r");
+        run.leads_to = Some(OUTSIDE_ROOT.into());
+        ledger.begin(run).await.unwrap();
+        let mut asked = Vec::new();
+        ledger
+            .list(
+                &[mounted("/r", "Work")],
+                &any(10),
+                Some(&mut |s: &Subject| {
+                    asked.push(s.leads_to.map(str::to_string));
+                    true
+                }),
+            )
+            .unwrap();
+        assert_eq!(asked, [None, Some(OUTSIDE_ROOT.to_string())]);
+    }
+
+    /// Rows past one batch are read on, in order, and `next` continues.
+    #[tokio::test]
+    async fn a_page_reads_on_over_the_batches() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db));
+        let mut ids = Vec::new();
+        for n in 0..130 {
+            let mut run = new_run("/r");
+            run.file_id = if n % 60 == 1 { "seen" } else { "other" }.into();
+            ids.push(ledger.begin(run).await.unwrap().id().to_string());
+        }
+        let roots = roots(&["/r"]);
+        let mut calls = 0;
+        let mut keep = |_: &Subject| {
+            // Every 60th row from the second oldest: 121, 61 and 1.
+            calls += 1;
+            (131 - calls) % 60 == 2
+        };
+        let page = ledger.list(&roots, &any(2), Some(&mut keep)).unwrap();
+        let got: Vec<&str> = page
+            .runs
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(got, [&ids[121], &ids[61]]);
+        let filter = Filter {
+            before: page.next.map(|c| c.parse().unwrap()),
+            ..any(2)
+        };
+        let mut all = |_: &Subject| true;
+        let rest = ledger.list(&roots, &filter, Some(&mut all)).unwrap();
+        assert_eq!(rest.runs[0]["id"], ids[60].as_str());
+    }
+
+    /// While `keep` decides, nothing of the database is held: another run
+    /// begins, in this ledger and in another on the same database.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_keep_holds_up_no_run() {
+        use std::sync::mpsc;
+        for by_id in [false, true] {
+            let (_dir, db) = temp();
+            let ledger = Arc::new(Ledger::at(db.clone()));
+            let second = Arc::new(Ledger::at(db));
+            let id = one(&ledger, "/r", outcome(Status::Ok)).await;
+            let (entered, is_in) = mpsc::channel();
+            let (release, released) = mpsc::channel::<()>();
+            let reader = ledger.clone();
+            let query = std::thread::spawn(move || {
+                let mut first = true;
+                let mut keep = |_: &Subject| {
+                    if std::mem::take(&mut first) {
+                        entered.send(()).unwrap();
+                        // Times out only when a `begin` waits for this.
+                        released.recv_timeout(Duration::from_secs(10)).is_ok()
+                    } else {
+                        true
+                    }
+                };
+                let roots = roots(&["/r"]);
+                if by_id {
+                    reader.get_kept(&roots, &id, &mut keep).unwrap().is_some()
+                } else {
+                    let page = reader.list(&roots, &any(10), Some(&mut keep)).unwrap();
+                    !page.runs.is_empty()
+                }
+            });
+            is_in.recv().unwrap();
+            for ledger in [&ledger, &second] {
+                let begun = ledger.begin(new_run("/r")).await;
+                assert!(begun.is_some(), "by_id {by_id}");
+            }
+            release.send(()).unwrap();
+            assert!(query.join().unwrap(), "keep waited out, by_id {by_id}");
+        }
+    }
+
+    /// A row deleted between the reads of one query is left out, not an
+    /// error: at either of the times `keep` is asked.
+    #[tokio::test]
+    async fn a_row_deleted_during_a_read_is_left_out() {
+        for at in [1, 2] {
+            let (_dir, db) = temp();
+            let ledger = Arc::new(Ledger::at(db.clone()));
+            let kept = one(&ledger, "/r", outcome(Status::Ok)).await;
+            let mut run = new_run("/r");
+            run.leads_to = Some("b.ipynb".into());
+            let gone = ledger.begin(run).await.unwrap().id().to_string();
+            let roots = roots(&["/r"]);
+            let other = Connection::open(&db).unwrap();
+            let delete_at = |calls: &mut i32| {
+                *calls += 1;
+                if *calls == at {
+                    other
+                        .execute("DELETE FROM runs WHERE id = ?1", [&gone])
+                        .unwrap();
+                }
+            };
+            let mut calls = 0;
+            let mut keep = |_: &Subject| {
+                delete_at(&mut calls);
+                true
+            };
+            // The newest, `gone`, is asked about first; then `kept`; then
+            // where `gone` led.
+            let got = if at == 1 {
+                ledger.get_kept(&roots, &gone, &mut keep).unwrap()
+            } else {
+                let page = ledger.list(&roots, &any(10), Some(&mut keep)).unwrap();
+                let ids: Vec<&str> = page
+                    .runs
+                    .iter()
+                    .map(|r| r["id"].as_str().unwrap())
+                    .collect();
+                assert_eq!(ids, [&kept]);
+                None
+            };
+            assert!(got.is_none(), "{got:?}");
+        }
+    }
+
+    /// A failed file id lookup is the query's error, not the ledger's: its
+    /// connection stays.
+    #[tokio::test]
+    async fn a_failed_file_id_lookup_keeps_the_connection() {
+        let (dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db));
+        let id = one(&ledger, "/r", outcome(Status::Ok)).await;
+        let ids_db = dir.path().join("ids.db");
+        let roots = [Root {
+            key: "/r".into(),
+            mount: String::new(),
+            ids: Arc::new(FileIds::open(&ids_db, Path::new("/r"))),
+        }];
+        Connection::open(&ids_db)
+            .unwrap()
+            .execute_batch("DROP TABLE file_ids")
+            .unwrap();
+        // Marks the connection: a temp table goes with it.
+        let mark = |sql: &str| {
+            ledger
+                .with_db(|db, _, _| Ok(db.execute_batch(sql)?))
+                .is_ok()
+        };
+        assert!(mark("CREATE TEMP TABLE mark (x)"));
+        let mut keep = |_: &Subject| true;
+        for failed in [
+            ledger.list(&roots, &any(10), Some(&mut keep)).err(),
+            ledger.get_kept(&roots, &id, &mut keep).err(),
+        ] {
+            assert!(matches!(failed, Some(Error::FileIds(_))), "{failed:?}");
+        }
+        assert!(mark("SELECT * FROM mark"), "another connection");
     }
 }

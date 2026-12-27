@@ -349,6 +349,8 @@ pub(crate) async fn run_notebook_as(
         status: 404,
         message: format!("cannot read {path} as a notebook"),
     };
+    // Where the path leads before the notebook is read, to compare below.
+    let led = leads_to(&state.collab, path);
     let mut nb = crate::mcp::notebook_for_search(state, path)
         .await
         .ok_or_else(not_found)?;
@@ -385,9 +387,13 @@ pub(crate) async fn run_notebook_as(
                 message: e.to_string(),
             },
         })?;
-    // Where the notebook just loaded was, before anything can change a
-    // link on the way.
-    let leads_to = leads_to(&state.collab, path);
+    // Where the notebook just loaded was. A link on the way may have been
+    // changed while it was read: then what was read may not be what the
+    // path leads to now, and only a grant of everything covers the record.
+    let leads_to = match leads_to(&state.collab, path) {
+        now if now == led => now,
+        _ => Some(OUTSIDE_ROOT.to_string()),
+    };
     env.insert(0, (PARAMS_ENV.to_string(), params));
     env.insert(1, (NOTEBOOK_ENV.to_string(), id.clone()));
     let kernel_name = nb
@@ -634,13 +640,25 @@ pub(crate) async fn run_notebook_as(
     Ok(answer)
 }
 
-/// Where `path` leads, when a symlink makes that another path than the one
-/// asked for: relative to its root, or [`OUTSIDE_ROOT`] when it leads out of
-/// it or can't be followed.
+/// Where `path` leads, when a symlink under its root makes that another path
+/// than the one asked for: relative to the root, or [`OUTSIDE_ROOT`] when it
+/// leads out of it or can't be followed.
 fn leads_to(collab: &crate::collab::Collab, path: &str) -> Option<String> {
     let (mount, rel) = collab.resolve_mount(path)?;
     let root = mount.root.as_deref()?;
     let rel = ganymede_contents::normalize_api_path(&rel);
+    // A case-insensitive disk also answers another spelling of a name, so
+    // only a link counts: not the root's own, nor a path that merely
+    // resolves to other letters.
+    let mut at = root.to_path_buf();
+    let linked = rel.split('/').any(|part| {
+        at.push(part);
+        // What can't be looked at is followed below, and can't be.
+        !matches!(at.symlink_metadata(), Ok(m) if !m.is_symlink())
+    });
+    if !linked {
+        return None;
+    }
     let followed = || {
         let root = std::fs::canonicalize(root).ok()?;
         let real = std::fs::canonicalize(root.join(&rel)).ok()?;
@@ -673,9 +691,16 @@ async fn begin_record(
         return None;
     }
     let (mount, rel) = state.collab.resolve_mount(&request.path)?;
-    let (caller, caller_name) = match caller {
-        Caller::Http { login } => ("http", login.clone()),
-        Caller::Notebook { path } => ("notebook", path.clone()),
+    let (caller, caller_name, caller_root) = match caller {
+        Caller::Http { login } => ("http", login.clone(), None),
+        Caller::Notebook { path } => {
+            // Kept as its root and the path under it: another server with
+            // other mounts has another API path for it.
+            match path.as_deref().and_then(|p| state.collab.resolve_mount(p)) {
+                Some((mount, rel)) => ("notebook", Some(rel), Some(mount.root_key())),
+                None => ("notebook", None, None),
+            }
+        }
     };
     state
         .runs
@@ -689,6 +714,7 @@ async fn begin_record(
             kernel: kernel.to_string(),
             caller,
             caller_name,
+            caller_root,
             params: request.params.clone(),
         })
         .await
@@ -842,6 +868,24 @@ mod tests {
         assert_eq!(led("in.ipynb").as_deref(), Some("a.ipynb"));
         assert_eq!(led("out.ipynb").as_deref(), Some(OUTSIDE_ROOT));
         assert_eq!(led("dangling.ipynb").as_deref(), Some(OUTSIDE_ROOT));
+    }
+
+    /// Another spelling of a path, as a case-insensitive disk answers, is
+    /// not a link: only a symlink under the root is recorded. Here the other
+    /// spelling is a `..`, which resolves to other text with no link.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_symlink_under_the_root_is_where_a_path_led() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("real/journal")).unwrap();
+        std::fs::write(dir.path().join("real/journal/a.ipynb"), "").unwrap();
+        // The root itself reached through a link doesn't count.
+        let root = dir.path().join("root");
+        std::os::unix::fs::symlink("real", &root).unwrap();
+        let collab =
+            crate::collab::Collab::new(ganymede_contents::FileIds::in_memory(), Some(root));
+        assert_eq!(leads_to(&collab, "journal/a.ipynb"), None);
+        assert_eq!(leads_to(&collab, "journal/../journal/a.ipynb"), None);
     }
 
     #[test]

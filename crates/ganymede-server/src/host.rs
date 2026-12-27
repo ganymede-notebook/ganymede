@@ -1442,7 +1442,7 @@ async fn store_grant(state: &AppState, path: &str, grant: Grant) -> Result<Json<
 #[cfg(test)]
 mod tests {
     use super::{covers_real, OUTSIDE_ROOT};
-    use super::{intersect, GrantPath};
+    use super::{intersect, GrantPath, Who};
 
     fn v(paths: &[&str]) -> Vec<String> {
         paths.iter().map(|p| p.to_string()).collect()
@@ -1462,6 +1462,18 @@ mod tests {
         assert!(intersect(&v(&["journal"]), &v(&["journal-private"])).is_empty());
         // Nothing on either side is nothing.
         assert!(intersect(&v(&[]), &v(&[""])).is_empty());
+    }
+
+    /// Every grant up the chain must cover the whole root. A run's grants
+    /// are intersected with its caller's, so its own already says as much:
+    /// this holds should that change.
+    #[test]
+    fn an_outer_grant_of_less_than_the_root_does_not_read_it() {
+        let mut who = Who::nothing();
+        who.read = v(&[""]);
+        assert!(who.reads_root(""));
+        who.outer_read = vec![v(&["journal"])];
+        assert!(!who.reads_root(""));
     }
 
     #[test]

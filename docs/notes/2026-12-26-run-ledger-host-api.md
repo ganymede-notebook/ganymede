@@ -18,9 +18,23 @@ The host API has `runs.list` and `runs.get`. They answer what
   grant must cover too, and which no record answers.
 - That column is schema version 2. An older build uses a version 2 database
   as it is, as it does any newer one; the runs it records have no
-  `leads_to`, as those recorded before the column have none.
+  `leads_to`, as those recorded before the column have none. Such rows come
+  only from unreleased builds, so the user docs don't mention them.
+- A link is what leads elsewhere: `leads_to` is recorded only when something
+  under the root is a symlink, since a case-insensitive disk also resolves
+  another spelling. It is taken before the notebook is read and again after;
+  if the two differ, the record is as for a link out of the root.
+- A calling notebook is stored as its root and the path under it
+  (`caller_root`, `caller_name`; also version 2), and answered as the
+  reader's path for it. A version 1 row has only the recording server's API
+  path: REST shows it as stored, and the host API leaves it out.
 - `keep` decides before a record is read: the query selects no large column,
-  and `leads_to`, the last one, is read only for a row whose notebook passed.
+  and `leads_to`, after them in the row, is read only for a row whose
+  notebook passed.
+- Neither the ledger's lock nor SQLite's read lock is held while file ids are
+  looked up or `keep` looks at files: a slow disk would hold up every run of
+  every server on the database. Rows are read in batches, again by id and
+  root, and one deleted or moved in between is left out.
 - `GET /api/runs` and `runs.list` read their filters with one function
   (`routes::runs_filter`), so their limits and error texts are the same.
 - A record names paths beside its notebook's (`path_at_run`, `copy`, the

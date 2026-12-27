@@ -2344,6 +2344,89 @@ async fn a_nested_runs_records_pass_every_grant_up_the_chain() {
     }
 }
 
+/// What only the callers' grants hide from a run that reads widely: a
+/// deleted notebook's run, and a run that went through a link out of them.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_nested_runs_outer_grants_hide_gone_and_linked_notebooks() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let root = r.dir.path();
+    write_cell(root, "reports/slow.ipynb", "sleep 30000");
+    write_cell(root, "journal/gone.ipynb", "1");
+    let link = root.join("journal/link.ipynb");
+    std::os::unix::fs::symlink("../journal-private/p.ipynb", &link).unwrap();
+    std::os::unix::fs::symlink("../journal-private", root.join("journal/dir")).unwrap();
+    let gone = r.run("journal/gone.ipynb").await;
+    let linked = r.run("journal/link.ipynb").await;
+    r.delete("journal/gone.ipynb").await;
+    std::fs::remove_file(&link).unwrap();
+    write_cell(root, "journal/link.ipynb", "2");
+    let caller = r.caller("index.ipynb").await;
+    let api = Arc::new(r.api(&["journal"]));
+    // The whole root; and the linked file by name, with the link to where
+    // it led, so that the run's own grant covers both ends.
+    for read in [json!([""]), json!(["journal/dir", "journal/link.ipynb"])] {
+        let grant = "/api/host/grants/reports/slow.ipynb";
+        let body = Some(json!({ "read": read }));
+        let (status, body) = http(&r.app, "PUT", grant, body).await;
+        assert_eq!(status, 200, "{body}");
+        let (call, run) = start_run(&api, &r.state, &caller, "reports/slow.ipynb").await;
+        for id in [&gone, &linked] {
+            assert!(!sees_run(&api, &run, id).await, "{read}: {id}");
+        }
+        call.abort();
+    }
+}
+
+/// A folder now at a notebook's path is no notebook: the run is one of a
+/// notebook that is gone.
+#[tokio::test]
+async fn a_folder_at_a_notebooks_path_is_not_the_notebook() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let id = r.run("journal/a.ipynb").await;
+    let path = r.dir.path().join("journal/a.ipynb");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let caller = r.caller("index.ipynb").await;
+    assert!(!sees_run(&r.api(&["journal"]), &caller, &id).await);
+    assert!(sees_run(&r.api(&[""]), &caller, &id).await);
+}
+
+/// A link replaced between the load of a notebook and its record: what was
+/// read may not be what the path leads to, so only a grant of everything
+/// covers the record. The file id database, held by another writer, holds
+/// the run between the two.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_changed_before_the_record_needs_a_grant_of_everything() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let root = r.dir.path().to_path_buf();
+    let link = root.join("journal/link.ipynb");
+    std::os::unix::fs::symlink("../journal-private/p.ipynb", &link).unwrap();
+    let ids = rusqlite::Connection::open(root.join(".ids.db")).unwrap();
+    ids.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let app = r.app.clone();
+    let run = tokio::spawn(async move {
+        let body = json!({"path": "journal/link.ipynb"});
+        http(&app, "POST", "/api/notebooks/run", Some(body)).await
+    });
+    // Long enough to read the notebook; the id database waits 5 s.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!run.is_finished());
+    std::fs::remove_file(&link).unwrap();
+    write_cell(&root, "journal/link.ipynb", "2");
+    ids.execute_batch("ROLLBACK").unwrap();
+    let (status, ran) = run.await.unwrap();
+    assert_eq!(status, 200, "{ran}");
+    let id = ran["run_id"].as_str().unwrap();
+    let caller = r.caller("index.ipynb").await;
+    assert!(!sees_run(&r.api(&["journal"]), &caller, id).await);
+    assert!(sees_run(&r.api(&[""]), &caller, id).await);
+}
+
 /// A kernel with no notebook and no grant sees no record.
 #[tokio::test]
 async fn a_kernel_with_no_grant_sees_no_runs() {
