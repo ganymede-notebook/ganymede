@@ -36,11 +36,12 @@ Off by default. With `check_for_updates` on (`--check-for-updates`), the
 server asks GitHub for the latest release's version
 (`github.com/tlockney/ganymede/releases/latest`) once at start and then
 once a day, and reports what it found at `GET /api/update`, which needs
-the token as the other API routes do. A check is one request, not
-retried, with a twenty-second limit. It carries your IP address,
-as any request does, and a `User-Agent` of `ganymede/<version>`, which
-names the version you run; nothing about your notebooks, files, kernel
-output or token. Nothing is downloaded and nothing is installed; a
+the token as the other API routes do. A check is one request, or
+a few if the repository has moved to a new address on GitHub. They aren't
+retried, and take twenty seconds at most together. Each carries your IP
+address, as any request does, and a `User-Agent` of `ganymede/<version>`,
+which names the version you run; nothing about your notebooks, files,
+kernel output or token. Nothing is downloaded and nothing is installed; a
 notice that a newer release exists says to run `ganymede update`.
 
 A build of `main` is not checked, since its next release is the latest
@@ -102,10 +103,6 @@ only where the port is reachable by you alone, such as inside a container
 whose port isn't published. The server logs a warning at start.
 
 ## Restarting in place
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 Anyone who can change things on the server (with its token or login
 cookie) can ask it to [restart in
@@ -430,10 +427,6 @@ a loopback check doesn't exclude a proxy:
   with `enabled = true` a signed build adds the `reserve` entries missing
   for those names. A server started by hand reads the same file, so
   once the setting is there it opens the socket too.
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release, where the app doesn't write the setting.
 
 - Unix only. On Windows the server doesn't open the socket; with
   `enabled` set it warns and serves as usual.

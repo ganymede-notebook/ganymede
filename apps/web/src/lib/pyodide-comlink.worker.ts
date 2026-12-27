@@ -10,6 +10,7 @@
  */
 import { PyodideComlinkKernel } from '@jupyterlite/pyodide-kernel/lib/comlink.worker';
 import { attachPyodideMessages, type MessagesPatchablePrototype } from './pyodide-messages.worker';
+import { attachPyodideCellHooks } from './pyodide-cell-hooks.worker';
 import { attachPyodideInspector } from './pyodide-inspector';
 import {
   attachPyodideSubshells,
@@ -26,3 +27,4 @@ attachPyodideInspector(proto);
 attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
 // JSON's numbers and nulls in both directions, and display hooks (#1096).
 attachPyodideMessages(proto as unknown as MessagesPatchablePrototype);
+attachPyodideCellHooks(proto); // `post_execute` after an `await` cell (#1340).

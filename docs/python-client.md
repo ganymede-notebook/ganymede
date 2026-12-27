@@ -8,10 +8,6 @@ It runs in ipykernel 7, on Python 3.10 or later, and its one dependency is
 ([Pyodide](https://ganymede-server.com/docs/ganymede-ui/python)) comes with
 it.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ## Install
 
 The Ganymede apps' own Python needs no install: `import ganymede` works

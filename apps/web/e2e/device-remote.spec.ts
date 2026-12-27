@@ -231,8 +231,7 @@ test('muting the server from a dialog turns its later calls away', async ({ page
   ).toEqual(['first']);
 
   // Reloading the page unmutes: a new notebook on the same server is
-  // answered again. (A new one: a kernel still linked to the page that
-  // went away fails its next call `disconnected`, mute or not.)
+  // answered again.
   await newNotebook(page);
   await run(page, cell('await device.ui.alert("again"); "answered"'));
   const again = page.getByRole('dialog', { name: 'again' });
@@ -267,4 +266,39 @@ test('muting the server from a click-through prompt fails its calls', async ({ p
     }),
   ).toBeVisible({ timeout: 60_000 });
   await expect(prompt).toHaveCount(0);
+});
+
+// #1355: a reload sends the kernel no comm_close, so it still holds the old
+// page's calls comm. The next cell's ping goes unanswered and it announces
+// to the reloaded page, rather than waiting out the in-flight pings (15 s).
+test('after a page reload the next cells reach the app again', async ({ page }) => {
+  await page.addInitScript(fakeApp);
+  await newNotebook(page);
+  const added = [...notebooks()].filter(f => !before.has(f));
+  expect(added).toHaveLength(1);
+  await run(page, cell('"linked " + (await device.clipboard.readText())'));
+  await expect(outputs(page).filter({ hasText: 'linked from the app' })).toBeVisible({
+    timeout: 60_000,
+  });
+
+  // Reloads the page, which rejoins the notebook's running kernel, and runs
+  // `code` in the last cell there.
+  const reloadAndRun = async (code: string, output: string) => {
+    await page.goto(`/?open=${encodeURIComponent(added[0])}`);
+    await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+    await waitForReady(page);
+    await run(page, code);
+    // Well under the 15 s the in-flight pings take to give up.
+    await expect(outputs(page).filter({ hasText: output })).toBeVisible({ timeout: 8_000 });
+    // The reloaded page's app was asked, as a new link.
+    const methods = await page.evaluate(() =>
+      (window as unknown as { deviceSent: { method?: string }[] }).deviceSent.map(m => m.method),
+    );
+    expect(methods).toEqual(['hello', 'clipboard.readText']);
+  };
+
+  // The `device` an earlier cell made.
+  await reloadAndRun('"earlier " + (await device.clipboard.readText())', 'earlier from the app');
+  // A new connectDevice.
+  await reloadAndRun(cell('"again " + (await device.clipboard.readText())'), 'again from the app');
 });

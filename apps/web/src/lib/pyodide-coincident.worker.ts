@@ -25,6 +25,7 @@ import type { IPyodideWorkerKernel } from '@jupyterlite/pyodide-kernel/lib/token
 import { decodeCoincidentMessage, encodeCoincidentBuffers } from './coincident-buffers';
 import { attachPyodideMessages, type MessagesPatchablePrototype } from './pyodide-messages.worker';
 import { attachPyodideInspector, type PyodideInspectorRuntime } from './pyodide-inspector';
+import { attachPyodideCellHooks } from './pyodide-cell-hooks.worker';
 import { pyodideInterruptBuffer } from './pyodide-interrupt-buffer';
 import {
   attachPyodideSubshells,
@@ -65,6 +66,7 @@ attachPyodideInspector(proto);
 attachPyodideSubshells(proto as unknown as SubshellPatchablePrototype);
 // JSON's numbers and nulls in both directions, and display hooks (#1096).
 attachPyodideMessages(proto as unknown as MessagesPatchablePrototype);
+attachPyodideCellHooks(proto); // `post_execute` after an `await` cell (#1340).
 
 const baseInitGlobals = proto.initGlobals;
 proto.initGlobals = async function (this: PatchedKernelHost, options: InterruptibleWorkerOptions) {

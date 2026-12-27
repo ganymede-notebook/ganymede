@@ -2,10 +2,6 @@
 
 Ganymede's kernel protocols for Python: `import ganymede` in ipykernel.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ```python
 import ganymede
 

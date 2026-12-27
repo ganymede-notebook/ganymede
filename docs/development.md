@@ -330,14 +330,15 @@ cdp-kernel.org: widgets saved with their state run on the page
 figures are drawn from their saved JSON, with plotly.js from its CDN
 (`theme/plotly.ts`, also a copy; the text summary shows if it can't
 load), here and on the examples pages. The site
-picks up changes to them on its next build.
+picks up changes to them on its next build, within about a day.
 
 The `Pages` workflow builds both on every pull request that touches them,
 so a broken page or dead link fails the PR. It deploys them to GitHub
-Pages from `main` on every merge that touches them, and again after each
-release. `install.sh` installs the latest release, so docs for a feature
-that isn't released yet carry this note, one per section the feature
-adds, next to it in the docs page, README, or landing page:
+Pages from `main` on every merge that touches them, again after each
+release, and once a day. `install.sh` installs the latest release, so
+docs for a feature that isn't released yet carry this note, one per
+section the feature adds, next to it in the docs page, README, or landing
+page:
 
 ```md
 > [!NOTE]
