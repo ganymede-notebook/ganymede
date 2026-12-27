@@ -154,7 +154,9 @@ vi.mock('@jupyter-widgets/jupyterlab-manager/lib/manager', () => {
       // Before the subclass's fields are set.
       this.disconnect();
       // As the real one: restore from the kernel straight away.
-      void (this as unknown as { restoreWidgets(): Promise<void> }).restoreWidgets();
+      (this as unknown as { restoreWidgets(): Promise<void> })
+        .restoreWidgets()
+        .catch(console.error);
     }
   }
   return {
@@ -711,7 +713,7 @@ describe('writing the widget state', () => {
   it('writes no partial state for a restart during a restore', async () => {
     const { model, manager, change } = await live();
     await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
-    void manager.restoreWidgets();
+    manager.restoreWidgets().catch(console.error);
     change(5);
     manager.state = state({});
     manager.disconnect();
