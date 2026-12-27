@@ -10,7 +10,10 @@
 //! has no `python3` kernelspec (no ipykernel), unless
 //! `GANYMEDE_E2E_KERNELS` lists `python3`.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
 use ganymede_gateway::mount::Machines;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
@@ -308,6 +311,7 @@ async fn local() -> Local {
     let for_server = machines.clone();
     let fakes = Arc::new(Fakes);
     tokio::spawn(async move {
+        temp_data_dir();
         if let Err(e) = run_with(
             cfg,
             Startup {

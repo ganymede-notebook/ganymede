@@ -177,6 +177,7 @@ fn multi_state(specs: &[MountSpec], opts: MultiOptions) -> AppState {
         lsp: None,
         mcp,
         metrics: Default::default(),
+        runs: Default::default(),
         host: Arc::new(opts.host),
         machines: Default::default(),
         mounts: Default::default(),
@@ -645,6 +646,7 @@ async fn multi_root_startup_skips_root_dir_canonicalize_and_rejects_overlap() {
         })),
         ..Default::default()
     };
+    ledger_data_dir();
     let handle = tokio::spawn(run_with(cfg, startup));
     let url = tokio::time::timeout(Duration::from_secs(5), url_rx)
         .await
@@ -669,6 +671,7 @@ async fn multi_root_startup_skips_root_dir_canonicalize_and_rejects_overlap() {
         ..Config::default()
     };
     let (_tx, rx) = tokio::sync::mpsc::channel(1);
+    ledger_data_dir();
     let err = run_with(
         bad_cfg,
         Startup {
@@ -2080,6 +2083,7 @@ async fn serve_run_with_wires_multi_root_lab_kernels_and_terminals() {
         ..Default::default()
     };
 
+    ledger_data_dir();
     let handle = tokio::spawn(run_with(cfg, startup));
     let url = tokio::time::timeout(Duration::from_secs(5), url_rx)
         .await
@@ -2205,6 +2209,7 @@ async fn start_live_multi_server(
         mounts: Some(registry.clone()),
         ..Default::default()
     };
+    ledger_data_dir();
     let handle = tokio::spawn(run_with(cfg, startup));
     let full_url = tokio::time::timeout(Duration::from_secs(10), url_rx)
         .await
@@ -2852,6 +2857,7 @@ async fn remove_mount_drains_in_flight_run_and_races_with_session_and_kernel_lau
         mounts: Some(registry.clone()),
         ..Default::default()
     };
+    ledger_data_dir();
     let server = tokio::spawn(run_with(cfg, startup));
     let full_url = tokio::time::timeout(Duration::from_secs(10), url_rx)
         .await
@@ -3058,4 +3064,123 @@ async fn remove_mount_drains_in_flight_run_and_races_with_session_and_kernel_lau
 
     let _ = stop_tx.send(()).await;
     server.await.unwrap().unwrap();
+}
+
+/// A run in a mount is recorded under its mount (#1303), and listed with
+/// virtual paths, its copy's too.
+#[tokio::test]
+async fn multi_root_runs_are_listed_with_virtual_paths() {
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    write_notebook(
+        &work.path().join("reports/daily.ipynb"),
+        Some("fake"),
+        "1 + 1",
+    );
+    let mut state = multi_state(
+        &[
+            spec("Work", work.path(), false),
+            spec("Home", home.path(), false),
+        ],
+        MultiOptions::default(),
+    );
+    state.runs = Arc::new(ganymede_server::ledger::Ledger::at(
+        data.path().join("runs.db"),
+    ));
+    let app = build_router(state);
+    let (s, _, ran) = call_json(
+        &app,
+        "POST",
+        "/api/notebooks/run",
+        Some(json!({"path": "Work/reports/daily.ipynb", "save": "copy"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ran}");
+    for query in ["", "?path=Work/reports/daily.ipynb"] {
+        let (s, _, listed) = call_json(&app, "GET", &format!("/api/runs{query}"), None).await;
+        assert_eq!(s, StatusCode::OK, "{listed}");
+        assert_eq!(listed["runs"].as_array().unwrap().len(), 1, "{listed}");
+        let run = &listed["runs"][0];
+        assert_eq!(run["path"], "Work/reports/daily.ipynb");
+        assert_eq!(run["copy"], ran["copy"]);
+        assert!(run["copy"].as_str().unwrap().starts_with("Work/runs/"));
+    }
+    for query in ["?path=Home/reports/daily.ipynb", "?path=Gone/a.ipynb"] {
+        let (_, _, listed) = call_json(&app, "GET", &format!("/api/runs{query}"), None).await;
+        assert_eq!(listed, json!({"runs": [], "next": null}), "{query}");
+    }
+}
+
+/// A run cut short because its mount was removed is recorded as
+/// `cancelled`, not as a failed run (#1303).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_in_a_removed_mount_is_recorded_as_cancelled() {
+    let data = ledger_data_dir();
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let nb = json!({"cells": [{"cell_type": "code", "execution_count": null, "id": "c",
+            "metadata": {}, "outputs": [], "source": "sleep 30000"}],
+        "metadata": {"kernelspec": {"name": "fake", "display_name": "Fake"}},
+        "nbformat": 4, "nbformat_minor": 5});
+    std::fs::write(b.path().join("slow.ipynb"), nb.to_string()).unwrap();
+    let (base, stop, registry, server) = start_live_multi_server(
+        vec![
+            spec("MountA", a.path(), false),
+            spec("MountB", b.path(), false),
+        ],
+        RoomLocks::Off,
+    )
+    .await;
+    let request = {
+        let base = base.clone();
+        let body = json!({"path": "MountB/slow.ipynb"});
+        tokio::spawn(async move {
+            live_http(&base, "POST", "/api/notebooks/run", &[], Some(&body)).await
+        })
+    };
+    let mut busy = false;
+    for _ in 0..500 {
+        let (_, _, kernels) = live_http(&base, "GET", "/api/kernels", &[], None).await;
+        let kernels: Value = serde_json::from_str(&kernels).unwrap();
+        busy = kernels[0]["execution_state"] == "busy";
+        if busy {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(busy, "the run's kernel never got busy");
+    registry.remove_mount("MountB").await.unwrap();
+    let (status, _, ran) = request.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{ran}");
+    let ran: Value = serde_json::from_str(&ran).unwrap();
+    // Its root is gone from the server, so read the database itself.
+    let db = rusqlite::Connection::open(data.join("ganymede_runs.db")).unwrap();
+    let (status, error): (String, String) = db
+        .query_row(
+            "SELECT status, error FROM runs WHERE id = ?1",
+            [ran["run_id"].as_str().unwrap()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (status.as_str(), error.as_str()),
+        ("cancelled", "the run's kernel was shut down")
+    );
+    stop.send(()).await.unwrap();
+    server.await.unwrap().unwrap();
+}
+
+/// The Jupyter data dir for this test run's servers: a temp dir, set once
+/// before any of them starts, so their file ids and run records don't go
+/// to the real one.
+fn ledger_data_dir() -> std::path::PathBuf {
+    static DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DATA_DIR
+        .get_or_init(|| {
+            // Kept, not deleted on drop: in use while this binary runs.
+            let dir = tempfile::tempdir().expect("a temp data dir").keep();
+            std::env::set_var("JUPYTER_DATA_DIR", &dir);
+            dir
+        })
+        .clone()
 }

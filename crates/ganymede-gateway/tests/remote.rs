@@ -2,7 +2,10 @@
 //! kernelspecs, start, execute, interrupt, restart and shutdown all go
 //! over the remote server's REST API and websocket.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use ganymede_engine::Engine;
 use ganymede_gateway::Gateway;
 use ganymede_kernel_host::protocol::content::ReplyStatus;
@@ -66,6 +69,7 @@ async fn remote(root: &std::path::Path) -> (String, tokio::sync::mpsc::Sender<()
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
     let fakes = Arc::new(Fakes);
+    temp_data_dir();
     tokio::spawn(run_with(
         cfg,
         Startup {

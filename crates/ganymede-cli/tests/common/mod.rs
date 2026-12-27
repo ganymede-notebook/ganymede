@@ -31,13 +31,30 @@ impl Drop for KillOnDrop {
 
 /// A ganymede command. Its config dirs are an empty directory of this test
 /// process's, so a developer's own `ganymede.toml` and JupyterLab settings
-/// stay out; a test that needs its own sets them again.
+/// stay out, and its Jupyter data dir is one of this test process's, so
+/// file ids and run records don't go to the developer's; a test that needs
+/// its own sets them again. The developer's data dir stays on
+/// `JUPYTER_PATH`, for the kernelspecs installed there.
 pub fn ganymede(args: &[&str]) -> Command {
     let mut c = Command::new(bin());
     c.args(args)
         .env("GANYMEDE_CONFIG_DIR", empty_config_dir())
-        .env("JUPYTER_CONFIG_DIR", empty_config_dir());
+        .env("JUPYTER_CONFIG_DIR", empty_config_dir())
+        .env("JUPYTER_DATA_DIR", data_dir());
+    if let Some(installed) = ganymede_kernel_host::kernelspec::jupyter_user_data_dir() {
+        let mut path = installed.into_os_string();
+        if let Some(rest) = std::env::var_os("JUPYTER_PATH").filter(|p| !p.is_empty()) {
+            path.push(if cfg!(windows) { ";" } else { ":" });
+            path.push(rest);
+        }
+        c.env("JUPYTER_PATH", path);
+    }
     c
+}
+
+fn data_dir() -> &'static std::path::Path {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().unwrap()).path()
 }
 
 fn empty_config_dir() -> &'static std::path::Path {

@@ -2,7 +2,10 @@
 //! the reason `server shutting down`, before the sockets close. Over a real
 //! server started and stopped the way an embedding app does.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use futures::StreamExt;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
@@ -82,6 +85,7 @@ async fn serve(root: &std::path::Path) -> (String, tokio::sync::mpsc::Sender<()>
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
     let app = Arc::new(App);
+    temp_data_dir();
     let server = tokio::spawn(run_with(
         cfg,
         Startup {
@@ -281,6 +285,7 @@ async fn every_socket_hears_goodbye_though_the_runtime_is_dropped_at_once() {
             .build()
             .unwrap();
         let app = Arc::new(App);
+        temp_data_dir();
         let result = rt.block_on(run_with(
             cfg,
             Startup {

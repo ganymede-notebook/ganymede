@@ -527,6 +527,12 @@ or a NUL is a 400:
 - `api/notebooks/run`, `api/metrics/v1/kernel_usage`, `api/events/subscribe`
 - `api/host/grants`, and everything below it: a notebook's access settings
   (`GET` to show it, `PUT` to set it, `DELETE` to remove it)
+- `api/runs` and `api/runs/{id}`: the machine's
+  [run records](api.md#list-past-runs)
+
+> [!NOTE]
+> **Unreleased.** Forwarding `api/runs` and `api/runs/{id}` is available
+> only from a build of `main` (HEAD), not in the latest release.
 
 `mcp`, the rest of `api/host` and everything else on the machine are never
 reachable this way. The rest of `api/host` is the cells' own host API, which

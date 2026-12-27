@@ -1450,3 +1450,52 @@ fn the_restart_command_reports_a_server_that_left_loopback() {
     drop(rt);
     assert!(s.stop().success(), "{}", s.log());
 }
+
+/// A folder renamed while the run ledger's database is busy has its
+/// records moved later, and a restart in place writes that before the
+/// `exec`, which drops the queue with the old program. Needs no kernel.
+#[test]
+fn a_restart_writes_what_the_run_ledger_has_queued() {
+    let data = tempfile::tempdir().unwrap();
+    let envs = [("JUPYTER_DATA_DIR", data.path().to_str().unwrap())];
+    let s = Server::spawn(Dirs::new(), None, &["--port", "0"], &[], &envs, true);
+    let root = s.dirs.root.path().canonicalize().unwrap();
+    let nb = json!({"cells": [], "nbformat": 4, "nbformat_minor": 5,
+        "metadata": {"kernelspec": {"name": "absent", "display_name": "absent"}}});
+    std::fs::write(root.join("a.ipynb"), nb.to_string()).unwrap();
+    std::fs::create_dir(root.join("proj")).unwrap();
+    runtime().block_on(async {
+        // Recorded without a kernel: one that isn't installed.
+        let (status, answer) = s
+            .post("api/notebooks/run", json!({"path": "a.ipynb"}))
+            .await;
+        assert_eq!(status, 400, "{answer}");
+        // As a server on the folder would have recorded it.
+        let db = rusqlite::Connection::open(data.path().join("ganymede_runs.db")).unwrap();
+        let nested = root.join("proj");
+        let changed = db
+            .execute("UPDATE runs SET root = ?1", [nested.to_str().unwrap()])
+            .unwrap();
+        assert_eq!(changed, 1);
+        let recorded = || -> PathBuf {
+            let root: String = db
+                .query_row("SELECT root FROM runs", [], |r| r.get(0))
+                .unwrap();
+            root.into()
+        };
+
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let patch = reqwest::Method::PATCH;
+        let body = Some(json!({"path": "moved"}));
+        let (status, v) = s
+            .send(patch, "api/contents/proj", body, true)
+            .await
+            .unwrap();
+        assert_eq!(status, 200, "{v}");
+        db.execute_batch("COMMIT").unwrap();
+        assert_eq!(recorded(), nested, "not moved yet");
+
+        s.restart(json!({})).await;
+        assert_eq!(recorded(), root.join("moved"), "{}", s.log());
+    });
+}

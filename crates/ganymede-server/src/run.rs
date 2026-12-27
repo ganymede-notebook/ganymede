@@ -32,12 +32,17 @@
 //! can't be read are answered before a
 //! kernel starts; once one has, a failure is `200` with `status: "error"`
 //! and the results the cells published before it.
+//!
+//! Each run that reaches a kernel is recorded in the run ledger (#1303,
+//! [`crate::ledger`]) and the answer holds its `run_id`, unless the request
+//! says `"record": false`.
 
+use crate::ledger::{NewRun, Outcome, RunRecord, Status, SERVER_STOPPED};
 use crate::routes::{HttpError, LenientJson};
 use crate::AppState;
 use axum::extract::State;
 use axum::Json;
-use ganymede_api::KernelManager;
+use ganymede_api::{KernelManager, RequestedStop};
 use ganymede_contents::{ContentType, GetOptions};
 use ganymede_exec::{Event, Options};
 use ganymede_nbformat::{
@@ -50,6 +55,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
+
+/// The record's `error` for a run whose kernel was shut down under it.
+const KERNEL_SHUT_DOWN: &str = "the run's kernel was shut down";
+
+/// The record's `error` for a run that failed because `stop` was asked for.
+fn stopped_error(stop: RequestedStop) -> &'static str {
+    match stop {
+        RequestedStop::ServerStopping => SERVER_STOPPED,
+        RequestedStop::Kernel => KERNEL_SHUT_DOWN,
+    }
+}
 
 /// The longest run, and the run's limit when the request names none.
 const MAX_RUN: Duration = Duration::from_secs(3600);
@@ -64,7 +80,7 @@ pub struct RunBody {
     params: Option<Value>,
     /// Seconds for the whole run.
     timeout: Option<f64>,
-    /// `false` (the default) writes nothing; `"copy"` writes the executed
+    /// `false` (the default) writes no copy; `"copy"` writes the executed
     /// notebook under [`RUNS_DIR`] and answers its path as `copy`.
     save: Option<Value>,
     /// Expected results to check the run's results against (#1161):
@@ -74,6 +90,9 @@ pub struct RunBody {
     /// The caller's name for this run, so `DELETE /api/notebooks/run/{id}`
     /// can stop it. `null` is none.
     id: Option<String>,
+    /// `false` leaves the run out of the run ledger. Absent and `null` are
+    /// `true`.
+    record: Option<Value>,
 }
 
 fn bad(msg: impl Into<String>) -> HttpError {
@@ -107,8 +126,8 @@ pub async fn run(
     LenientJson(body): LenientJson<RunBody>,
 ) -> Result<Json<Value>, HttpError> {
     let request = RunRequest::parse(body).map_err(bad)?;
-    let run_by = user.map(|axum::Extension(u)| u.0);
-    run_notebook_as(&state, &request, Vec::new(), run_by)
+    let login = user.map(|axum::Extension(u)| u.0);
+    run_notebook_as(&state, &request, Vec::new(), Caller::Http { login })
         .await
         .map(Json)
         .map_err(|e| HttpError(e.status, e.message))
@@ -127,10 +146,20 @@ pub struct RunRequest {
     /// The caller's name for the run (`id`), which
     /// `DELETE /api/notebooks/run/{id}` stops it by.
     pub id: Option<String>,
+    /// Record the run in the run ledger (`record`, on unless `false`).
+    pub record: bool,
+}
+
+/// Who asked for a run.
+pub(crate) enum Caller {
+    /// `POST /api/notebooks/run`; `login` when tailnet identity named one.
+    Http { login: Option<String> },
+    /// `notebooks.run`, from the kernel of the notebook at `path`.
+    Notebook { path: Option<String> },
 }
 
 impl RunRequest {
-    /// `{ path, params?, timeout?, save?, expect? }`, with the HTTP body's checks.
+    /// `{ path, params?, timeout?, save?, expect?, id?, record? }`, with the HTTP body's checks.
     pub fn parse(body: RunBody) -> Result<RunRequest, String> {
         let path = body
             .path
@@ -172,6 +201,11 @@ impl RunRequest {
                 ))
             }
         };
+        let record = match body.record {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(record)) => record,
+            Some(other) => return Err(format!("record must be true or false, got {other}")),
+        };
         Ok(RunRequest {
             path,
             params,
@@ -179,6 +213,7 @@ impl RunRequest {
             save_copy,
             expect,
             id,
+            record,
         })
     }
 
@@ -274,14 +309,14 @@ pub async fn run_notebook(
     request: &RunRequest,
     env: Vec<(String, String)>,
 ) -> Result<Value, RunError> {
-    run_notebook_as(state, request, env, None).await
+    run_notebook_as(state, request, env, Caller::Http { login: None }).await
 }
 
-async fn run_notebook_as(
+pub(crate) async fn run_notebook_as(
     state: &AppState,
     request: &RunRequest,
     mut env: Vec<(String, String)>,
-    run_by: Option<String>,
+    caller: Caller,
 ) -> Result<Value, RunError> {
     let path = &request.path;
     let mut work = state.restart.work.begin(None).ok_or_else(|| RunError {
@@ -351,7 +386,7 @@ async fn run_notebook_as(
             },
         })?;
     env.insert(0, (PARAMS_ENV.to_string(), params));
-    env.insert(1, (NOTEBOOK_ENV.to_string(), id));
+    env.insert(1, (NOTEBOOK_ENV.to_string(), id.clone()));
     let kernel_name = nb
         .metadata
         .get("kernelspec")
@@ -364,8 +399,15 @@ async fn run_notebook_as(
             message: format!("{path} has no metadata.kernelspec.name"),
         })?;
 
+    let record = begin_record(state, request, &caller, &nb, id, &kernel_name).await;
+    // The login, for the kernel's execution history.
+    let run_by = match caller {
+        Caller::Http { login } => login,
+        Caller::Notebook { .. } => None,
+    };
+
     let name = path.rsplit('/').next().unwrap_or(path).to_string();
-    let model = state
+    let started_kernel = state
         .kernels
         .start_with_env(
             Some(&kernel_name),
@@ -385,7 +427,23 @@ async fn run_notebook_as(
                 status,
                 message: e.message,
             },
-        })?;
+        });
+    let model = match started_kernel {
+        Ok(model) => model,
+        Err(e) => {
+            if let Some(record) = record {
+                let outcome = Outcome {
+                    status: Status::Error,
+                    results: Map::new(),
+                    checks: None,
+                    error: Some(e.message.clone()),
+                    copy: None,
+                };
+                record.finish(outcome).await;
+            }
+            return Err(e);
+        }
+    };
     work.set_kernel(&model.id);
     let mut guard = KernelGuard {
         kernels: state.kernels.clone(),
@@ -471,15 +529,32 @@ async fn run_notebook_as(
             None => std::future::pending().await,
         }
     };
-    let outcome = tokio::select! {
-        done = run => done.unwrap_or_else(|_| {
-            Err(format!(
-                "the run didn't finish in {} seconds",
-                limit.as_secs_f64()
-            ))
-        }),
-        () = stopped => Err("the run was stopped".to_string()),
+    // The answer says only `ok` or `error`; the ledger says how.
+    let (mut ended, error) = tokio::select! {
+        done = run => match done {
+            Ok(Ok(())) => (Status::Ok, None),
+            Ok(Err(e)) => (Status::Error, Some(e)),
+            Err(_) => (
+                Status::Timeout,
+                Some(format!(
+                    "the run didn't finish in {} seconds",
+                    limit.as_secs_f64()
+                )),
+            ),
+        },
+        () = stopped => (Status::Cancelled, Some("the run was stopped".to_string())),
     };
+
+    // A run that failed because its kernel was stopped on request is
+    // recorded as `cancelled`; the answer says what the run saw. Asked before
+    // this run's own shutdown.
+    let mut recorded_error = None;
+    if ended == Status::Error {
+        if let Some(stop) = state.kernels.requested_stop(&guard.id) {
+            ended = Status::Cancelled;
+            recorded_error = Some(stopped_error(stop).to_string());
+        }
+    }
 
     // Shut the kernel down before answering, so a caller that counts
     // kernels, or waits for a slot, sees it gone. The guard covers a call
@@ -493,10 +568,10 @@ async fn run_notebook_as(
     }));
     let mut answer = json!({
         "path": path,
-        "status": if outcome.is_ok() { "ok" } else { "error" },
+        "status": if ended == Status::Ok { "ok" } else { "error" },
         "results": results,
     });
-    if let Err(e) = outcome {
+    if let Some(e) = error {
         answer["error"] = e.into();
     }
     // Checked against what the run produced, also when it failed: a listed
@@ -526,14 +601,67 @@ async fn run_notebook_as(
         match save_copy(state, path, &nb, started).await {
             Ok(copy) => answer["copy"] = copy.into(),
             Err(e) => {
+                if ended == Status::Ok {
+                    ended = Status::Error;
+                }
                 answer["status"] = "error".into();
+                if let Some(recorded) = &mut recorded_error {
+                    *recorded = format!("{recorded}; the copy wasn't saved: {e}");
+                }
                 let before = answer["error"].as_str().map(|b| format!("{b}; "));
                 answer["error"] =
                     format!("{}the copy wasn't saved: {e}", before.unwrap_or_default()).into();
             }
         }
     }
+    if let Some(record) = record {
+        answer["run_id"] = record.id().into();
+        let outcome = Outcome {
+            status: ended,
+            results,
+            checks: answer.get("checks").cloned(),
+            error: recorded_error.or_else(|| answer["error"].as_str().map(str::to_string)),
+            copy: answer["copy"]
+                .as_str()
+                .and_then(|copy| state.collab.resolve_mount(copy))
+                .map(|(_, rel)| rel),
+        };
+        record.finish(outcome).await;
+    }
     Ok(answer)
+}
+
+/// The run's row, at `running`, when the request records and the ledger can.
+async fn begin_record(
+    state: &AppState,
+    request: &RunRequest,
+    caller: &Caller,
+    nb: &ganymede_nbformat::Notebook,
+    file_id: String,
+    kernel: &str,
+) -> Option<RunRecord> {
+    if !request.record || !state.runs.is_on() {
+        return None;
+    }
+    let (mount, rel) = state.collab.resolve_mount(&request.path)?;
+    let (caller, caller_name) = match caller {
+        Caller::Http { login } => ("http", login.clone()),
+        Caller::Notebook { path } => ("notebook", path.clone()),
+    };
+    state
+        .runs
+        .begin(NewRun {
+            root: mount.root_key(),
+            file_id,
+            path: rel,
+            request_id: request.id.clone(),
+            source_hash: ganymede_documents::schema::source_fingerprint(nb),
+            kernel: kernel.to_string(),
+            caller,
+            caller_name,
+            params: request.params.clone(),
+        })
+        .await
 }
 
 /// The API path of `path`'s copy for a run started at `started`, `n`
@@ -1049,6 +1177,7 @@ mod tests {
             lsp: None,
             mcp: None,
             metrics: Default::default(),
+            runs: Default::default(),
             host: Default::default(),
             machines: Default::default(),
             mounts: registry.clone(),

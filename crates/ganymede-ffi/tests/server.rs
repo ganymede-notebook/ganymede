@@ -49,11 +49,16 @@ const STATUS: &std::ffi::CStr = c"{\"header\": {\"msg_id\": \"m\", \"msg_type\":
 /// process, so the var can't be set per server as the CLI tests set it
 /// per command; set once and never changed, parallel tests can't race
 /// it. Kept, not deleted: the locks outlive the call that set it.
+///
+/// Their Jupyter data dir too, so file ids and run records don't go to
+/// the developer's.
 fn temp_runtime_dir() {
     static RUNTIME_DIR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     RUNTIME_DIR.get_or_init(|| {
         let dir = tempfile::tempdir().expect("a temp runtime dir");
         std::env::set_var("JUPYTER_RUNTIME_DIR", dir.keep());
+        let data = tempfile::tempdir().expect("a temp data dir");
+        std::env::set_var("JUPYTER_DATA_DIR", data.keep());
     });
 }
 

@@ -518,7 +518,7 @@ fn kernel_path(path: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::kernels::{KernelManagerConfig, StaticKernelspecs, TransportFactory};
     use async_trait::async_trait;
@@ -854,6 +854,35 @@ mod tests {
         assert!(m.list().is_empty());
         assert_eq!(m.get(&k.id).unwrap_err().status, 404);
         assert_eq!(m.start(Some("nope"), None).await.unwrap_err().status, 404);
+    }
+
+    #[tokio::test]
+    async fn a_stop_asked_for_is_told_from_a_death() {
+        use crate::RequestedStop;
+        let m = manager(None);
+        let start = || started(&m, None, None);
+        let (asked, shut, restarted, left) = (
+            start().await.unwrap(),
+            start().await.unwrap(),
+            start().await.unwrap(),
+            start().await.unwrap(),
+        );
+        for k in [&asked, &shut, &restarted, &left] {
+            assert_eq!(m.requested_stop(&k.id), None);
+        }
+        // A client's `shutdown_request` on the kernel's socket.
+        m.get(&asked.id).unwrap().asked_to_exit();
+        m.shutdown(&shut.id).await.unwrap();
+        m.restart(&restarted.id).await.unwrap();
+        for k in [&asked, &shut, &restarted] {
+            assert_eq!(m.requested_stop(&k.id), Some(RequestedStop::Kernel));
+        }
+        assert_eq!(m.requested_stop(&left.id), None);
+        m.shutdown_all().await;
+        assert_eq!(
+            m.requested_stop(&left.id),
+            Some(RequestedStop::ServerStopping)
+        );
     }
 
     struct Echo;

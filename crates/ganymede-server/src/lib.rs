@@ -19,6 +19,7 @@ pub mod host;
 #[cfg(unix)]
 pub mod kernel_providers;
 pub mod lab;
+pub mod ledger;
 pub mod login_path;
 pub mod mcp;
 pub mod metrics;
@@ -118,6 +119,9 @@ pub struct AppState {
     pub mcp: Option<Arc<mcp::McpState>>,
     /// `/api/metrics/v1`: memory and CPU of the server and its kernels.
     pub metrics: Arc<metrics::Metrics>,
+    /// The record of notebook runs, behind `/api/runs`; the default
+    /// records nothing. See [`ledger`].
+    pub runs: Arc<ledger::Ledger>,
     /// `[host]` from the config: the host API's default grants, shown by
     /// `/api/host/grants`.
     pub host: Arc<host::HostConfig>,

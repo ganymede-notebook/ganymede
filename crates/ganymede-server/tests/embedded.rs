@@ -2,7 +2,10 @@
 //! will: no kernelspec dirs, no subprocess, no ZeroMQ. Passes with
 //! `--no-default-features`.
 
+mod common;
+
 use async_trait::async_trait;
+use common::temp_data_dir;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelTransport, Kernelspec, KernelspecSource, LaunchOptions,
@@ -81,6 +84,7 @@ async fn serves_the_apps_kernels() {
     let (url_tx, url_rx) = tokio::sync::oneshot::channel();
     let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
     let app = Arc::new(App);
+    temp_data_dir();
     let server = tokio::spawn(run_with(
         cfg,
         Startup {
@@ -188,6 +192,7 @@ async fn embedded_server_with(
                 write_observer,
                 ..Default::default()
             };
+            temp_data_dir();
             rt.block_on(run_with(cfg, startup))
         })
         .expect("the server thread");
@@ -400,6 +405,7 @@ async fn without_subprocess_a_provisioner_is_required() {
         notary_dir: Some(root.path().join("notary")),
         ..Default::default()
     };
+    temp_data_dir();
     let e = run_with(cfg, Startup::default()).await.unwrap_err();
     assert!(e.to_string().contains("provisioner"), "{e}");
 }
@@ -418,6 +424,7 @@ async fn tailnet_logins_are_refused_with_remote_access_on() {
         ..Default::default()
     };
     cfg.tailscale.allow = vec!["me@example.com".into()];
+    temp_data_dir();
     let e = run_with(cfg, Startup::default()).await.unwrap_err();
     assert!(e.to_string().contains("Host check"), "{e}");
 }
@@ -436,6 +443,7 @@ async fn tailnet_logins_are_refused_with_auth_off() {
         ..Default::default()
     };
     cfg.tailscale.allow = vec!["me@example.com".into()];
+    temp_data_dir();
     let e = run_with(cfg, Startup::default()).await.unwrap_err();
     assert!(e.to_string().contains("auth off"), "{e}");
 }
@@ -456,6 +464,7 @@ async fn whois_needs_the_tailnet_address() {
         };
         cfg.tailscale.allow = vec!["me@example.com".into()];
         cfg.tailscale.whois = true;
+        temp_data_dir();
         let e = run_with(cfg, Startup::default()).await.unwrap_err();
         assert!(e.to_string().contains("tailnet address"), "{ip}: {e}");
     }
@@ -538,6 +547,7 @@ async fn the_update_check_runs_only_when_the_setting_is_on() {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok("99.0.0".to_string())
         });
+        temp_data_dir();
         let server = tokio::spawn(run_with(
             cfg,
             Startup {

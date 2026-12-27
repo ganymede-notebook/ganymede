@@ -290,6 +290,7 @@ impl KernelManager {
             crashes: Mutex::default(),
             losses: Mutex::default(),
             asked_to_exit: AtomicBool::new(state.asked_to_exit),
+            stops: self.core.stops.clone(),
             log,
             notebook: Mutex::new(state.notebook),
             executions,

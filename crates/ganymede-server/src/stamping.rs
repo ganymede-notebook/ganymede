@@ -1075,7 +1075,10 @@ mod tests {
         ));
         let turn = collab.single_stamps().begin_write(&["a.ipynb"]).await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "a.ipynb", "b.ipynb").await });
+        let rename = tokio::spawn(async move {
+            c.rename(&k, &Default::default(), "a.ipynb", "b.ipynb")
+                .await
+        });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!rename.is_finished(), "waits for the save");
         drop(turn);
@@ -1102,7 +1105,7 @@ mod tests {
         let writing = collab.single_stamps().begin_write(&["d/a.ipynb"]).await;
         let turn = collab.single_stamps().turn("d/a.ipynb").await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d", "e").await });
+        let rename = tokio::spawn(async move { c.rename(&k, &Default::default(), "d", "e").await });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!rename.is_finished(), "waits for the save under d");
         // A save that begins now waits for the rename.
@@ -1295,7 +1298,10 @@ mod tests {
         });
         until_a_write_begins(&collab).await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d/a.ipynb", "b.ipynb").await });
+        let rename = tokio::spawn(async move {
+            c.rename(&k, &Default::default(), "d/a.ipynb", "b.ipynb")
+                .await
+        });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!rename.is_finished(), "waits for the save of b.ipynb");
         drop(turn);
@@ -1321,7 +1327,7 @@ mod tests {
         });
         until_a_write_begins(&collab).await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d", "e").await });
+        let rename = tokio::spawn(async move { c.rename(&k, &Default::default(), "d", "e").await });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!rename.is_finished(), "waits for the save");
         assert!(!save.is_finished(), "the save waits for its turn");
@@ -1347,7 +1353,7 @@ mod tests {
         let copy = tokio::spawn(async move { k.copy("d/a.ipynb", Some("d/b.ipynb")).await });
         until_a_write_begins(&collab).await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d", "e").await });
+        let rename = tokio::spawn(async move { c.rename(&k, &Default::default(), "d", "e").await });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!rename.is_finished(), "waits for the copy");
         assert!(!copy.is_finished(), "the copy waits for its turn");
@@ -1373,7 +1379,7 @@ mod tests {
         let copy = tokio::spawn(async move { k.copy("a.ipynb", Some("d/b.ipynb")).await });
         until_a_write_begins(&collab).await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d", "e").await });
+        let rename = tokio::spawn(async move { c.rename(&k, &Default::default(), "d", "e").await });
         tokio::time::sleep(SHORT).await;
         assert!(!rename.is_finished(), "waits for the copy");
         drop(turn);
@@ -1395,7 +1401,7 @@ mod tests {
         let copy = tokio::spawn(async move { k.copy("d/a.ipynb", Some("x/b.ipynb")).await });
         until_a_write_begins(&collab).await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d", "e").await });
+        let rename = tokio::spawn(async move { c.rename(&k, &Default::default(), "d", "e").await });
         tokio::time::sleep(SHORT).await;
         assert!(!rename.is_finished(), "waits for the copy");
         drop(turn);
@@ -1919,9 +1925,14 @@ mod tests {
             let (k, contents) = (held.collab.clone(), held.contents.clone());
             let op = tokio::spawn(async move {
                 if rename {
-                    k.rename(&contents, "other/x.ipynb", "other/y.ipynb")
-                        .await
-                        .map(drop)
+                    k.rename(
+                        &contents,
+                        &Default::default(),
+                        "other/x.ipynb",
+                        "other/y.ipynb",
+                    )
+                    .await
+                    .map(drop)
                 } else {
                     k.delete(&contents, "other/x.ipynb").await
                 }
@@ -2140,7 +2151,10 @@ mod tests {
         let (_dir, collab, contents) = granted_in_d("a.ipynb").await;
         let moving = collab.begin_move().await;
         let (c, k) = (collab.clone(), contents.clone());
-        let rename = tokio::spawn(async move { c.rename(&k, "d/a.ipynb", "d/b.ipynb").await });
+        let rename = tokio::spawn(async move {
+            c.rename(&k, &Default::default(), "d/a.ipynb", "d/b.ipynb")
+                .await
+        });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!rename.is_finished(), "waits for the move lock");
         drop(moving);
@@ -2358,7 +2372,12 @@ mod tests {
             c.set_grant(id, Some(GRANT.into())).await.unwrap();
         }
         let _ = at_top
-            .rename(&contents, "proj/a.ipynb", "proj/a.ipynb")
+            .rename(
+                &contents,
+                &Default::default(),
+                "proj/a.ipynb",
+                "proj/a.ipynb",
+            )
             .await;
         assert!(at_top.grant("proj/a.ipynb").await.is_some(), "own root");
         assert!(at_proj.grant("a.ipynb").await.is_some(), "other root");
@@ -2378,7 +2397,7 @@ mod tests {
         std::fs::remove_file(proj.join("x.ipynb")).unwrap();
         std::fs::write(proj.parent().unwrap().join("y.ipynb"), "{}").unwrap();
         at_top
-            .rename(&contents, "y.ipynb", "proj/x.ipynb")
+            .rename(&contents, &Default::default(), "y.ipynb", "proj/x.ipynb")
             .await
             .unwrap();
         assert_eq!(at_proj.grant("x.ipynb").await, None);
@@ -2416,7 +2435,7 @@ mod tests {
         let (id, _) = at_proj.index("a.ipynb").await;
         at_proj.set_grant(id, Some(GRANT.into())).await.unwrap();
         at_top
-            .rename(&contents, "proj/a.ipynb", "out.ipynb")
+            .rename(&contents, &Default::default(), "proj/a.ipynb", "out.ipynb")
             .await
             .unwrap();
         assert_eq!(at_proj.grant("a.ipynb").await, None);
@@ -2431,7 +2450,12 @@ mod tests {
         let (id, _) = at_proj.index("a.ipynb").await;
         at_proj.set_grant(id, Some(GRANT.into())).await.unwrap();
         at_top
-            .rename(&contents, "proj/a.ipynb", "proj/b.ipynb")
+            .rename(
+                &contents,
+                &Default::default(),
+                "proj/a.ipynb",
+                "proj/b.ipynb",
+            )
             .await
             .unwrap();
         assert!(at_proj.grant("b.ipynb").await.is_some(), "followed");
@@ -2446,7 +2470,10 @@ mod tests {
         std::fs::write(proj.join("d/a.ipynb"), "{}").unwrap();
         let (id, _) = at_proj.index("d/a.ipynb").await;
         at_proj.set_grant(id, Some(GRANT.into())).await.unwrap();
-        at_top.rename(&contents, "proj/d", "proj/e").await.unwrap();
+        at_top
+            .rename(&contents, &Default::default(), "proj/d", "proj/e")
+            .await
+            .unwrap();
         assert!(at_proj.grant("e/a.ipynb").await.is_some(), "followed");
         assert_eq!(at_proj.grant("d/a.ipynb").await, None);
     }
@@ -2459,7 +2486,10 @@ mod tests {
         std::fs::write(proj.join("a.ipynb"), "{}").unwrap();
         let (id, _) = at_proj.index("a.ipynb").await;
         at_proj.set_grant(id, Some(GRANT.into())).await.unwrap();
-        at_top.rename(&contents, "proj", "proj2").await.unwrap();
+        at_top
+            .rename(&contents, &Default::default(), "proj", "proj2")
+            .await
+            .unwrap();
         let top = dir.path().canonicalize().unwrap();
         let moved = top.join("proj2");
         assert!(moved.join("a.ipynb").exists());

@@ -12,9 +12,9 @@
 //!   `notebooks_search`'s matches.
 //! - `notebooks.results { path }`: `{ name: value }`, the named results in
 //!   the notebook's outputs (the copy `notebooks.read` returns).
-//! - `notebooks.run { path, params?, timeout?, save?, expect? }`: runs another
+//! - `notebooks.run { path, params?, timeout?, save?, expect?, record? }`: runs another
 //!   notebook in a fresh kernel (`POST /api/notebooks/run`'s code) and
-//!   returns `{ path, status, results, error?, copy?, checks? }`, under the `[host] run`
+//!   returns `{ path, status, results, error?, copy?, checks?, run_id? }`, under the `[host] run`
 //!   grant. The run's kernel gets the intersection of the caller's grant
 //!   and the notebook's, runs nest at most 3 deep, and each kernel has
 //!   at most 2 runs in flight.
@@ -816,7 +816,11 @@ impl HostApi {
             token: token.clone(),
         };
         request.path = path;
-        crate::run::run_notebook(&self.state, &request, vec![(RUN_VAR.to_string(), token)])
+        let asked_by = crate::run::Caller::Notebook {
+            path: who.notebook.clone(),
+        };
+        let env = vec![(RUN_VAR.to_string(), token)];
+        crate::run::run_notebook_as(&self.state, &request, env, asked_by)
             .await
             .map_err(|e| HostError::failed(e.message))
     }
