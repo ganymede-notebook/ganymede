@@ -1,0 +1,24 @@
+{
+  "keychain-try": {
+    "apps/apple/Sources/Ganymede/Remote.swift": 1,
+    "apps/apple/Sources/Ganymede/SettingsScreen.swift": 1
+  },
+  "test-sleep": {
+    "apps/apple/Tests/GanymedeTests/APIReferenceTests.swift": 5,
+    "apps/apple/Tests/GanymedeTests/EmbeddedKernelBridgeTests.swift": 1,
+    "apps/apple/Tests/GanymedeTests/KernelHostTests.swift": 7,
+    "apps/apple/Tests/GanymedeTests/KernelProviderClientTests.swift": 3,
+    "apps/apple/Tests/GanymedeTests/PageModelTests.swift": 1,
+    "apps/apple/Tests/GanymedeTests/PlaceTests.swift": 3,
+    "apps/apple/Tests/GanymedeTests/ProcessTerminalTransportTests.swift": 1,
+    "apps/apple/Tests/GanymedeTests/SSHTunnelTests.swift": 13,
+    "apps/apple/Tests/GanymedeTests/ScriptRunnerTests.swift": 2,
+    "apps/apple/Tests/GanymedeTests/ServerCapabilitiesTests.swift": 1,
+    "apps/apple/Tests/GanymedeTests/ShareInputTests.swift": 4,
+    "apps/apple/Tests/GanymedeTests/SwitchSaveGuardTests.swift": 1,
+    "apps/apple/Tests/GanymedeTests/ThisMacChecksTests.swift": 1,
+    "apps/apple/Tests/GanymedeTests/WorkspaceTabsTests.swift": 1,
+    "apps/web/packages/device/swift/Tests/DeviceBridgeTests/SecretsTests.swift": 1,
+    "apps/web/packages/device/swift/Tests/DeviceBridgeTests/VisionTests.swift": 3
+  }
+}

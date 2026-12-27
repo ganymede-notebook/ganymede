@@ -1010,6 +1010,7 @@ final class SecretsTests: XCTestCase {
             _ = try await kcSecrets.all(ledger: kcBridge.ledger)
             XCTFail("expected SecretStoreLocked from all()")
         } catch is SecretStoreLocked {
+            // Expected.
         } catch {
             XCTFail("unexpected error: \(error)")
         }
