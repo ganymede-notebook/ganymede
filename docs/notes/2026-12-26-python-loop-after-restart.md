@@ -5,15 +5,19 @@ browser that has none), Python runs on the Comlink Worker, and Interrupt and
 Restart terminate it. In WebKit, `Worker.terminate()` stops JavaScript, and a
 wasm loop that calls a JavaScript function, but not a loop that stays in wasm
 or calls only a host function such as `Math.random`. `while True: pass` is such
-a loop, so in Safari its thread kept using the CPU after the restart, and after
-the page closed.
+a loop, so its thread kept using the CPU after the restart, and after the page
+closed. This was measured in Playwright's WebKit 27.2 on Linux, not in Safari.
 
 This was found while looking for why `pyodide-kernel.spec.ts` often fails its
-first attempt in WebKit: WebKit gave up on running `/sw.js` after 60 s. The
-slow stretch began after the first test that interrupts a loop on the Comlink
-Worker. With Playwright's WebKit 27.2 on Linux, the web processes of the two
-such tests stayed busy to the end of the run, which on a 3-core runner starves
-the specs after them. `sw.js` was not at fault.
+first attempt in WebKit: WebKit gave up on running `/sw.js` after 60 s. On
+Linux, the web processes of the two tests that interrupt a loop on the Comlink
+Worker stayed busy until the browser closed. That takes CPU from the specs
+after them on a 3-core runner, until a failed test makes Playwright start a new
+browser, which fits the retries that pass. In six of the eight failed runs
+compared, the slow stretch began at or after the first of those tests
+(51989100680 and five nightly runs). In the other two (52017330562 and
+52008590740) it began earlier, before any such loop, so this doesn't explain
+them.
 
 The Comlink Worker now gives Pyodide an interrupt buffer that never holds a
 signal (`pyodideTerminateCheckBuffer`). Pyodide reads it in JavaScript at its
