@@ -325,18 +325,20 @@ fn checked_version(version: &str) -> Result<String> {
 }
 
 /// The latest release's version, from where GitHub's
-/// `<repo>/releases/latest` redirects: `.../releases/tag/vX.Y.Z`. Asked
-/// of GitHub even with a mirror, as install.sh does.
+/// `<repo>/releases/latest` redirects: `.../releases/tag/vX.Y.Z`, through
+/// the repository's new address if it has moved (#1371). Asked of GitHub
+/// even with a mirror, as install.sh does.
 pub(crate) fn latest() -> Result<String> {
-    latest_from(&Releases::at(DEFAULT_RELEASES)?)
+    latest_from(&Releases::at(DEFAULT_RELEASES)?, DEFAULT_RELEASES)
 }
 
-/// [`latest`], asked through `github`.
-fn latest_from(github: &Releases) -> Result<String> {
-    let repo = DEFAULT_RELEASES.trim_end_matches("/download");
+/// [`latest`] of the repository `releases` is the download address of,
+/// asked through `github`.
+fn latest_from(github: &Releases, releases: &str) -> Result<String> {
+    let repo = releases.trim_end_matches("/download");
     let url = format!("{repo}/latest");
-    let location = github.location(&url)?;
-    location
+    github
+        .redirect_to(&url, |to| tag_version(to).is_some())?
         .as_deref()
         .and_then(tag_version)
         .map(checked_version)
@@ -352,14 +354,14 @@ fn tag_version(url: &str) -> Option<&str> {
 /// [`latest`], for a server's update check (#956): `ganymede serve`,
 /// `lab` and `ui` hand this to the server, which asks it once at start
 /// and once a day when `check_for_updates` is on, and reports the answer
-/// at `GET /api/update`. The one request is the `/releases/latest`
-/// redirect's, which it doesn't follow: nothing is downloaded. Unlike
-/// `ganymede update`'s, it is made once, with short timeouts and nothing
-/// on stderr ([`Releases::quiet`]): the server logs a failure at debug,
-/// and a stopping server waits at most twenty seconds for a check in
-/// flight.
+/// at `GET /api/update`. It asks only where `/releases/latest` leads, and
+/// doesn't open the release that names: nothing is downloaded. Unlike
+/// `ganymede update`'s, its requests aren't retried, have short timeouts
+/// and put nothing on stderr ([`Releases::quiet`]): the server logs a
+/// failure at debug, and a stopping server waits at most twenty seconds
+/// for a check in flight.
 pub(crate) fn latest_release() -> Result<String> {
-    latest_from(&Releases::quiet(DEFAULT_RELEASES)?)
+    latest_from(&Releases::quiet(DEFAULT_RELEASES)?, DEFAULT_RELEASES)
 }
 
 /// The [`Startup`](ganymede_server::serve::Startup) that `ganymede serve`,
@@ -561,6 +563,59 @@ mod tests {
             tag_version("https://github.com/tlockney/ganymede/releases"),
             None
         );
+    }
+
+    #[test]
+    fn follows_a_moved_repository_to_its_latest_release() {
+        const OLD: &str = "https://github.com/tlockney/ganymede/releases";
+        const NEW: &str = "https://github.com/new-owner/ganymede/releases";
+        // Both ways of asking: `ganymede update`'s and the server's.
+        let latest = |hops: &[(String, String)]| {
+            let ask = |github: Result<Releases>| {
+                let mut github = github.unwrap();
+                github.redirects = Some(hops.to_vec());
+                latest_from(&github, DEFAULT_RELEASES)
+            };
+            let version = ask(Releases::at(DEFAULT_RELEASES));
+            let quiet = ask(Releases::quiet(DEFAULT_RELEASES));
+            assert_eq!(version.as_ref().ok(), quiet.as_ref().ok());
+            version
+        };
+        let moved = (format!("{OLD}/latest"), format!("{NEW}/latest"));
+        let tag = format!("{NEW}/tag/v1.2.3");
+        assert_eq!(
+            latest(&[(format!("{OLD}/latest"), format!("{OLD}/tag/v1.2.3"))]).unwrap(),
+            "1.2.3"
+        );
+        assert_eq!(
+            latest(&[moved.clone(), (format!("{NEW}/latest"), tag)]).unwrap(),
+            "1.2.3"
+        );
+        // Nothing published: GitHub leads to the list of releases.
+        let err = latest(&[moved, (format!("{NEW}/latest"), NEW.to_string())]).unwrap_err();
+        assert!(err.to_string().contains("names no release"), "{err}");
+    }
+
+    /// Asks GitHub about a repository that has moved. Needs the network, so
+    /// it runs by hand: `cargo test -p ganymede-cli moved_repository --
+    /// --ignored`. `GANYMEDE_TEST_MOVED_REPO=owner/name` names another.
+    #[test]
+    #[ignore = "asks github.com"]
+    fn finds_the_latest_release_of_a_moved_repository() {
+        let repo = std::env::var("GANYMEDE_TEST_MOVED_REPO")
+            .unwrap_or_else(|_| "facebook/jest".to_string());
+        let releases = format!("https://github.com/{repo}/releases/download");
+        let first = Releases::at(&releases)
+            .unwrap()
+            .redirect_to(&releases.replace("/download", "/latest"), |_| true)
+            .unwrap()
+            .unwrap();
+        println!("{repo} leads to {first}");
+        assert_eq!(tag_version(&first), None, "{repo} hasn't moved");
+        for github in [Releases::at(&releases), Releases::quiet(&releases)] {
+            let version = latest_from(&github.unwrap(), &releases).unwrap();
+            println!("{repo}: {version}");
+        }
     }
 
     #[test]

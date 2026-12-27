@@ -127,12 +127,6 @@ hand-run `ganymede serve` reads the same file and opens the socket too.
 `ganymede` 0.18.0 and earlier refuse a `ganymede.toml` with
 `[kernel_providers]`, so update a separately installed copy.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the app doesn't write `[kernel_providers]`:
-> add `[kernel_providers]` with `enabled = true` yourself and restart the
-> background server. The next version adds the `reserve` entries.
-
 The menu bar item is a persistent standalone helper (`GanymedeMenuBar.app`,
 `com.ganymede-server.Ganymede.menubar` LaunchAgent), on by default and
 toggled in Settings › General › **Show Ganymede in the menu bar**. It stays
@@ -183,10 +177,6 @@ Python one.
   first screen opens the bundled cell API reference. While a cell is edited
   with the on-screen keyboard, the strip and bars make room for code, and
   going to another cell selects it without opening the keyboard.
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
 
 The Reference tab on the Mac and iPad is an index of that bundled API
 reference. Its pages open in a main-view tab.

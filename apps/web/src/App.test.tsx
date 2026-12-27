@@ -7437,6 +7437,10 @@ describe('API Reference in the browser (#1178)', () => {
     // The pane's controller reaches the app in an effect after the pane shows;
     // its keys and commands need it, so wait for the toolbar's status line.
     await waitFor(() => expect(document.querySelector('.status-short')).not.toBeNull());
+    // The status line can show before the effects that follow it have run,
+    // among them the one that adds the app's keydown listener for the shown
+    // notebook; a key pressed before then is dropped (#1353, as #1459).
+    await act(async () => {});
   };
   const frames = () => screen.queryAllByTitle('API Reference') as HTMLIFrameElement[];
   const send = (data: unknown, source: unknown = frameWindow, origin = window.location.origin) =>

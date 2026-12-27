@@ -109,10 +109,6 @@ cell) selects it and scrolls it to the top without starting to edit it, so
 the keyboard stays down, or closes if it was up. Tap the code to edit it,
 or press Return on a hardware keyboard.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 After tab, the bar has modifier keys: ⌃ ⌥ ⌘ on an iPhone or iPad, ctrl
 and alt elsewhere. Tap one to latch it (it shows pressed) and tap it again
 to release it; several can be latched. The next key on the bar goes with
