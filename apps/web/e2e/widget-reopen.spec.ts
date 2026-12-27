@@ -4,7 +4,14 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
-import { openNotebook, openWithToken, removeFromServer, statusLine, waitForIdle } from './helpers';
+import {
+  openNotebook,
+  openWithToken,
+  removeFromServer,
+  statusLine,
+  toolbarMenu,
+  waitForIdle,
+} from './helpers';
 
 const FILE = 'Widget Reopen.ipynb';
 const OTHER = 'Widget Reopen Other.ipynb';
@@ -120,6 +127,23 @@ test('reload with the kernel running', async ({ page }) => {
 
 test('reload after the kernel is gone', async ({ page }) => {
   await makeWidget(page);
+  await expect.poll(savedCount).toBe(1);
+  await shutDownKernels();
+  await page.reload();
+  await openNotebook(page, FILE);
+  await expect(button(page, 1)).toBeVisible();
+});
+
+test('a widget that never rests is written before a kernel restart', async ({ page }) => {
+  const source = CODE.replace(
+    /counter;$/,
+    'setInterval(() => counter.set({ tick: Date.now() }), 200);\ncounter;',
+  );
+  writeFileSync(join(ROOT_DIR, FILE), notebook([{ ...cell(), source }]));
+  await makeWidget(page);
+  // The changes never pause long enough for a write.
+  expect(savedCount()).toBeUndefined();
+  await toolbarMenu(page, 'More run actions', 'Restart Kernel');
   await expect.poll(savedCount).toBe(1);
   await shutDownKernels();
   await page.reload();

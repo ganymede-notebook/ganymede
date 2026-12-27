@@ -18,9 +18,12 @@
  *
  * A kernel's widgets' state goes into the metadata a second after it
  * changes (models opened, changed or closed; not what the manager's first
- * restore loads, so opening a notebook doesn't edit it), when the page hides
- * or closes, and before a save. A room's server saves the file by itself,
- * without asking the page.
+ * restore loads, so opening a notebook doesn't edit it), or 30 seconds after
+ * the first unwritten change if it hasn't rested by then; also when the page
+ * hides or closes, before a save, and before a kernel change or restart. A
+ * write that isn't allowed, or falls during a restore, stays pending (and is
+ * lost if the kernel restarts or changes first). A room's server saves the
+ * file by itself, without asking the page.
  *
  * The widget-view renderer is not safe (as in JupyterLab), so outputs of a
  * notebook nobody trusted show their text until it is trusted.
@@ -61,6 +64,8 @@ type SavedState = Parameters<LabWidgetManager['set_state']>[0];
 
 /** How long the widgets' state rests before it is written. */
 export const WIDGET_STATE_DELAY_MS = 1_000;
+/** The longest a change waits for it to rest. */
+export const WIDGET_STATE_MAX_WAIT_MS = 30_000;
 
 function savedState(model: INotebookModel): SavedState | undefined {
   const widgets = model.getMetadata('widgets') as Record<string, unknown> | undefined;
@@ -76,6 +81,9 @@ function savedState(model: INotebookModel): SavedState | undefined {
  * the kernel's own, and before `restored`, so a renderer waiting for a saved
  * model finds it. Runs again on each reconnect. `restored` is emitted also
  * when it fails, so renderers stop waiting.
+ *
+ * A restart marks every comm dead, which empties the live state, so what is
+ * waiting to be written goes first (`beforeDisconnect`).
  */
 class NotebookKernelWidgetManager extends KernelWidgetManager {
   // Set right after `super()`, whose `restoreWidgets` reads it only after
@@ -83,8 +91,19 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
   private saved!: () => SavedState | undefined;
   /** Called when a widget opens, changes or closes. */
   onChange?: () => void;
+  /** Called while the live state is still whole, before a restart drops it. */
+  beforeDisconnect?: () => void;
   /** The last restore failed. */
   failed?: boolean;
+  /** It failed to load from the kernel: the file's state isn't overwritten. */
+  keepFile?: boolean;
+  /**
+   * It failed on the file's own state, which the next write replaces, with
+   * nothing carried over from it.
+   */
+  badState?: boolean;
+  /** The kernel didn't say which comms it has. */
+  private unanswered?: boolean;
   /** The first restore has ended, well or not: from then on, changes count. */
   private restoredOnce?: boolean;
   /** Models the kernel closed: their saved state isn't kept. */
@@ -101,6 +120,21 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
 
   get restoring(): boolean {
     return this._kernelRestoreInProgress;
+  }
+
+  disconnect(): void {
+    // The kernel's signals still reach a manager that was disposed.
+    if (!this.isDisposed) this.beforeDisconnect?.();
+    super.disconnect();
+  }
+
+  async _get_comm_info() {
+    try {
+      return await super._get_comm_info();
+    } catch (e) {
+      this.unanswered = true;
+      throw e;
+    }
   }
 
   register_model(model_id: string, promise: Promise<base.WidgetModel>): void {
@@ -139,14 +173,24 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
   async restoreWidgets(): Promise<void> {
     try {
       this._kernelRestoreInProgress = true;
-      this.failed = false;
+      this.failed = this.keepFile = this.badState = false;
       await this._loadFromKernel();
       const state = this.saved();
-      if (state) await this.set_state(this.filterExistingModelState(state));
+      if (state) {
+        this.unanswered = false;
+        try {
+          await this.set_state(this.filterExistingModelState(state));
+        } catch (e) {
+          // `set_state` asks the kernel too: that failing isn't the file's.
+          this.badState = !this.unanswered;
+          throw e;
+        }
+      }
       this._restoredStatus = true;
     } catch (e) {
       // As KernelWidgetManager: a failed restore leaves the status unset.
       this.failed = true;
+      this.keepFile = !this.badState;
       console.error('Restoring widgets:', e);
     } finally {
       this._kernelRestoreInProgress = false;
@@ -271,13 +315,19 @@ export interface NotebookWidgets extends IDisposable {
    * Put the state of the live widgets into the notebook's metadata
    * (`metadata.widgets["application/vnd.jupyter.widget-state+json"]`), for
    * renderers that show widgets without a kernel, keeping the saved state of
-   * widgets the outputs still show and the kernel no longer has. Does
-   * nothing in a notebook that has no widgets and no saved state, or while
-   * the widgets are being restored.
+   * widgets the outputs still show and the kernel no longer has (unless that
+   * state couldn't be loaded). Does nothing without a kernel, while the
+   * widgets are being restored, over saved state after a failure to load
+   * from the kernel, or in a notebook that has no widgets and no saved state.
    */
   saveState(model: INotebookModel): void;
   /** Write now what is waiting to be written. */
   flush(): void;
+  /**
+   * The session's join has ended, well or not: stop saying a widget is
+   * loading when there is no kernel to load it from.
+   */
+  joined(): void;
   /**
    * Whether the notebook can be edited or run has changed: update the
    * outputs' Run buttons, and try a write that was refused.
@@ -295,7 +345,8 @@ export interface WidgetsOptions {
 /**
  * Render ipywidgets in this notebook, following its session's kernel, and
  * from the notebook's saved widget state while there is none. Call it before
- * the notebook widget gets `model`, so saved outputs render with it.
+ * the notebook widget gets `model`, so saved outputs render with it, and
+ * `joined()` once the session's join ends.
  */
 export function attachWidgets(
   session: ISessionContext,
@@ -308,25 +359,34 @@ export function attachWidgets(
   let manager: NotebookKernelWidgetManager | SavedStateWidgetManager | undefined;
   let disposed = false;
   let pending = false;
+  // The write once the state rests, and the one if it doesn't.
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let latest: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    clearTimeout(timer);
+    clearTimeout(latest);
+    latest = undefined;
+  };
 
   const saveState = (target: INotebookModel) => {
     // Without a kernel the saved state is what there is: leave it. While
     // restoring, the manager has only part of it.
     if (!(manager instanceof NotebookKernelWidgetManager) || manager.restoring) return;
     const before = target.getMetadata('widgets') as ReadonlyPartialJSONValue | undefined;
-    // After a failed restore too.
-    if (manager.failed && before !== undefined) return;
+    // After a failure to load from the kernel too.
+    if (manager.keepFile && before !== undefined) return;
     const live = manager.get_state_sync({ drop_defaults: true }) as { state?: object };
     const state: Record<string, unknown> = { ...live.state };
-    const saved = savedState(target)?.state as Record<string, unknown> | undefined;
+    const saved = manager.badState
+      ? undefined
+      : (savedState(target)?.state as Record<string, unknown> | undefined);
     if (saved) {
       for (const id of referencedIds(target, saved)) {
         if (!(id in state) && !manager.closed.has(id)) state[id] = saved[id];
       }
     }
     pending = false;
-    clearTimeout(timer);
+    cancel();
     if (Object.keys(state).length === 0 && before === undefined) return;
     // As the file will hold it, so that it compares equal to what was read.
     const next = parseJson(
@@ -335,14 +395,17 @@ export function attachWidgets(
     if (before === undefined || !JSONExt.deepEqual(before, next)) {
       target.setMetadata('widgets', next);
     }
+    // Replaced: what it holds now can be carried over.
+    manager.badState = false;
   };
   const flush = () => {
-    clearTimeout(timer);
+    cancel();
     if (pending && !model.isDisposed && canWrite()) saveState(model);
   };
   const schedule = () => {
     clearTimeout(timer);
     timer = setTimeout(flush, WIDGET_STATE_DELAY_MS);
+    latest ??= setTimeout(flush, WIDGET_STATE_MAX_WAIT_MS);
   };
   const changed = () => {
     pending = true;
@@ -369,7 +432,10 @@ export function attachWidgets(
         ? createSavedStateManager(rendermime, state)
         : undefined;
     manager?.restored.connect(onRestored);
-    if (manager instanceof NotebookKernelWidgetManager) manager.onChange = changed;
+    if (manager instanceof NotebookKernelWidgetManager) {
+      manager.onChange = changed;
+      manager.beforeDisconnect = flush;
+    }
     holder.manager = manager;
     holder.changed.emit({ upgraded: !wasLive && !!kernel });
   };
@@ -384,9 +450,8 @@ export function attachWidgets(
           rendermime,
           runner,
           waiting: m =>
-            !holder.settled && !(m instanceof NotebookKernelWidgetManager)
-              ? true
-              : !m.restoredStatus && !(m as { failed?: boolean }).failed,
+            (!holder.settled && !(m instanceof NotebookKernelWidgetManager)) ||
+            (!m.restoredStatus && !(m as { failed?: boolean }).failed),
         });
         renderers.add(renderer);
         renderer.disposed.connect(() => renderers.delete(renderer));
@@ -397,13 +462,6 @@ export function attachWidgets(
   );
   update();
   session.kernelChanged.connect(update);
-  session.ready
-    .then(() => {
-      if (disposed) return;
-      holder.settled = true;
-      holder.changed.emit({ upgraded: false });
-    })
-    .catch(report);
   return {
     get isDisposed() {
       return disposed;
@@ -411,13 +469,18 @@ export function attachWidgets(
     dispose() {
       if (disposed) return;
       disposed = true;
-      clearTimeout(timer);
+      cancel();
       session.kernelChanged.disconnect(update);
       rendermime.removeMimeType(WIDGET_VIEW_MIMETYPE);
       manager?.dispose();
     },
     saveState,
     flush,
+    joined() {
+      if (disposed) return;
+      holder.settled = true;
+      holder.changed.emit({ upgraded: false });
+    },
     refresh() {
       renderers.forEach(r => r.refresh());
       if (pending) schedule();

@@ -36,6 +36,10 @@ interface FakeManager {
   register_model(id: string, model: Promise<FakeModel>): void;
   handle_comm_open(model: { id: string }): Promise<unknown>;
   restoreWidgets(): Promise<void>;
+  /** What a restart does; this fake drops its live state. */
+  disconnect(): void;
+  /** `_get_comm_info` rejects, when set. */
+  commInfoError?: Error;
   /** `get_model` and `create_view` reject, when set. */
   viewError?: Error;
   /** Ends the restore from the kernel. */
@@ -64,7 +68,17 @@ vi.mock('@jupyter-widgets/jupyterlab-manager/lib/manager', () => {
     views: unknown[] = [];
     gate?: Promise<void>;
     register = vi.fn();
-    dispose = vi.fn();
+    isDisposed = false;
+    dispose = vi.fn(() => (this.isDisposed = true));
+    commInfoError?: Error;
+    disconnect() {
+      this.state = { version_major: 2, version_minor: 0, state: {} };
+      this._restoredStatus = false;
+    }
+    async _get_comm_info() {
+      if (this.commInfoError) throw this.commInfoError;
+      return {};
+    }
     _restoredStatus = false;
     _kernelRestoreInProgress = false;
     private listeners: ((sender: unknown) => void)[] = [];
@@ -88,6 +102,7 @@ vi.mock('@jupyter-widgets/jupyterlab-manager/lib/manager', () => {
     }
     viewError?: Error;
     async set_state(state: { state: Record<string, unknown> }) {
+      await this._get_comm_info();
       if ('broken' in state.state) throw new Error('bad state');
       this.loaded.push(state);
       for (const id of Object.keys(state.state)) {
@@ -136,6 +151,8 @@ vi.mock('@jupyter-widgets/jupyterlab-manager/lib/manager', () => {
   class KernelWidgetManager extends LabWidgetManager {
     constructor(readonly kernel: unknown) {
       super();
+      // Before the subclass's fields are set.
+      this.disconnect();
       // As the real one: restore from the kernel straight away.
       void (this as unknown as { restoreWidgets(): Promise<void> }).restoreWidgets();
     }
@@ -162,7 +179,8 @@ vi.mock('@jupyter-widgets/base', () => {
 });
 vi.mock('@jupyter-widgets/controls/lib/version', () => ({ JUPYTER_CONTROLS_VERSION: '2.0.0' }));
 
-const { attachWidgets, WIDGET_STATE_DELAY_MS } = await import('./widgets');
+const { attachWidgets, WIDGET_STATE_DELAY_MS, WIDGET_STATE_MAX_WAIT_MS } =
+  await import('./widgets');
 const { NotebookModel } = await import('@jupyterlab/notebook');
 
 const VIEW = 'application/vnd.jupyter.widget-view+json';
@@ -197,11 +215,9 @@ async function setup({
   // A cell that can't be run now, so no button.
   runner = () => null,
 }: Setup = {}) {
-  let join = () => {};
   const session = {
     session: { kernel } as { kernel: unknown },
     kernelChanged: new Signal({}),
-    ready: new Promise<void>(resolve => (join = resolve)),
   };
   const rendermime = new RenderMimeRegistry({
     initialFactories: ['text/html', 'text/plain'].map(type => ({
@@ -223,6 +239,8 @@ async function setup({
     canWrite,
     runner,
   });
+  // The pane says when the session's join has ended.
+  const join = () => widgets.joined();
   if (joined) {
     join();
     await tick();
@@ -415,6 +433,33 @@ describe('the widget-view renderer', () => {
     expect(renderer.node).toHaveTextContent(NEEDS_KERNEL);
   });
 
+  it('keeps a drawn view, with no message, when a later kernel lacks the model', async () => {
+    const { setKernel, render } = await setup();
+    fakes.managers[0]!.register_model('w1', Promise.resolve(fakes.model()));
+    await restored();
+    const { renderer } = await render('w1');
+    setKernel(null);
+    setKernel({ id: 'k2' });
+    await restored();
+    expect(views(renderer)).toBe(1);
+    expect(renderer.node).not.toHaveTextContent(NEEDS_KERNEL);
+  });
+
+  it('keeps the view it has when a redraw fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { setKernel, render } = await setup({ kernel: null, saved: SAVED });
+    const { renderer } = await render('s1');
+    expect(views(renderer)).toBe(1);
+    setKernel({ id: 'k1' });
+    fakes.managers.at(-1)!.viewError = new Error('no view');
+    fakes.managers.at(-1)!.register_model('s1', Promise.resolve(fakes.model()));
+    await restored();
+    expect(error).toHaveBeenCalled();
+    expect(views(renderer)).toBe(1);
+    expect(renderer.node).not.toHaveTextContent('Error displaying widget');
+    error.mockRestore();
+  });
+
   it('shows the fallback for a model the restored kernel lacks', async () => {
     const { render } = await setup();
     const { renderer } = await render('w1');
@@ -567,6 +612,8 @@ describe('the widget-view renderer', () => {
     expect(button()).toHaveAttribute('type', 'button');
     expect(button()).toHaveTextContent('Run cell');
     expect(button()!.closest('[data-lm-suppress-shortcuts]')).not.toBeNull();
+    widgets.refresh();
+    expect(renderer.node.querySelectorAll('button')).toHaveLength(1);
     button()!.click();
     expect(run).toHaveBeenCalledTimes(1);
     may = false;
@@ -612,6 +659,121 @@ describe('writing the widget state', () => {
     change(4);
     await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
     expect(writes).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes a widget that never rests, after the maximum wait', async () => {
+    const { widgets, model, writes, change } = await live();
+    const keepChanging = async (ms: number) => {
+      for (let t = 0; t < ms; t += WIDGET_STATE_DELAY_MS / 2) {
+        change(t);
+        await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS / 2);
+      }
+    };
+    await keepChanging(WIDGET_STATE_MAX_WAIT_MS - WIDGET_STATE_DELAY_MS);
+    expect(writes).not.toHaveBeenCalled();
+    await keepChanging(WIDGET_STATE_DELAY_MS);
+    expect(writes).toHaveBeenCalledTimes(1);
+    // And again, from the next change.
+    await keepChanging(WIDGET_STATE_MAX_WAIT_MS);
+    expect(writes).toHaveBeenCalledTimes(2);
+    // A save writes: the wait starts over.
+    await keepChanging(WIDGET_STATE_MAX_WAIT_MS / 2);
+    change(-1);
+    widgets.saveState(model);
+    writes.mockClear();
+    await keepChanging(WIDGET_STATE_MAX_WAIT_MS - WIDGET_STATE_DELAY_MS);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t spin while a widget that never rests may not be written', async () => {
+    const canWrite = vi.fn(() => false);
+    const { writes, change } = await live({ canWrite });
+    for (let t = 0; t < 2.5 * WIDGET_STATE_MAX_WAIT_MS; t += WIDGET_STATE_DELAY_MS / 2) {
+      change(t);
+      await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS / 2);
+    }
+    expect(canWrite).toHaveBeenCalledTimes(2);
+    // At rest it is tried once more, and then left.
+    await vi.advanceTimersByTimeAsync(2 * WIDGET_STATE_MAX_WAIT_MS);
+    expect(canWrite).toHaveBeenCalledTimes(3);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it('writes what is pending before a restart drops the live state', async () => {
+    const { model, manager, writes, change } = await live();
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    change(5);
+    manager.disconnect();
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(metadata(model)).toEqual(state({ a: { model_name: 'M', state: { value: 5 } } }));
+  });
+
+  it('writes no partial state for a restart during a restore', async () => {
+    const { model, manager, change } = await live();
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    void manager.restoreWidgets();
+    change(5);
+    manager.state = state({});
+    manager.disconnect();
+    expect(metadata(model)).toEqual(LIVE);
+  });
+
+  it('writes nothing for a restart signalled to a manager that is gone', async () => {
+    const { model, manager, widgets, setKernel, change, writes } = await live();
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    setKernel({ id: 'k2' });
+    const next = fakes.managers[1]!;
+    next.finishLoad();
+    await vi.advanceTimersByTimeAsync(0);
+    next.state = state({ b: { state: {} } });
+    next.register_model('b', Promise.resolve(fakes.model()));
+    await vi.advanceTimersByTimeAsync(0);
+    writes.mockClear();
+    manager.disconnect();
+    expect(writes).not.toHaveBeenCalled();
+    widgets.dispose();
+    change(6);
+    next.disconnect();
+    expect(writes).not.toHaveBeenCalled();
+    expect(metadata(model)).toEqual(LIVE);
+  });
+
+  it('keeps the live value over the saved one', async () => {
+    const { model, widgets } = await setup({ saved: state({ a: { state: { value: 1 } } }) });
+    addOutput(model, 'a');
+    await restored();
+    fakes.managers[0]!.state = state({ a: { state: { value: 2 } } });
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(state({ a: { state: { value: 2 } } }));
+  });
+
+  it('replaces a saved state that can’t be loaded', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = state({ broken: { state: {} } });
+    const { model, widgets } = await setup({ saved: bad });
+    addOutput(model, 'broken');
+    await restored();
+    fakes.managers[0]!.state = LIVE;
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(LIVE);
+    // What it holds now is kept as any saved state is.
+    addOutput(model, 'a');
+    fakes.managers[0]!.state = state({});
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(LIVE);
+    error.mockRestore();
+  });
+
+  it('keeps the file’s state when the kernel fails while it is loaded', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { model, widgets } = await setup({ saved: SAVED });
+    const manager = fakes.managers[0]!;
+    manager.commInfoError = new Error('kernel gone');
+    await restored(manager);
+    manager.state = LIVE;
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(SAVED);
+    error.mockRestore();
   });
 
   it('writes when a widget closes, without it', async () => {

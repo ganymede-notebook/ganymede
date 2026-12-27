@@ -10,9 +10,10 @@ server saves, almost never runs.
 The renderer is now ours and registered once: it draws from the manager there
 is and redraws itself when a kernel joins. Redrawing by `outputs.set` would
 have edited the shared document and taken trust away in other clients. The
-state is written a second after it changes, and on hide, reload and close.
+state is written a second after it changes, 30 seconds after the first
+unwritten change at the latest, and on hide, reload, close and kernel restart.
 
-Two things that are easy to get wrong:
+Things that are easy to get wrong:
 
 - A kernel answers the restore after the cell it is running, so a first run's
   widgets arrive during the first restore. They count as changes; what that
@@ -22,7 +23,19 @@ Two things that are easy to get wrong:
 - The live state holds only the models with a comm. Writing it automatically
   would have dropped other cells' saved state after a restart, so a write
   keeps the saved entries that the outputs still show.
+- A restart keeps the kernel's manager and marks every comm dead, which
+  empties the live state. The pending write goes in `disconnect()`, before
+  that.
+- A trailing delay alone never fires for a widget the kernel keeps updating,
+  hence the maximum wait.
+- A restore can fail on the kernel or on the file's own state. Only the first
+  may keep the file's state from being overwritten, or a bad state would stay
+  for good. `set_state` asks the kernel for its comms too, so that failure
+  counts as the kernel's.
+- `session.ready` never settles when the join fails, so the pane says when the
+  join has ended.
 
 `e2e/widget-reopen.spec.ts` covers close and reopen, reload with and without
 the kernel, the Run cell button, a change made while the kernel's socket is
-down, and that opening alone leaves the file's bytes unchanged.
+down, a restart under a widget that never rests, and that opening alone leaves
+the file's bytes unchanged.

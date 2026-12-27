@@ -25,7 +25,7 @@ export type CellRunner = (node: HTMLElement) => (() => void) | null | undefined;
 export class ManagerHolder {
   /** Undefined with no kernel and no saved widget state. */
   manager: LabWidgetManager | undefined;
-  /** The session has rejoined its kernel, or found none. */
+  /** The session's join has ended, well or not. */
   settled = false;
   /**
    * The manager, or what it knows, changed. `upgraded`: from no kernel

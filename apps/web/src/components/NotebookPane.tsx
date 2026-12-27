@@ -1064,6 +1064,8 @@ export function NotebookPane({
       // Rejoin before anything decides there is no kernel: a run before
       // that would replace the kernel already running for this file.
       const joining = track(session.initialize());
+      const joined = () => notebookWidgets.joined();
+      joining.then(joined, joined);
       const startKernel = async () => {
         const { name, missing } = intendedRef.current;
         if (!name) {

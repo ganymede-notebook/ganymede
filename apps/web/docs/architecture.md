@@ -443,17 +443,21 @@ it is when the kernel changes or goes. A kernel that joins after none
 redraws it from its own model, and leaves it where it has none.
 
 A kernel's widget state is written to the notebook's metadata a second after
-it last changed (widgets opened, changed or closed), when the page hides or
-reloads or the notebook closes, and before each save. What a manager's first
+it last changed (widgets opened, changed or closed), and 30 seconds after the
+first unwritten change if it hasn't rested by then; also when the page hides
+or reloads or the notebook closes, before each save, and before a kernel
+change or restart, which would lose what isn't written. What a manager's first
 restore loads doesn't count, so opening a notebook doesn't edit it; what a
-later one brings, after a dropped connection, does. A room's server saves
-the file by itself, so waiting for the page to save would lose it. A widget
-that never rests is written when the page hides or closes. Nothing is
-written while the notebook can't be edited; a write refused then stays
-pending, and is tried again when a lock is lifted, the room is live again,
-or at the next change. A write keeps the saved state
-of widgets that the outputs still show and the kernel no longer has (one
-cell run again after a restart doesn't drop the others').
+later one brings, after a dropped connection, does. A room's server saves the
+file by itself, so waiting for the page to save would lose it. These writes
+wait while the notebook can't be edited or the widgets are being restored; a
+waiting write is tried again when a lock is lifted, the room is live again,
+the restore ends, or at the next change. One still waiting when the kernel
+restarts or is replaced is lost. A write keeps the saved state of widgets
+that the outputs still show and the kernel no longer has (one cell run again
+after a restart doesn't drop the others'). If a restore fails to load from the
+kernel, the file's saved state isn't overwritten; if it is the file's state
+that can't be loaded, the next write replaces it.
 
 Without a kernel, widgets render from that saved state, as nbviewer and VS
 Code show them and JupyterLab doesn't: a manager with no kernel builds the

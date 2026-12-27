@@ -43,6 +43,7 @@ const fakes = vi.hoisted(() => ({
     dispose: () => void;
     saveState: (m: unknown) => void;
     flush: ReturnType<typeof vi.fn>;
+    joined: ReturnType<typeof vi.fn>;
     refresh: ReturnType<typeof vi.fn>;
   }[],
   editing: [] as { dispose: () => void }[],
@@ -285,6 +286,7 @@ vi.mock('../lib/widgets', () => ({
       isDisposed: false,
       saveState: vi.fn(),
       flush: vi.fn(),
+      joined: vi.fn(),
       refresh: vi.fn(),
     };
     fakes.widgets.push(widgets);
@@ -2782,6 +2784,12 @@ describe('NotebookPane', () => {
     const [notebook, session] = vi.mocked(attachEditing).mock.lastCall!;
     expect(notebook).toBe(fakes.notebooks[0]);
     expect(session).toBe(fakes.sessions[0]);
+  });
+
+  it('tells the widgets the join ended, also when it failed (#1383)', async () => {
+    fakes.initialize = () => Promise.reject(new Error('no session'));
+    setup();
+    await waitFor(() => expect(fakes.widgets[0]?.joined).toHaveBeenCalled());
   });
 
   it('saves the widget state into the notebook before saving it', async () => {
