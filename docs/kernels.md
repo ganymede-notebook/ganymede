@@ -33,10 +33,6 @@ project's environment.
 [The Python client](python-client.md) gives this kernel run parameters,
 named results and paged tables.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ### 1. Make an environment for the kernel
 
 Either way below makes the same environment at
@@ -300,10 +296,6 @@ gateway is down, so the remote kernels come back on their own once it
 answers again.
 
 ## Restart the server and keep kernels
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 An update or a change to `ganymede.toml` takes effect only when the server
 starts again, and a stop ends every kernel. On Linux and macOS, `ganymede
