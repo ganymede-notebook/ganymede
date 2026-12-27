@@ -56,12 +56,13 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
     }
 
     /// Picks `title` from the pop-up `picker`, clicking it again if its menu
-    /// didn't open: a click just after Escape closed the same pop-up's menu
-    /// can open nothing (#1351).
-    private func pick(_ title: String, in picker: XCUIElement) {
-        let item = picker.menuItems[title].firstMatch
+    /// didn't open (#1351). `picker` is found again for each try, since the
+    /// form's pop-ups can move while it loads.
+    private func pick(_ title: String, in picker: @autoclosure () -> XCUIElement) {
         for _ in 0..<3 {
-            picker.click()
+            let popUp = picker()
+            popUp.click()
+            let item = popUp.menuItems[title].firstMatch
             if item.waitForExistence(timeout: 5) {
                 item.click()
                 return
@@ -170,6 +171,9 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         try openNotebook(keepState: true)
         var settings = openAgentSettings()
         turnAgentOn(in: settings)
+        // The Model menu comes once the provider's models load, and moves the
+        // pop-ups below it; find Approvals after that (#1351).
+        XCTAssertTrue(waitUntil(timeout: 20) { self.popUp("Model", in: settings) != nil }, "The Model menu")
         var found: XCUIElement?
         XCTAssertTrue(waitUntil(timeout: 15) { found = self.popUp("Approvals", in: settings); return found != nil }, "Approvals")
         let approvals = try XCTUnwrap(found)
@@ -179,15 +183,15 @@ final class MacAgentSettingsUITests: GanymedeUITestCase {
         XCTAssertEqual(titles, ["Ask every time", "Auto-run notebook", "Full auto (guarded)"])
 
         let stepper = settings.steppers.firstMatch
-        pick("Ask every time", in: approvals)
+        pick("Ask every time", in: self.popUp("Approvals", in: settings) ?? approvals)
         XCTAssertTrue(waitUntil(timeout: 5) { !stepper.exists }, "No stepper in Ask")
         XCTAssertTrue(waitUntil(timeout: 5) {
             settings.staticTexts.containing(NSPredicate(format: "value CONTAINS 'shell_run'")).firstMatch.exists
         }, "The footer names the shell_run check")
 
-        pick("Full auto (guarded)", in: approvals)
+        pick("Full auto (guarded)", in: self.popUp("Approvals", in: settings) ?? approvals)
         XCTAssertTrue(stepper.waitForExistence(timeout: 5), "A stepper in Full auto")
-        pick("Auto-run notebook", in: approvals)
+        pick("Auto-run notebook", in: self.popUp("Approvals", in: settings) ?? approvals)
         XCTAssertTrue(stepper.waitForExistence(timeout: 5), "A stepper in Auto-run notebook")
         let pause = settings.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'Pause after'")).firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 5), "Pause after N auto-runs")
