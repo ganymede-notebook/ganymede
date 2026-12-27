@@ -17,7 +17,7 @@ What writing them showed:
 - macOS runners have no `timeout` command, so a bounded
   `playwright install-deps` runs only on Linux there (`v8-spike.yml`).
 
-Left for later (#FORGET): "Forget keys" in the iPad and iPhone agent
+Left for later (#1379): "Forget keys" in the iPad and iPhone agent
 settings drops a failed Keychain delete without saying so
 (`SettingsScreen.swift`, `forgetKeys`). It is in the baseline, as is the
 UI test harness seeding a token with `try?` (`UITestHarness.swift`).
