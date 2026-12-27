@@ -806,8 +806,9 @@ arguments: they are the ones the server was started with.
 | `422` | `{"message"}`: the program at the server's path refused its arguments or config, couldn't open the log file or listen on a changed address, would serve another root directory or other mounts (which takes a full restart), failed, or took more than 10 seconds. |
 | `501` | `{"message"}`: this server can't restart in place. |
 
-While a restart is being decided or done, requests that start a kernel or
-run a notebook's cells answer `503`. A [connected
+Once a restart is accepted, requests that start a kernel or run a
+notebook's cells answer `503`. While it is being decided, a run may wait a
+moment for the answer; a refused restart fails no run. A [connected
 machine](embedding.md#connected-machines)'s proxy does not forward this
 route, so restart a machine on the machine.
 

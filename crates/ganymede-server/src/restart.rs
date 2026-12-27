@@ -1,6 +1,7 @@
 //! Restarting `ganymede serve` in place, keeping its kernels (#1307):
-//! `POST /api/server/restart` checks the new program, holds launches and
-//! tells [`serve::run_with`](crate::serve::run_with), which stops serving,
+//! `POST /api/server/restart` checks the new program, then, if nothing is
+//! under way, holds launches and runs and tells
+//! [`serve::run_with`](crate::serve::run_with), which stops serving,
 //! writes a state file and `exec`s the program again
 //! ([`ganymede_kernel_host::handoff`]). The new image reads the file
 //! ([`resume_from_env`]) and adopts the kernels and sessions.
@@ -238,39 +239,22 @@ pub(crate) async fn route(
     if let Err(why) = checked.await {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, None, why, None);
     }
-    let hold = s.kernels.hold_launches();
-    // Held and looked at in one step: a run is in `runs`, or is refused.
-    let (work, runs) = s.restart.work.hold();
-    let mut busy = s.kernels.busy();
-    if !busy.is_empty() || runs.is_some() {
-        busy.extend(runs.into_iter().flatten());
-        busy.sort();
-        busy.dedup();
-        return refuse(
-            StatusCode::CONFLICT,
-            Some("busy"),
-            "kernels are busy or starting, or cells are queued or a run is under way; try again \
-             once they are done"
-                .into(),
-            Some(busy),
-        );
-    }
-    // Only its ids are wanted here; the pipes are dropped with it.
-    let (kept, ended) = {
-        let handed = s.kernels.hand_off();
-        let kept: Vec<String> = handed.kernels.iter().map(|k| k.id.clone()).collect();
-        (kept, handed.left)
+    let decided = decide(
+        &s.restart.work,
+        body.end_kernels,
+        || s.kernels.busy(),
+        || {
+            // Only its ids are wanted here; the pipes are dropped with it.
+            let handed = s.kernels.hand_off();
+            let kept = handed.kernels.iter().map(|k| k.id.clone()).collect();
+            (kept, handed.left)
+        },
+        || s.kernels.hold_launches(),
+    );
+    let (work, hold, kept, ended) = match decided {
+        Ok(decided) => decided,
+        Err(refusal) => return *refusal,
     };
-    if !ended.is_empty() && !body.end_kernels {
-        return refuse(
-            StatusCode::CONFLICT,
-            Some("would_end"),
-            "some kernels can't be kept across a restart (on a gateway or a kernel provider); \
-             pass end_kernels to end them"
-                .into(),
-            Some(ended),
-        );
-    }
     let request = Request {
         kept: kept.len(),
         ended: ended.len(),
@@ -287,6 +271,69 @@ pub(crate) async fn route(
         Json(json!({"kept": kept, "ended": ended})),
     )
         .into_response()
+}
+
+/// An accepted restart: runs held, launches held, and the ids of the kernels
+/// to be kept and of those that will end.
+#[cfg(all(unix, feature = "subprocess"))]
+type Accepted<H> = (work::Hold, H, Vec<String>, Vec<String>);
+
+/// Whether to restart now. Decided and held in one step: a run is seen under
+/// way, or begins after the answer and is refused only if it is a yes.
+///
+/// Launches are held only once a first look allows the restart, so a refusal
+/// by that look fails none and a crashed kernel is still restarted. One may
+/// have come in between, so a second look decides.
+///
+/// A look refuses for runs or `busy` kernels, then, without `end_kernels`,
+/// for kernels that `hand_off` (the kept and the ended) can't keep. `busy`
+/// is read before and after `hand_off`: without launches held, a launch may
+/// start or a boot end in between, and such a kernel must count as busy, not
+/// as one that would end.
+#[cfg(all(unix, feature = "subprocess"))]
+fn decide<H>(
+    work: &Work,
+    end_kernels: bool,
+    busy: impl Fn() -> Vec<String>,
+    hand_off: impl Fn() -> (Vec<String>, Vec<String>),
+    hold_launches: impl FnOnce() -> H,
+) -> Result<Accepted<H>, Box<Response>> {
+    let decided = work.hold_if(|runs| {
+        let look = || {
+            let mut unsettled = busy();
+            let (kept, ended) = hand_off();
+            unsettled.extend(busy());
+            if !unsettled.is_empty() || runs.is_some() {
+                unsettled.extend(runs.iter().flatten().cloned());
+                unsettled.sort();
+                unsettled.dedup();
+                return Err(Box::new(refuse(
+                    StatusCode::CONFLICT,
+                    Some("busy"),
+                    "kernels are busy or starting, or cells are queued or a run is under way; \
+                     try again once they are done"
+                        .into(),
+                    Some(unsettled),
+                )));
+            }
+            if !ended.is_empty() && !end_kernels {
+                return Err(Box::new(refuse(
+                    StatusCode::CONFLICT,
+                    Some("would_end"),
+                    "some kernels can't be kept across a restart (on a gateway or a kernel \
+                     provider); pass end_kernels to end them"
+                        .into(),
+                    Some(ended),
+                )));
+            }
+            Ok((kept, ended))
+        };
+        look()?;
+        let launches = hold_launches();
+        let (kept, ended) = look()?;
+        Ok((launches, kept, ended))
+    });
+    decided.map(|(runs, (launches, kept, ended))| (runs, launches, kept, ended))
 }
 
 /// Ask the program whether it can take over from this one: whether it reads
@@ -666,7 +713,7 @@ mod tests {
             run.set_kernel("k");
         }
         drop(run);
-        // The refusals let go of everything.
+        // The refusals held nothing.
         assert_ne!(launch().await, 503);
         assert!(state.restart.work.begin(None).is_some());
 
@@ -710,8 +757,167 @@ mod tests {
         assert_eq!(std::fs::read_to_string(checks).unwrap().lines().count(), 1);
     }
 
+    /// What [`decide`] read and held, in order.
+    #[cfg(all(unix, feature = "subprocess"))]
+    #[derive(Default)]
+    struct Seen(std::cell::RefCell<Vec<&'static str>>);
+
+    #[cfg(all(unix, feature = "subprocess"))]
+    impl Seen {
+        fn add(&self, what: &'static str) {
+            self.0.borrow_mut().push(what);
+        }
+
+        fn count(&self, what: &str) -> usize {
+            self.0.borrow().iter().filter(|&&w| w == what).count()
+        }
+    }
+
+    /// A hold on launches that says when it is let go.
+    #[cfg(all(unix, feature = "subprocess"))]
+    struct Launches<'a>(&'a Seen);
+
+    #[cfg(all(unix, feature = "subprocess"))]
+    impl Drop for Launches<'_> {
+        fn drop(&mut self) {
+            self.0.add("release");
+        }
+    }
+
+    /// [`decide`] on fakes. `busy` and `ended` are asked at each read, with
+    /// its number, from 1.
+    #[cfg(all(unix, feature = "subprocess"))]
+    fn decided<'a>(
+        work: &Work,
+        seen: &'a Seen,
+        end_kernels: bool,
+        busy: impl Fn(usize) -> bool,
+        ended: impl Fn(usize) -> bool,
+    ) -> Result<Accepted<Launches<'a>>, Box<Response>> {
+        let ids = |any: bool, id: &str| any.then(|| id.to_string()).into_iter().collect();
+        decide(
+            work,
+            end_kernels,
+            || {
+                seen.add("busy");
+                ids(busy(seen.count("busy")), "b")
+            },
+            || {
+                seen.add("hand_off");
+                let ended = ended(seen.count("hand_off"));
+                (vec!["kept".to_string()], ids(ended, "e"))
+            },
+            || {
+                seen.add("hold");
+                Launches(seen)
+            },
+        )
+    }
+
+    /// The reason and kernels of a refusal.
+    #[cfg(all(unix, feature = "subprocess"))]
+    async fn refusal<T>(decided: Result<T, Box<Response>>) -> (String, serde_json::Value) {
+        let response = *decided.err().expect("refused");
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let reason = body["reason"].as_str().unwrap().to_string();
+        (reason, body["kernels"].clone())
+    }
+
+    /// A refusal by the first look never holds launches, and lets runs begin.
+    #[cfg(all(unix, feature = "subprocess"))]
+    #[tokio::test]
+    async fn a_refusal_by_the_first_look_holds_no_launches() {
+        for (run, busy, ended, reason, kernels) in [
+            (true, false, false, "busy", json!(["r"])),
+            (false, true, false, "busy", json!(["b"])),
+            (false, false, true, "would_end", json!(["e"])),
+        ] {
+            let work = Work::default();
+            let _run = run.then(|| work.begin(Some("r")).unwrap());
+            let seen = Seen::default();
+            let answer = decided(&work, &seen, false, |_| busy, |_| ended);
+            assert_eq!(refusal(answer).await, (reason.to_string(), kernels));
+            assert_eq!(*seen.0.borrow(), ["busy", "hand_off", "busy"]);
+            assert!(work.begin(None).is_some());
+        }
+    }
+
+    /// The second look comes after the hold on launches; its refusal lets
+    /// that go and lets runs begin. A yes holds both until dropped.
+    #[cfg(all(unix, feature = "subprocess"))]
+    #[tokio::test]
+    async fn launches_are_held_for_a_second_look() {
+        let looked = ["busy", "hand_off", "busy"];
+        let held = [&looked[..], &["hold"], &looked[..]].concat();
+        for (busy, ended, reason) in [(true, false, "busy"), (false, true, "would_end")] {
+            let work = Work::default();
+            let seen = Seen::default();
+            // Nothing is wrong until launches are held.
+            let holds = || seen.count("hold") > 0;
+            let answer = decided(
+                &work,
+                &seen,
+                false,
+                |_| busy && holds(),
+                |_| ended && holds(),
+            );
+            assert_eq!(refusal(answer).await.0, reason);
+            assert_eq!(*seen.0.borrow(), [&held[..], &["release"]].concat());
+            assert!(work.begin(None).is_some());
+        }
+
+        let work = Work::default();
+        let seen = Seen::default();
+        let accepted = decided(&work, &seen, false, |_| false, |_| false).unwrap();
+        assert_eq!(accepted.2, ["kept"]);
+        assert!(accepted.3.is_empty());
+        assert_eq!(*seen.0.borrow(), held);
+        assert!(work.begin(None).is_none(), "runs are held");
+        drop(accepted);
+        assert_eq!(seen.count("release"), 1);
+        assert!(work.begin(None).is_some());
+    }
+
+    /// A kernel that only the read before `hand_off` calls busy (its boot
+    /// ended), or only the one after (its launch began), is busy, not one
+    /// that would end. In either look.
+    #[cfg(all(unix, feature = "subprocess"))]
+    #[tokio::test]
+    async fn a_kernel_busy_on_either_side_of_the_hand_off_is_busy() {
+        for read in 1..=4_usize {
+            let work = Work::default();
+            let seen = Seen::default();
+            let look = read.div_ceil(2);
+            let answer = decided(&work, &seen, false, |n| n == read, |n| n == look);
+            assert_eq!(
+                refusal(answer).await,
+                ("busy".to_string(), json!(["b"])),
+                "busy at read {read}"
+            );
+        }
+    }
+
+    #[cfg(all(unix, feature = "subprocess"))]
+    #[tokio::test]
+    async fn end_kernels_accepts_kernels_that_would_end_but_no_busy_one() {
+        let work = Work::default();
+        let seen = Seen::default();
+        let accepted = decided(&work, &seen, true, |_| false, |_| true).unwrap();
+        assert_eq!(accepted.3, ["e"]);
+        drop(accepted);
+        let answer = decided(&work, &seen, true, |_| true, |_| true);
+        assert_eq!(refusal(answer).await.0, "busy");
+        let _run = work.begin(None).unwrap();
+        let answer = decided(&work, &seen, true, |_| false, |_| true);
+        assert_eq!(refusal(answer).await.0, "busy");
+    }
+
     /// Every way the server runs a notebook's cells counts as under way,
-    /// and is refused while a restart is being decided or done.
+    /// and is refused while runs are held.
     #[tokio::test]
     async fn every_run_is_seen_and_is_refused_while_held() {
         use ganymede_host::Responder;
@@ -722,8 +928,8 @@ mod tests {
         let kernel = state.kernels.start(Some("fake"), None).await.unwrap().id;
         state.kernels.wait_started(&kernel).await.unwrap();
 
-        let (hold, runs) = state.restart.work.hold();
-        assert_eq!(runs, None);
+        assert_eq!(state.restart.work.under_way(), None);
+        let hold = state.restart.work.hold();
         let timeout = Duration::from_secs(20);
         let queued = || {
             crate::execute::run_and_wait(
@@ -779,7 +985,7 @@ mod tests {
         drop(hold);
 
         // Queued cells count under their kernel, until they have all run.
-        let seen = || state.restart.work.hold().1;
+        let seen = || state.restart.work.under_way();
         let run = queued();
         tokio::pin!(run);
         loop {

@@ -318,10 +318,10 @@ the new address and exits without asking it what it kept.
 The server starts again with the arguments it was started with, at the
 same path, so it runs whatever program is there now. Kernel and session
 ids, the port and the token stay, unless the config file changes the
-address or the token. Before it stops anything, it asks that program
-whether it can start with those arguments and the config as it is now,
-open its log file and, for a changed `ip` or `port`, listen there; if not,
-nothing changes. Clients' websockets close and they connect again, and
+address or the token. Before it stops anything, it asks that program whether
+it can start with those arguments and the config as it is now, open its log
+file and, for a changed `ip` or `port`, listen there; if not, nothing
+changes. Clients' websockets close and they connect again, and
 open rooms are saved first. A cell sent on a websocket still open just
 after the restart is accepted isn't refused: the server waits up to 5
 seconds for it, then restarts, and output it sends meanwhile may be lost.
@@ -350,6 +350,15 @@ seconds for it, then restarts, and output it sends meanwhile may be lost.
   `jupyter.host()` again.
 - Only `ganymede serve` does this, not `lab`, `ui`, `mcp` or the apps, and
   not on Windows.
+
+When the restart changes `ip` or `port`, or generates a new token, the server
+prints its new URL. A changed `base_url`, or a token you set in the config
+file, may not be printed.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, which leaves the new URL only in the server's
+> [info file](reference.md#server-info-file).
 
 A Ctrl-C or SIGTERM during a restart stops the server, kernels and all. If
 the new server can't start after all, its kernels end with it.

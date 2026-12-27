@@ -5005,8 +5005,8 @@ mod tests {
         assert_eq!(image(&blocks[1]), ("image/png".to_string(), png));
     }
 
-    /// Scratch runs and "run all" are refused while a restart is being
-    /// decided, "run all" before it restarts the kernel.
+    /// Scratch runs and "run all" are refused while a restart holds runs,
+    /// "run all" before it restarts the kernel.
     #[tokio::test]
     async fn runs_are_refused_while_a_restart_holds_them() {
         use crate::restart::testing;
