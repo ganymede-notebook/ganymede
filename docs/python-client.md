@@ -234,6 +234,10 @@ A kernel has one host comm, so don't open one yourself as well.
 
 ## The device API
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 `await ganymede.device()` is the device that shows the notebook: its
 clipboard, dialogs, pickers, sounds and so on, through the Ganymede app.
 In a browser, the notebook page answers with web APIs.
