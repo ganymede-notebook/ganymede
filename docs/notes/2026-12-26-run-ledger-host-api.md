@@ -24,6 +24,12 @@ The host API has `runs.list` and `runs.get`. They answer what
   under the root is a symlink, since a case-insensitive disk also resolves
   another spelling. It is taken before the notebook is read and again after;
   if the two differ, the record is as for a link out of the root.
+- A run from an open room is of what the room holds, which may be what a link
+  led to earlier. So the room keeps where its path led, taken before and after
+  each read of its file and again after a save, and the run records it only if
+  the disk still says the same. After a rename it is taken only if the file at
+  the new path is what the room read: a relative link moved to another folder
+  leads to another file.
 - A calling notebook is stored as its root and the path under it
   (`caller_root`, `caller_name`; also version 2), and answered as the
   reader's path for it. A version 1 row has only the recording server's API

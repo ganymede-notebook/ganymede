@@ -321,11 +321,11 @@ a notebook is now:
 | Record of | Seen |
 | --- | --- |
 | A notebook inside the `read` grant, with symlinks resolved (for a run, every grant up the chain) | Yes |
-| The caller's own notebook, whatever its grant | Yes |
+| The caller's own notebook, whatever its grant | Yes (a run that went through a symlink, only if the grant covers where it led) |
 | A notebook outside the grant | No |
-| A run that went through a symlink | Only if the grant also covers where the link led then, even after the link is gone. Outside the root, only a grant of the whole root does, and so too when the link was changed while the run loaded the notebook |
+| A run that went through a symlink | Only if the grant also covers where the link led then, even after the link is gone. Outside the root, only a grant of everything (`/`) does, and so too when the link was changed while the run loaded the notebook, or since the open room it ran from last read or saved its file |
 | A file replaced outside Ganymede (`rm` and a new file, `git`) | As the notebook at that path: it keeps its file id, so the earlier runs are still its |
-| A notebook that is gone: deleted, removed outside Ganymede with nothing in its place, or a dangling link | Only if the caller's grants (every one up the chain) cover the whole root. Its last path isn't known, so this holds for one at the caller's own path too |
+| A notebook that is gone: deleted, removed outside Ganymede with nothing in its place, or a dangling link | Only if the caller's grants (every one up the chain) cover its whole root, or its mount. Its last path isn't known, so this holds for one at the caller's own path too |
 | Another server root's notebook | No |
 
 A kernel with no notebook and no grant sees none. A `path` the notebook may

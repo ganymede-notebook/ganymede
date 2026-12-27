@@ -2427,6 +2427,179 @@ async fn a_link_changed_before_the_record_needs_a_grant_of_everything() {
     assert!(sees_run(&r.api(&[""]), &caller, id).await);
 }
 
+impl Recorded {
+    /// Open the room of the notebook at `path`, as a client does, and leave
+    /// it unedited: it stays open for a while.
+    async fn open_room(&self, path: &str) -> String {
+        let url = format!("/api/collaboration/session/{path}");
+        let body = json!({"format": "json", "type": "notebook"});
+        let (status, session) = http(&self.app, "PUT", &url, Some(body)).await;
+        assert!(status == 200 || status == 201, "{status} {session}");
+        let id = format!("json:notebook:{}", session["fileId"].as_str().unwrap());
+        let kernel = self.caller("index.ipynb").await.kernel_id;
+        let url = format!("/api/kernels/{kernel}/execute");
+        // A cell it doesn't have: the room opens, and nothing runs.
+        let body = json!({"document_id": id, "cells": [{"cell_id": "nope"}]});
+        let (status, answer) = http(&self.app, "POST", &url, Some(body)).await;
+        assert_eq!(status, 400, "{answer}");
+        assert_eq!(answer["error"], "cell_not_found");
+        id
+    }
+
+    /// The source `notebooks.read` answers for `path`, from its room.
+    async fn source(&self, caller: &Caller, path: &str) -> String {
+        let read = self.api(&[""]);
+        let got = read
+            .call(caller, "notebooks.read", json!({ "path": path }))
+            .await
+            .unwrap();
+        got.to_string()
+    }
+}
+
+/// Where each record of `db` led, oldest first.
+fn led(db: &std::path::Path) -> Vec<Option<String>> {
+    let db = rusqlite::Connection::open(db).unwrap();
+    let mut rows = db
+        .prepare("SELECT leads_to FROM runs ORDER BY seq")
+        .unwrap();
+    let rows = rows.query_map([], |r| r.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// A run from an open room is of what the room holds, which it read through
+/// a link that an ordinary file has replaced since. The file isn't a
+/// notebook, so the room can't take it in.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_room_opened_through_a_link_now_a_file_needs_a_grant_of_everything() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let link = r.dir.path().join("journal/link.ipynb");
+    std::os::unix::fs::symlink("../journal-private/p.ipynb", &link).unwrap();
+    r.open_room("journal/link.ipynb").await;
+    std::fs::remove_file(&link).unwrap();
+    std::fs::write(&link, "not a notebook").unwrap();
+    let id = r.run("journal/link.ipynb").await;
+    let caller = r.caller("index.ipynb").await;
+    assert!(!sees_run(&r.api(&["journal"]), &caller, &id).await);
+    assert!(sees_run(&r.api(&[""]), &caller, &id).await);
+}
+
+/// The other way around: the room read a file that a link has replaced.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_room_opened_on_a_file_now_a_link_needs_a_grant_of_everything() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let root = r.dir.path();
+    write_cell(root, "journal/b.ipynb", "1");
+    std::fs::write(root.join("journal-private/bad.ipynb"), "not a notebook").unwrap();
+    r.open_room("journal/b.ipynb").await;
+    std::fs::remove_file(root.join("journal/b.ipynb")).unwrap();
+    std::os::unix::fs::symlink("../journal-private/bad.ipynb", root.join("journal/b.ipynb"))
+        .unwrap();
+    let id = r.run("journal/b.ipynb").await;
+    assert_eq!(led(&db), [Some("/".to_string())]);
+    let caller = r.caller("index.ipynb").await;
+    let api = r.api(&["journal", "journal-private"]);
+    assert!(!sees_run(&api, &caller, &id).await);
+}
+
+/// Once the room has reloaded, a run records where the path leads now.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reloaded_room_records_what_is_there_now() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let root = r.dir.path();
+    write_cell(root, "journal-private/q.ipynb", "'from q'");
+    let link = root.join("journal/link.ipynb");
+    std::os::unix::fs::symlink("../journal-private/p.ipynb", &link).unwrap();
+    let caller = r.caller("index.ipynb").await;
+    r.open_room("journal/link.ipynb").await;
+    let reloaded = |text: &'static str| {
+        let (r, caller) = (&r, &caller);
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !r.source(caller, "journal/link.ipynb").await.contains(text) {
+                assert!(Instant::now() < deadline, "the room never read {text}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    std::fs::remove_file(&link).unwrap();
+    write_cell(root, "journal/link.ipynb", "'a file'");
+    reloaded("a file").await;
+    r.run("journal/link.ipynb").await;
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("../journal-private/q.ipynb", &link).unwrap();
+    reloaded("from q").await;
+    r.run("journal/link.ipynb").await;
+    assert_eq!(led(&db), [None, Some("journal-private/q.ipynb".into())]);
+}
+
+/// An open room on an ordinary notebook records no target, also after the
+/// notebook is renamed and after the room has saved it.
+#[tokio::test]
+async fn an_ordinary_notebooks_room_records_no_target() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let id = r.open_room("journal/a.ipynb").await;
+    r.run("journal/a.ipynb").await;
+    r.rename("journal/a.ipynb", "journal/b.ipynb").await;
+    r.run("journal/b.ipynb").await;
+    let kernel = r.caller("index.ipynb").await.kernel_id;
+    let url = format!("/api/kernels/{kernel}/execute");
+    let body = json!({"document_id": id, "cells": "all", "wait": 10});
+    let (status, answer) = http(&r.app, "POST", &url, Some(body)).await;
+    assert_eq!(status, 200, "{answer}");
+    let file = r.dir.path().join("journal/b.ipynb");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("ran_source_hash")
+    {
+        assert!(Instant::now() < deadline, "the room never saved");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    r.run("journal/b.ipynb").await;
+    assert_eq!(led(&db), [None, None, None]);
+}
+
+/// A room takes where its path leads again when the notebook is renamed,
+/// here into a linked folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_room_renamed_into_a_linked_folder_records_where_it_is() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    std::os::unix::fs::symlink("../journal-private", r.dir.path().join("journal/dir")).unwrap();
+    r.open_room("journal/a.ipynb").await;
+    r.rename("journal/a.ipynb", "journal/dir/moved.ipynb").await;
+    r.run("journal/dir/moved.ipynb").await;
+    assert_eq!(led(&db), [Some("journal-private/moved.ipynb".into())]);
+}
+
+/// A relative link renamed into another folder leads to another file,
+/// which the room hasn't read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_renamed_relative_link_is_not_what_its_room_read() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let root = r.dir.path();
+    std::fs::create_dir_all(root.join("journal/sub")).unwrap();
+    std::fs::create_dir_all(root.join("journal/journal")).unwrap();
+    std::fs::write(root.join("journal/journal/a.ipynb"), "not a notebook").unwrap();
+    std::os::unix::fs::symlink("../journal/a.ipynb", root.join("journal/link.ipynb")).unwrap();
+    r.open_room("journal/link.ipynb").await;
+    r.rename("journal/link.ipynb", "journal/sub/link.ipynb")
+        .await;
+    r.run("journal/sub/link.ipynb").await;
+    assert_eq!(led(&db), [Some("/".to_string())]);
+}
+
 /// A kernel with no notebook and no grant sees no record.
 #[tokio::test]
 async fn a_kernel_with_no_grant_sees_no_runs() {
@@ -2443,6 +2616,29 @@ async fn a_kernel_with_no_grant_sees_no_runs() {
     }]);
     api.adopted();
     assert!(!sees_run(&api, &caller, &id).await);
+}
+
+/// A run started by a kernel with no notebook records a notebook's run
+/// with no name.
+#[tokio::test]
+async fn a_run_by_a_kernel_with_no_notebook_names_none() {
+    let (_data, db) = ledger_db();
+    let r = recorded(&db);
+    let kernel = r
+        .state
+        .kernels
+        .start_with_env(Some("fake"), None, None, Vec::new())
+        .await
+        .unwrap();
+    let caller = Caller {
+        kernel_id: kernel.id.clone(),
+    };
+    let api = r.api(&[""]);
+    let params = json!({"path": "journal/a.ipynb"});
+    let ran = api.call(&caller, "notebooks.run", params).await.unwrap();
+    let id = ran["run_id"].as_str().expect("recorded");
+    let (_, record) = http(&r.app, "GET", &format!("/api/runs/{id}"), None).await;
+    assert_eq!(record["caller"], json!({"kind": "notebook"}));
 }
 
 /// Another server's root, recorded in the same database, is not this one's.

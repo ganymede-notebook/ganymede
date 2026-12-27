@@ -51,6 +51,7 @@
 //! one, so they survive restarts, and moved by renames through the
 //! contents API, which also move open rooms.
 
+use crate::ledger::OUTSIDE_ROOT;
 use crate::path_locks::Scope;
 use crate::recovery;
 use crate::routes::{origin_allowed, HttpError, LenientJson};
@@ -1564,10 +1565,66 @@ impl Collab {
             .await;
     }
 
+    /// Where `path` leads, when a symlink under its root makes that another path
+    /// than the one asked for: relative to the root, or [`OUTSIDE_ROOT`] when it
+    /// leads out of it or can't be followed.
+    pub(crate) fn leads_to(&self, path: &str) -> Option<String> {
+        let (mount, rel) = self.resolve_mount(path)?;
+        let root = mount.root.as_deref()?;
+        let rel = ganymede_contents::normalize_api_path(&rel);
+        // A case-insensitive disk also answers another spelling of a name, so
+        // only a link counts: not the root's own, nor a path that merely
+        // resolves to other letters.
+        let mut at = root.to_path_buf();
+        let linked = rel.split('/').any(|part| {
+            at.push(part);
+            // What can't be looked at is followed below, and can't be.
+            !matches!(at.symlink_metadata(), Ok(m) if !m.is_symlink())
+        });
+        if !linked {
+            return None;
+        }
+        let followed = || {
+            let root = std::fs::canonicalize(root).ok()?;
+            let real = std::fs::canonicalize(root.join(&rel)).ok()?;
+            let parts: Option<Vec<&str>> = real
+                .strip_prefix(&root)
+                .ok()?
+                .components()
+                .map(|c| c.as_os_str().to_str())
+                .collect();
+            Some(parts?.join("/"))
+        };
+        match followed() {
+            Some(real) if real == rel => None,
+            Some(real) => Some(real),
+            None => Some(OUTSIDE_ROOT.to_string()),
+        }
+    }
+
+    /// [`Collab::leads_to`] off the async workers.
+    async fn led(self: &Arc<Self>, path: &str) -> Option<String> {
+        let (collab, path) = (self.clone(), path.to_string());
+        tokio::task::spawn_blocking(move || collab.leads_to(&path))
+            .await
+            .unwrap_or_else(|_| Some(OUTSIDE_ROOT.to_string()))
+    }
+
     /// The notebook at `path` as its room has it, with cell ids, when a
     /// room is open on it; `None` otherwise. Opens no room and makes no
     /// file id, so a search can read many notebooks cheaply.
+    #[cfg(test)]
     pub(crate) async fn open_notebook(&self, path: &str) -> Option<Notebook> {
+        Some(self.open_notebook_with_led(path).await?.0)
+    }
+
+    /// [`Collab::open_notebook`], with where the room's path led
+    /// ([`Collab::leads_to`]) when the room last read or wrote its file,
+    /// taken at the same moment.
+    pub(crate) async fn open_notebook_with_led(
+        &self,
+        path: &str,
+    ) -> Option<(Notebook, Option<String>)> {
         let id = self.file_id_of(path).await?;
         let room = self
             .rooms
@@ -1576,12 +1633,9 @@ impl Collab {
             .get(&format!("json:notebook:{id}"))
             .cloned()?;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        room.send(Cmd::With(Box::new(move |room: &mut Room| {
-            let _ = tx.send(room.notebook_with_ids());
-            ganymede_documents::Effects::default()
-        })))
-        .ok()?;
-        rx.await.ok()??.ok()
+        room.send(Cmd::Read(tx)).ok()?;
+        let (nb, led) = rx.await.ok()?;
+        Some((nb?.ok()?, led))
     }
 
     /// The contents root on disk in single-root mode, when the contents are
@@ -1660,6 +1714,8 @@ pub(crate) enum Cmd {
     /// Run a function on the room, as `ganymede mcp` does to read and edit
     /// notebooks.
     With(Box<dyn FnOnce(&mut Room) -> ganymede_documents::Effects + Send>),
+    /// The notebook with its cell ids, and [`Disk::led`].
+    Read(tokio::sync::oneshot::Sender<RoomRead>),
     /// Save now if there are unsaved edits; answered when done.
     Flush(tokio::sync::oneshot::Sender<()>),
     /// Runtime unmount of `mount`: if this room belongs to `mount`, flush
@@ -2544,12 +2600,23 @@ fn write_timeout(len: usize) -> Duration {
     WRITE_TIMEOUT + Duration::from_secs(len as u64 / MIN_WRITE_RATE)
 }
 
+/// What [`Cmd::Read`] answers.
+type RoomRead = (
+    Option<Result<Notebook, ganymede_documents::schema::SchemaError>>,
+    Option<String>,
+);
+
 /// A room's file: what was last read or written, to tell our own writes
 /// from someone else's and to merge theirs.
 struct Disk {
     path: String,
     hash: String,
     last_modified: String,
+    /// The server whose roots `path` is in.
+    collab: Arc<Collab>,
+    /// Where `path` led ([`Collab::leads_to`]) when the file was last read
+    /// or written: a link may have been changed since.
+    led: Option<String>,
     /// The notebook as last read or written: the base of a merge.
     base: Notebook,
     /// The file as last read, when nobody had signed it;
@@ -2589,7 +2656,40 @@ struct Lost {
 /// How many [`Lost`] edits a room holds on to; the oldest go first.
 const MAX_LOST: usize = 20;
 
+/// Where a path led while something was read from it, given where it led
+/// before and after: [`OUTSIDE_ROOT`] when that changed in between, since
+/// what was read may not be what is there now.
+fn read_led(before: Option<String>, after: Option<String>) -> Option<String> {
+    if before == after {
+        after
+    } else {
+        Some(OUTSIDE_ROOT.to_string())
+    }
+}
+
 impl Disk {
+    /// The room's path was renamed: take where it leads now, if what the
+    /// room read is what is there. A relative link moved to another folder
+    /// may lead to another file, which the room hasn't read.
+    async fn moved(&mut self, contents: &dyn Contents) {
+        let before = self.collab.led(&self.path).await;
+        let options = GetOptions {
+            hash: true,
+            ..GetOptions::default()
+        };
+        let hash = contents
+            .get(&self.path, options)
+            .await
+            .ok()
+            .and_then(|m| m.hash);
+        let after = self.collab.led(&self.path).await;
+        self.led = if hash.as_deref() == Some(self.hash.as_str()) {
+            read_led(before, after)
+        } else {
+            Some(OUTSIDE_ROOT.to_string())
+        };
+    }
+
     /// Take in the outputs of the file as last read, when it was unsigned,
     /// leaving out those already in `before` (the file as the room last
     /// read or wrote it), which are the room's own or already counted.
@@ -2648,7 +2748,12 @@ impl std::fmt::Display for LoadError {
     }
 }
 
-async fn load(contents: &dyn Contents, path: &str) -> Result<(Notebook, Disk), LoadError> {
+async fn load(
+    collab: &Arc<Collab>,
+    contents: &dyn Contents,
+    path: &str,
+) -> Result<(Notebook, Disk), LoadError> {
+    let before = collab.led(path).await;
     let model = contents
         .get(
             path,
@@ -2667,6 +2772,7 @@ async fn load(contents: &dyn Contents, path: &str) -> Result<(Notebook, Disk), L
             ),
             message: e.to_string(),
         })?;
+    let led = read_led(before, collab.led(path).await);
     let content = model.content.unwrap_or(Value::Null);
     let signed = is_signed(&content);
     let nb = Notebook::from_value(content).map_err(|e| LoadError {
@@ -2680,6 +2786,8 @@ async fn load(contents: &dyn Contents, path: &str) -> Result<(Notebook, Disk), L
             path: path.to_string(),
             hash: model.hash.unwrap_or_default(),
             last_modified: model.last_modified,
+            collab: collab.clone(),
+            led,
             base: nb,
             read_untrusted,
             untrusted: HashSet::new(),
@@ -2806,7 +2914,7 @@ async fn run_room(
     let mut unlisted: HashSet<ConnId> = HashSet::new();
     let (mut room, mut disk) = match &path {
         None => (Room::transient(), None),
-        Some(path) => match load(contents.as_ref(), path).await {
+        Some(path) => match load(&collab, contents.as_ref(), path).await {
             Ok((nb, mut disk)) => {
                 let mut room = Room::notebook_room(&nb, path);
                 room.saved(0, &disk.hash);
@@ -2965,6 +3073,7 @@ async fn run_room(
                         dispatch(&clients, fx.send);
                         drop(watch.take());
                         watch = collab.watch(&d.path);
+                        d.moved(contents.as_ref()).await;
                         // The lock names the old path, and the room may not
                         // get the new one: save first (#437).
                         save_before_relock(contents.as_ref(), &mut room, d, &clients, &mut last_edit, &mut save_failures).await;
@@ -2988,6 +3097,13 @@ async fn run_room(
                         }
                         close_room(&collab, &room_id, &mut rx, 4404, &reason, &reason);
                         break;
+                    }
+                    Cmd::Read(reply) => {
+                        let led = match &disk {
+                            Some(d) => d.led.clone(),
+                            None => Some(OUTSIDE_ROOT.to_string()),
+                        };
+                        let _ = reply.send((room.notebook_with_ids(), led));
                     }
                     Cmd::With(f) => {
                         let fx = f(&mut room);
@@ -3534,6 +3650,8 @@ async fn try_save(
             Ok(model) => {
                 disk.hash = model.hash.unwrap_or_default();
                 disk.last_modified = model.last_modified;
+                // What was saved is in the file the path leads to.
+                disk.led = disk.collab.led(&disk.path).await;
                 disk.base = nb;
                 if !trusted {
                     tracing::debug!(path = %disk.path, "saved unsigned: outputs from an unsigned file");
@@ -3814,15 +3932,18 @@ async fn reload(
         hash: true,
         ..GetOptions::default()
     };
+    let before = disk.collab.led(&disk.path).await;
     if let Ok(model) = contents.get(&disk.path, stat).await {
         if model.hash.as_deref() == Some(disk.hash.as_str()) {
             disk.last_modified = model.last_modified;
+            disk.led = read_led(before, disk.collab.led(&disk.path).await);
             return Reloaded::default();
         }
     }
-    match load(contents, &disk.path).await {
+    match load(&disk.collab, contents, &disk.path).await {
         Ok((nb, fresh)) => {
             disk.last_modified = fresh.last_modified;
+            disk.led = fresh.led;
             if fresh.hash == disk.hash {
                 return Reloaded::default(); // touched, not changed (or our own write)
             }
@@ -3979,7 +4100,10 @@ mod lock_tests {
         std::fs::write(dir.path().join("a.ipynb"), nb).unwrap();
         let root = dir.path().canonicalize().ok();
         let contents = ganymede_contents::FsContents::new(dir.path(), Default::default()).unwrap();
-        let (loaded, mut disk) = load(&contents, "a.ipynb").await.ok().unwrap();
+        let (loaded, mut disk) = load(&Arc::default(), &contents, "a.ipynb")
+            .await
+            .ok()
+            .unwrap();
         let mut room = Room::notebook_room(&loaded, "a.ipynb");
         room.saved(0, &disk.hash);
         let (_, fx) = room.edit(|txn, roots| {
@@ -4046,7 +4170,10 @@ mod lock_tests {
         let contents = collab.stamping(Arc::new(
             ganymede_contents::FsContents::new(&root, Default::default()).unwrap(),
         ));
-        let (loaded, mut disk) = load(contents.as_ref(), "a.ipynb").await.ok().unwrap();
+        let (loaded, mut disk) = load(&Arc::default(), contents.as_ref(), "a.ipynb")
+            .await
+            .ok()
+            .unwrap();
         let mut room = Room::notebook_room(&loaded, "a.ipynb");
         room.saved(0, &disk.hash);
         room.edit(|txn, roots| {
@@ -4892,7 +5019,8 @@ mod trust_tests {
     }
 
     async fn open(contents: &FsContents) -> (Room, Disk) {
-        let (nb, mut disk) = load(contents, "a.ipynb").await.ok().unwrap();
+        let loaded = load(&Arc::default(), contents, "a.ipynb").await;
+        let (nb, mut disk) = loaded.ok().unwrap();
         let mut room = Room::notebook_room(&nb, "a.ipynb");
         room.saved(0, &disk.hash);
         disk.track(None);
@@ -6336,7 +6464,7 @@ mod recovery_tests {
 
         /// The notebook in a room and its file, with no task running them.
         async fn bare(&self) -> (Room, Disk) {
-            let loaded = load(self.contents.as_ref(), "a.ipynb").await;
+            let loaded = load(&self.collab, self.contents.as_ref(), "a.ipynb").await;
             let (nb, mut disk) = loaded.unwrap_or_else(|e| panic!("{e}"));
             let mut room = Room::notebook_room(&nb, "a.ipynb");
             room.saved(0, &disk.hash);
@@ -7713,5 +7841,198 @@ mod multi_root_tests {
             recovery::list(&store, "b.ipynb").unwrap().is_empty(),
             "clean unmount flush must leave zero recovery copies"
         );
+    }
+}
+
+#[cfg(test)]
+mod leads_to_tests {
+    #[cfg(unix)]
+    use super::{load, reload, save_room, Collab, OUTSIDE_ROOT};
+
+    /// The server doesn't run a notebook through a link out of its root, but
+    /// one may be changed between the load and the record.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_root_leads_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.ipynb"), "").unwrap();
+        std::fs::write(outside.path().join("o.ipynb"), "").unwrap();
+        let link = |to: &std::path::Path, name: &str| {
+            std::os::unix::fs::symlink(to, dir.path().join(name)).unwrap()
+        };
+        link(&outside.path().join("o.ipynb"), "out.ipynb");
+        link("a.ipynb".as_ref(), "in.ipynb");
+        link("nowhere.ipynb".as_ref(), "dangling.ipynb");
+        let root = dir.path().canonicalize().ok();
+        let collab = Collab::new(ganymede_contents::FileIds::in_memory(), root);
+        let led = |path| collab.leads_to(path);
+        assert_eq!(led("a.ipynb"), None);
+        assert_eq!(led("in.ipynb").as_deref(), Some("a.ipynb"));
+        assert_eq!(led("out.ipynb").as_deref(), Some(OUTSIDE_ROOT));
+        assert_eq!(led("dangling.ipynb").as_deref(), Some(OUTSIDE_ROOT));
+    }
+
+    /// Another spelling of a path, as a case-insensitive disk answers, is
+    /// not a link: only a symlink under the root is recorded. Here the other
+    /// spelling is a `..`, which resolves to other text with no link.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_symlink_under_the_root_is_where_a_path_led() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("real/journal")).unwrap();
+        std::fs::write(dir.path().join("real/journal/a.ipynb"), "").unwrap();
+        // The root itself reached through a link doesn't count.
+        let root = dir.path().join("root");
+        std::os::unix::fs::symlink("real", &root).unwrap();
+        let collab = Collab::new(ganymede_contents::FileIds::in_memory(), Some(root));
+        assert_eq!(collab.leads_to("journal/a.ipynb"), None);
+        assert_eq!(collab.leads_to("journal/../journal/a.ipynb"), None);
+    }
+
+    /// Contents whose next read, of the content or only of the hash, is
+    /// followed by the link at `link` being pointed at `to`.
+    #[cfg(unix)]
+    struct Repoint {
+        inner: ganymede_contents::FsContents,
+        link: std::path::PathBuf,
+        /// The new target, and whether to wait for a read of the content.
+        next: std::sync::Mutex<Option<(&'static str, bool)>>,
+    }
+
+    #[cfg(unix)]
+    fn point(link: &std::path::Path, to: &str) {
+        let _ = std::fs::remove_file(link);
+        std::os::unix::fs::symlink(to, link).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[async_trait::async_trait]
+    impl ganymede_contents::Contents for Repoint {
+        async fn get(
+            &self,
+            path: &str,
+            options: ganymede_contents::GetOptions,
+        ) -> ganymede_contents::Result<ganymede_contents::ContentsModel> {
+            let content = options.content;
+            let got = self.inner.get(path, options).await;
+            let due = self
+                .next
+                .lock()
+                .unwrap()
+                .take_if(|(_, only_content)| content || !*only_content);
+            if let Some((to, _)) = due {
+                point(&self.link, to);
+            }
+            got
+        }
+
+        async fn save(
+            &self,
+            path: &str,
+            request: ganymede_contents::SaveRequest,
+        ) -> ganymede_contents::Result<ganymede_contents::ContentsModel> {
+            self.inner.save(path, request).await
+        }
+
+        async fn delete(&self, path: &str) -> ganymede_contents::Result<()> {
+            self.inner.delete(path).await
+        }
+
+        async fn rename(
+            &self,
+            old: &str,
+            new: &str,
+        ) -> ganymede_contents::Result<ganymede_contents::ContentsModel> {
+            self.inner.rename(old, new).await
+        }
+
+        async fn new_untitled(
+            &self,
+            _: &str,
+            _: ganymede_contents::ContentType,
+            _: Option<&str>,
+        ) -> ganymede_contents::Result<ganymede_contents::ContentsModel> {
+            unimplemented!()
+        }
+
+        async fn copy(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> ganymede_contents::Result<ganymede_contents::ContentsModel> {
+            unimplemented!()
+        }
+
+        async fn list_checkpoints(
+            &self,
+            _: &str,
+        ) -> ganymede_contents::Result<Vec<ganymede_contents::Checkpoint>> {
+            unimplemented!()
+        }
+
+        async fn create_checkpoint(
+            &self,
+            _: &str,
+        ) -> ganymede_contents::Result<ganymede_contents::Checkpoint> {
+            unimplemented!()
+        }
+
+        async fn restore_checkpoint(&self, _: &str, _: &str) -> ganymede_contents::Result<()> {
+            unimplemented!()
+        }
+
+        async fn delete_checkpoint(&self, _: &str, _: &str) -> ganymede_contents::Result<()> {
+            unimplemented!()
+        }
+    }
+
+    /// Where a room's path led is not known when it changed while the file
+    /// was read, at a load or at either read of a reload; after a save it is
+    /// where the path leads then.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_room_takes_where_its_path_led_at_each_read_and_save() {
+        use std::collections::HashMap;
+        let nb = r#"{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}"#;
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.ipynb", "b.ipynb", "same.ipynb"] {
+            std::fs::write(dir.path().join(name), nb).unwrap();
+        }
+        let link = dir.path().join("link.ipynb");
+        point(&link, "a.ipynb");
+        let root = dir.path().canonicalize().unwrap();
+        let collab = std::sync::Arc::new(Collab::new(
+            ganymede_contents::FileIds::in_memory(),
+            Some(root.clone()),
+        ));
+        let contents = Repoint {
+            inner: ganymede_contents::FsContents::new(root, Default::default()).unwrap(),
+            link: link.clone(),
+            next: Default::default(),
+        };
+        let load_it = || load(&collab, &contents, "link.ipynb");
+        let unknown = Some(OUTSIDE_ROOT);
+
+        *contents.next.lock().unwrap() = Some(("b.ipynb", true));
+        let (_, disk) = load_it().await.ok().unwrap();
+        assert_eq!(disk.led.as_deref(), unknown, "changed during a load");
+
+        let (nb_read, mut disk) = load_it().await.ok().unwrap();
+        assert_eq!(disk.led.as_deref(), Some("b.ipynb"));
+        let mut room = ganymede_documents::Room::notebook_room(&nb_read, "link.ipynb");
+        room.saved(0, &disk.hash);
+        let clients = HashMap::new();
+
+        // The same content, so only the hash is read.
+        *contents.next.lock().unwrap() = Some(("same.ipynb", false));
+        reload(&contents, &mut room, &mut disk, &clients).await;
+        assert_eq!(disk.led.as_deref(), unknown, "changed during the hash");
+        reload(&contents, &mut room, &mut disk, &clients).await;
+        assert_eq!(disk.led.as_deref(), Some("same.ipynb"));
+
+        point(&link, "a.ipynb");
+        save_room(&contents, &mut room, &mut disk, &clients, true).await;
+        assert_eq!(disk.led.as_deref(), Some("a.ipynb"), "after a save");
     }
 }

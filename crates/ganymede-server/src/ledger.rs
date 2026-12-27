@@ -2526,6 +2526,55 @@ mod tests {
         }
     }
 
+    /// A row that leaves the status asked for, between the batch and the
+    /// read of its record, is left out.
+    #[tokio::test]
+    async fn a_row_whose_status_changes_during_a_read_is_left_out() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db.clone()));
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        let other = Connection::open(&db).unwrap();
+        let mut keep = |_: &Subject| {
+            other
+                .execute("UPDATE runs SET status = 'error'", [])
+                .unwrap();
+            true
+        };
+        let filter = Filter {
+            status: Some("ok".into()),
+            ..any(10)
+        };
+        let page = ledger
+            .list(&roots(&["/r"]), &filter, Some(&mut keep))
+            .unwrap();
+        assert_eq!(page.runs, Vec::<Value>::new());
+    }
+
+    /// A root with no directory has no file to look at: its paths are not
+    /// taken as ones in the working directory.
+    #[tokio::test]
+    async fn a_root_with_no_directory_has_no_file_to_look_at() {
+        let (_dir, db) = temp();
+        let ledger = Arc::new(Ledger::at(db));
+        let ids = Arc::new(FileIds::in_memory());
+        let file_id = ids.index("a.ipynb").0;
+        let mut run = new_run("");
+        run.file_id = file_id;
+        ledger.begin(run).await.unwrap();
+        let root = Root {
+            key: String::new(),
+            mount: String::new(),
+            ids,
+        };
+        let mut asked = Vec::new();
+        let mut keep = |s: &Subject| {
+            asked.push((s.path.map(str::to_string), s.file.map(Path::to_path_buf)));
+            true
+        };
+        ledger.list(&[root], &any(10), Some(&mut keep)).unwrap();
+        assert_eq!(asked, [(Some("a.ipynb".to_string()), None)]);
+    }
+
     /// A row deleted between the reads of one query is left out, not an
     /// error: at either of the times `keep` is asked.
     #[tokio::test]
