@@ -9,11 +9,12 @@ It runs in ipykernel 7, on Python 3.10 or later, and its one dependency is
 ([Pyodide](https://ganymede-server.com/docs/ganymede-ui/python)) comes with
 it.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ## Install
+
+> [!NOTE]
+> **Unreleased.** The apps' Python has the client only in a build of `main`
+> (HEAD), and the latest release attaches no wheel. Until the next release,
+> install it from a checkout.
 
 The Ganymede apps' own Python needs no install: `import ganymede` works
 there, offline, at the app's version.

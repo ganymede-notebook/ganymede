@@ -103,11 +103,6 @@ share (Settings, Shortcuts, links, files), and Tailscale SSH.
   away, or iPadOS ends it, a window opens with them. A second window
   doesn't repeat them. Tabs of a removed folder or machine are left out.
 
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release. There, iPadOS drops the tabs when you swipe the
-  > app away.
-
 - The navigation bar matches the page surface and shows the notebook's
   display title (`metadata.title`, first level-1 heading, or file name
   without its date) beside a **kernel chip** (`dot · language · runs on`,
@@ -229,10 +224,6 @@ folder or machine is gone. A machine that doesn't answer is waited for. A
 link, Shortcut, widget or notification that opens something comes
 first.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release. There, the app always opens on the list.
-
 - **Header:** The navigation bar shows the notebook's display title
   (`metadata.title`, else the first level-1 heading, else the file name
   without a leading date prefix), with a compact save note when edited,
@@ -281,10 +272,6 @@ first.
   Next, Previous, the outline and go to cell select a cell without editing
   it, so the keyboard stays down (with a hardware keyboard, Return edits
   the cell).
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
 
 Terminals and text files cover the screen.
 

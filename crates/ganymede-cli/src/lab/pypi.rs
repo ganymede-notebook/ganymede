@@ -131,6 +131,9 @@ pub(crate) fn agent() -> ureq::Agent {
     )
 }
 
+/// The most time a background request takes.
+pub(crate) const QUICK_LIMIT: Duration = Duration::from_secs(20);
+
 /// [`agent`] with shorter waits, for a request made in the background
 /// that nobody waits on: a server's update check (#956), which must not
 /// hold up the server's exit for long.
@@ -138,7 +141,7 @@ pub(crate) fn quick_agent() -> ureq::Agent {
     agent_with(
         Duration::from_secs(10),
         Duration::from_secs(10),
-        Duration::from_secs(20),
+        QUICK_LIMIT,
     )
 }
 

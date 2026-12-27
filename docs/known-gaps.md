@@ -56,11 +56,6 @@ covers problems with the install itself.
   queues behind the running one. A cell calls the host API with
   `ganymede.host()`
   ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release, where this kernel has no subshells, so it gets no
-  > host API.
 - The **debugger** (`debug_request` on the control channel) is passed
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
@@ -68,10 +63,6 @@ covers problems with the install itself.
 - [The Python client](python-client.md) has no device API: a Python cell
   can't ask the app for the device's features
   ([tlockney/ganymede#1097](https://github.com/tlockney/ganymede/issues/1097)).
-
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
 
 ## Notebooks
 

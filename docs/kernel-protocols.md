@@ -304,11 +304,6 @@ the server checks. The kernel holds no token.
   loop, so a subshell there handles comm messages while a cell awaits,
   and queues cells as the main shell does.
 
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release, where the in-app Python kernel lists no
-  > `kernel subshells` and gets no host comm.
-
 - **Version:** the target name, and `protocol` in `hello`. New methods
   are added to `hello`'s `methods` list, and a client asks `hello` before
   it calls.
@@ -359,7 +354,3 @@ Python comes with it. The device client is
 [`apps/web/packages/device`](https://github.com/tlockney/ganymede/tree/main/apps/web/packages/device).
 [Other kernels](kernels.md) lists what a kernel like ipykernel gets
 without them.
-
-> [!NOTE]
-> **Unreleased.** The Python client is available only from a build of
-> `main` (HEAD), not in the latest release.
