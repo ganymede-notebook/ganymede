@@ -13,6 +13,7 @@ import {
   type DialogRequest,
   type DialogResult,
 } from "../src/browser.ts";
+import { formatPickedDate } from "../src/prompt.ts";
 import { REMOTE_METHODS } from "../src/comm.ts";
 import { createDevice } from "../src/device.ts";
 import { SUPPORT } from "../src/support.ts";
@@ -545,10 +546,10 @@ test("ui.alert, confirm, prompt, actionSheet and pickDate forward requests and f
         max: "2026-12-31T23:59:59.000Z",
       },
     }),
-    { result: "2026-11-04T20:30:00.250Z" },
+    { result: formatPickedDate(new Date("2026-11-04T20:30:00.250Z")) },
   );
   assert.deepEqual(await forward({ id: 10, owner: 1, method: "ui.pickDate", params: { mode: "time" } }), {
-    result: "2026-11-05T08:15:00.000Z",
+    result: formatPickedDate(new Date("2026-11-05T08:15:00.000Z")),
   });
   assert.deepEqual(await forward({ id: 11, owner: 1, method: "ui.pickDate", params: {} }), { result: null });
 
@@ -635,7 +636,7 @@ test("ui.* validates parameters before showing a dialog, and checks odd answers"
   answer = "0050-06-15T12:00:00.000Z";
   assert.deepEqual(
     await forward({ id: 6, owner: 1, method: "ui.pickDate", params: { mode: "date", value: "0050-06-15T12:00:00.000Z" } }),
-    { result: "0050-06-15T12:00:00.000Z" },
+    { result: formatPickedDate(new Date("0050-06-15T12:00:00.000Z")) },
   );
 });
 
@@ -768,4 +769,29 @@ test("createDevice ui.* calls round-trip through browserForward", async () => {
   const date = await device.ui.pickDate({ mode: "datetime", value: new Date("2026-11-01T00:00:00Z") });
   assert.ok(date instanceof Date);
   assert.equal(date.toISOString(), picked.toISOString());
+});
+
+test("ui.pickDate answers with the device's own offset, summer time included", async (t) => {
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  const { env } = fakeBrowser();
+  let answer: DialogResult = null;
+  const forward = browserForward({ env, click: clicker().click, dialog: async () => answer });
+  const pick = async (zoneName: string, given: DialogResult) => {
+    process.env.TZ = zoneName;
+    answer = given;
+    return forward({ id: 1, owner: 1, method: "ui.pickDate", params: { mode: "date" } });
+  };
+  // A Date from the page's picker, and a string from a custom handler.
+  assert.deepEqual(await pick("Europe/Paris", new Date("2026-03-04T23:00:00.000Z")), { result: "2026-03-05T00:00:00.000+01:00" });
+  assert.deepEqual(await pick("Europe/Paris", "2026-07-04T22:00:00.000Z"), { result: "2026-07-05T00:00:00.000+02:00" });
+  assert.deepEqual(await pick("America/New_York", new Date("2026-07-04T22:00:00.000Z")), { result: "2026-07-04T18:00:00.000-04:00" });
+  assert.deepEqual(await pick("Asia/Kolkata", new Date("2026-03-04T18:30:00.000Z")), { result: "2026-03-05T00:00:00.000+05:30" });
+  assert.deepEqual(await pick("UTC", new Date("2026-03-05T00:00:00.000Z")), { result: "2026-03-05T00:00:00.000+00:00" });
+  // Paris kept local mean time, +00:09:21, until 1911: the day picked stays.
+  process.env.TZ = "Europe/Paris";
+  assert.deepEqual(await pick("Europe/Paris", new Date(1900, 4, 5)), { result: "1900-05-05T00:00:00.000+00:09" });
 });

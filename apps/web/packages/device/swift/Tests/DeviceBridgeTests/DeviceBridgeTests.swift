@@ -312,10 +312,28 @@ final class DeviceBridgeTests: XCTestCase {
         let min = isoDate("2026-01-01T00:00:00.000Z")!
         ask(7, "ui.pickDate", ["mode": "date", "min": "2026-01-01T00:00:00.000Z"])
         XCTAssertEqual(presenter.shown.last, .pickDate(title: nil, mode: .date, value: nil, min: min, max: nil))
-        presenter.answer(.date(isoDate("2026-11-04T20:30:00.250Z")!))
-        XCTAssertEqual(replies.last?["result"] as? String, "2026-11-04T20:30:00.250Z")
+        let picked = isoDate("2026-11-04T20:30:00.250Z")!
+        presenter.answer(.date(picked))
+        XCTAssertEqual(replies.last?["result"] as? String, Dialog.formatPickedDate(picked))
         XCTAssertEqual(replies.all.count, 7)
         XCTAssertTrue(replies.all.allSatisfy { JSONSerialization.isValidJSONObject($0) })
+    }
+
+    func testAPickedDateCarriesTheDevicesOffset() throws {
+        let paris = try XCTUnwrap(TimeZone(identifier: "Europe/Paris"))
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let winter = try XCTUnwrap(isoDate("2026-03-04T23:00:00.000Z"))
+        let summer = try XCTUnwrap(isoDate("2026-07-04T22:00:00.000Z"))
+        XCTAssertEqual(Dialog.formatPickedDate(winter, in: paris), "2026-03-05T00:00:00.000+01:00")
+        XCTAssertEqual(Dialog.formatPickedDate(summer, in: paris), "2026-07-05T00:00:00.000+02:00")
+        XCTAssertEqual(Dialog.formatPickedDate(summer, in: newYork), "2026-07-04T18:00:00.000-04:00")
+        XCTAssertEqual(Dialog.formatPickedDate(winter, in: utc), "2026-03-04T23:00:00.000+00:00")
+        // Paris kept local mean time, +00:09:21, until 1911.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = paris
+        let old = try XCTUnwrap(calendar.date(from: DateComponents(year: 1900, month: 5, day: 5)))
+        XCTAssertEqual(Dialog.formatPickedDate(old, in: paris), "1900-05-05T00:00:00.000+00:09")
     }
 
     func testOneDialogAtATime() {

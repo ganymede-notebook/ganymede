@@ -68,6 +68,7 @@ run_case "plugins only"                       $PR true,false,false,false,false p
 run_case "plugin skills"                      $PR true,true,false,false,false plugins/ganymede-journal/skills/journal/SKILL.md
 run_case "python client"                      $PR true,false,false,false,false clients/python/pyproject.toml clients/python/src/ganymede/a.py clients/python/tests/a.py
 run_case "apps' Python client wheel builder" $PR true,false,false,false,false apps/web/scripts/python-client-wheel.ts
+run_case "device support table"                $PR true,false,false,false,false apps/web/packages/device/src/support.ts
 run_case "python client README"               $PR false,false,false,false,false clients/python/README.md
 run_case "container only"                     $PR true,false,false,false,false container/Dockerfile
 run_case "release workflow only"              $PR true,false,false,false,true .github/workflows/release.yml

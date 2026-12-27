@@ -57,7 +57,6 @@ covers problems with the install itself.
   `ganymede.host()`
   ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
 
-  > [!NOTE]
   > **Unreleased.** `ganymede.host()` is available only from a build of
   > `main` (HEAD), not in the latest release.
 
@@ -65,9 +64,15 @@ covers problems with the install itself.
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
   panel itself is untested.
-- [The Python client](python-client.md) has no device API: a Python cell
-  can't ask the app for the device's features
-  ([tlockney/ganymede#1097](https://github.com/tlockney/ganymede/issues/1097)).
+- [The Python client's device API](python-client.md#the-device-api) has
+  only the methods that need no permission. Streams, handles, permissions
+  and the other on-device namespaces (location, notifications, contacts
+  and so on) are for TypeScript cells in the apps
+  ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
+  on the parked list).
+
+  > **Unreleased.** The device API for Python is available only from a build
+  > of `main` (HEAD), not in the latest release.
 
 ## Notebooks
 

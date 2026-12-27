@@ -459,7 +459,6 @@ Terminals and text files cover the screen.
   Python: the notebooks they may read, whether they may edit their own
   cells, and the notebooks they may run.
 
-  > [!NOTE]
   > **Unreleased.** Python cells ask through `ganymede.host()` only in a
   > build of `main` (HEAD), not in the latest release.
 

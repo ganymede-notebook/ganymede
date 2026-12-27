@@ -93,6 +93,25 @@ function localDate(y: number, m: number, d: number, hh: number, mm: number, ss: 
   return parsed;
 }
 
+/**
+ * `ui.pickDate`'s answer: the instant, written with this device's own UTC
+ * offset at that instant (`2026-03-05T00:00:00.000+01:00`), so a kernel in
+ * another time zone can read the day and time picked. UTC is `+00:00`:
+ * a `Z` is what older apps answered in every zone.
+ */
+export function formatPickedDate(date: Date): string {
+  // The local fields as they are, not the instant moved by the offset:
+  // an old local mean time offset has seconds, which getTimezoneOffset
+  // drops, and midnight would fall on the day before.
+  const fields = new Date(0);
+  fields.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  fields.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+  const local = fields.toISOString().slice(0, -1);
+  const offset = -Math.trunc(date.getTimezoneOffset());
+  const size = Math.abs(offset);
+  return `${local}${offset < 0 ? "-" : "+"}${pad2(Math.floor(size / 60))}:${pad2(size % 60)}`;
+}
+
 /** Clamps `date` into `[min, max]` when the bounds are ordered. */
 export function clampDate(date: Date, min?: Date, max?: Date): Date {
   if (min && max && min.getTime() > max.getTime()) return date;

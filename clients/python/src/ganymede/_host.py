@@ -5,8 +5,8 @@ The API follows cdp-kernel's ``jupyter.host()``. This package loads after the
 kernel starts, so it opens the comm itself, and also takes the server's own
 open if that arrives once the target is registered.
 
-Comm messages arrive on a subshell's thread in ipykernel, so what they
-resolve is handed to the loop that waits for it.
+What waiting for a reply takes is in ``_comm``, which the device client
+shares.
 """
 
 from __future__ import annotations
@@ -14,12 +14,15 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
-import sys
 import threading
 from functools import partial
 from typing import Any
 
 import comm
+
+from ._comm import data_of, lacks_subshells, take, wake
+from ._comm import settle as _settle
+from ._comm import wait as _wait
 
 TARGET = "ganymede.host.v1"
 _CODES = frozenset(
@@ -27,8 +30,6 @@ _CODES = frozenset(
 )
 # How long to wait before opening again after the server said ``taken``.
 _RETRY = 0.05
-# How often a wait wakes the loop, so that an interrupt lands: see _wait().
-_WAKE = 0.1
 
 
 class HostError(Exception):
@@ -126,32 +127,8 @@ async def host(*, timeout: float = 1.0) -> Host | None:
         await asyncio.sleep(_RETRY)
 
 
-async def _wait(future: asyncio.Future, timeout: float | None) -> bool:
-    """Whether ``future`` was done within ``timeout``. It is not cancelled.
-
-    ipykernel's interrupt is a signal handler that queues a callback on the
-    loop without waking it. A loop asleep until a reply would not run it, so
-    this wakes the loop now and then.
-    """
-    loop = asyncio.get_running_loop()
-    deadline = None if timeout is None else loop.time() + timeout
-    while True:
-        step = _WAKE if deadline is None else max(0, min(_WAKE, deadline - loop.time()))
-        done, _ = await asyncio.wait({future}, timeout=step)
-        if done or (deadline is not None and loop.time() >= deadline):
-            return bool(done)
-
-
 def _require_subshells() -> None:
-    ipython = sys.modules.get("IPython")
-    shell = None if ipython is None else ipython.get_ipython()
-    kernel = getattr(shell, "kernel", None)
-    # The apps' Python has a stand-in ``ipykernel`` with no ``kernelbase``.
-    base = sys.modules.get("ipykernel.kernelbase")
-    if base is None or not isinstance(kernel, base.Kernel):
-        return
-    # ipykernel 6 has no such property.
-    if not getattr(kernel, "_supports_kernel_subshells", False):
+    if lacks_subshells():
         raise HostError(
             "unavailable",
             "the host API needs kernel subshells, which this ipykernel doesn't have: "
@@ -181,12 +158,7 @@ def _open() -> None:
 
 def _opened(channel: Any, msg: Any) -> None:
     """The server opened the comm."""
-    _adopt(channel, _data(msg), ours=False)
-
-
-def _data(msg: Any) -> dict[str, Any]:
-    data = msg.get("content", {}).get("data")
-    return data if isinstance(data, dict) else {}
+    _adopt(channel, data_of(msg), ours=False)
 
 
 def _adopt(channel: Any, data: Any, ours: bool) -> None:
@@ -202,25 +174,20 @@ def _adopt(channel: Any, data: Any, ours: bool) -> None:
             old.comm.close()
         if data is not None:
             link.host = _host_of(link, data)
-        # In place of on_msg: comm runs IPython's pre_execute and post_execute
-        # around that callback. A reply mid-cell would run matplotlib's
-        # post_execute, which shows and closes the cell's figures, and the
-        # output goes to the reply, not the cell. Closing has no such wrapper.
-        channel.handle_msg = partial(_received, link)
-        channel.on_close(partial(_closed, link))
+        take(channel, partial(_received, link), partial(_closed, link))
         if link.host is not None:
-            _wake(link.host)
+            wake(_waiters, link.host)
 
 
 def _received(link: _Link, msg: Any) -> None:
-    data = _data(msg)
+    data = data_of(msg)
     with _lock:
         if "hello" in data:
             hello = _host_of(link, data["hello"])
             if hello is not None:
                 link.host = hello
                 if _link is link:
-                    _wake(hello)
+                    wake(_waiters, hello)
             return
         call = data.get("id")
         waiting = link.pending.pop(call, None) if isinstance(call, int) else None
@@ -240,7 +207,7 @@ def _received(link: _Link, msg: Any) -> None:
 
 def _closed(link: _Link, msg: Any) -> None:
     global _link, _no_server
-    reason = _data(msg).get("error")
+    reason = data_of(msg).get("error")
     with _lock:
         _end(link, f"host comm closed: {reason}" if isinstance(reason, str) else "host comm closed")
         if _link is not link:
@@ -248,12 +215,12 @@ def _closed(link: _Link, msg: Any) -> None:
         _link = None
         if link.host is None:
             if reason == "taken":
-                _wake(_TAKEN)
+                wake(_waiters, _TAKEN)
                 return
             # Whoever was there closed the comm this package opened: no server.
             if link.ours:
                 _no_server = True
-        _wake(None)
+        wake(_waiters, None)
 
 
 def _end(link: _Link, message: str) -> None:
@@ -262,32 +229,6 @@ def _end(link: _Link, message: str) -> None:
     while link.pending:
         _, waiting = link.pending.popitem()
         _settle(*waiting, error=HostError("disconnected", message))
-
-
-def _wake(value: Any) -> None:
-    for waiter in list(_waiters):
-        _waiters.discard(waiter)
-        _settle(*waiter, result=value)
-
-
-def _settle(
-    loop: asyncio.AbstractEventLoop,
-    future: asyncio.Future,
-    result: Any = None,
-    error: Exception | None = None,
-) -> None:
-    """Resolves ``future`` on its loop, from any thread."""
-
-    def done() -> None:
-        if future.done():
-            return
-        if error is None:
-            future.set_result(result)
-        else:
-            future.set_exception(error)
-
-    if not loop.is_closed():  # A closed loop has nothing waiting on it.
-        loop.call_soon_threadsafe(done)
 
 
 def _host_of(link: _Link, data: Any) -> Host | None:
@@ -351,7 +292,9 @@ class Host:
         link = self._link
         params = {} if params is None else params
         try:
-            json.dumps(params, allow_nan=False)
+            # As it goes on the socket: a lone surrogate has no UTF-8.
+            message = {"method": method, "params": params}
+            json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
         except (TypeError, ValueError) as err:
             raise HostError("failed", f"cannot send {method}: {err}") from None
         loop = asyncio.get_running_loop()
