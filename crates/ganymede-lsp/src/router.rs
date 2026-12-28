@@ -9,15 +9,16 @@
 //! one the server gets. Notifications go to every client, as before.
 //!
 //! The server is initialized once, however many clients say they are the
-//! first. The first `initialize` goes to it, one that arrives before the
-//! handshake is over is held, and the first `initialized` goes to it; every
-//! later one is dropped. From then on an `initialize` is answered here with
-//! the server's one result, under the client's own id. A server can't take a
-//! second handshake: ruff exits if anything but `initialized` follows its
-//! answer, and refuses another `initialize` once it runs. An error answer
-//! isn't kept, and the next held `initialize` is sent. A client that leaves
-//! in the middle of the handshake doesn't stop it: the relay still takes the
-//! answer and sends `initialized` itself.
+//! first. The first `initialize` goes to it, and one that arrives before it
+//! is answered is held. When the server's success answer comes, the relay
+//! sends `initialized` itself, then answers the client that asked and those
+//! held; from then on an `initialize` is answered here with the server's one
+//! result, under the client's own id. Every client's own `initialized` is
+//! dropped. A server can't take a second handshake: ruff exits if anything
+//! but `initialized` follows its answer, and refuses another `initialize`
+//! once it runs. Nor can the handshake wait on a client, which may leave or
+//! go silent. An error answer goes to the client that asked and isn't kept,
+//! and the next held `initialize` is sent.
 //!
 //! The answer to `initialize` also says which position encoding the server
 //! chose, which the relay's document copy counts in (see `documents.rs`).
@@ -73,11 +74,8 @@ enum Handshake {
     #[default]
     NotAsked,
     /// The `initialize` with the relay's id `ours` isn't answered yet.
-    /// `owner` is the client that sent it, while it is connected.
-    Asked { ours: u64, owner: Option<u64> },
-    /// The server answered `owner`, and waits for `initialized`.
-    Answered { owner: u64, result: Value },
-    /// `initialized` went to the server.
+    Asked { ours: u64 },
+    /// The server answered, and was sent `initialized`.
     Done { result: Value },
 }
 
@@ -158,10 +156,8 @@ impl Router {
                     _ => None,
                 }
             }
-            (None, Some(m)) if m == "initialized" => {
-                self.initialized(message);
-                None
-            }
+            // The relay sends the server its own.
+            (None, Some(m)) if m == "initialized" => None,
             (None, Some(m)) if m == "$/cancelRequest" => {
                 let theirs = obj.get("params").and_then(|p| p.get("id")).cloned()?;
                 let held = self
@@ -197,7 +193,7 @@ impl Router {
     fn initialize(&mut self, client: u64, id: Value, request: Value) -> Option<String> {
         match &self.handshake {
             Handshake::NotAsked => Some(self.ask(client, id, request)),
-            Handshake::Asked { .. } | Handshake::Answered { .. } => {
+            Handshake::Asked { .. } => {
                 self.held.push_back(Held {
                     client,
                     id,
@@ -216,37 +212,16 @@ impl Router {
     fn ask(&mut self, client: u64, id: Value, mut request: Value) -> String {
         self.next += 1;
         self.pending.insert(self.next, (client, id, None));
-        self.handshake = Handshake::Asked {
-            ours: self.next,
-            owner: Some(client),
-        };
+        self.handshake = Handshake::Asked { ours: self.next };
         if let Some(request) = request.as_object_mut() {
             request.insert("id".into(), self.next.into());
         }
         request.to_string()
     }
 
-    /// `initialized`, from a client or the relay: for the server when it
-    /// waits for one, and dropped otherwise.
-    fn initialized(&mut self, message: String) {
-        if let Handshake::Answered { result, .. } = &self.handshake {
-            let result = result.clone();
-            self.finish(message, result);
-        }
-    }
-
-    /// Sends `initialized`, then answers those held.
-    fn finish(&mut self, initialized: String, result: Value) {
-        self.outbox.push(Out::Server(initialized));
-        for held in self.held.drain(..) {
-            self.outbox
-                .push(Out::Client(held.client, answer(&held.id, &result)));
-        }
-        self.handshake = Handshake::Done { result };
-    }
-
-    /// The server answered the `initialize` it was sent.
-    fn handshake_answered(&mut self, result: Option<Value>, owner: Option<u64>, clients: &[u64]) {
+    /// The server answered the `initialize` it was sent. The client that
+    /// sent it gets the answer as any response, after what is queued here.
+    fn handshake_answered(&mut self, result: Option<Value>) {
         let Some(result) = result else {
             // Not kept: the next one held has its turn.
             self.handshake = Handshake::NotAsked;
@@ -261,12 +236,13 @@ impl Router {
             .and_then(|c| c.get("positionEncoding"))
             .and_then(Value::as_str);
         self.encoding = Encoding::from_lsp(chosen);
-        match owner {
-            Some(owner) => self.handshake = Handshake::Answered { owner, result },
-            // With no one left, the process is ending.
-            None if clients.is_empty() => {}
-            None => self.finish(our_initialized(), result),
+        // Ahead of every answer, so no request comes before it.
+        self.outbox.push(Out::Server(initialized()));
+        for held in self.held.drain(..) {
+            self.outbox
+                .push(Out::Client(held.client, answer(&held.id, &result)));
         }
+        self.handshake = Handshake::Done { result };
     }
 
     /// Where a message from the server goes. `clients` are the clients
@@ -292,12 +268,10 @@ impl Router {
             // A response: to the client whose request it answers.
             (Some(id), false) => {
                 let ours = id.as_u64();
-                match self.handshake {
-                    Handshake::Asked { ours: asked, owner } if ours == Some(asked) => {
-                        let result = obj.get("result").filter(|r| !r.is_null()).cloned();
-                        self.handshake_answered(result, owner, clients);
-                    }
-                    _ => {}
+                if matches!(self.handshake, Handshake::Asked { ours: asked } if ours == Some(asked))
+                {
+                    let result = obj.get("result").filter(|r| !r.is_null()).cloned();
+                    self.handshake_answered(result);
                 }
                 let Some((client, theirs, mark)) = ours.and_then(|ours| self.pending.remove(&ours))
                 else {
@@ -360,19 +334,11 @@ impl Router {
         self.encoding
     }
 
-    /// `client` left: answers to its requests go nowhere, what the server
-    /// asked of it is asked of the next client in `remaining`, and the
-    /// handshake it was doing goes on without it.
+    /// `client` left: answers to its requests go nowhere, and what the
+    /// server asked of it is asked of the next client in `remaining`.
     pub fn disconnect(&mut self, client: u64, remaining: &[u64]) -> Vec<(u64, Arc<str>)> {
         self.pending.retain(|_, (c, _, _)| *c != client);
         self.held.retain(|h| h.client != client);
-        match &mut self.handshake {
-            Handshake::Asked { owner, .. } if *owner == Some(client) => *owner = None,
-            Handshake::Answered { owner, .. } if *owner == client && !remaining.is_empty() => {
-                self.initialized(our_initialized());
-            }
-            _ => {}
-        }
         let Some(&next) = remaining.first() else {
             self.asked.retain(|_, (c, _)| *c != client);
             return Vec::new();
@@ -395,8 +361,8 @@ fn answer(id: &Value, result: &Value) -> Arc<str> {
         .into()
 }
 
-/// The `initialized` the relay sends for a client that left.
-fn our_initialized() -> String {
+/// The `initialized` the relay sends the server.
+fn initialized() -> String {
     json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}).to_string()
 }
 
@@ -702,48 +668,40 @@ mod tests {
     }
 
     fn relays_initialized() -> (u64, Value) {
-        (0, serde_json::from_str(&our_initialized()).unwrap())
+        (0, serde_json::from_str(&initialized()).unwrap())
     }
 
     #[test]
     fn one_handshake_reaches_the_server() {
         let mut r = Router::default();
         let first = sent(init(&mut r, 1, 7));
-        // Before the answer, and before `initialized`: held.
+        // Before the answer: held.
         assert_eq!(init(&mut r, 2, 8), None);
-        let (client, m) = to(r.server_message(&ok(&first["id"]), &[1, 2, 3]));
-        assert_eq!((client, m["id"].clone()), (1, json!(7)));
         assert_eq!(init(&mut r, 3, 9), None);
         assert_eq!(outbox(&mut r), []);
-        // The first `initialized` goes on, ahead of the held answers.
-        assert_eq!(r.client_message(1, INITIALIZED.into()), None);
+        // The answer: `initialized` to the server, ahead of the held answers.
+        let (client, m) = to(r.server_message(&ok(&first["id"]), &[1, 2, 3]));
+        assert_eq!((client, m["id"].clone()), (1, json!(7)));
         assert_eq!(
             outbox(&mut r),
-            [
-                (0, serde_json::from_str(INITIALIZED).unwrap()),
-                kept(2, 8),
-                kept(3, 9)
-            ]
+            [relays_initialized(), kept(2, 8), kept(3, 9)]
         );
-        // Every later one is dropped.
-        assert_eq!(r.client_message(2, INITIALIZED.into()), None);
-        assert_eq!(outbox(&mut r), []);
         // A later client is answered here, with its own id.
         assert_eq!(init(&mut r, 4, 2), None);
         assert_eq!(outbox(&mut r), [kept(4, 2)]);
     }
 
     #[test]
-    fn initialized_waits_for_the_answer() {
+    fn a_clients_initialized_is_dropped() {
         let mut r = Router::default();
         assert_eq!(r.client_message(1, INITIALIZED.into()), None);
-        assert_eq!(outbox(&mut r), []);
         let first = sent(init(&mut r, 1, 7));
-        assert_eq!(r.client_message(2, INITIALIZED.into()), None);
+        assert_eq!(r.client_message(1, INITIALIZED.into()), None);
         assert_eq!(outbox(&mut r), []);
-        to(r.server_message(&ok(&first["id"]), &[1, 2]));
-        r.client_message(1, INITIALIZED.into());
-        assert_eq!(outbox(&mut r).len(), 1);
+        to(r.server_message(&ok(&first["id"]), &[1]));
+        assert_eq!(outbox(&mut r), [relays_initialized()]);
+        assert_eq!(r.client_message(1, INITIALIZED.into()), None);
+        assert_eq!(outbox(&mut r), []);
     }
 
     #[test]
@@ -760,8 +718,7 @@ mod tests {
         assert_eq!(out[0].1["params"], json!({"c": 2}));
         let (client, m) = to(r.server_message(&ok(&out[0].1["id"]), &[1, 2, 3]));
         assert_eq!((client, m["id"].clone()), (2, json!(8)));
-        r.client_message(2, INITIALIZED.into());
-        assert_eq!(outbox(&mut r)[1], kept(3, 9));
+        assert_eq!(outbox(&mut r), [relays_initialized(), kept(3, 9)]);
         // With nothing held, the next to ask goes to the server.
         let mut r = Router::default();
         let first = sent(init(&mut r, 1, 7));
@@ -783,16 +740,6 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_leaves_before_initialized_is_finished_for() {
-        let mut r = Router::default();
-        let first = sent(init(&mut r, 1, 7));
-        init(&mut r, 2, 8);
-        to(r.server_message(&ok(&first["id"]), &[1, 2]));
-        r.disconnect(1, &[2]);
-        assert_eq!(outbox(&mut r), [relays_initialized(), kept(2, 8)]);
-    }
-
-    #[test]
     fn a_client_that_leaves_before_an_error_passes_the_turn() {
         let mut r = Router::default();
         let first = sent(init(&mut r, 1, 7));
@@ -801,6 +748,22 @@ mod tests {
         r.server_message(&refused(&first["id"]), &[2]);
         let out = outbox(&mut r);
         assert_eq!(out[0].1["params"], json!({"c": 2}), "{out:?}");
+    }
+
+    /// Two tabs number alike: a cancel forgets only the sender's.
+    #[test]
+    fn a_cancel_forgets_the_senders_held_request() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        init(&mut r, 2, 8);
+        init(&mut r, 3, 8);
+        let cancel = json!({"method": "$/cancelRequest", "params": {"id": 8}});
+        assert_eq!(r.client_message(3, cancel.to_string()), None);
+        let cancelled = outbox(&mut r);
+        assert_eq!(cancelled.len(), 1, "{cancelled:?}");
+        assert_eq!(cancelled[0].0, 3);
+        to(r.server_message(&ok(&first["id"]), &[1, 2, 3]));
+        assert_eq!(outbox(&mut r), [relays_initialized(), kept(2, 8)]);
     }
 
     #[test]
@@ -822,7 +785,6 @@ mod tests {
             )]
         );
         to(r.server_message(&ok(&first["id"]), &[1, 3, 4]));
-        r.client_message(1, INITIALIZED.into());
         let out = outbox(&mut r);
         assert_eq!(out[1..], [kept(4, 10)], "{out:?}");
     }
@@ -832,7 +794,7 @@ mod tests {
         let mut r = Router::default();
         let first = sent(init(&mut r, 1, 7));
         to(r.server_message(&ok(&first["id"]), &[1]));
-        r.client_message(1, INITIALIZED.into());
+        r.take_outbox();
         r.restart();
         assert_eq!(r.encoding(), Encoding::Utf16);
         assert_eq!(outbox(&mut r), []);

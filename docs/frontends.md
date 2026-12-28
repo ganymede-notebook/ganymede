@@ -255,18 +255,21 @@ texts, and the server has the one changed last. Each editor gets the
 answers to its own requests (hover, completion) and not another tab's,
 and a question from the server (its configuration) is put to one editor.
 
-The server is initialized once. The first editor's `initialize` and
-`initialized` reach it, one that connects meanwhile waits, and each later
-editor is answered with the server's first result, so two tabs opened
-together on a server that isn't running yet both work. An error answer
-isn't kept, and the next waiting editor's `initialize` is tried. What the
+The server is initialized once. The first editor's `initialize` reaches it,
+one that connects before the answer waits, and each later editor is
+answered with the server's first result, so two tabs opened together on a
+server that isn't running yet both work. The relay sends `initialized`
+itself and drops the editors' own, so no editor can hold up the others. An
+error answer isn't kept, and the next waiting editor's `initialize` is
+tried. What the
 server answered was for the first editor's capabilities.
 
 Diagnostics about an open document are about the text the server has, so
 they go to the editors with that text, each with its own version number,
 and to editors that haven't opened the document. An editor that joins with
 that text, or catches up to it, gets the last ones at once, without the
-server sending them again.
+server sending them again. A tab whose text differs from the one the server
+has now gets no new marks until its next edit or request about the document.
 
 A request about a document from a tab whose text the server doesn't
 have (hover or completion in one of two tabs that don't share edits)

@@ -9,8 +9,8 @@
 //!
 //! Each configured server runs as one process shared by every client of
 //! it: started when the first client connects, ended when the last one
-//! leaves. The server is initialized once, and later clients are answered
-//! with its result. Notifications from the server go to every client,
+//! leaves. The relay initializes the server once, and later clients are
+//! answered with its result. Notifications from the server go to every client,
 //! diagnostics about an open document only to those whose text it is; a
 //! response goes only to the client whose request it answers, and a request
 //! from the server is asked of one client (see `router.rs`). The server
@@ -499,7 +499,6 @@ impl Session {
         for (client, message) in st.router.disconnect(id, &remaining) {
             st.send(client, message);
         }
-        st.flush();
         if st.clients.is_empty() {
             if let Some(r) = st.running.take() {
                 r.kill();

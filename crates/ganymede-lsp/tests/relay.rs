@@ -748,6 +748,22 @@ async fn clients_starting_together_share_one_handshake() {
     assert_eq!(seen(&mut c).await, json!(["initialize", "initialized"]));
 }
 
+/// The tab that started the handshake stays but says nothing more: the
+/// server has its `initialized` from the relay, and the other tabs their
+/// answers.
+#[tokio::test]
+async fn a_silent_client_blocks_no_one() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("strict", &["perl", "-e", STRICT], false)]);
+    let mut a = m.connect("strict").unwrap();
+    let mut b = m.connect("strict").unwrap();
+    a.send(initialize()).await;
+    b.send(initialize()).await;
+    answered(&parsed(next(&mut a).await));
+    answered(&parsed(next(&mut b).await));
+    assert_eq!(seen(&mut b).await, json!(["initialize", "initialized"]));
+}
+
 /// The tab that started the handshake leaves in the middle of it: the
 /// relay finishes it for the tab that waits.
 #[tokio::test]
@@ -809,6 +825,97 @@ async fn diagnostics_follow_each_clients_text() {
     assert_eq!(version(next(&mut a).await), 4);
     b.send(change(9, "two")).await;
     assert_eq!(version(next(&mut b).await), 9);
+}
+
+/// A `publishDiagnostics` for `uri`. Sent by a client, `ANSWERS` echoes it
+/// as a server's.
+fn published(uri: &str, version: i64) -> String {
+    json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+        "params": {"uri": uri, "version": version, "diagnostics": []}})
+    .to_string()
+}
+
+fn opened(uri: &str, version: i64) -> String {
+    json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": uri, "languageId": "fake", "version": version, "text": "a\n"}}})
+    .to_string()
+}
+
+#[tokio::test]
+async fn diagnostics_count_as_the_servers_last_message() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("answers", &["perl", "-e", ANSWERS], false)]);
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    let last = || m.status()["sessions"]["answers"]["last_server_message_at"].clone();
+    let mut a = m.connect("answers").unwrap();
+    a.send(opened(&uri, 0)).await;
+    assert!(next(&mut a).await.unwrap().contains("didOpen"));
+    let before = last();
+    a.send(published(&uri, 0)).await;
+    assert!(next(&mut a).await.unwrap().contains("publishDiagnostics"));
+    assert_ne!(last(), before);
+}
+
+/// What a new server says of a document no client of it has opened yet
+/// isn't judged by what the old server's clients had open.
+#[tokio::test]
+async fn a_new_servers_diagnostics_are_not_judged_by_the_old_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("answers", &["perl", "-e", ANSWERS], false)]);
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    let mut old = m.connect("answers").unwrap();
+    old.send(opened(&uri, 5)).await;
+    assert!(next(&mut old).await.unwrap().contains("didOpen"));
+    old.send(r#"{"jsonrpc":"2.0","method":"quit"}"#.into())
+        .await;
+    assert_eq!(next(&mut old).await, None);
+
+    let mut new = m.connect("answers").unwrap();
+    // Older than the old table's version 5.
+    new.send(published(&uri, 0)).await;
+    let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+    new.send(ping.into()).await;
+    assert_eq!(next(&mut new).await, Some(published(&uri, 0)));
+}
+
+/// What a stopped server still says of an open document doesn't reach the
+/// clients of the next.
+#[tokio::test]
+async fn a_stopped_servers_last_diagnostics_go_nowhere() {
+    let root = tempfile::tempdir().unwrap();
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    // Echoes, and publishes once more on the way out.
+    let script = r#"
+        $| = 1;
+        my $ghost = '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"URI","diagnostics":[]}}';
+        sub ghost { print "Content-Length: " . length($ghost) . "\r\n\r\n" . $ghost; exit }
+        $SIG{TERM} = \&ghost;
+        my $b;
+        while (sysread(STDIN, $b, 4096)) { syswrite(STDOUT, $b) }
+        ghost();
+    "#
+    .replace("URI", &uri);
+    let m = manager(root.path(), &[("ghost", &["perl", "-e", &script], false)]);
+    let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+    // Kept, so the document stays in the table.
+    let mut a = m.connect("ghost").unwrap();
+    a.send(opened(&uri, 0)).await;
+    assert!(next(&mut a).await.unwrap().contains("didOpen"));
+    m.shutdown_all();
+    let mut b = m.connect("ghost").unwrap();
+    // Nothing to poll for: the stopped server's words must not arrive.
+    tokio::time::sleep(Duration::from_secs(1)).await; // allow-sleep: waits to see nothing
+    b.send(ping.into()).await;
+    assert_eq!(next(&mut b).await.as_deref(), Some(ping));
 }
 
 /// What a stopped server still says doesn't reach the clients of the next.

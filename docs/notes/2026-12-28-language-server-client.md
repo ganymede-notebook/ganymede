@@ -21,7 +21,8 @@ answer, so two tabs opening on a cold server killed it, and once it runs it
 refuses a second `initialize`.
 
 - `router.rs` initializes the process once and answers later clients with
-  the kept result. A client that leaves mid-handshake is finished for.
+  the kept result. The relay sends `initialized` itself when the server
+  answers, so a client that leaves or goes silent holds up no one.
 - `documents.rs` sends diagnostics about an open document only to the
   clients whose text the server has, in their own versions, and keeps the
   last for a client that joins or catches up.
