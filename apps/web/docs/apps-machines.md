@@ -77,6 +77,7 @@ password:
   Server** works as saved: the check goes through the app's own
   connection, so save the remote first.
   Changing only **Sign in with** reconnects the machine.
+
 - **JupyterHub.** A JupyterHub server works as a token remote: use the
   single-user server's URL, `https://hub.example/user/<name>/` (a Hub under a
   prefix, or a named server, works too). In **Add Remote** or **Edit Remote**,
