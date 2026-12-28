@@ -10,6 +10,7 @@ import { editLink } from "./editlink.ts";
 import { type Group, groups, uiUnplaced } from "./levels.ts";
 import { writeLlms } from "./llms.ts";
 import { notesPlugin } from "./notes.ts";
+import { outputsPlugin } from "./outputs.ts";
 import { themedImages, writeThemedSvgs } from "./themed.ts";
 
 const repo = "https://github.com/ganymede-notebook/ganymede";
@@ -120,9 +121,10 @@ export default defineConfig({
     },
   },
   // Swap in a theme component that folds the "On this page" outline; see
-  // theme/OutlineItem.vue. notesPlugin builds the development log page.
+  // theme/OutlineItem.vue. notesPlugin builds the development log page, and
+  // outputsPlugin shows what a page's examples gave.
   vite: {
-    plugins: [notesPlugin(docsDir)],
+    plugins: [notesPlugin(docsDir), outputsPlugin(docsDir)],
     resolve: {
       alias: [
         {

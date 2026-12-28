@@ -64,6 +64,17 @@ test("only HTML that can't run anything leaves the frame", () => {
   assert.match(show("<b>x</b>"), /<pre>a &lt;b&gt;&#10;&#10;c<\/pre><\/div>$/);
 });
 
+test("a TeX output renders as MathML, on one line", () => {
+  const show = (tex) => output({ output_type: "display_data", data: { "text/latex": tex, "text/plain": "source" } }, "p", new Map());
+  assert.match(show("$$\\frac{a}\n{b}$$"), /^<div class="nb-output nb-math" v-pre><span class="katex"><math [^>]*display="block"[^\n]*<mfrac>[^\n]*<\/div>$/);
+  const inline = show(["area $x^2$ <b>,\n", "\n", "$y$"]);
+  assert.equal(inline.match(/<math /g).length, 2);
+  assert.ok(!/display="block"|<b>|\n/.test(inline));
+  assert.throws(() => show("$$\\frac{a$$"), /KaTeX/);
+  assert.match(show("price \\$5 and \\$10"), />price \$5 and \$10<\/div>$/);
+  assert.match(show("$\\$5$ or $$\\$6$$"), /<mi[^>]*>\$<\/mi><mn>5<\/mn>.* or .*display="block".*<mi[^>]*>\$<\/mi><mn>6<\/mn>/);
+});
+
 test("titleOf", () => {
   assert.equal(titleOf(nb([{ cell_type: "markdown", source: "text\n# Start Here\n" }]), "01 Start Here.ipynb"), "Start Here");
   assert.equal(titleOf(nb([]), "02 Web APIs.ipynb"), "Web APIs");

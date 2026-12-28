@@ -17,6 +17,13 @@ test("the API guide shows what its cells gave", () => {
   assert.match(markdown, /sent a press of Send from the view/);
 });
 
+test("the in-app Python page shows what the client's calls gave", () => {
+  const { markdown } = pageOf(read("python.md"), "python.md");
+  assert.ok(!/^```python cell/m.test(markdown));
+  assert.match(markdown, /^```text\nweekday_drop = -0\.19\n/m);
+  assert.match(markdown, /<caption>Crossings<\/caption>/);
+});
+
 test("a page that names no notebook is as written", () => {
   const source = read("device.md");
   assert.deepEqual(pageOf(source, "device.md"), { markdown: source, files: new Map() });

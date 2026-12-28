@@ -15,6 +15,7 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
+    "katex": "^0.19.4",
     "medium-zoom": "^1.1.2",
     "vitepress": "^1.6.4"
   },

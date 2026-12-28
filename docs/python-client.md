@@ -1,3 +1,4 @@
+<!-- notebook: notebooks/python-client.ipynb -->
 # The Python client
 
 `ganymede` is a small Python package for Ganymede's
@@ -53,7 +54,7 @@ wheel from a path or a URL.
 with no parameters, or a notebook you opened yourself, gives `{}`. A
 `GANYMEDE_PARAMS` that isn't a JSON object raises `ValueError`.
 
-```python
+```python cell
 import ganymede
 
 params = ganymede.params()
@@ -62,6 +63,7 @@ days = params.get("days", 30)
 print(counter, days)
 ```
 
+That is with no parameters.
 `ganymede execute report.ipynb -p counter="2nd Ave" -p days=7` prints:
 
 ```text
@@ -70,7 +72,7 @@ print(counter, days)
 
 ## Named results
 
-```python
+```python cell
 ganymede.result("weekday_drop", -0.19)
 ```
 
@@ -92,7 +94,7 @@ JSON form raises `TypeError`. In a plain script, with no IPython shell,
 
 ## Tables
 
-```python
+```python cell
 import pandas as pd
 
 df = pd.DataFrame({
@@ -233,6 +235,15 @@ if h.has("runs.list"):
         if page["next"] is None:
             break
         query["cursor"] = page["next"]
+```
+
+After three runs of `journal/fremont.ipynb` with other parameters, it
+prints:
+
+```text
+2026-12-28T17:14:48.052000Z {'weekday_drop': -0.24}
+2026-12-28T17:14:46.621000Z {'weekday_drop': -0.21}
+2026-12-28T17:14:45.176000Z {'weekday_drop': -0.19}
 ```
 
 `h.runs.get({"id": run_id})` answers one record, such as that of the

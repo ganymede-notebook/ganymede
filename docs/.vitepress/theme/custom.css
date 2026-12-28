@@ -93,6 +93,16 @@ html,
   scrollbar-color: var(--vp-c-divider) transparent;
 }
 
+/* TeX output, as MathML. */
+.vp-doc .nb-math {
+  overflow-x: auto;
+  font-size: 1.15em;
+}
+/* On the left, as the other outputs are. */
+.vp-doc .nb-math math[display="block"] {
+  width: max-content;
+}
+
 /* Notebook outputs on the example pages (docs/scripts/fetch-examples.mjs).
    Outputs were drawn for a light notebook, so they keep a light panel in
    both themes. */
