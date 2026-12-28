@@ -28,7 +28,7 @@ which it is by default. iPad and iPhone send none.
 From ganymede-ui 0.7.0 on, the Mac app checks for a newer release, on by
 default (once a day in 0.7.0–0.17.1; every hour from 0.19.0 on): it
 downloads the release feed from GitHub
-(`github.com/tlockney/ganymede/releases/latest/download/appcast.xml`,
+(`github.com/ganymede-notebook/ganymede/releases/latest/download/appcast.xml`,
 or `releases/download/main-build/appcast.xml` if you choose the Bleeding
 edge release channel in Settings > General > Updates)
 and sends nothing about you, your Mac or your notebooks. The request

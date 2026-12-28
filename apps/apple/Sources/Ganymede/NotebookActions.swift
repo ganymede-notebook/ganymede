@@ -2,7 +2,7 @@ import Foundation
 
 /// The app's notebook operations, for Shortcuts (`NotebookIntents`) and the
 /// `ganymede://` URLs (#301, #302, #303). They match the server's MCP tools
-/// (crates/ganymede-server/src/mcp.rs in tlockney/ganymede) and take their
+/// (crates/ganymede-server/src/mcp.rs in ganymede-notebook/ganymede) and take their
 /// names, so Shortcuts, URLs and agents offer one set of operations:
 /// `notebooks_list`, `notebook_read`, `cell_run`, `notebook_run_all` and
 /// `kernel_control`. Opening a notebook is the app's own (a window), not a

@@ -70,7 +70,7 @@ for one instead, over a Jupyter comm, and the app answers it for the
 notebook window that ran the cell:
 
 ```ts
-import { connectDevice } from 'https://raw.githubusercontent.com/tlockney/ganymede/main/apps/web/packages/device/src/comm.ts';
+import { connectDevice } from 'https://raw.githubusercontent.com/ganymede-notebook/ganymede/main/apps/web/packages/device/src/comm.ts';
 const device = await connectDevice(jupyter.comm);
 await device.clipboard.writeText('from the server');
 ```

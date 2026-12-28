@@ -951,7 +951,7 @@ does that by default once the kernel lists `kernel subshells`
 frontend that sends comms on the main shell, `connectDevice` awaited in
 a cell resolves after `timeoutMs` to a device whose calls reject
 `unavailable`
-(tlockney/cdp-kernel#417). An interrupt doesn't cancel a call by itself;
+(ganymede-notebook/cdp-kernel#417). An interrupt doesn't cancel a call by itself;
 pass `{ signal: jupyter.signal }` (cdp-kernel 0.8.0), which an interrupt
 aborts, or a signal of your own.
 

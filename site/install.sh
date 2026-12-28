@@ -11,7 +11,7 @@
 
 set -eu
 
-REPO=https://github.com/tlockney/ganymede
+REPO=https://github.com/ganymede-notebook/ganymede
 # Where releases are downloaded from; the CI test points it at a local
 # directory (file://...).
 BASE=${GANYMEDE_DOWNLOAD_BASE:-$REPO/releases/download}

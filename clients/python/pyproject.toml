@@ -17,7 +17,7 @@ classifiers = ["Framework :: Jupyter", "Typing :: Typed"]
 
 [project.urls]
 Documentation = "https://ganymede-server.com/docs/python-client"
-Source = "https://github.com/tlockney/ganymede/tree/main/clients/python"
+Source = "https://github.com/ganymede-notebook/ganymede/tree/main/clients/python"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ganymede"]

@@ -1,10 +1,10 @@
 # Ganymede's app
 
-[The app](https://github.com/tlockney/ganymede/tree/main/apps) is Ganymede's own
+[The app](https://github.com/ganymede-notebook/ganymede/tree/main/apps) is Ganymede's own
 notebook app: JupyterLab's notebook in a smaller, Mac-style window. It is
 a client of the same API as JupyterLab and VS Code, so it runs against
 Ganymede, against `jupyter_server`, or with no server at all. It is early
-software; its [issues](https://github.com/tlockney/ganymede/issues)
+software; its [issues](https://github.com/ganymede-notebook/ganymede/issues)
 list what doesn't work yet.
 
 There are three ways to run it, and they differ in where notebooks live
@@ -50,11 +50,11 @@ download from ganymede-ui's releases, later ones from Ganymede's.
 
 The app runs Ganymede inside its own process and shows ganymede-ui in a
 web view, so there is nothing else to install or start. It is built from
-the [`apps/apple/`](https://github.com/tlockney/ganymede/tree/main/apps/apple)
+the [`apps/apple/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/apple)
 folder and isn't in the App Store:
 
 - **Mac** (macOS 26 or later, Apple silicon). Each
-  [Ganymede release](https://github.com/tlockney/ganymede/releases/latest)
+  [Ganymede release](https://github.com/ganymede-notebook/ganymede/releases/latest)
   attaches `Ganymede-macOS-<version>.zip`, an app signed with a
   Developer ID and notarized. Unzip it and move `Ganymede.app` to
   Applications. The app checks GitHub for updates every hour; Settings ›
@@ -63,7 +63,7 @@ folder and isn't in the App Store:
 - **iPad and iPhone** (iPadOS and iOS 26 or later). Each release goes to
   TestFlight for a small group of internal testers; it isn't open to
   others yet. Otherwise build it from source with Xcode; the
-  [`apps/apple/` README](https://github.com/tlockney/ganymede/tree/main/apps/apple#build)
+  [`apps/apple/` README](https://github.com/ganymede-notebook/ganymede/tree/main/apps/apple#build)
   has the steps.
 
 ![The Ganymede Mac app in light mode: a warm cream sidebar with Files, Find, Running, Recents, Journals, and Reference tabs, a toolbar with the notebook title, TypeScript kernel button, Notebook and Journal switch, and orange Run capsule, a custom tab strip, a bottom status bar, and the Fremont Bridge bike-commute journal open.](images/apps/mac-light.png)

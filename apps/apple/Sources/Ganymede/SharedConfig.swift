@@ -346,7 +346,7 @@ enum SharedConfig {
         do {
             let file = try store.read()
             // No keys: `.full`, what the bundled ganymede's background server
-            // does (tlockney/ganymede#1114: `--role background` serves MCP
+            // does (ganymede-notebook/ganymede#1114: `--role background` serves MCP
             // unless `mcp_enabled = false`).
             var loaded = settings(from: file)
             if !defaults.bool(forKey: migratedKey) {

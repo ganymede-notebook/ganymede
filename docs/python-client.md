@@ -26,13 +26,13 @@ ganymede-client` by name. Each release attaches its wheel, with a
 release's version in place of both `X.Y.Z`:
 
 ```sh
-~/.local/share/venvs/python3/bin/pip install https://github.com/tlockney/ganymede/releases/download/vX.Y.Z/ganymede_client-X.Y.Z-py3-none-any.whl
+~/.local/share/venvs/python3/bin/pip install https://github.com/ganymede-notebook/ganymede/releases/download/vX.Y.Z/ganymede_client-X.Y.Z-py3-none-any.whl
 ```
 
 Or install it from a checkout:
 
 ```sh
-git clone https://github.com/tlockney/ganymede
+git clone https://github.com/ganymede-notebook/ganymede
 ~/.local/share/venvs/python3/bin/pip install ./ganymede/clients/python
 ```
 
@@ -41,7 +41,7 @@ With uv, use `uv pip install --python ~/.local/share/venvs/python3
 sets up that environment. pip also takes a URL:
 
 ```sh
-pip install "ganymede-client @ git+https://github.com/tlockney/ganymede#subdirectory=clients/python"
+pip install "ganymede-client @ git+https://github.com/ganymede-notebook/ganymede#subdirectory=clients/python"
 ```
 
 `pip wheel --no-deps ./clients/python` builds a wheel, and pip installs a

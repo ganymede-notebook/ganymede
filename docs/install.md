@@ -419,7 +419,7 @@ curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --main
 
 Every push to `main` that changes code, other than a release commit,
 builds the release targets and replaces the files of the
-[`main-build`](https://github.com/tlockney/ganymede/releases/tag/main-build)
+[`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build)
 prerelease. Its `ganymede --version` names the commit, such as
 `ganymede 0.5.0+main.0123456789ab`. The archives are named
 `ganymede-main-<target>` and carry checksums and a build provenance
@@ -437,13 +437,13 @@ Releases attach a prebuilt archive per platform: Linux (x86_64,
 aarch64), macOS (aarch64, x86_64), and Windows (x86_64), each with a
 `.sha256` beside it, `SHA256SUMS` for all of them, and a build
 provenance attestation. Get one from the
-[releases page](https://github.com/tlockney/ganymede/releases), or do what
+[releases page](https://github.com/ganymede-notebook/ganymede/releases), or do what
 the install script does. This downloads the latest release, checks its
 SHA-256, and installs `ganymede` into `~/.local/bin`:
 
 ```sh
 VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
-  https://github.com/tlockney/ganymede/releases/latest | sed 's|.*/v||')
+  https://github.com/ganymede-notebook/ganymede/releases/latest | sed 's|.*/v||')
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)                TARGET=x86_64-unknown-linux-gnu ;;
   Linux-aarch64 | Linux-arm64) TARGET=aarch64-unknown-linux-gnu ;;
@@ -453,8 +453,8 @@ case "$(uname -s)-$(uname -m)" in
 esac
 NAME=ganymede-$VERSION-$TARGET
 cd "$(mktemp -d)"
-curl -fsSLO "https://github.com/tlockney/ganymede/releases/download/v$VERSION/$NAME.tar.gz"
-curl -fsSLO "https://github.com/tlockney/ganymede/releases/download/v$VERSION/$NAME.tar.gz.sha256"
+curl -fsSLO "https://github.com/ganymede-notebook/ganymede/releases/download/v$VERSION/$NAME.tar.gz"
+curl -fsSLO "https://github.com/ganymede-notebook/ganymede/releases/download/v$VERSION/$NAME.tar.gz.sha256"
 sha256sum -c "$NAME.tar.gz.sha256" 2>/dev/null || shasum -a 256 -c "$NAME.tar.gz.sha256"
 tar -xzf "$NAME.tar.gz"
 mkdir -p ~/.local/bin && install -m 755 "$NAME/ganymede" ~/.local/bin/
@@ -471,9 +471,9 @@ puts `ganymede.exe` in `%LOCALAPPDATA%\Programs\ganymede`, which it adds
 to your user `PATH`:
 
 ```powershell
-$Version = (Invoke-RestMethod https://api.github.com/repos/tlockney/ganymede/releases/latest).tag_name.TrimStart("v")
+$Version = (Invoke-RestMethod https://api.github.com/repos/ganymede-notebook/ganymede/releases/latest).tag_name.TrimStart("v")
 $Name = "ganymede-$Version-x86_64-pc-windows-msvc"
-$Base = "https://github.com/tlockney/ganymede/releases/download/v$Version"
+$Base = "https://github.com/ganymede-notebook/ganymede/releases/download/v$Version"
 Set-Location (New-Item -ItemType Directory -Force "$env:TEMP\$Name")
 Invoke-WebRequest "$Base/$Name.zip" -OutFile "$Name.zip"
 Invoke-WebRequest "$Base/$Name.zip.sha256" -OutFile "$Name.zip.sha256"
@@ -512,16 +512,20 @@ workflow from the commit the release's tag points at. With the
 [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify "$NAME.tar.gz" --repo tlockney/ganymede
+gh attestation verify "$NAME.tar.gz" --repo ganymede-notebook/ganymede
 ```
 
-It succeeds only for an archive built by `tlockney/ganymede`'s own
+It succeeds only for an archive built by `ganymede-notebook/ganymede`'s own
 release workflow, and prints the ref and commit it was built from. A
 release may be built from its tag or from its release commit's push to
 `main`, so check the commit: it is the one the tag points at
 (`git rev-parse vX.Y.Z^{commit}` in a clone). A
 [main build](#latest-main-build)'s attestation names a commit no release tag
 points at.
+
+The repository moved to `ganymede-notebook` after 0.25.0. For 0.25.0 and
+earlier, GitHub keeps the attestations under the previous owner: use
+`--owner tlockney` in place of `--repo ganymede-notebook/ganymede`.
 
 ### In a container
 
@@ -534,6 +538,11 @@ amd64 and arm64:
 ```sh
 docker run --rm -p 8888:8888 -v "$PWD:/notebooks" ghcr.io/tlockney/ganymede
 ```
+
+> [!NOTE]
+> **Unreleased.** Releases after 0.25.0 publish the image as
+> `ghcr.io/ganymede-notebook/ganymede`. The old address keeps the images
+> through 0.25.0 and gets no new ones.
 
 It runs `ganymede lab --root-dir /notebooks` on port 8888, so it serves `/notebooks`, here the current
 directory. Open the URL it prints with `127.0.0.1` in place of
@@ -556,7 +565,7 @@ add `--build-arg GANYMEDE_SOURCE=checkout` to build the checkout itself.
 With a Rust toolchain ([rustup](https://rustup.rs)):
 
 ```sh
-cargo install --git https://github.com/tlockney/ganymede ganymede-cli
+cargo install --git https://github.com/ganymede-notebook/ganymede ganymede-cli
 ganymede --version
 ```
 

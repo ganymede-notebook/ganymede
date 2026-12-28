@@ -35,7 +35,7 @@ Jupyter server that speaks the same REST and websocket API.
   `ServiceManager` and doesn't know the difference. This is how the
   browser mode works (see
   [In-page server and kernels](#in-page-server-and-kernels)).
-- **cdp-kernel** ([tlockney/cdp-kernel](https://github.com/tlockney/cdp-kernel))
+- **cdp-kernel** ([ganymede-notebook/cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel))
   is a TypeScript and JavaScript kernel. Its browser build runs the kernel
   in the page with no Node or Deno, and is the default in-page kernel.
 - **React** draws the app around the notebook (sidebar, toolbar, sheets),
@@ -583,7 +583,7 @@ own process and shows this web app in a `WKWebView`:
 ![The app process: SwiftUI, the Ganymede server from GanymedeFFI, and a web view showing ganymede-ui](images/apple-app.svg)
 
 - `GanymedeFFI.xcframework` is
-  [`crates/ganymede-ffi`](https://github.com/tlockney/ganymede/tree/main/crates/ganymede-ffi)
+  [`crates/ganymede-ffi`](https://github.com/ganymede-notebook/ganymede/tree/main/crates/ganymede-ffi)
   built for macOS and iOS. Its C API takes the server config as JSON (the
   keys of `ganymede.toml`), starts the server, and returns its URL with a
   token. `ServerHost.swift` wraps it.
@@ -736,7 +736,7 @@ start.
 ("TypeScript (cdp-kernel, in app)") and `python` ("Python (Pyodide, in
 app)") — with the embedded server through ganymede-ffi's
 `ganymede_kernel_register` (Ganymede's
-[in-app kernel design](https://github.com/tlockney/ganymede/blob/main/docs/in-app-kernel.md),
+[in-app kernel design](https://github.com/ganymede-notebook/ganymede/blob/main/docs/in-app-kernel.md),
 ganymede#266) each time the server starts (and with a verified Mac
 background server over its kernel provider socket). The server then starts,
 messages, interrupts (over the control channel), restarts and stops each

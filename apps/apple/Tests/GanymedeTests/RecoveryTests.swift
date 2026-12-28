@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 
 /// iOS Simulator verification for embedded `ServerHost` container paths and
-/// room recovery copies (tlockney/ganymede#957, #960).
+/// room recovery copies (ganymede-notebook/ganymede#957, #960).
 final class RecoveryTests: XCTestCase {
     private var root: URL!
     private var web: URL!
@@ -157,9 +157,9 @@ final class RecoveryTests: XCTestCase {
         if probeStatus == 404 {
             initialHost.stop()
             if probeText.contains("this server keeps no recovery copies") {
-                XCTFail("Recovery routes exist (tlockney/ganymede#960) but no recovery directory was configured on iOS: \(probeText)")
+                XCTFail("Recovery routes exist (ganymede-notebook/ganymede#960) but no recovery directory was configured on iOS: \(probeText)")
             }
-            throw XCTSkip("Room recovery routes require tlockney/ganymede#960 (>= v0.17.0); current embedded server returned 404.")
+            throw XCTSkip("Room recovery routes require ganymede-notebook/ganymede#960 (>= v0.17.0); current embedded server returned 404.")
         }
         XCTAssertEqual(probeStatus, 200, probeText)
 

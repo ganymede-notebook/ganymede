@@ -68,7 +68,7 @@ covers problems with the install itself.
   only the methods that need no permission. Streams, handles, permissions
   and the other on-device namespaces (location, notifications, contacts
   and so on) are for TypeScript cells in the apps
-  ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
+  ([ganymede-notebook/ganymede#1325](https://github.com/ganymede-notebook/ganymede/issues/1325),
   on the parked list).
 
   > **Unreleased.** The device API for Python is available only from a build

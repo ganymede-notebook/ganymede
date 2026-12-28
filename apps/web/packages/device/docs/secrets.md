@@ -16,7 +16,7 @@ with access granted per notebook and per name.
   that name. Never over a remote kernel.
 - Settings lists each secret with the notebooks that may read it and
   when each last read it. Access drops for a notebook that changed
-  outside the app or is gone, as host grants do (tlockney/ganymede#767)
+  outside the app or is gone, as host grants do (ganymede-notebook/ganymede#767)
   and kept answers will (ganymede-ui#584). Long-unused secrets are
   flagged for deletion.
 - A later "project" grouping, if wanted, grants several names at once;
@@ -175,7 +175,7 @@ mechanism (#584 has since landed, including file stamps with size,
 modification time and inode, refreshed on the app's own saves and via the
 server write observer in #949/#969). What this note relies on is that each
 kept row stores what the app last saw of the file, refreshed on the app's
-own saves, and that the stamp includes the inode, as tlockney/ganymede#827
+own saves, and that the stamp includes the inode, as ganymede-notebook/ganymede#827
 does for host grants (size, modification time and inode). Size and
 modification time alone miss a file replaced by one of the same size
 with its time set back, which git and archive tools can do; #584's body

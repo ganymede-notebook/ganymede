@@ -33,7 +33,7 @@ const out = join(docs, "cell-api");
 
 const sources = [
   {
-    repo: "tlockney/cdp-kernel",
+    repo: "ganymede-notebook/cdp-kernel",
     env: "CDP_KERNEL_DIR",
     docs: "docs/",
     // Its docs site: guides link there rather than to GitHub.
@@ -50,7 +50,7 @@ const sources = [
   },
   {
     // The device package, in this tree.
-    repo: "tlockney/ganymede",
+    repo: "ganymede-notebook/ganymede",
     local: join(docs, ".."),
     docs: "apps/web/packages/device/docs/",
     files: { "apps/web/packages/device/docs/reference.md": "device.md" },

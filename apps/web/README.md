@@ -1,6 +1,6 @@
 # ganymede-ui
 
-A standalone notebook app for [Ganymede](https://github.com/tlockney/ganymede),
+A standalone notebook app for [Ganymede](https://github.com/ganymede-notebook/ganymede),
 built on JupyterLab's notebook packages used directly as libraries, with Vite, styled to look like a macOS app, and
 installable as a PWA. Kernels run either on a Ganymede server or in the
 browser.
@@ -11,7 +11,7 @@ JupyterLite's JavaScript kernel, and Python via Pyodide. Started in
 [tlockney/research](https://github.com/tlockney/research) and moved here with
 its history.
 
-[![Apps CI](https://github.com/tlockney/ganymede/actions/workflows/apps.yml/badge.svg)](https://github.com/tlockney/ganymede/actions/workflows/apps.yml)
+[![Apps CI](https://github.com/ganymede-notebook/ganymede/actions/workflows/apps.yml/badge.svg)](https://github.com/ganymede-notebook/ganymede/actions/workflows/apps.yml)
 
 | Light                                                                                                                                                                                                                                          | Dark                                                                        |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -50,11 +50,11 @@ against a real server.
 
 ## Download the Mac app
 
-- [Latest release](https://github.com/tlockney/ganymede/releases/latest):
+- [Latest release](https://github.com/ganymede-notebook/ganymede/releases/latest):
   download `Ganymede-macOS-<version>.zip` from the release's assets.
-- [Latest build of `main`](https://github.com/tlockney/ganymede/releases/download/main-build/Ganymede-macOS.zip):
+- [Latest build of `main`](https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip):
   a direct download from the
-  [`main-build`](https://github.com/tlockney/ganymede/releases/tag/main-build)
+  [`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build)
   prerelease, rebuilt on each push to `main` that changes the app.
 
 Both are signed and notarized apps that run the Ganymede server in their
@@ -236,7 +236,7 @@ Collapse all closes them. Neither touches the expression result.
 
 > [!NOTE]
 > Memory needs a Ganymede with the metrics endpoint
-> (tlockney/ganymede#361), which is 0.6.0 or later.
+> (ganymede-notebook/ganymede#361), which is 0.6.0 or later.
 
 Each running kernel shows its memory beside its name, from the server's
 jupyter-resource-usage endpoint, updated every few seconds while the
@@ -606,7 +606,7 @@ It is a prototype. What it doesn't do yet, or does roughly:
 - **The iPad and iPhone app** is on TestFlight for internal testers
   only, not the App Store.
 
-[Issues](https://github.com/tlockney/ganymede/issues) has the full list.
+[Issues](https://github.com/ganymede-notebook/ganymede/issues) has the full list.
 
 ## How it fits together
 
@@ -661,4 +661,4 @@ step, what was checked, and what broke.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the commands (checks, tests,
 end-to-end tests, releases) and how changes are made. Work is tracked in
-[issues](https://github.com/tlockney/ganymede/issues).
+[issues](https://github.com/ganymede-notebook/ganymede/issues).

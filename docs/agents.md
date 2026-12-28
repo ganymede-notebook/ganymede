@@ -19,7 +19,7 @@ The agent's tool is [nb-cli](https://github.com/jupyter-ai-contrib/nb-cli)
 (`nb`), a notebook CLI built for agents. It is a client of the Jupyter
 API, so it works against `ganymede serve` with no changes on either
 side. It was tested with nb-cli 0.0.10 on cdp-kernel and ipykernel
-([`validation/nb-cli.sh`](https://github.com/tlockney/ganymede/blob/main/validation/nb-cli.sh)).
+([`validation/nb-cli.sh`](https://github.com/ganymede-notebook/ganymede/blob/main/validation/nb-cli.sh)).
 
 ![An agent journaling into a notebook. A coding agent such as Claude Code runs nb (nb-cli), which adds and edits cells through ganymede serve's document room (or, on a server without rooms, its contents API) and runs them through the execute API (or the kernel websocket). ganymede serve writes the notebook file in the root dir and keeps one kernel per notebook, so state carries across nb execute calls. You open the same notebook in JupyterLab, VS Code or ganymede-ui: with document rooms you see the agent's cells arrive live, otherwise after a reload.](images/agents/journaling.svg)
 
@@ -77,7 +77,7 @@ cdp-kernel and by hand on ipykernel. Two nb-cli 0.0.10 quirks on it:
 - `nb execute` leaves out `execute_result` outputs (a cell's last
   expression), because nb-cli reads their integer `execution_count` as
   a float and drops the output
-  ([#296](https://github.com/tlockney/ganymede/issues/296)). The output
+  ([#296](https://github.com/ganymede-notebook/ganymede/issues/296)). The output
   is in the notebook, and `nb read` shows it once the file is saved.
   Printed output is not affected.
 
@@ -140,7 +140,7 @@ runnable from the top (a title that states the goal, one question per
 section, a finding after each result, fixing a step in place, recording
 steps outside the kernel, a clean run at the end) are written once, in
 the ganymede-journal plugin's
-[`journal` skill](https://github.com/tlockney/ganymede/blob/main/plugins/ganymede-journal/skills/journal/SKILL.md).
+[`journal` skill](https://github.com/ganymede-notebook/ganymede/blob/main/plugins/ganymede-journal/skills/journal/SKILL.md).
 The skill names the MCP tools; with nb-cli the same conventions hold. Fix
 a failed cell with `nb cell update --cell-index N` and run it again
 rather than appending a copy, record steps outside the kernel as below,

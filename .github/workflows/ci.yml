@@ -388,7 +388,7 @@ jobs:
           python-version: "3.13"
       - name: Install cdp-kernel from main, and the reference implementation
         run: |
-          git clone --depth 1 https://github.com/tlockney/cdp-kernel "$RUNNER_TEMP/cdp-kernel"
+          git clone --depth 1 https://github.com/ganymede-notebook/cdp-kernel "$RUNNER_TEMP/cdp-kernel"
           cd "$RUNNER_TEMP/cdp-kernel"
           git log -1 --format='cdp-kernel main at %H'
           npm ci

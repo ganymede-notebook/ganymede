@@ -9,7 +9,7 @@ user guide, which goes on in the pages listed below;
 ## Install
 
 - **Mac** (macOS 26 or later, Apple silicon): each
-  [Ganymede release](https://github.com/tlockney/ganymede/releases) from
+  [Ganymede release](https://github.com/ganymede-notebook/ganymede/releases) from
   0.24.0 on (0.3.0 to 0.23, each
   [ganymede-ui release](https://github.com/tlockney/ganymede-ui/releases))
   attaches `Ganymede-macOS-<version>.zip`, an app signed with a

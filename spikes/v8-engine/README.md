@@ -1,16 +1,16 @@
 # V8 engine spike
 
-A spike for [#646](https://github.com/tlockney/ganymede/issues/646): is
+A spike for [#646](https://github.com/ganymede-notebook/ganymede/issues/646): is
 V8 without JIT (through [rusty_v8](https://github.com/denoland/rusty_v8))
 small and fast enough to be the in-app kernel's engine on iPad and
-iPhone ([#266](https://github.com/tlockney/ganymede/issues/266))? Nothing
+iPhone ([#266](https://github.com/ganymede-notebook/ganymede/issues/266))? Nothing
 here ships, and nothing in Ganymede depends on it: it is its own Cargo
 workspace and its own workflow (`.github/workflows/v8-spike.yml`).
 
 The apps once ran this benchmark through a copy in ganymede-ffi (#895). It
 was removed when the in-app kernel stayed on the WebKit Worker
 ([ganymede-ui#765](https://github.com/tlockney/ganymede-ui/issues/765),
-[#646](https://github.com/tlockney/ganymede/issues/646)); the spike is
+[#646](https://github.com/ganymede-notebook/ganymede/issues/646)); the spike is
 standalone.
 
 It measures two things:

@@ -46,7 +46,7 @@ def fetch(url: str) -> bytes:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--repo", default="tlockney/ganymede")
+    parser.add_argument("--repo", default="ganymede-notebook/ganymede")
     parser.add_argument("--build", help="the build number the feed should offer")
     parser.add_argument("--appcast", help="a saved appcast.xml to read instead")
     parser.add_argument("--assets", help="a saved releases/tags/main-build JSON to read instead")

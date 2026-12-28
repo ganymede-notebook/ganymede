@@ -40,7 +40,7 @@ Phase 4 bridge (`hostFunctionTransport`, headless runs, `device.input` /
 `device.output`, `device.widget.update`) are built on both sides. The
 TypeScript side runs in cdp-kernel's browser Worker through its `preload`
 and `host` options
-([tlockney/cdp-kernel#384](https://github.com/tlockney/cdp-kernel/issues/384))
+([ganymede-notebook/cdp-kernel#384](https://github.com/ganymede-notebook/cdp-kernel/issues/384))
 and in embedded JavaScriptCore contexts via `hostFunctionTransport`, and
 is tested end to end in headless Chromium against a fake Swift bridge. The
 Swift `DeviceBridge` answers the same methods; the Mac, iPad and iPhone
@@ -169,7 +169,7 @@ From this directory, after `npm ci` in `apps/web`:
 npm run check   # type check
 npm test        # unit tests; the browser test skips without CDPK_DIR
 # The browser test, as CI runs it, against cdp-kernel v0.9.0:
-git clone --branch v0.9.0 https://github.com/tlockney/cdp-kernel ../cdp-kernel
+git clone --branch v0.9.0 https://github.com/ganymede-notebook/cdp-kernel ../cdp-kernel
 (cd ../cdp-kernel && npm ci)
 npx playwright install --with-deps chromium
 CDPK_DIR=../cdp-kernel node --test test/browser.test.ts

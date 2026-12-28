@@ -154,7 +154,7 @@ describe('reference-docs', () => {
     const out = relinkReferenceMarkdown(
       'See [widgets](widgets-reference.md#widget-model) and [missing](images/widgets/nope.png).',
       {
-        repo: 'tlockney/cdp-kernel',
+        repo: 'ganymede-notebook/cdp-kernel',
         docsDir: 'docs/',
         site: 'https://cdp-kernel.org/docs/',
       },
@@ -166,7 +166,7 @@ describe('reference-docs', () => {
     );
     expect(out).toContain('[widgets](https://cdp-kernel.org/docs/widgets-reference#widget-model)');
     expect(out).toContain(
-      '[missing](https://github.com/tlockney/cdp-kernel/blob/main/docs/images/widgets/nope.png)',
+      '[missing](https://github.com/ganymede-notebook/cdp-kernel/blob/main/docs/images/widgets/nope.png)',
     );
   });
 

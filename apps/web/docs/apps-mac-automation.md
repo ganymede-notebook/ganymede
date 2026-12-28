@@ -75,7 +75,7 @@ Paths are absolute, start with `~/`, or are relative to the folder the
 app serves; encode them as URL query values (a space is `%20`).
 `timeout` is in seconds, 600 unless given, at most 3600.
 
-`run` takes [parameters](https://github.com/tlockney/ganymede/blob/main/docs/reference.md#parameters-and-named-results)
+`run` takes [parameters](https://github.com/ganymede-notebook/ganymede/blob/main/docs/reference.md#parameters-and-named-results)
 as `p.NAME=VALUE`, each value JSON if it parses and else a string, as
 `ganymede execute -p` reads them, or all at once as `params=` and a JSON
 object: `ganymede://run?path=~/reports/daily.ipynb&p.day=2026-11-10`.
@@ -452,7 +452,7 @@ shown, writes it to the shared file, so it applies to them as well. The
 background server serves MCP by default too, unless MCP is Off in
 Settings (`mcp_enabled = false`), from the `ganymede` release the app bundles
 that includes it
-([ganymede#1114](https://github.com/tlockney/ganymede/issues/1114)). The background server reads
+([ganymede#1114](https://github.com/ganymede-notebook/ganymede/issues/1114)). The background server reads
 `ganymede.toml` only when it starts, so each time you change MCP in
 Settings the app restarts it (if Keep Ganymede running in the background is
 on and approved), without asking, which also restarts its kernels; changes

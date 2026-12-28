@@ -82,7 +82,7 @@ changed and stop it finishing while the journal has edits it hasn't
 rerun.
 
 ```text
-/plugin marketplace add tlockney/ganymede
+/plugin marketplace add ganymede-notebook/ganymede
 /plugin install ganymede-journal@ganymede
 ```
 

@@ -6,7 +6,7 @@
     "url": "https://github.com/tlockney"
   },
   "homepage": "https://ganymede-server.com/docs/mcp",
-  "repository": "https://github.com/tlockney/ganymede",
+  "repository": "https://github.com/ganymede-notebook/ganymede",
   "license": "MIT",
   "keywords": ["jupyter", "notebook", "journal", "mcp", "typescript"]
 }

@@ -1,7 +1,7 @@
 # Kernel providers
 
 A design note for the kernel provider channel in
-[#965](https://github.com/tlockney/ganymede/issues/965), section 3: a
+[#965](https://github.com/ganymede-notebook/ganymede/issues/965), section 3: a
 local way for a program of the same user to register a kernelspec with a
 running `ganymede serve` and run its kernels itself. It is new surface
 on the server, so this note comes before any code.

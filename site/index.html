@@ -35,7 +35,7 @@
       <a href="#typescript">TypeScript</a>
       <a href="#jupyter">Jupyter</a>
       <a href="docs/">Docs</a>
-      <a href="https://github.com/tlockney/ganymede">GitHub</a>
+      <a href="https://github.com/ganymede-notebook/ganymede">GitHub</a>
     </nav>
   </div>
 </header>
@@ -60,12 +60,12 @@
         cells on Node, Deno, or in the app.</li>
     </ul>
     <div class="cta">
-      <a class="btn primary mac-download" href="https://github.com/tlockney/ganymede/releases/latest">Download for Mac</a>
+      <a class="btn primary mac-download" href="https://github.com/ganymede-notebook/ganymede/releases/latest">Download for Mac</a>
       <a class="btn" href="#install">Install the command line</a>
     </div>
     <p class="platforms">The Mac app needs macOS 26 or later on Apple silicon. The command line
       runs on Linux and macOS.</p>
-    <p class="byline"><a href="https://github.com/tlockney/ganymede/releases/latest">Latest
+    <p class="byline"><a href="https://github.com/ganymede-notebook/ganymede/releases/latest">Latest
       release</a> · MIT license · <a href="#status">Early software</a></p>
   </div>
   <figure class="shot app-mac">
@@ -109,8 +109,8 @@
           an optional background server sharing <code>ganymede.toml</code>, self-updates
           (Releases or Bleeding edge), <code>ganymede://</code> links, and Shortcuts actions.</p>
         <div class="cta">
-          <a class="btn primary mac-download" href="https://github.com/tlockney/ganymede/releases/latest">Download for Mac</a>
-          <a class="btn" href="https://github.com/tlockney/ganymede/releases/latest">Release notes</a>
+          <a class="btn primary mac-download" href="https://github.com/ganymede-notebook/ganymede/releases/latest">Download for Mac</a>
+          <a class="btn" href="https://github.com/ganymede-notebook/ganymede/releases/latest">Release notes</a>
         </div>
       </article>
       <article>
@@ -119,7 +119,7 @@
           tab strip and a Find tab on iPad, and a floating glass bar with an Outline sheet
           on iPhone.In testing on TestFlight with a small internal group, and not in the
           App Store yet. To try it now, build it with Xcode from
-          <a href="https://github.com/tlockney/ganymede/tree/main/apps/apple#build">the
+          <a href="https://github.com/ganymede-notebook/ganymede/tree/main/apps/apple#build">the
           <code>apps/apple/</code> folder</a>.</p>
       </article>
       <article>
@@ -259,10 +259,12 @@ curl -fsSL https://ganymede-server.com/install.sh | sh
 ganymede lab install   <span class="c"># JupyterLab's frontend, without Python</span>
 ganymede lab</code></pre>
       <pre data-panel="cargo" hidden><code><span class="c"># Rust toolchain</span>
-cargo install --git https://github.com/tlockney/ganymede ganymede-cli
+cargo install --git https://github.com/ganymede-notebook/ganymede ganymede-cli
 ganymede kernelspec list</code></pre>
       <pre data-panel="docker" hidden><code><span class="c"># JupyterLab and cdp-kernel</span>
 docker run --rm -p 8888:8888 ghcr.io/tlockney/ganymede</code></pre>
+      <!-- **Unreleased.** The next release publishes the image as
+           ghcr.io/ganymede-notebook/ganymede: change the address above. -->
       <p class="platforms">One binary for <code>jupyter server</code>, <code>execute</code>,
         <code>kernel</code> and <code>kernelspec</code>. Linux and macOS are tested end to end;
         Windows binaries are built but not tested. It also builds as a library to embed.
@@ -301,8 +303,8 @@ docker run --rm -p 8888:8888 ghcr.io/tlockney/ganymede</code></pre>
       <a href="docs/">Docs</a> ·
       <a href="docs/security">Security</a> ·
       <a href="docs/changelog">Changelog</a> ·
-      <a href="https://github.com/tlockney/ganymede/releases">Releases</a> ·
-      <a href="https://github.com/tlockney/ganymede">GitHub</a></p>
+      <a href="https://github.com/ganymede-notebook/ganymede/releases">Releases</a> ·
+      <a href="https://github.com/ganymede-notebook/ganymede">GitHub</a></p>
   </div>
 </footer>
 
@@ -318,7 +320,7 @@ docker run --rm -p 8888:8888 ghcr.io/tlockney/ganymede</code></pre>
   // release. Without an answer or a zip the button stays a link to the
   // release page.
   const macZip = /^Ganymede-macOS-\d+\.\d+\.\d+\.zip$/;
-  fetch("https://api.github.com/repos/tlockney/ganymede/releases/latest")
+  fetch("https://api.github.com/repos/ganymede-notebook/ganymede/releases/latest")
     .then((r) => (r.ok ? r.json() : null))
     .then((release) => {
       const zip = release?.assets?.find((a) => macZip.test(a.name));

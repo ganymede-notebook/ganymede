@@ -12,7 +12,7 @@ import { writeLlms } from "./llms.ts";
 import { notesPlugin } from "./notes.ts";
 import { themedImages, writeThemedSvgs } from "./themed.ts";
 
-const repo = "https://github.com/tlockney/ganymede";
+const repo = "https://github.com/ganymede-notebook/ganymede";
 // Where the site is served: the custom domain set in the repository's Pages
 // settings. Its path becomes the docs' base, so it must match the domain
 // Pages serves from, or every asset 404s and the docs render unstyled.

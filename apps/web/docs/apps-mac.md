@@ -272,7 +272,7 @@ Settings > Remotes.
   folder, the command that starts it (with a Copy button), `env` and
   `metadata`. A field the server leaves out or sends empty is not shown.
   The folder needs Ganymede 0.14.0 or later
-  ([tlockney/ganymede#890](https://github.com/tlockney/ganymede/issues/890));
+  ([ganymede-notebook/ganymede#890](https://github.com/ganymede-notebook/ganymede/issues/890));
   kernels on a remote, listed through the gateway, don't report it.
 
 - The kernel menu also lists "TypeScript (cdp-kernel, in app)": cdp-kernel

@@ -1,6 +1,6 @@
 # Tables and charts for TypeScript notebooks
 
-A design note for [#747](https://github.com/tlockney/ganymede/issues/747):
+A design note for [#747](https://github.com/ganymede-notebook/ganymede/issues/747):
 one call that shows a table, one that draws a chart, and later an `sql`
 tag over DuckDB. Thomas agreed the design on 2026-11-13, with each
 decision's recommendation ([Decisions](#decisions)). cdp-kernel 0.11.0
@@ -10,7 +10,7 @@ draw charts offline, cdp-kernel 0.12.1 lets the apps run `jupyter.sql`
 offline too, and ganymede-ui 0.19.0 adds local CSV, TSV, JSON and
 Parquet file loading for `jupyter.sql` on the in-app and browser kernels
 ([ganymede-ui#946](https://github.com/tlockney/ganymede-ui/pull/946)).
-The design in [#747](https://github.com/tlockney/ganymede/issues/747) is
+The design in [#747](https://github.com/ganymede-notebook/ganymede/issues/747) is
 implemented; the rest of this note is the design, updated where 0.12.0
 changed it.
 [Compared with Python](#compared-with-python) checks it against what

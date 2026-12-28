@@ -1,6 +1,6 @@
 # Contributing
 
-Work is tracked in [GitHub issues](https://github.com/tlockney/ganymede/issues).
+Work is tracked in [GitHub issues](https://github.com/ganymede-notebook/ganymede/issues).
 Each change is a pull request that links the issue it resolves
 (`Closes #N`), passes CI, and adds a short dev-log entry under
 `docs/notes/`, as [docs/notes.md](docs/notes.md) describes.
