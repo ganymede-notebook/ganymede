@@ -360,7 +360,12 @@ pub async fn language_server(
         &headers,
         state.trust_xheaders,
     ));
-    ws.on_upgrade(move |socket| run_language_server(socket, client, guard))
+    // A message is one frame from most clients, and one through the mount
+    // however it was sent, so the frame limit (16 MiB by default) matches
+    // the largest message taken from a server.
+    ws.max_message_size(ganymede_lsp::framing::MAX_MESSAGE)
+        .max_frame_size(ganymede_lsp::framing::MAX_MESSAGE)
+        .on_upgrade(move |socket| run_language_server(socket, client, guard))
 }
 
 async fn run_language_server(

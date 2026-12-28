@@ -16,6 +16,10 @@
 //! `documents.rs`), and notebook documents are also written to disk for
 //! servers that read files (see [`shadow`]).
 //!
+//! Because the process is shared, one client can't end it: the relay
+//! answers a client's `shutdown` itself, and forwards neither `shutdown`
+//! nor `exit`.
+//!
 //! On iOS and wasm an app cannot start processes, so
 //! [`LspManager::supported`] is false and [`LspManager::connect`] fails.
 
@@ -465,14 +469,19 @@ impl LspClient {
 
     /// Sends a JSON-RPC message to the server. A document message is
     /// first reconciled with other clients' (see `documents.rs`), and the
-    /// document written to disk if it is a virtual one.
+    /// document written to disk if it is a virtual one. `shutdown` and
+    /// `exit` stay here.
     pub async fn send(&self, message: String) {
         let value = serde_json::from_str::<Value>(&message).ok();
-        let is_document = value
+        let method = value
             .as_ref()
             .and_then(|v| v.get("method"))
-            .and_then(Value::as_str)
-            .is_some_and(|m| m.starts_with("textDocument/did"));
+            .and_then(Value::as_str);
+        if let (Some(value), Some("shutdown" | "exit")) = (&value, method) {
+            self.leave(value);
+            return;
+        }
+        let is_document = method.is_some_and(|m| m.starts_with("textDocument/did"));
         // Document notifications (`didOpen`, `didChange`, `didClose`)
         // go through the document table, by their method rather than by
         // text another message may also contain (#356); requests go
@@ -527,6 +536,23 @@ impl LspClient {
                 let _ = self.to_server.send(v.to_string());
             }
             documents::Relay::Drop => {}
+        }
+    }
+
+    /// A client ending its own session with `shutdown` or `exit`. Other
+    /// clients use the same process, so neither reaches it: a `shutdown`
+    /// request is answered here, to this client alone, and the process
+    /// stops when the last client is dropped, as it does otherwise.
+    fn leave(&self, message: &Value) {
+        let mut st = self.session.state.lock().unwrap();
+        st.last_handler_message_at = Some(now_iso());
+        let id = message.get("id").filter(|id| !id.is_null());
+        if message["method"] != "shutdown" {
+            return;
+        }
+        if let (Some(id), Some(tx)) = (id, st.clients.get(&self.id)) {
+            let answer = json!({"jsonrpc": "2.0", "id": id, "result": null});
+            let _ = tx.send(answer.to_string().into());
         }
     }
 

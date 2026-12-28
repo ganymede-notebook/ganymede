@@ -12,7 +12,7 @@ use axum::routing::any;
 use axum::Router;
 use futures::SinkExt;
 use futures::StreamExt;
-use ganymede_gateway::mount::{route, ForwardError, Frame, Kind, Refused, Upstream};
+use ganymede_gateway::mount::{route, socket_limit, ForwardError, Frame, Kind, Refused, Upstream};
 
 pub(crate) fn router(state: AppState) -> Router {
     Router::new()
@@ -132,7 +132,11 @@ async fn proxy_socket(
 ) -> Response {
     let protocols = offered(req.headers());
     let ws = match WebSocketUpgrade::from_request(req, &()).await {
-        Ok(ws) => ws,
+        // The page's side takes what the machine's does.
+        Ok(ws) => match socket_limit(rest) {
+            Some(max) => ws.max_message_size(max).max_frame_size(max),
+            None => ws,
+        },
         Err(e) => return e.into_response(),
     };
     let upstream = match machine.connect(rest, query, &protocols).await {

@@ -283,15 +283,19 @@ filesystem path for `.virtual_documents` or `rootUri`
 A client other than JupyterLab can use the same two endpoints.
 `/lsp/status` also has `rootUri`, the root dir's `file://` URI, and
 `virtualDocumentsUri`, that of `.virtual_documents/` under it, to build
-document URIs from. Both endpoints are forwarded to a
+document URIs from; a stock Jupyter server or an older Ganymede reports
+neither, so handle their absence. A server's process is shared, so
+Ganymede answers a client's `shutdown` itself and forwards neither it nor
+`exit`; the process stops when the last client's socket closes. Both
+endpoints are forwarded to a
 [connected machine](embedding.md#connected-machines) below
-`/machines/{id}/`, where the URIs are the machine's. Through that mount, a
-message from a server larger than 16 MiB closes the socket.
+`/machines/{id}/`, where the URIs are the machine's.
 
 > [!NOTE]
-> **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`, and
-> forwarding to a connected machine, are available only from a build of
-> `main` (HEAD), not in the latest release.
+> **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`, the
+> handling of `shutdown` and `exit`, and forwarding to a connected machine,
+> are available only from a build of `main` (HEAD), not in the latest
+> release.
 
 ## What isn't there
 

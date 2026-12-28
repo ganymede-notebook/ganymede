@@ -11,6 +11,12 @@ root's `file://` URI, and couldn't reach a machine's language servers.
 root `serve.rs` canonicalizes once for both. The relay is the one the
 other sockets use; a name stays percent-encoded on the way through.
 
-**Limit.** The mount's socket to a machine takes frames up to 16 MiB
-(tungstenite's default), so a larger server message closes it. `/lsp/ws`
-itself sends up to the 64 MiB the stdio framing accepts.
+**Limits.** An `lsp/ws` socket takes frames up to the 64 MiB the stdio
+framing accepts, on `/lsp/ws` itself and on both ends of the mount; the
+other mounted sockets keep the libraries' 16 MiB frames. A connected
+machine running an older Ganymede still takes at most 16 MiB in a frame
+from the page.
+
+**Shutdown.** The server process is shared, so the relay answers a
+client's `shutdown` with a null result and forwards neither it nor `exit`.
+The process stops when the last client leaves, as before.
