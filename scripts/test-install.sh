@@ -159,6 +159,9 @@ old_kernel() { # failing-call expected-calls; leaves the output in $work/out
 }
 old_kernel "" "$add"
 if grep -q "other runtimes too" "$work/out"; then fail "a move with no old kernel: $(cat "$work/out")"; fi
+# A first install that fails doesn't mention other runtimes either.
+old_kernel "^install -g @" "$add"
+if grep -q "other runtimes too" "$work/out"; then fail "other runtimes after a failed first install: $(cat "$work/out")"; fi
 touch "$work/npm/old"
 old_kernel "" "$try
 $remove
@@ -169,6 +172,7 @@ grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes: $(c
 touch "$work/npm/old"
 old_kernel "--prefix" "$try"
 [ -e "$work/npm/old" ] || fail "removed the old kernel with no new one"
+grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes beside the commands: $(cat "$work/out")"
 grep -q "npm $remove" "$work/out" || fail "no command to remove the old kernel: $(cat "$work/out")"
 # The new package fails after the old one is gone: the word on other
 # runtimes is still there.

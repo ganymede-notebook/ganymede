@@ -33,11 +33,14 @@ export interface ReferenceSource {
   readonly label: string;
   readonly title: string;
   readonly packageName: string;
-  /** Path to the Markdown file inside the package directory. */
-  readonly file: string;
+  /**
+   * Paths the Markdown file may have inside the package directory, preferred
+   * first: the first one there is the page.
+   */
+  readonly files: readonly string[];
   /** GitHub repository (`owner/repo`) for fallback relative links. */
   readonly repo: string;
-  /** Directory holding `file` inside `repo`, with trailing slash. */
+  /** Directory holding the file inside `repo`, with trailing slash. */
   readonly docsDir: string;
   /** Published docs base URL (with trailing slash) for sibling `.md` guides. */
   readonly site?: string;
@@ -51,7 +54,8 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     label: 'jupyter',
     title: 'jupyter reference',
     packageName: '@ganymede-notebook/cdp-kernel',
-    file: 'docs/jupyter-reference.md',
+    // cdp-kernel is renaming the page; the app takes either.
+    files: ['docs/ganymede-reference.md', 'docs/jupyter-reference.md'],
     repo: 'ganymede-notebook/cdp-kernel',
     docsDir: 'docs/',
     site: 'https://cdp-kernel.org/docs/',
@@ -61,7 +65,7 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     label: 'Widgets & comms',
     title: 'Widgets and comms reference',
     packageName: '@ganymede-notebook/cdp-kernel',
-    file: 'docs/widgets-reference.md',
+    files: ['docs/widgets-reference.md'],
     repo: 'ganymede-notebook/cdp-kernel',
     docsDir: 'docs/',
     site: 'https://cdp-kernel.org/docs/',
@@ -72,7 +76,7 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     label: 'device',
     title: 'device reference',
     packageName: '@ganymede-notebook/device',
-    file: 'docs/reference.md',
+    files: ['docs/reference.md'],
     repo: 'ganymede-notebook/ganymede',
     docsDir: 'apps/web/packages/device/docs/',
   },
@@ -312,21 +316,25 @@ export function loadReferenceDocs(options: LoadReferenceDocsOptions = {}): Loade
 
   for (const source of sources) {
     const pkgDir = join(nodeModules, ...source.packageName.split('/'));
-    const filePath = join(pkgDir, source.file);
-    if (!existsSync(filePath)) continue;
+    const file = source.files.find(name => existsSync(join(pkgDir, name)));
+    if (file === undefined) continue;
+    const filePath = join(pkgDir, file);
 
     present.push({ source, pkgDir, filePath });
 
-    // Record filename relative to the package's docs directory for cross-page linking.
-    const relFromDocs = source.file.startsWith(source.docsDir)
-      ? source.file.slice(source.docsDir.length)
-      : source.file.split('/').at(-1)!;
     let pkgPages = bundledPagesByPkg.get(source.packageName);
     if (!pkgPages) {
       pkgPages = new Map();
       bundledPagesByPkg.set(source.packageName, pkgPages);
     }
-    pkgPages.set(relFromDocs, source.id);
+    // Every name the file may have, relative to the package's docs directory,
+    // links to the page: other pages may use the old name or the new one.
+    for (const name of source.files) {
+      const relFromDocs = name.startsWith(source.docsDir)
+        ? name.slice(source.docsDir.length)
+        : name.split('/').at(-1)!;
+      pkgPages.set(relFromDocs, source.id);
+    }
 
     if (source.images) {
       collectImages(join(pkgDir, source.images.from), source.images.to, images);

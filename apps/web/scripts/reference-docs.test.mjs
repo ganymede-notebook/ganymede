@@ -160,6 +160,28 @@ describe('reference-docs', () => {
     expect([...loaded.images.keys()]).toEqual(['widgets/counter.png']);
   });
 
+  it.each([
+    [['jupyter-reference.md'], 'jupyter-reference.md'],
+    [['ganymede-reference.md'], 'ganymede-reference.md'],
+    [['jupyter-reference.md', 'ganymede-reference.md'], 'ganymede-reference.md'],
+  ])('bundles the jupyter page from %s, linked by either name', (names, used) => {
+    const root = makeTempRoot();
+    for (const name of names) {
+      writePkgFile(root, '@ganymede-notebook/cdp-kernel', `docs/${name}`, `# From ${name}\n`);
+    }
+    writePkgFile(
+      root,
+      '@ganymede-notebook/cdp-kernel',
+      'docs/widgets-reference.md',
+      '[a](jupyter-reference.md#x) [b](ganymede-reference.md#y)\n',
+    );
+
+    const loaded = loadReferenceDocs({ rootDir: root });
+    expect(loaded.pages.map(p => p.id)).toEqual(['jupyter', 'widgets']);
+    expect(loaded.pages[0].markdown).toBe(`# From ${used}\n`);
+    expect(loaded.pages[1].markdown).toBe('[a](?page=jupyter#x) [b](?page=jupyter#y)\n');
+  });
+
   it('falls back to upstream docs URL when a linked sibling reference page is not bundled', () => {
     const out = relinkReferenceMarkdown(
       'See [widgets](widgets-reference.md#widget-model) and [missing](images/widgets/nope.png).',

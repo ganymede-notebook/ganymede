@@ -19,17 +19,14 @@ const root = dirname(fileURLToPath(new URL('../package.json', import.meta.url)))
 const distDir = join(root, 'dist');
 const assetsDir = join(distDir, 'assets');
 
-/** A heading from the package's jupyter reference that no other page carries. */
-const MARKER_HEADING = 'jupyter.broadcast(';
+/** A heading of the package's jupyter reference that no other page carries, under either name. */
+const MARKER_HEADINGS = ['ganymede.broadcast(', 'jupyter.broadcast('];
 
-const packageDoc = join(
-  root,
-  'node_modules',
-  '@ganymede-notebook',
-  'cdp-kernel',
-  'docs',
-  'jupyter-reference.md',
+// The page under either name, preferred first, as reference-docs.ts takes it.
+const packageDocs = ['ganymede-reference.md', 'jupyter-reference.md'].map(name =>
+  join(root, 'node_modules', '@ganymede-notebook', 'cdp-kernel', 'docs', name),
 );
+const packageDoc = packageDocs.find(existsSync);
 
 function fail(message) {
   console.error(`check-agent-reference: ${message}`);
@@ -45,7 +42,7 @@ function markerFrom(markdown) {
       .replace(/[ \t]*\{#[^}]*\}[ \t]*$/, '')
       .replace(/`/g, '')
       .trim();
-    if (text.startsWith(MARKER_HEADING)) return text;
+    if (MARKER_HEADINGS.some(heading => text.startsWith(heading))) return text;
   }
   return undefined;
 }
@@ -102,13 +99,16 @@ function relativeToRoot(file) {
 function main() {
   if (!existsSync(join(distDir, 'index.html'))) {
     fail('dist/index.html is missing; run `npm run build` first.');
-  } else if (!existsSync(packageDoc)) {
-    fail(`the bundled jupyter reference is missing: ${relativeToRoot(packageDoc)}`);
+  } else if (!packageDoc) {
+    fail(
+      `the bundled jupyter reference is missing: ${packageDocs.map(relativeToRoot).join(' or ')}`,
+    );
   } else {
     const marker = markerFrom(readFileSync(packageDoc, 'utf8'));
     if (!marker) {
       fail(
-        `${relativeToRoot(packageDoc)} has no "${MARKER_HEADING}" heading to use as its marker.`,
+        `${relativeToRoot(packageDoc)} has no "${MARKER_HEADINGS.join('" or "')}" heading ` +
+          'to use as its marker.',
       );
     } else {
       const entries = startUpFiles(readFileSync(join(distDir, 'index.html'), 'utf8'));

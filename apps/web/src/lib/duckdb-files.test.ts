@@ -400,6 +400,7 @@ describe('DuckDB files', () => {
 describe('SQL in a cell', () => {
   it.each([
     ['await jupyter.sql`select 1`', true],
+    ['await ganymede.sql`select 1`', true],
     ['const { sql } = jupyter;', true],
     ['sql.query("select 1", [])', true],
     ['jupyter["sql"]', true],

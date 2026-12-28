@@ -1018,6 +1018,59 @@ describe('mountReferenceApp navigation and filtering', () => {
   });
 });
 
+describe('anchors under `jupyter` and `ganymede` (#1370)', () => {
+  const bundled = (id: string, markdown: string): ReferencePage => ({
+    id,
+    label: id,
+    title: `${id} reference`,
+    packageName: '@tlockney/cdp-kernel',
+    packageVersion: '',
+    markdown,
+  });
+  const pagesSaying = (ns: string): ReferencePage[] => [
+    bundled('device', '## `device`\n'),
+    bundled('jupyter', `## \`${ns}\`\n\n### \`${ns}.table(v)\`\n\n### \`${ns}x\`\n`),
+  ];
+
+  it.each([
+    ['jupyter', 'ganymede'],
+    ['ganymede', 'jupyter'],
+  ])('finds a %s heading by a %s anchor', async (written, asked) => {
+    const scrolled: string[] = [];
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.id);
+    };
+    cleanups.push(() => {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    });
+    const pages = pagesSaying(written);
+    const headings = new Map(pages.map(p => [p.id, extractMarkdownHeadings(p.markdown)]));
+    expect(parseReferenceLocation(pages, '', `#${asked}-table-v`, headings)).toEqual({
+      pageId: 'jupyter',
+      hash: `${asked}-table-v`,
+    });
+
+    window.history.replaceState(null, '', `/reference.html?page=jupyter#${asked}-table-v`);
+    const root = document.createElement('div');
+    document.body.append(root);
+    const app = mountReferenceApp(root, pages);
+    cleanups.push(() => app.dispose());
+    await app.ready;
+    expect(scrolled).toEqual([`${written}-table-v`]);
+    expect(root.querySelector('a.ref-toc-link.active')?.getAttribute('data-toc-hash')).toBe(
+      `${written}-table-v`,
+    );
+
+    await app.selectPage('jupyter', asked);
+    expect(scrolled.at(-1)).toBe(written);
+    // Only the whole name is swapped, not the start of a longer one.
+    scrolled.length = 0;
+    await app.selectPage('jupyter', `${asked}x`);
+    expect(scrolled).toEqual([]);
+  });
+});
+
 describe('exampleActions (#1186)', () => {
   const example = (html: string): HTMLElement => {
     const host = document.createElement('div');

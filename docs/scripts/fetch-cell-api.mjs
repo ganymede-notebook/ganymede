@@ -3,7 +3,8 @@
 // TSDoc, cdp-kernel's from its main and the device package's from this
 // tree, and the copy is not committed:
 //
-//   cdp-kernel        docs/jupyter-reference.md  -> cell-api/jupyter.md
+//   cdp-kernel        docs/ganymede-reference.md, else
+//                     docs/jupyter-reference.md  -> cell-api/jupyter.md
 //                     docs/widgets-reference.md  -> cell-api/widgets.md
 //                     docs/charts.md             -> cell-api/charts.md (#1186)
 //                     docs/images/widgets/       -> cell-api/images/widgets/
@@ -38,7 +39,9 @@ const sources = [
     docs: "docs/",
     // Its docs site: guides link there rather than to GitHub.
     site: "https://cdp-kernel.org/docs/",
+    // Names that share a page are alternatives: the first one there is copied.
     files: {
+      "docs/ganymede-reference.md": "jupyter.md",
       "docs/jupyter-reference.md": "jupyter.md",
       "docs/widgets-reference.md": "widgets.md",
       // The chart gallery: a guide, not generated, with its notebook.
@@ -57,6 +60,20 @@ const sources = [
     dirs: {},
   },
 ];
+
+/**
+ * What to copy from `dir`, as `[from, to]`: for each page, the first of the
+ * source's files for it that exists there.
+ */
+export function filesIn(source, dir) {
+  const pages = new Map();
+  for (const [from, to] of Object.entries(source.files)) pages.set(to, [...(pages.get(to) ?? []), from]);
+  return [...pages].map(([to, names]) => {
+    const from = names.find((name) => existsSync(join(dir, name)));
+    if (!from) throw new Error(`${source.repo} has no ${names.join(" or ")}`);
+    return [from, to];
+  });
+}
 
 /** This tree, the local checkout `env` names, or one of `repo`'s main with only the paths used. */
 function checkout(source, tmp) {
@@ -174,9 +191,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     mkdirSync(out, { recursive: true });
     for (const source of sources) {
       const dir = checkout(source, tmp);
-      for (const [from, to] of Object.entries(source.files)) {
+      for (const [from, to] of filesIn(source, dir)) {
         const file = join(dir, from);
-        if (!existsSync(file)) throw new Error(`${source.repo} has no ${from}`);
         // Relinked before the outputs go in, so widget code in them is left alone.
         let markdown = relink(readFileSync(file, "utf8"), source);
         const notebook = notebookOf(markdown);

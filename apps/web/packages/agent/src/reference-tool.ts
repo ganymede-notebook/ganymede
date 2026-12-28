@@ -137,9 +137,19 @@ function calleeName(name: string): string {
   return (at < 0 ? name : name.slice(0, at)).trim();
 }
 
-/** An entry name without a leading `jupyter.` or `device.` namespace. */
+/** An entry name without a leading `jupyter.`, `ganymede.` or `device.` namespace. */
 function bareName(name: string): string {
-  return name.replace(/^(?:jupyter|device)\./, '');
+  return name.replace(/^(?:jupyter|ganymede|device)\./, '');
+}
+
+/**
+ * `jupyter` and `ganymede` are one object: `query` under its other name
+ * (`ganymede.table` for `jupyter.table`), or as it is when it names neither.
+ */
+function otherNamespace(query: string): string {
+  return query.replace(/^(?:jupyter|ganymede)(?![^.(])/i, name =>
+    name.toLowerCase() === 'jupyter' ? 'ganymede' : 'jupyter',
+  );
 }
 
 function unique(values: readonly string[]): string[] {
@@ -157,12 +167,12 @@ function queryForms(query: string): string[] {
 }
 
 /**
- * How well `query` matches `name`, lower is better: exact (0),
+ * How well `query` matches `name` as written, lower is better: exact (0),
  * case-insensitive (1), then a case-insensitive prefix (2). A query without
  * the namespace matches an entry that has one, so `table` finds
  * `jupyter.table(value, options?)`.
  */
-function matchTier(query: string, name: string): 0 | 1 | 2 | undefined {
+function writtenTier(query: string, name: string): 0 | 1 | 2 | undefined {
   const queries = queryForms(query);
   const names = nameForms(name);
   if (queries.some(q => names.some(n => q === n))) return 0;
@@ -172,6 +182,24 @@ function matchTier(query: string, name: string): 0 | 1 | 2 | undefined {
   if (loweredQueries.some(q => loweredNames.some(n => n.startsWith(q)))) return 2;
   return undefined;
 }
+
+/**
+ * The rank of `query` against `name`, lower is better: the tier as written
+ * or under the other namespace name, doubled, plus one for the other name.
+ * So at the same tier the name as written wins.
+ */
+function matchRank(query: string, name: string): number | undefined {
+  const written = writtenTier(query, name);
+  const other = writtenTier(otherNamespace(query), name);
+  const ranks = [
+    ...(written === undefined ? [] : [written * 2]),
+    ...(other === undefined ? [] : [other * 2 + 1]),
+  ];
+  return ranks.length > 0 ? Math.min(...ranks) : undefined;
+}
+
+/** The highest rank that isn't only a prefix match: case-insensitive, other name. */
+const MAX_FULL_NAME_RANK = 3;
 
 /** Each entry's `##` parent: the nearest `##` entry before a `###` one. */
 function parentsOf(entries: readonly ReferenceEntry[]): Map<ReferenceEntry, string> {
@@ -184,14 +212,14 @@ function parentsOf(entries: readonly ReferenceEntry[]): Map<ReferenceEntry, stri
   return parents;
 }
 
-/** The entries that match best on a page, and the tier they matched at. */
+/** The entries that match best on a page, and the rank they matched at. */
 interface BestMatch {
-  tier: 0 | 1 | 2;
+  rank: number;
   matches: ReferenceEntry[];
 }
 
 /**
- * The entries that match best on their page, at the winning tier. A query
+ * The entries that match best on their page, at the winning rank. A query
  * written `Parent > Child`, as the index and an ambiguous answer print it,
  * matches the child under that parent only, so entries that share a name
  * (the device page's several `Properties`) can each be read.
@@ -201,25 +229,25 @@ function bestMatch(entries: readonly ReferenceEntry[], query: string): BestMatch
   const split = query.split(' > ');
   const parentQuery = split.length === 2 ? split[0]!.trim() : undefined;
   const childQuery = split.length === 2 ? split[1]!.trim() : query;
-  let best: 0 | 1 | 2 | undefined;
+  let best: number | undefined;
   let matches: ReferenceEntry[] = [];
   for (const entry of entries) {
     if (parentQuery !== undefined) {
       // The parent is named in full (any case), as the index prints it.
       const parent = parents.get(entry);
-      const tier = parent === undefined ? undefined : matchTier(parentQuery, parent);
-      if (tier === undefined || tier > 1) continue;
+      const rank = parent === undefined ? undefined : matchRank(parentQuery, parent);
+      if (rank === undefined || rank > MAX_FULL_NAME_RANK) continue;
     }
-    const tier = matchTier(childQuery, entry.name);
-    if (tier === undefined) continue;
-    if (best === undefined || tier < best) {
-      best = tier;
+    const rank = matchRank(childQuery, entry.name);
+    if (rank === undefined) continue;
+    if (best === undefined || rank < best) {
+      best = rank;
       matches = [entry];
-    } else if (tier === best) {
+    } else if (rank === best) {
       matches.push(entry);
     }
   }
-  return best === undefined ? undefined : { tier: best, matches };
+  return best === undefined ? undefined : { rank: best, matches };
 }
 
 function names(entries: readonly ReferenceEntry[]): string {
@@ -299,9 +327,9 @@ function entryAnswer(entries: readonly ReferenceEntry[], entry: ReferenceEntry):
 
 /** The close matches for a failed lookup: names containing `query`, or the first ten. */
 function noEntry(where: string, query: string, all: readonly ReferenceEntry[]): string {
-  const lowered = query.toLowerCase();
+  const lowered = [query, otherNamespace(query)].map(form => form.toLowerCase());
   const close = all
-    .filter(entry => entry.name.toLowerCase().includes(lowered))
+    .filter(entry => lowered.some(form => entry.name.toLowerCase().includes(form)))
     .slice(0, 5)
     .map(entry => entry.name);
   if (close.length > 0) {
@@ -375,8 +403,8 @@ export function createReferenceTool(pages: readonly ReferencePage[] = []) {
           return fail(`No entry "${entry}" in the API reference. Pages: ${ids.join(', ')}.`);
         }
         // A page that matches only as a prefix gives way to one that matches better.
-        const lowest = Math.min(...hits.map(hit => hit.tier));
-        const top = hits.filter(hit => hit.tier === lowest);
+        const lowest = Math.min(...hits.map(hit => hit.rank));
+        const top = hits.filter(hit => hit.rank === lowest);
         if (top.length > 1) {
           const pairs = top.map(
             hit => `${hit.candidate.page.id}: ${matchNames(hit.candidate.entries, hit.matches)}`,
@@ -392,7 +420,12 @@ export function createReferenceTool(pages: readonly ReferencePage[] = []) {
         return text(entryAnswer(hit.candidate.entries, hit.matches[0]!));
       }
 
-      const found = parsed.find(candidate => candidate.page.id === args.page);
+      // `ganymede` is another name for the `jupyter` page, not a second page.
+      const found =
+        parsed.find(candidate => candidate.page.id === args.page) ??
+        (args.page === 'ganymede'
+          ? parsed.find(candidate => candidate.page.id === 'jupyter')
+          : undefined);
       if (!found) return fail(`No reference page "${args.page}". Pages: ${ids.join(', ')}.`);
 
       if (args.entry === undefined) return text(pageAnswer(found));

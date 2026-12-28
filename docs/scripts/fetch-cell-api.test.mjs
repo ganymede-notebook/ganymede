@@ -1,7 +1,10 @@
 // Tests for the cell API fetch's link rewriting (#607): `npm test` in docs/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { relink, sources } from "./fetch-cell-api.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { filesIn, relink, sources } from "./fetch-cell-api.mjs";
 
 const [cdp, device] = sources;
 
@@ -9,6 +12,25 @@ test("links between the pages follow the renames", () => {
   assert.equal(relink("[w](widgets-reference.md#comm)", cdp), "[w](widgets.md#comm)");
   assert.equal(relink("[j](jupyter-reference.md)", cdp), "[j](jupyter.md)");
   assert.equal(relink("[r](reference.md)", device), "[r](device.md)");
+  assert.equal(relink("[g](ganymede-reference.md#ganymede-table)", cdp), "[g](jupyter.md#ganymede-table)");
+});
+
+test("the reference is copied under either name, ganymede's first", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "cell-api-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "docs"));
+  const write = (name) => writeFileSync(join(dir, "docs", name), "");
+  const reference = () => filesIn(cdp, dir).filter(([, to]) => to === "jupyter.md");
+  write("widgets-reference.md");
+  write("charts.md");
+  assert.throws(() => filesIn(cdp, dir), /has no docs\/ganymede-reference\.md or docs\/jupyter-reference\.md$/);
+  write("jupyter-reference.md");
+  assert.deepEqual(reference(), [["docs/jupyter-reference.md", "jupyter.md"]]);
+  write("ganymede-reference.md");
+  assert.deepEqual(reference(), [["docs/ganymede-reference.md", "jupyter.md"]]);
+  rmSync(join(dir, "docs", "jupyter-reference.md"));
+  assert.deepEqual(reference(), [["docs/ganymede-reference.md", "jupyter.md"]]);
+  assert.equal(filesIn(cdp, dir).length, 3);
 });
 
 test("cdp-kernel's guides go to cdp-kernel.org", () => {

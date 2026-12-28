@@ -353,7 +353,8 @@ rendered from `apps/web/examples/` and `examples/journals/` by
 
 The pages under `/docs/cell-api/` are the reference pages that
 [cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel)
-(`docs/jupyter-reference.md`, `docs/widgets-reference.md`) and
+(`docs/ganymede-reference.md`, or `docs/jupyter-reference.md` before its
+rename, and `docs/widgets-reference.md`) and
 the device package
 ([`apps/web/packages/device/docs/reference.md`](../apps/web/packages/device/docs/reference.md))
 generate from the doc comments on their types,

@@ -17,6 +17,7 @@ import {
 } from './code-highlight';
 import {
   extractMarkdownHeadings,
+  otherNamespaceAnchor,
   preprocessReferenceMarkdown,
   uniqueSlug,
   type ReferenceHeading,
@@ -927,10 +928,13 @@ export function parseReferenceLocation(
       }
     }
     if (headingsByPage) {
-      for (const page of pages) {
-        const list = headingsByPage.get(page.id);
-        if (list?.some(h => h.id === rawHash)) {
-          return { pageId: page.id, hash: rawHash };
+      // The anchor as written first, then under the object's other name.
+      for (const anchor of [rawHash, otherNamespaceAnchor(rawHash)]) {
+        for (const page of pages) {
+          const list = headingsByPage.get(page.id);
+          if (list?.some(h => h.id === anchor)) {
+            return { pageId: page.id, hash: rawHash };
+          }
         }
       }
     }
@@ -1124,18 +1128,21 @@ export function mountReferenceApp(
     }
   };
 
+  const headingIn = (id: string | undefined) => {
+    const target = id ? doc.getElementById(id) : null;
+    return target && article.contains(target) ? target : undefined;
+  };
+
   const scrollToAnchor = (hash: string) => {
-    highlightActiveToc(hash);
+    const target = headingIn(hash) ?? headingIn(otherNamespaceAnchor(hash));
+    highlightActiveToc(target?.id ?? hash);
     if (!hash) {
       if (typeof main.scrollTo === 'function') main.scrollTo({ top: 0 });
       else main.scrollTop = 0;
       return;
     }
-    const target = doc.getElementById(hash);
-    if (target && article.contains(target)) {
-      if (typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ block: 'start' });
-      }
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'start' });
     }
   };
 

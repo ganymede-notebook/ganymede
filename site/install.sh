@@ -121,13 +121,21 @@ has_old_kernel() {
 	has npm && npm ls -g @tlockney/cdp-kernel >/dev/null 2>&1
 }
 
+other_runtimes() {
+	say "If you use other runtimes too, afterwards run cdp-kernel install --runtime NAME"
+	say "again for each."
+}
+
 # The commands that install cdp-kernel by hand, one per line.
 kernel_commands() { # runtime
+	old=
 	if has_old_kernel; then
+		old=1
 		say "  npm uninstall -g @tlockney/cdp-kernel"
 	fi
 	say "  npm install -g @ganymede-notebook/cdp-kernel"
 	say "  cdp-kernel install --runtime $1"
+	if [ -n "$old" ]; then other_runtimes; fi
 }
 
 install_kernel() { # runtime
@@ -166,8 +174,7 @@ install_kernel() { # runtime
 		fi
 		say "Removing the old package, @tlockney/cdp-kernel"
 		if npm uninstall -g @tlockney/cdp-kernel >/dev/null; then
-			say "If you use other runtimes too, afterwards run cdp-kernel install --runtime NAME"
-			say "again for each."
+			other_runtimes
 		fi
 	fi
 	if ! npm install -g @ganymede-notebook/cdp-kernel >/dev/null; then
