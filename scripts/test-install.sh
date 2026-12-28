@@ -157,6 +157,7 @@ old_kernel() { # failing-call expected-calls; leaves the output in $work/out
 	[ "$(cat "$work/npm/log")" = "$2" ] || fail "npm calls when '$1' fails: $(cat "$work/npm/log")"
 }
 old_kernel "" "$add"
+if grep -q "each other runtime" "$work/out"; then fail "a move with no old kernel: $(cat "$work/out")"; fi
 touch "$work/npm/old"
 old_kernel "" "$try
 $remove
