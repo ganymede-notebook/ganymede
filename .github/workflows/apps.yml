@@ -52,9 +52,10 @@ jobs:
           # A push's base: main before the push (the script fetches it).
           BASE_SHA: ${{ github.event.before }}
       # The repository variable MINI_JOBS lists the Mac jobs that run on our
-      # own Mac mini, as JSON: ["apple-device-swift"]. Unset, none does. Only
-      # for the owner's runs of this repository's branches; the mini refuses
-      # any other itself, this keeps them on GitHub's Macs.
+      # own Mac mini, as JSON: ["apple-device-swift"]. Unset, none does, and
+      # it must stay so until the mini is running (docs/development.md). Only
+      # for the owner's runs of this repository's branches. A pull request
+      # can edit this, so the mini has to refuse any other run itself.
       - id: mini
         env:
           JOBS: ${{ vars.MINI_JOBS }}

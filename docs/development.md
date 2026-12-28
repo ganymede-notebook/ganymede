@@ -235,14 +235,19 @@ prompt on known diffs and scores what it catches (on each change to
   workflow). `ffi (macos-latest)` is unaffected.
   `scripts/test-ci-changes.sh` (the `install-script` job) checks the
   script's outputs; add a case when you add a path.
-- **Our own Mac (#1419).** GitHub is short of Macs, so `apps.yml` can send
-  its Mac jobs (`apple-device-swift`, `apple-macos`, `apple-ios`) to a
-  Mac mini of ours. The repository variable `MINI_JOBS` lists them as
-  JSON, `["apple-device-swift"]`; it is unset, so all of them run on
-  GitHub's. Only runs that the owner started, on this repository's own
-  branches, go there, each job in a virtual machine that is deleted
-  afterwards. A pull request from a fork always runs on GitHub's Macs,
-  and so do signed builds and releases.
+- **Our own Mac (#1419): not running yet.** GitHub is short of Macs, so
+  `apps.yml` has a switch to send its Mac jobs (`apple-device-swift`,
+  `apple-macos`, `apple-ios`) to a Mac mini of ours: the repository
+  variable `MINI_JOBS` lists them as JSON, `["apple-device-swift"]`. No
+  runner takes them yet, so leave it unset until one does: a listed job
+  would wait and its required check never report. Unset, all of them run on
+  GitHub's Macs. The workflow offers the mini only runs that the owner
+  started on this repository's own branches. A fork's pull request can edit
+  that, so the mini will have to refuse any other itself, and run each job
+  in a virtual machine that is deleted afterwards. Signed builds and
+  releases stay on GitHub's Macs. To go back, delete the variable, cancel a
+  run that waits for the mini, and re-run all its jobs ("Re-run failed jobs"
+  keeps the old choice).
 - **Workflow files (#1199).** The `actionlint` job lints every workflow
   with actionlint (a pinned release, checked against its sha256) and
   shellcheck on their `run:` scripts. actionlint doesn't read a
@@ -250,7 +255,7 @@ prompt on known diffs and scores what it catches (on each change to
   rewrites each action in `.github/actions/` as a workflow and lints
   that (#1203); a finding names the rewritten file and prints the line.
   A pull request runs the job when it changes `.github/workflows/`,
-  `.github/actions/`, or that script or `scripts/check-workflows.mjs`,
+  `.github/actions/`, `.github/actionlint.yaml`, or that script or `scripts/check-workflows.mjs`,
   or either one's test (the `changes` job's `workflows` output); the schedule and manual runs lint everything. The
   scheduled and manual workflows never run on a pull request, so this is
   where a typo in one shows up before the merge. To run it locally, run

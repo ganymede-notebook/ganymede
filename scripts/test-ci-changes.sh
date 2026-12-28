@@ -104,6 +104,7 @@ run_case "composite action lint script"       $PR true,false,false,false,true sc
 run_case "composite action lint test"         $PR true,false,false,false,true scripts/test-lint-composite-actions.sh
 run_case "workflow rules and their test"        $PR true,false,false,false,true scripts/check-workflows.mjs scripts/check-workflows.test.mjs
 run_case "pages.yml alone"                    $PR true,false,false,false,true .github/workflows/pages.yml
+run_case "actionlint's settings"               $PR false,false,false,false,true .github/actionlint.yaml
 run_case "apps.yml and its actions"            $PR false,false,false,false,true .github/workflows/apps.yml .github/actions/apple-setup/action.yml
 run_case "apps filter script"                 $PR true,false,false,false,false scripts/apps-ci-changes.sh
 run_case "ci filter script and its test"      $PR true,false,false,false,false scripts/ci-changes.sh scripts/test-ci-changes.sh
