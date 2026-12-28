@@ -1,5 +1,6 @@
 import {
   type CodeFontSetting,
+  DEFAULT_AGENT_SIZE,
   DEFAULT_SIZE,
   FONTS,
   MARKDOWN_FONTS,
@@ -28,8 +29,9 @@ type Props = {
 
 /**
  * The browser's font settings: the code font's face, size, ligatures and
- * style (#354, #565), with a preview, and the Markdown font (#565). The
- * Apple apps show their own, in their Settings.
+ * style (#354, #565), with a preview, the Markdown font (#565) and the agent
+ * panel's text size (#1445). The Apple apps show their own, in their
+ * Settings.
  */
 export function CodeFontSection({ value, onChange }: Props) {
   const font = catalogFont(value.font);
@@ -151,6 +153,28 @@ export function CodeFontSection({ value, onChange }: Props) {
           >
             {MARKDOWN_SAMPLE}
           </p>
+        </div>
+      </section>
+      <section>
+        <h3>Agent text</h3>
+        <div className="form-rows">
+          <label>
+            <span>Size</span>
+            <input
+              type="number"
+              aria-label="Agent text size"
+              min={MIN_SIZE}
+              max={MAX_SIZE}
+              step={0.5}
+              placeholder={String(DEFAULT_AGENT_SIZE)}
+              value={value.agentSize ?? ''}
+              onChange={e => {
+                const n = e.target.valueAsNumber;
+                update({ agentSize: Number.isFinite(n) ? n : null });
+              }}
+            />
+          </label>
+          <p className="hint">Replies, code and the prompt in the agent panel.</p>
         </div>
       </section>
     </>

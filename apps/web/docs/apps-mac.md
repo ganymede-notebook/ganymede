@@ -623,6 +623,18 @@ The Markdown Font beside it sets the font of text cells: System, Serif
 (the font of pages from `ganymede nb publish`), or Monospace (the code
 font).
 
+### Agent text
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Agent Text, also in Settings > Appearance, sets the size of the reply text
+in the agent panel, from 8 to 32 points. Headings, code, tables, tool cards,
+approval and edit cards and the prompt field scale with it. Use Default Size
+goes back to the panel's own sizes. ⌘+, ⌘− and ⌘0 change the code font
+only. In a browser, the same size is under Agent text in Settings.
+
 Ganymede > Agent Settings… (⌥⌘,) and Kernel > Manage Remotes… open those
 Settings tabs, as do the command palette's Settings… and Connect to a
 Server…. Help > Keyboard Shortcuts and the palette's Keyboard Shortcuts (⌥⌘/)

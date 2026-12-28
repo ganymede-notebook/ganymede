@@ -502,6 +502,7 @@ struct AgentInspectorView: View {
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     @State private var draft = ""
+    @State private var fonts = AgentFonts(size: CodeFont.setting.agentSize)
 
     var body: some View {
         Group {
@@ -520,26 +521,31 @@ struct AgentInspectorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agent-inspector")
+        .environment(\.agentFonts, fonts)
+        .onReceive(NotificationCenter.default.publisher(for: .codeFontChanged)) { _ in
+            let current = AgentFonts(size: CodeFont.setting.agentSize)
+            if current != fonts { fonts = current }
+        }
     }
 
     private var disabledView: some View {
         VStack(spacing: 10) {
             Image(systemName: "sparkles")
-                .font(.title2)
+                .font(fonts.font(.title2))
                 .foregroundStyle(.secondary)
             Text("Built-in Agent is off")
-                .font(.headline)
+                .font(fonts.font(.headline))
             Text(
                 "Enable the optional built-in agent in Settings to read cells, propose notebook edits, inspect workspace files, and run approved code or shell commands."
             )
-            .font(.caption)
+            .font(fonts.font(.caption))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             Button("Turn On in Settings…") {
                 openAgentSettings()
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .controlSize(fonts.controlSize(.small))
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -558,7 +564,7 @@ struct AgentInspectorView: View {
     private func metaBar(_ snapshot: AgentSnapshot) -> some View {
         HStack(spacing: 6) {
             Text(snapshot.modelLabel.isEmpty ? "Agent" : snapshot.modelLabel)
-                .font(.caption)
+                .font(fonts.font(.caption))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -568,7 +574,7 @@ struct AgentInspectorView: View {
                 send(.reset)
             }
             .buttonStyle(.bordered)
-            .controlSize(.mini)
+            .controlSize(fonts.controlSize(.mini))
             .help("Start a new agent conversation")
             Button {
                 openAgentSettings()
@@ -576,7 +582,7 @@ struct AgentInspectorView: View {
                 Image(systemName: "gearshape")
             }
             .buttonStyle(.borderless)
-            .controlSize(.small)
+            .controlSize(fonts.controlSize(.small))
             .help("Agent Settings")
             .accessibilityLabel("Agent Settings")
         }
@@ -617,7 +623,7 @@ struct AgentInspectorView: View {
             }
         } label: {
             Text(modeMenuLabel(snapshot))
-                .font(.caption2.weight(snapshot.sessionAllowed ? .semibold : .medium))
+                .font(fonts.font(.caption2).weight(snapshot.sessionAllowed ? .semibold : .medium))
                 .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
@@ -671,7 +677,7 @@ struct AgentInspectorView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if snapshot.messages.isEmpty {
                         Text("Ask the agent to read, edit, or run cells in this notebook.")
-                            .font(.caption)
+                            .font(fonts.font(.caption))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
@@ -692,7 +698,7 @@ struct AgentInspectorView: View {
 
                     if let error = snapshot.error, !error.isEmpty {
                         Text(error)
-                            .font(.caption)
+                            .font(fonts.font(.caption))
                             .foregroundStyle(.primary)
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -729,10 +735,10 @@ struct AgentInspectorView: View {
         )
         return VStack(alignment: .leading, spacing: 8) {
             Text(approval.title)
-                .font(.caption.weight(.semibold))
+                .font(fonts.font(.caption).weight(.semibold))
             if let valve = approval.safetyValve {
                 Text(valve.message)
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
@@ -746,14 +752,14 @@ struct AgentInspectorView: View {
                 AgentHighlightedCodeView(
                     code: toolCode.code,
                     language: toolCode.language,
-                    font: .system(.caption, design: .monospaced)
+                    font: fonts.font(.caption, design: .monospaced)
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
                 if !toolCode.rest.isEmpty {
                     Text(toolCode.rest)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(fonts.font(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(6)
@@ -761,7 +767,7 @@ struct AgentInspectorView: View {
                 }
             } else {
                 Text(approval.summary)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(fonts.font(.caption, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
@@ -811,7 +817,7 @@ struct AgentInspectorView: View {
             send(.approve(id: approval.id, decision: .allowOnce))
         }
         .buttonStyle(.borderedProminent)
-        .controlSize(.small)
+        .controlSize(fonts.controlSize(.small))
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -821,7 +827,7 @@ struct AgentInspectorView: View {
             send(.approve(id: approval.id, decision: .allowSession))
         }
         .buttonStyle(.bordered)
-        .controlSize(.small)
+        .controlSize(fonts.controlSize(.small))
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -831,7 +837,7 @@ struct AgentInspectorView: View {
             send(.approve(id: approval.id, decision: .deny))
         }
         .buttonStyle(.bordered)
-        .controlSize(.small)
+        .controlSize(fonts.controlSize(.small))
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -841,7 +847,7 @@ struct AgentInspectorView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(edit.title)
-                    .font(.caption.weight(.semibold))
+                    .font(fonts.font(.caption).weight(.semibold))
                 Spacer(minLength: 4)
                 Button("Jump") {
                     guard let jumpTarget else { return }
@@ -849,13 +855,13 @@ struct AgentInspectorView: View {
                     onJump()
                 }
                 .buttonStyle(.borderless)
-                .controlSize(.small)
-                .font(.caption)
+                .controlSize(fonts.controlSize(.small))
+                .font(fonts.font(.caption))
                 .disabled(jumpTarget == nil)
             }
             if let source = edit.previewSource, !source.isEmpty {
                 Text(source)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(fonts.font(.caption, design: .monospaced))
                     .lineLimit(8)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -867,12 +873,12 @@ struct AgentInspectorView: View {
                     send(.edit(id: edit.id, decision: .accept))
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(fonts.controlSize(.small))
                 Button("Reject") {
                     send(.edit(id: edit.id, decision: .reject))
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(fonts.controlSize(.small))
             }
         }
         .padding(10)
@@ -889,6 +895,9 @@ struct AgentInspectorView: View {
             TextField("Ask about this notebook…", text: $draft, axis: .vertical)
                 .lineLimit(2...6)
                 .textFieldStyle(.roundedBorder)
+                .transformEnvironment(\.font) { font in
+                    if fonts.size != nil { font = fonts.font(.body) }
+                }
                 .onSubmit {
                     if !isRunning { sendDraft() }
                 }
@@ -899,13 +908,13 @@ struct AgentInspectorView: View {
                         send(.stop)
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .controlSize(fonts.controlSize(.small))
                 } else {
                     Button("Send") {
                         sendDraft()
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .controlSize(fonts.controlSize(.small))
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -934,6 +943,9 @@ struct AgentInspectorView: View {
 
     private func centeredNote(_ text: String) -> some View {
         Text(text)
+            .transformEnvironment(\.font) { font in
+                if fonts.size != nil { font = fonts.font(.body) }
+            }
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .padding()
@@ -945,6 +957,7 @@ private struct AgentMessageRow: View {
     let kernelLanguage: String?
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.agentFonts) private var fonts
 
     var body: some View {
         let isUser = message.role == "user"
@@ -952,13 +965,13 @@ private struct AgentMessageRow: View {
             switch message.display {
             case .userPlainText(let plain):
                 Text(plain)
-                    .font(.callout)
+                    .font(fonts.font(.callout))
                     .textSelection(.enabled)
             case .assistantMarkdown(let markdown):
                 AgentMarkdownView(markdown: markdown)
             case .thinking:
                 Text("Thinking…")
-                    .font(.callout)
+                    .font(fonts.font(.callout))
                     .italic()
                     .foregroundStyle(.secondary)
             case .empty:
@@ -982,6 +995,7 @@ private struct AgentMessageRow: View {
 private struct AgentToolCallRow: View {
     let call: AgentToolCall
     let kernelLanguage: String?
+    @Environment(\.agentFonts) private var fonts
 
     var body: some View {
         DisclosureGroup {
@@ -992,14 +1006,14 @@ private struct AgentToolCallRow: View {
                     AgentHighlightedCodeView(
                         code: toolCode.code,
                         language: toolCode.language,
-                        font: .system(.caption2, design: .monospaced)
+                        font: fonts.font(.caption2, design: .monospaced)
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
                     if !toolCode.rest.isEmpty {
                         Text(toolCode.rest)
-                            .font(.system(.caption2, design: .monospaced))
+                            .font(fonts.font(.caption2, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(6)
@@ -1009,7 +1023,7 @@ private struct AgentToolCallRow: View {
                     let args = call.formattedArguments
                     if !args.isEmpty {
                         Text(args)
-                            .font(.system(.caption2, design: .monospaced))
+                            .font(fonts.font(.caption2, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(6)
@@ -1018,7 +1032,7 @@ private struct AgentToolCallRow: View {
                 }
                 if let output = call.output, !output.isEmpty {
                     Text(output)
-                        .font(.system(.caption2, design: .monospaced))
+                        .font(fonts.font(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(6)
@@ -1032,10 +1046,10 @@ private struct AgentToolCallRow: View {
         } label: {
             HStack(spacing: 6) {
                 Text(call.displayName)
-                    .font(.caption.weight(.medium))
+                    .font(fonts.font(.caption).weight(.medium))
                 Spacer(minLength: 4)
                 Text(call.status)
-                    .font(.caption2)
+                    .font(fonts.font(.caption2))
                     .foregroundStyle(call.isError == true ? Color.red : Color.secondary)
             }
         }

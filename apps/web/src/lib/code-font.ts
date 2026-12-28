@@ -1,6 +1,7 @@
 /**
  * The code font (#354): the face, size, ligatures and style of notebook
- * cells and text outputs, and the font of rendered Markdown (#565).
+ * cells and text outputs, the font of rendered Markdown (#565), and the
+ * agent panel's text size (#1445).
  *
  * The fonts are bundled in `public/fonts/` (`scripts/fonts.py`), with
  * `catalog.json` listing each one's family, files and OpenType features;
@@ -70,6 +71,8 @@ export type CodeFontSetting = {
   /** `STANDARD_STYLE` or one of the font's `styles`. */
   style: string;
   markdown: MarkdownFont;
+  /** The agent panel's text size in CSS pixels; null keeps its own. */
+  agentSize: number | null;
 };
 
 export const DEFAULT_CODE_FONT: CodeFontSetting = {
@@ -78,12 +81,15 @@ export const DEFAULT_CODE_FONT: CodeFontSetting = {
   ligatures: true,
   style: STANDARD_STYLE,
   markdown: 'system',
+  agentSize: null,
 };
 
 export const MIN_SIZE = 8;
 export const MAX_SIZE = 32;
 /** The notebook's code size when the setting has none (`jupyter.css`). */
 export const DEFAULT_SIZE = 12.5;
+/** The agent panel's reply size when the setting has none (`app.css`). */
+export const DEFAULT_AGENT_SIZE = 12.5;
 
 const KEY = 'ganymede-ui:code-font';
 const STYLE_ID = 'ganymede-code-font';
@@ -117,10 +123,7 @@ export function parseCodeFont(value: unknown): CodeFontSetting {
     typeof v.font === 'string' && (v.font === SYSTEM_FONT || catalogFont(v.font))
       ? v.font
       : SYSTEM_FONT;
-  const size =
-    typeof v.size === 'number' && Number.isFinite(v.size)
-      ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, v.size))
-      : null;
+  const size = parseSize(v.size);
   const styles = catalogFont(font)?.styles ?? [];
   let style = styles.find(s => s.id === v.style)?.id;
   if (!style && v.style == null && Array.isArray(v.features)) {
@@ -128,7 +131,21 @@ export function parseCodeFont(value: unknown): CodeFontSetting {
     style = styles.find(s => [...s.features].sort().join(' ') === old)?.id;
   }
   const markdown = MARKDOWN_FONTS.find(m => m.id === v.markdown)?.id ?? 'system';
-  return { font, size, ligatures: v.ligatures !== false, style: style ?? STANDARD_STYLE, markdown };
+  return {
+    font,
+    size,
+    ligatures: v.ligatures !== false,
+    style: style ?? STANDARD_STYLE,
+    markdown,
+    agentSize: parseSize(v.agentSize),
+  };
+}
+
+/** A size in range, or null for none. */
+function parseSize(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, value))
+    : null;
 }
 
 /** `font-feature-settings` for a setting: its style's features, and the ligatures. */
@@ -168,7 +185,7 @@ export function fontFaces(setting: CodeFontSetting, base: string): string {
     .join('\n');
 }
 
-/** Applies a setting to the page: its faces, and the variables `jupyter.css` reads. */
+/** Applies a setting to the page: its faces, and the variables the stylesheets read. */
 export function applyCodeFont(
   setting: CodeFontSetting,
   doc: Document = document,
@@ -190,6 +207,10 @@ export function applyCodeFont(
   root.setProperty('--code-font-features', featureSettings(setting));
   if (setting.markdown !== 'system') root.setProperty('--markdown-font', markdownFamily(setting));
   else root.removeProperty('--markdown-font');
+  // The agent panel's sizes are all multiples of this (`app.css`).
+  if (setting.agentSize !== null) {
+    root.setProperty('--agent-scale', String(setting.agentSize / DEFAULT_AGENT_SIZE));
+  } else root.removeProperty('--agent-scale');
   // Monospace Markdown takes the code font's style and ligatures too.
   root.setProperty(
     '--markdown-font-features',

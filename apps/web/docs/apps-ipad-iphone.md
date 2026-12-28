@@ -328,6 +328,14 @@ Terminals and text files cover the screen.
   as on the Mac. With a keyboard, ⌘+, ⌘− and ⌘0 change the size. On a touch
   screen a cell being edited stays at 16 points or more, so iOS doesn't
   zoom the page.
+- **Agent text**: Settings > Appearance sets the size of the reply text in
+  the agent panel, and the rest of the panel's text scales with it. With no
+  size set, the panel follows the system text size. Once a size is set, it
+  is fixed until you tap Use Default Size.
+
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release.
+
 - **Help**: On the iPad, Settings > Help > API Reference and Help > API
   Reference in the menu bar open the bundled cell API reference in a tab
   beside your notebooks, offline and synced with your chosen theme and

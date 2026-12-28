@@ -769,7 +769,7 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         installPageScripts(on: view, loaded: loaded, place: place, settings: settings)
         // The code font (#354) as it changes: a reload must get the new
         // setting too, so the scripts are installed again.
-        codeFontObserver = observeCodeFont(markdown: true) { [weak self, weak view] in
+        codeFontObserver = observeCodeFont(pages: true) { [weak self, weak view] in
             guard let view, let self else { return }
             self.installPageScripts(on: view, loaded: self.loaded, place: self.place, settings: self.settings)
             view.evaluateJavaScript(CodeFont.updateScript, completionHandler: nil)

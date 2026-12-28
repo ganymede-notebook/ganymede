@@ -739,6 +739,8 @@ targets:
       - path: Sources/Ganymede/InspectorController.swift
       - path: Sources/Ganymede/AgentInspector.swift
       - path: Sources/Ganymede/AgentMarkdown.swift
+      # The agent panel's text size (#1445).
+      - path: Sources/Ganymede/AgentFonts.swift
       # The agent code fence's language, captures and colors (#1139).
       - path: Sources/Ganymede/AgentCodeHighlight.swift
       - path: Sources/Ganymede/Editor/Highlighting.swift
@@ -944,6 +946,8 @@ targets:
       - path: Sources/Ganymede/InspectorController.swift
       - path: Sources/Ganymede/AgentInspector.swift
       - path: Sources/Ganymede/AgentMarkdown.swift
+      # The agent panel's text size (#1445).
+      - path: Sources/Ganymede/AgentFonts.swift
       # The agent code fence's language, captures and colors (#1139).
       - path: Sources/Ganymede/AgentCodeHighlight.swift
       - path: Sources/Ganymede/Editor/Highlighting.swift

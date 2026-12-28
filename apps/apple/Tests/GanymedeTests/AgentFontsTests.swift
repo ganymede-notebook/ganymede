@@ -1,0 +1,75 @@
+#if os(macOS)
+import AppKit
+#endif
+import SwiftUI
+import XCTest
+
+/// The agent panel's text size (#1445).
+@MainActor
+final class AgentFontsTests: XCTestCase {
+    private var standard: Double {
+        #if os(macOS)
+        12
+        #else
+        16
+        #endif
+    }
+
+    func testPoints() {
+        XCTAssertEqual(AgentFonts.defaultSize, standard)
+        let unset = AgentFonts()
+        XCTAssertEqual(unset.scale, 1)
+        XCTAssertEqual(unset.points(.callout), standard)
+        let large = AgentFonts(size: 24)
+        XCTAssertEqual(large.scale, 24 / standard)
+        XCTAssertEqual(large.points(.callout), 24, accuracy: 0.001)
+        XCTAssertEqual(large.points(.caption), unset.points(.caption) * 24 / standard, accuracy: 0.001)
+    }
+
+    func testStylesKeepTheirOrder() {
+        let fonts = AgentFonts(size: 24)
+        let ascending: [Font.TextStyle] = [.caption2, .caption, .subheadline, .callout, .headline, .title2]
+        let points = ascending.map { fonts.points($0) }
+        XCTAssertEqual(points, points.sorted())
+        XCTAssertLessThan(fonts.points(.caption), fonts.points(.callout))
+        XCTAssertLessThan(fonts.points(.callout), fonts.points(.title2))
+    }
+
+    func testControlSizeSteps() {
+        let at = { (scale: Double) in AgentFonts(size: AgentFonts.defaultSize * scale) }
+        XCTAssertEqual(AgentFonts().controlSize(.small), .small)
+        XCTAssertEqual(at(1.2).controlSize(.small), .small)
+        XCTAssertEqual(at(1.25).controlSize(.small), .regular)
+        XCTAssertEqual(at(1.25).controlSize(.mini), .small)
+        XCTAssertEqual(at(1.6).controlSize(.mini), .regular)
+        XCTAssertEqual(at(1.6).controlSize(.small), .large)
+        XCTAssertEqual(at(2).controlSize(.regular), .large)
+    }
+
+    #if os(macOS)
+    func testReplyGrowsWithTheSize() {
+        let markdown = """
+            ## Plan
+
+            - Load the CSV
+            - Plot the totals
+
+            | Cell | Kind |
+            |---|---|
+            | 0 | code |
+
+            ```ts
+            const rows = await load('data.csv');
+            ```
+            """
+        let height = { (size: Double?) in
+            NSHostingView(
+                rootView: AgentMarkdownView(markdown: markdown)
+                    .environment(\.agentFonts, AgentFonts(size: size))
+                    .frame(width: 320)
+            ).fittingSize.height
+        }
+        XCTAssertGreaterThan(height(24), height(nil))
+    }
+    #endif
+}

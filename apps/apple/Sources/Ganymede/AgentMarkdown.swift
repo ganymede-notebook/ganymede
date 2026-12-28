@@ -1190,6 +1190,7 @@ private struct AgentMarkdownBlocksView: View {
     let blocks: [AgentMarkdownBlock]
     let codeBackground: Color
     let linkColor: Color
+    @Environment(\.agentFonts) private var fonts
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -1218,8 +1219,8 @@ private struct AgentMarkdownBlocksView: View {
         case .paragraph(let text):
             AgentMarkdownText(
                 text,
-                font: .callout,
-                codeFont: .system(.callout, design: .monospaced),
+                font: fonts.font(.callout),
+                codeFont: fonts.font(.callout, design: .monospaced),
                 codeBackground: codeBackground,
                 linkColor: linkColor
             )
@@ -1270,13 +1271,25 @@ private struct AgentMarkdownBlocksView: View {
     private func headingStyle(for level: Int) -> (font: Font, codeFont: Font) {
         switch level {
         case 1:
-            return (.headline.weight(.bold), .system(.headline, design: .monospaced).weight(.bold))
+            return (
+                fonts.font(.headline).weight(.bold),
+                fonts.font(.headline, design: .monospaced).weight(.bold)
+            )
         case 2:
-            return (.callout.weight(.bold), .system(.callout, design: .monospaced).weight(.bold))
+            return (
+                fonts.font(.callout).weight(.bold),
+                fonts.font(.callout, design: .monospaced).weight(.bold)
+            )
         case 3:
-            return (.callout.weight(.semibold), .system(.callout, design: .monospaced).weight(.semibold))
+            return (
+                fonts.font(.callout).weight(.semibold),
+                fonts.font(.callout, design: .monospaced).weight(.semibold)
+            )
         default:
-            return (.subheadline.weight(.semibold), .system(.subheadline, design: .monospaced).weight(.semibold))
+            return (
+                fonts.font(.subheadline).weight(.semibold),
+                fonts.font(.subheadline, design: .monospaced).weight(.semibold)
+            )
         }
     }
 }
@@ -1319,12 +1332,13 @@ private struct AgentMarkdownText: View {
 private struct AgentMarkdownCodeBlockView: View {
     let language: String?
     let code: String
+    @Environment(\.agentFonts) private var fonts
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let language, !language.isEmpty {
                 Text(language)
-                    .font(.system(.caption2, design: .monospaced))
+                    .font(fonts.font(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -1334,7 +1348,7 @@ private struct AgentMarkdownCodeBlockView: View {
                 AgentHighlightedCodeView(
                     code: code,
                     language: language,
-                    font: .system(.caption, design: .monospaced)
+                    font: fonts.font(.caption, design: .monospaced)
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(7)
@@ -1353,6 +1367,7 @@ private struct AgentMarkdownListView: View {
     let items: [AgentMarkdownListItem]
     let codeBackground: Color
     let linkColor: Color
+    @Environment(\.agentFonts) private var fonts
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1361,14 +1376,14 @@ private struct AgentMarkdownListView: View {
                     marker(for: item)
                     AgentMarkdownText(
                         item.text,
-                        font: .callout,
-                        codeFont: .system(.callout, design: .monospaced),
+                        font: fonts.font(.callout),
+                        codeFont: fonts.font(.callout, design: .monospaced),
                         codeBackground: codeBackground,
                         linkColor: linkColor
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.leading, CGFloat(item.indent) * 14)
+                .padding(.leading, CGFloat(item.indent) * 14 * CGFloat(fonts.scale))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1378,16 +1393,16 @@ private struct AgentMarkdownListView: View {
     private func marker(for item: AgentMarkdownListItem) -> some View {
         if let checked = item.taskChecked {
             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .font(.caption)
+                .font(fonts.font(.caption))
                 .foregroundStyle(checked ? linkColor : Color.secondary)
                 .accessibilityLabel(checked ? "Completed task" : "Incomplete task")
         } else if let number = item.orderedNumber {
             Text("\(number).")
-                .font(.callout.monospacedDigit())
+                .font(fonts.font(.callout).monospacedDigit())
                 .foregroundStyle(.secondary)
         } else {
             Text(bulletSymbol(for: item.indent))
-                .font(.callout)
+                .font(fonts.font(.callout))
                 .foregroundStyle(.secondary)
         }
     }
@@ -1409,6 +1424,7 @@ private struct AgentMarkdownTableView: View {
     let linkColor: Color
 
     @State private var containerWidth: CGFloat = 0
+    @Environment(\.agentFonts) private var fonts
 
     private var columnCount: Int { headers.count }
 
@@ -1416,7 +1432,7 @@ private struct AgentMarkdownTableView: View {
     /// while wider tables scroll horizontally rather than crushing columns.
     private var targetTableWidth: CGFloat? {
         guard containerWidth > 0 else { return nil }
-        let minPerColumn: CGFloat = columnCount <= 3 ? 64 : 88
+        let minPerColumn: CGFloat = (columnCount <= 3 ? 64 : 88) * CGFloat(fonts.scale)
         let minWidth = CGFloat(columnCount) * minPerColumn
         return max(containerWidth, minWidth)
     }
@@ -1429,8 +1445,8 @@ private struct AgentMarkdownTableView: View {
                         let align = alignment(for: col)
                         AgentMarkdownText(
                             header,
-                            font: .caption.weight(.semibold),
-                            codeFont: .system(.caption, design: .monospaced).weight(.semibold),
+                            font: fonts.font(.caption).weight(.semibold),
+                            codeFont: fonts.font(.caption, design: .monospaced).weight(.semibold),
                             codeBackground: codeBackground,
                             linkColor: linkColor
                         )
@@ -1457,8 +1473,8 @@ private struct AgentMarkdownTableView: View {
                             let cell = col < row.count ? row[col] : ""
                             AgentMarkdownText(
                                 cell,
-                                font: .caption,
-                                codeFont: .system(.caption, design: .monospaced),
+                                font: fonts.font(.caption),
+                                codeFont: fonts.font(.caption, design: .monospaced),
                                 codeBackground: codeBackground,
                                 linkColor: linkColor
                             )

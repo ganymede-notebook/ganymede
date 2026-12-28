@@ -17,6 +17,7 @@ import {
   setNotifyAsksEnabled,
 } from '../lib/journal-notify-settings';
 import { resetThemeForTests } from '../lib/app-theme';
+import { DEFAULT_CODE_FONT, applyCodeFont } from '../lib/code-font';
 import {
   PYODIDE_INSTALL_PACKAGES_LABEL,
   loadPyodideSettings,
@@ -487,6 +488,7 @@ describe('SettingsSheet code font', () => {
             ligatures: true,
             style: 'standard',
             markdown: 'system',
+            agentSize: null,
           },
           owner: 'page',
         }}
@@ -513,8 +515,32 @@ describe('SettingsSheet code font', () => {
       ligatures: false,
       style: 'alternate-letters',
       markdown: 'serif',
+      agentSize: null,
     });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('saves the agent text size, and clears it', async () => {
+    const sheet = (agentSize: number | null) => (
+      <SettingsSheet
+        onClose={vi.fn()}
+        store={new BrowserCredentialStore(sessionStorage, localStorage)}
+        loadModels={vi.fn()}
+        codeFont={{ setting: { ...DEFAULT_CODE_FONT, agentSize }, owner: 'page' }}
+      />
+    );
+    const stored = () => JSON.parse(localStorage.getItem('ganymede-ui:code-font')!).agentSize;
+    const first = render(sheet(null));
+    await userEvent.type(screen.getByRole('spinbutton', { name: 'Agent text size' }), '18');
+    await userEvent.click(save());
+    expect(stored()).toBe(18);
+    first.unmount();
+
+    render(sheet(18));
+    await userEvent.clear(screen.getByRole('spinbutton', { name: 'Agent text size' }));
+    await userEvent.click(save());
+    expect(stored()).toBeNull();
+    applyCodeFont(DEFAULT_CODE_FONT);
   });
 
   it('leaves the code font to the app', () => {
@@ -530,6 +556,7 @@ describe('SettingsSheet code font', () => {
             ligatures: true,
             style: 'standard',
             markdown: 'system',
+            agentSize: null,
           },
           owner: 'app',
         }}
