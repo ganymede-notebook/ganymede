@@ -388,7 +388,7 @@ final class VisionTests: XCTestCase {
     func testSystemVisionDetectsSyntheticQRCodeAndFiltersSymbologies() async throws {
         // Place QR code in the upper half (CG y = 260..460 on 500×500 -> top-left y ≈ 0.08..0.48).
         let png = try renderQRCodePNG(
-            payload: "https://ganymede-server.com",
+            payload: "https://ganymede-notebook.com",
             canvasSize: 500,
             qrRect: CGRect(x: 40, y: 260, width: 200, height: 200)
         )
@@ -399,7 +399,7 @@ final class VisionTests: XCTestCase {
         let codes = try XCTUnwrap(reply["result"] as? [[String: Any]])
         XCTAssertEqual(codes.count, 1)
         let first = try XCTUnwrap(codes.first)
-        XCTAssertEqual(first["payload"] as? String, "https://ganymede-server.com")
+        XCTAssertEqual(first["payload"] as? String, "https://ganymede-notebook.com")
         XCTAssertEqual(first["symbology"] as? String, "qr")
         let confidence = try XCTUnwrap(first["confidence"] as? Double)
         XCTAssertGreaterThan(confidence, 0)
@@ -411,7 +411,7 @@ final class VisionTests: XCTestCase {
         let qrOnly = await callAsync(b, "vision.barcodes", imageParams(png, extra: ["symbologies": ["qr"]]))
         let qrCodes = try XCTUnwrap(qrOnly["result"] as? [[String: Any]])
         XCTAssertEqual(qrCodes.count, 1)
-        XCTAssertEqual(qrCodes.first?["payload"] as? String, "https://ganymede-server.com")
+        XCTAssertEqual(qrCodes.first?["payload"] as? String, "https://ganymede-notebook.com")
 
         // Filtering to ["ean13"] does not match the QR code.
         let eanOnly = await callAsync(b, "vision.barcodes", imageParams(png, extra: ["symbologies": ["ean13"]]))
@@ -711,7 +711,7 @@ final class VisionTests: XCTestCase {
         let width = 1000
         let height = 600
         let qrRect = CGRect(x: 60, y: 340, width: 200, height: 200)
-        let payload = "https://ganymede-server.com/exif-qr"
+        let payload = "https://ganymede-notebook.com/exif-qr"
         let b = bridge()
 
         func detectQR(orientation: CGImagePropertyOrientation) async throws -> VisionBox {

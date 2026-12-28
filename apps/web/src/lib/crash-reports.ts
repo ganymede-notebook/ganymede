@@ -1,5 +1,5 @@
 /**
- * Opt-in error reports to Sentry (#319, tlockney/ganymede#384).
+ * Opt-in error reports to Sentry (#319, ganymede-notebook/ganymede#384).
  *
  * Off by default. In the Mac and iPad apps the app owns the setting: it
  * sets `window.ganymedeCrashReports` to true or false before the page

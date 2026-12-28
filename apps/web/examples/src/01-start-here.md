@@ -129,5 +129,5 @@ const discovered = new Date("1610-01-07");
 ## Where to go next
 
 Open **02 Web APIs** in the sidebar. The
-[cdp-kernel docs](https://github.com/tlockney/cdp-kernel/blob/main/docs/jupyter-api.md)
+[cdp-kernel docs](https://github.com/ganymede-notebook/cdp-kernel/blob/main/docs/jupyter-api.md)
 describe everything `jupyter` offers.

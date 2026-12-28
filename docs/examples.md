@@ -18,7 +18,7 @@ keeps every step, the dead ends and the revised findings.
 They were kept on 2026-11-09 and re-run on Ganymede 0.9.0 and
 cdp-kernel 0.10.0 with freshly downloaded data. The notebooks, the
 scripts that fetch their data, and `run.sh`, which re-runs them, are in
-[examples/journals/](https://github.com/tlockney/ganymede/tree/main/examples/journals).
+[examples/journals/](https://github.com/ganymede-notebook/ganymede/tree/main/examples/journals).
 
 ## The apps' example notebooks
 
@@ -43,7 +43,7 @@ TypeScript kernel bundled with the apps, with no external server.
 > the latest release. This is the notebook Document an API.
 
 The pages are built from the notebooks in
-[`apps/web/examples/`](https://github.com/tlockney/ganymede/tree/main/apps/web/examples),
+[`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),
 as they were last saved. A widget needs a running kernel, so its
 page says so instead of showing it, and the Device notebook has no
 outputs, since its calls need the app.

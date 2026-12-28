@@ -571,7 +571,11 @@ export function SettingsSheet({
                 to Ganymede&rsquo;s Sentry, with the browser and OS. Never notebook content, paths
                 under your home folder, server addresses or errors from your own code. An error
                 message can name a file in your notebook folder.{' '}
-                <a href="https://ganymede-server.com/docs/privacy" target="_blank" rel="noreferrer">
+                <a
+                  href="https://ganymede-notebook.com/docs/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   Privacy
                 </a>
                 . Takes effect when the page next loads.

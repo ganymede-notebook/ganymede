@@ -1,6 +1,6 @@
 # An agent that responds to your edits
 
-A design note for [#761](https://github.com/tlockney/ganymede/issues/761):
+A design note for [#761](https://github.com/ganymede-notebook/ganymede/issues/761):
 when a person edits a journal the agent is working in, how the agent
 learns of it, who it learns made the change, and when it acts on it.
 Thomas agreed the four recommendations on 2026-11-13
@@ -203,7 +203,7 @@ waking on every settled edit works in practice; 2(a); 3(a); 4(a).
 
 ## Order of work
 
-Tracked in [#763](https://github.com/tlockney/ganymede/issues/763):
+Tracked in [#763](https://github.com/ganymede-notebook/ganymede/issues/763):
 
 1. Server: attribution, `"ran"` changes, the `@@changed` line, and the
    edit check (1, 2, 3, 6). Every MCP client benefits.

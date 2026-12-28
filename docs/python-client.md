@@ -7,7 +7,7 @@ asks the server for other notebooks, and asks the app for the device's
 features.
 It runs in ipykernel 7, on Python 3.10 or later, and its one dependency is
 `comm`. The Ganymede apps' Python kernel
-([Pyodide](https://ganymede-server.com/docs/ganymede-ui/python)) comes with
+([Pyodide](https://ganymede-notebook.com/docs/ganymede-ui/python)) comes with
 it.
 
 ## Install
@@ -26,13 +26,13 @@ ganymede-client` by name. Each release attaches its wheel, with a
 release's version in place of both `X.Y.Z`:
 
 ```sh
-~/.local/share/venvs/python3/bin/pip install https://github.com/tlockney/ganymede/releases/download/vX.Y.Z/ganymede_client-X.Y.Z-py3-none-any.whl
+~/.local/share/venvs/python3/bin/pip install https://github.com/ganymede-notebook/ganymede/releases/download/vX.Y.Z/ganymede_client-X.Y.Z-py3-none-any.whl
 ```
 
 Or install it from a checkout:
 
 ```sh
-git clone https://github.com/tlockney/ganymede
+git clone https://github.com/ganymede-notebook/ganymede
 ~/.local/share/venvs/python3/bin/pip install ./ganymede/clients/python
 ```
 
@@ -41,7 +41,7 @@ With uv, use `uv pip install --python ~/.local/share/venvs/python3
 sets up that environment. pip also takes a URL:
 
 ```sh
-pip install "ganymede-client @ git+https://github.com/tlockney/ganymede#subdirectory=clients/python"
+pip install "ganymede-client @ git+https://github.com/ganymede-notebook/ganymede#subdirectory=clients/python"
 ```
 
 `pip wheel --no-deps ./clients/python` builds a wheel, and pip installs a
@@ -241,7 +241,7 @@ A kernel has one host comm, so don't open one yourself as well.
 `await ganymede.device()` is the device that shows the notebook: its
 clipboard, dialogs, pickers, sounds and so on, through the Ganymede app.
 In a browser, the notebook page answers with web APIs.
-[The device API](https://ganymede-server.com/docs/ganymede-ui/device)
+[The device API](https://ganymede-notebook.com/docs/ganymede-ui/device)
 says what the app and a browser do for each method, and what they ask the
 person. It works from a server's ipykernel and from the apps' own Python,
 the same way: the cell announces itself, and the page that ran it answers.

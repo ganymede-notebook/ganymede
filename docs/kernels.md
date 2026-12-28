@@ -372,7 +372,7 @@ the new server can't start after all, its kernels end with it.
 Each kernel below ships its own kernelspec. Ganymede is tested on
 cdp-kernel and ipykernel only; the others speak the same protocol and
 should work, and a difference from `jupyter_server` is a bug worth
-[reporting](https://github.com/tlockney/ganymede/issues). Where an
+[reporting](https://github.com/ganymede-notebook/ganymede/issues). Where an
 installer calls the `jupyter` command, which Ganymede doesn't need, use
 `ganymede kernelspec install` on the spec directory instead.
 

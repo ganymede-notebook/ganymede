@@ -156,7 +156,7 @@ describe('docs/device.md method table links', () => {
 describe('every cell-api/device link in docs/device.md', () => {
   // Inline link destinations into the reference, with an optional `<...>` wrapper and title.
   const linkPattern =
-    /\]\(\s*<?(https:\/\/ganymede-server\.com\/docs\/cell-api\/device[^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+    /\]\(\s*<?(https:\/\/ganymede-notebook\.com\/docs\/cell-api\/device[^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 
   it('points at a heading in packages/device/docs/reference.md, so a renamed method fails', () => {
     const slugs = new Set(referenceAnchors(referenceDoc).values());

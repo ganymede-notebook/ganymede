@@ -1,5 +1,5 @@
 // The preload module for cdp-kernel's browser target (its `preload` option,
-// tlockney/cdp-kernel#384). The Worker imports it before the first cell and
+// ganymede-notebook/cdp-kernel#384). The Worker imports it before the first cell and
 // after each restart; it asks the page's host who it is and installs
 // `globalThis.device`. With no host, or one that doesn't answer `hello`,
 // nothing is installed and cells see no `device`. An `unavailable` failure

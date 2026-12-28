@@ -244,9 +244,9 @@ describe('renderReferenceMarkdown', () => {
       pageId: 'widgets',
       hash: 'widget-model',
     });
-    expect(classifyReferenceHref('https://ganymede-server.com/docs')).toEqual({
+    expect(classifyReferenceHref('https://ganymede-notebook.com/docs')).toEqual({
       kind: 'external',
-      url: 'https://ganymede-server.com/docs',
+      url: 'https://ganymede-notebook.com/docs',
     });
     expect(classifyReferenceHref('javascript:alert(1)')).toBeNull();
     expect(classifyReferenceHref('//evil.example/a')).toBeNull();

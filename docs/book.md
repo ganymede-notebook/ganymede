@@ -12,9 +12,9 @@ and which files to open first.
 It is a separate page from these docs, with its own layout, one chapter
 at a time:
 
-[![The book's opening page: "A primer on how Ganymede's code fits together", with the three layers (clients, Rust core, kernels) and a Start reading button.](images/book/cover.png)](https://ganymede-server.com/book/)
+[![The book's opening page: "A primer on how Ganymede's code fits together", with the three layers (clients, Rust core, kernels) and a Start reading button.](images/book/cover.png)](https://ganymede-notebook.com/book/)
 
-**[Read the book](https://ganymede-server.com/book/)**
+**[Read the book](https://ganymede-notebook.com/book/)**
 
 The book is rebuilt by hand, not on every change, so it describes `main`
 as of the date on its opening page. File names and line counts drift;

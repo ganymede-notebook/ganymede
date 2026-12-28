@@ -4,7 +4,7 @@ name: Apple main build
 # and stapled (apps/apple/scripts/release-app.sh), put on the rolling
 # `main-build` prerelease with its signed appcast.xml, so one link always
 # has the latest build (#539, #966):
-# https://github.com/tlockney/ganymede/releases/download/main-build/Ganymede-macOS.zip
+# https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip
 #
 # It runs on each push to main that changes what the app bundles
 # (scripts/apps-ci-changes.sh: `macos`, or `macos_cli` for the CLI and

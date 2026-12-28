@@ -182,7 +182,7 @@ describe('AgentMarkdown', () => {
     const markdown = [
       'Literal <script>alert(1)</script> and <img src=x onerror=alert(1)>.',
       '',
-      '[Safe](https://ganymede-server.com) and [Mail](mailto:hi@example.com) and [Ref][docs].',
+      '[Safe](https://ganymede-notebook.com) and [Mail](mailto:hi@example.com) and [Ref][docs].',
       '',
       '[Bad JS](javascript:alert(1)) [Bad App](ganymede://run?path=x.ipynb) [Bad File](file:///etc/passwd) [Bad Rel](./secret.ipynb).',
       '',
@@ -203,7 +203,7 @@ describe('AgentMarkdown', () => {
     // Only safe links become <a> elements with noopener noreferrer.
     const links = Array.from(container.querySelectorAll('a'));
     expect(links.map(a => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['Safe', 'https://ganymede-server.com/'],
+      ['Safe', 'https://ganymede-notebook.com/'],
       ['Mail', 'mailto:hi@example.com'],
       ['Ref', 'https://docs.ganymede-server.com/'],
     ]);
@@ -227,7 +227,7 @@ describe('AgentMarkdown', () => {
       'Setext Two',
       '---',
       '',
-      'Use *italic*, ~~deleted~~, <https://ganymede-server.com>, <mailto:direct@example.com>, <https://unpkg.com/@codemirror/lang-markdown/dist/index.js>, <user@example.com>, and [docs][].',
+      'Use *italic*, ~~deleted~~, <https://ganymede-notebook.com>, <mailto:direct@example.com>, <https://unpkg.com/@codemirror/lang-markdown/dist/index.js>, <user@example.com>, and [docs][].',
       '',
       '> `line1',
       '> line2`',
@@ -247,7 +247,7 @@ describe('AgentMarkdown', () => {
 
     const links = Array.from(container.querySelectorAll('a'));
     expect(links.map(a => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['https://ganymede-server.com', 'https://ganymede-server.com/'],
+      ['https://ganymede-notebook.com', 'https://ganymede-notebook.com/'],
       ['mailto:direct@example.com', 'mailto:direct@example.com'],
       [
         'https://unpkg.com/@codemirror/lang-markdown/dist/index.js',

@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
-const repo = "tlockney/ganymede";
+const repo = "ganymede-notebook/ganymede";
 
 /** "01 Start Here.ipynb" -> "01-start-here". */
 export function slugOf(file) {
@@ -199,7 +199,7 @@ function appIntro(file) {
  * it came from, and its prompts.md without the heading.
  */
 export function journalIntro(name, prompts) {
-  const source = `https://github.com/tlockney/ganymede/tree/main/examples/journals/${name}`;
+  const source = `https://github.com/ganymede-notebook/ganymede/tree/main/examples/journals/${name}`;
   const body = prompts.replace(/^# .*\n+/, "").trim();
   return [
     `> [!NOTE]\n> A journal Claude Code kept with the [ganymede-journal plugin](../agent-journals.md), shown with the outputs of its last run. [The notebook, its data script and its prompts](${source}) are in examples/journals/.`,

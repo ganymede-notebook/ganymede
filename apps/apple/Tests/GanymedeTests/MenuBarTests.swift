@@ -1681,7 +1681,7 @@ final class MenuBarTests: XCTestCase {
         XCTAssertFalse(fetched.calls.contains([server3.endpoint]))
     }
 
-    // MARK: Phase 4b — Live /api/status metadata (tlockney/ganymede#1059)
+    // MARK: Phase 4b — Live /api/status metadata (ganymede-notebook/ganymede#1059)
 
     func testParseLiveServerStatusHandlesAllModesTailscaleAndRejectsMalformedFields() throws {
         // Every MCP mode maps cleanly and optional ganymede_version / tailscale parse.

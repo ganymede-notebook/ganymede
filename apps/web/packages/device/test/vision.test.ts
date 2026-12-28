@@ -71,7 +71,7 @@ test("barcodes sends image bytes and optional symbologies, and returns parsed de
   const { device, sent } = host({
     "vision.barcodes": () => [
       {
-        payload: "https://ganymede-server.com",
+        payload: "https://ganymede-notebook.com",
         symbology: "qr",
         confidence: 1,
         box: { x: 0.2, y: 0.25, width: 0.5, height: 0.5 },
@@ -82,7 +82,7 @@ test("barcodes sends image bytes and optional symbologies, and returns parsed de
   const codes = await device.vision.barcodes(new Uint8Array([10, 20]), { symbologies: ["qr", "ean13"] });
   assert.deepEqual(codes, [
     {
-      payload: "https://ganymede-server.com",
+      payload: "https://ganymede-notebook.com",
       symbology: "qr",
       confidence: 1,
       box: { x: 0.2, y: 0.25, width: 0.5, height: 0.5 },
