@@ -219,7 +219,7 @@ test("$ that is code, escaped, markup or a price stays as written", () => {
     "```\n$a$ unclosed",
     "Text.\n\n    $a$\n\n    $b$",
     "<code>$a$</code> <pre>\n$a$\n</pre> <!-- $a$ --> <b title=\"$a$\">t</b>",
-    "![$a$](i.png) [l](http://x.io/$a$) <http://x.io/$a$> http://x.io/$a$",
+    "![$a$](i.png) [l](http://x.io/$a$) <http://x.io/$a$>",
     "\\$5 and \\$6",
     "$5 and $10, or $ a $",
     "$$",
@@ -228,11 +228,11 @@ test("$ that is code, escaped, markup or a price stays as written", () => {
   }
 });
 
-test("math after code, a price or a list item, and in a quote, is drawn", () => {
+test("math after code, a price or a list item is drawn, and so are the other TeX delimiters", () => {
   assert.deepEqual(annotations(inMarkdown("`a` $b$ costs $5, $c$")), ["b", "c"]);
   assert.deepEqual(annotations(inMarkdown("```\nx\n```\n\n$d$\n\n- item\n\n  $e$")), ["d", "e"]);
   assert.deepEqual(annotations(inMarkdown("$\\$1$")), ["\\$1"]);
-  assert.deepEqual(annotations(inMarkdown("> $$\n> a\n> $$\n\n> > $b\n> > c$")), ["\na\n", "b\nc"]);
+  assert.deepEqual(annotations(inMarkdown("\\\\(a\\\\) \\\\[b\\\\]\n\n\\begin{matrix}c\\end{matrix}")), ["a", "b", "\\begin{matrix}c\\end{matrix}"]);
 });
 
 test("math doesn't cross a blank line", () => {

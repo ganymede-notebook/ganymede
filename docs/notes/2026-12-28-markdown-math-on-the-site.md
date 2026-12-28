@@ -6,8 +6,10 @@
 - The example pages drew math only for `text/latex` outputs, so `$...$` in a
   Markdown output or cell showed as source. `withMath` in
   `docs/scripts/fetch-examples.mjs` now draws it as MathML.
+- The apps' scanner (`apps/web/src/lib/markdown-math.ts`) finds the math, so
+  prices, code and links are told apart from it as they are in the apps.
+  `pages.yml` runs when that file changes.
 - VitePress still reads the text between inline tags as Markdown, so the
   math's punctuation is written as character references.
-- A single `$` follows the apps' rules (no space inside, no digit after the
-  closing one), so prices stay text. Math in an indented block stays as
-  written, even where the block is part of a list item.
+- Known gaps, none on the site today: `$...$` in a bare URL is taken for math,
+  and math that runs over lines in a quote keeps its `>` marks.

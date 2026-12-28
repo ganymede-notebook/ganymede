@@ -26,16 +26,11 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import katex from "katex";
+import { collectMarkdownCodeSkips, findMathRanges, mergeSpans } from "../../apps/web/src/lib/markdown-math.ts";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
 const repo = "ganymede-notebook/ganymede";
-
-// $$...$$ is display math and $...$ inline math; each pattern captures the
-// TeX. A backslash takes the next character with it, so \$ ends no math.
-// `stop` is what the TeX can't run across.
-const displayMath = (stop = "") => String.raw`\$\$((?:\\[\s\S]|${stop}[^\\])+?)\$\$`;
-const inlineMath = (stop = "") => String.raw`\$((?:\\[\s\S]|${stop}[^$\\])+?)\$`;
 
 const mathml = (tex, displayMode) => katex.renderToString(tex, { displayMode, output: "mathml" });
 
@@ -47,9 +42,10 @@ const mathml = (tex, displayMode) => katex.renderToString(tex, { displayMode, ou
  * fails the build.
  */
 function mathHTML(latex) {
-  // split() with two groups gives text, display, inline, text, and so on.
-  // Outside math, \$ matches alone, with both groups undefined.
-  const parts = latex.trim().split(new RegExp(String.raw`\\\$|${displayMath()}|${inlineMath()}`));
+  // split() with two groups gives text, display, inline, text, and so on. A
+  // backslash takes the next character with it, so \$ ends no math; outside
+  // math it matches alone, with both groups undefined.
+  const parts = latex.trim().split(/\\\$|\$\$((?:\\[\s\S]|[^\\])+?)\$\$|\$((?:\\[\s\S]|[^$\\])+?)\$/);
   let out = "";
   for (let i = 0; i < parts.length; i += 3) {
     out += escapeHtml(parts[i]);
@@ -61,35 +57,6 @@ function mathHTML(latex) {
   return `<div class="nb-output nb-math" v-pre>${out.replace(/\n/g, "&#10;")}</div>`;
 }
 
-const blankAhead = String.raw`(?!\n[ \t]*\n)`;
-// What may come before a fence on its line: indentation, > and list markers.
-const fencePrefix = String.raw`[ \t]*(?:(?:>|[-+*]|\d{1,9}[.)])[ \t]*)*`;
-
-// What Markdown is made of, as far as math goes. The first that matches wins,
-// and only the two math groups are replaced.
-const markdownParts = new RegExp(
-  [
-    // A fenced block, to its closing fence or else the end.
-    String.raw`(?<![^\n])${fencePrefix}(?<fence>\x60{3,}(?![^\n]*\x60)|~{3,})[\s\S]*?(?:\n[ \t>]*\k<fence>[\x60~]*[ \t]*(?![^\n])|$)`,
-    // An indented block. In a list this may be a paragraph, whose math then
-    // stays as written.
-    String.raw`(?<=(?:^|\n)(?:[ \t]*|#{1,6} [^\n]*)\n|^)(?: {4}|\t)[^\n]*(?:\n(?:(?: {4}|\t)[^\n]*|[ \t]*(?=\n)))*`,
-    // A code span, else backticks that open none.
-    String.raw`(?<ticks>\x60+)(?:${blankAhead}[\s\S])*?(?<!\x60)\k<ticks>(?!\x60)|\x60+`,
-    // HTML, image descriptions, link destinations and URLs: a $ in them is
-    // not math.
-    String.raw`<!--[\s\S]*?-->|<(?<raw>pre|code|script|style)\b[\s\S]*?</\k<raw>>`,
-    String.raw`<[A-Za-z/](?:"[^"]*"|'[^']*'|[^"'<>])*>`,
-    String.raw`!\[[^\[\]\n]*\]|\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"\n]*")?\)|https?://[^\s<>]*`,
-    String.raw`\\[\s\S]`,
-    // As in the apps (markdown-math.ts), so that prices stay prices: no
-    // space inside a single $, and no digit after the closing one.
-    String.raw`(?<display>${displayMath(blankAhead)})|\$\$`,
-    String.raw`(?<inline>(?!\$\s)${inlineMath(blankAhead)}(?<!\s\$)(?!\d))`,
-  ].join("|"),
-  "g",
-);
-
 /**
  * KaTeX's HTML as inline HTML that Markdown leaves alone. The text between
  * inline tags is still Markdown, so its punctuation (_ * | and the rest) and
@@ -98,25 +65,26 @@ const markdownParts = new RegExp(
 const inert = (html) =>
   html.replace(/(<[^>]*>|&#?\w+;)|[!-\/:-@[-\x60{-~\n]/g, (c, kept) => kept ?? `&#${c.charCodeAt(0)};`);
 
+// Where the apps find math in the source but put the text back once it's
+// rendered: HTML code, an image's description, and a fence that starts on a
+// list marker's line.
+const notMath = /<(pre|code)\b[\s\S]*?<\/\1>|!\[[^\]\n]*\]|^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(`{3,}|~{3,})[\s\S]*?\n[ \t]*\2/gim;
+
 /**
- * `md` with each $$...$$ and $...$ drawn as math (MathML from KaTeX, as for
- * text/latex), as JupyterLab and the apps do. Everything else is left byte
- * for byte. TeX that KaTeX can't read fails the build.
+ * `md` with its math drawn (MathML from KaTeX, as for text/latex), and the
+ * rest left as written. The apps' own scanner finds the math, so code, links
+ * and prices are told apart from it as they are there. TeX that KaTeX can't
+ * read fails the build.
  */
 export function withMath(md) {
-  return md.replace(markdownParts, (...args) => {
-    const [match] = args;
-    const { display, inline } = args.at(-1);
-    const found = display ?? inline;
-    if (found === undefined) return match;
-    const [offset, source] = args.slice(-3);
-    const edge = display ? 2 : 1;
-    let tex = found.slice(edge, -edge);
-    // In a quote, each further line starts with its > marks.
-    const quote = source.slice(source.lastIndexOf("\n", offset) + 1, offset).match(/^ {0,3}(?:> ?)+/)?.[0];
-    if (quote) tex = tex.replace(new RegExp(`\\n(?: {0,3}> ?){0,${quote.split(">").length - 1}}`, "g"), "\n");
-    return `<span class="nb-math">${inert(mathml(tex, display !== undefined))}</span>`;
-  });
+  const skips = mergeSpans([...collectMarkdownCodeSkips(md), ...[...md.matchAll(notMath)].map((m) => ({ from: m.index, to: m.index + m[0].length }))]);
+  let out = "";
+  let end = 0;
+  for (const m of findMathRanges(md, skips, 0, md.length, { allowLatexDelimiters: true, skipInlineMarkup: true })) {
+    out += `${md.slice(end, m.from)}<span class="nb-math">${inert(mathml(m.tex, m.display))}</span>`;
+    end = m.to;
+  }
+  return out + md.slice(end);
 }
 
 /**
