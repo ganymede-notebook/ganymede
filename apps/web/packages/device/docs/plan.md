@@ -658,7 +658,7 @@ Next:
 4. Phase R's leftovers, filed when `#568` closed: the JupyterLab
    labextension for the browser fallback is built
    (`packages/jupyterlab-device`, `ganymede-ui#1221`), and so is the
-   per-host mute from "Dialogs from a remote host" (`ganymede-ui#1222`);
-   left are `preload` modules on cdp-kernel's Node and Deno targets so a
-   server kernel gets a `device` global without importing
-   `connectDevice` (ganymede-notebook/cdp-kernel#569).
+   per-host mute from "Dialogs from a remote host" (`ganymede-ui#1222`).
+   A server kernel installed with `--preload` (`/remote-preload`) has
+   `ganymede.device()` without importing `connectDevice`; only the
+   `device` global isn't installed there.
