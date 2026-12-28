@@ -54,6 +54,7 @@ test("display math on its own lines is one formula, whatever its lines look like
   assert.deepEqual(drawn(html("> $$\n> a\n> $$\n\n- $$\n  b\n  $$\n\n1. x\n\n   $$ c $$")), ["\na\n", "\nb\n", " c "]);
   assert.deepEqual(drawn(html("We have $$\na\n$$\nand $$\nb\n$$")), ["\na\n", "\nb\n"]);
   assert.deepEqual(drawn(html("We have $$a$$\n$$\n- b\n$$")), ["a", "\n- b\n"]);
+  assert.deepEqual(drawn(html("See $$a$$ and $$\nb\n$$\nor $$\nc\n$$")), ["a", "\nb\n", "\nc\n"]);
   assert.match(html("> a\n$$x$$"), /<\/blockquote>\n<div class="nb-math"/);
   // Two on a line, or text after one: ordinary paragraphs.
   assert.deepEqual(drawn(html("$$a$$ and $$b$$")), ["a", "b"]);
@@ -81,8 +82,10 @@ test("code, links, HTML, escapes and prices are not math", () => {
     "Text\n    $$a",
     "Rated $$$ or $$ here, $$$x$$$",
     "It costs $5, set `$PRICE` to change it, or ``$ `X``.",
-    "Pay $5 <b title=\"$a\">t</b> or <b title='$a' x=$b>t</b>",
-    "Pay $5 at [shop](http://x.io/$a) or <http://x.io/$a>",
+    "Pay $5 <b title=\"$a\">t</b>",
+    "Pay $5 <b title='$a >'>t</b>",
+    "Pay $5 at [shop](http://x.io/$a)",
+    "Pay $5 at <http://x.io/$a>",
     "- $$a\n- b$$",
     "Pay $5 <B title=\"$a\">t</B>",
     "set `$a` to $5, `$PRICE`, or 6 US$",

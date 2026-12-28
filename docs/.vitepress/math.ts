@@ -31,7 +31,7 @@ function closing(text: string, from: number, size: number): number {
       if (text[i] !== "\\" && skipped[0].includes("$")) return -1;
       i += skipped[0].length - 1;
     } else if (text[i] === "{") depth++;
-    else if (text[i] === "}" && --depth < 0) return -1;
+    else if (text[i] === "}") depth--;
     else if (text[i] === "$" && depth === 0) {
       if (dollars(text, i) !== size || !text.slice(start, i).trim()) return -1;
       return size === 2 || (!/\s/.test(text[i - 1]) && !/\d/.test(text[i + 1] ?? "")) ? i : -1;
