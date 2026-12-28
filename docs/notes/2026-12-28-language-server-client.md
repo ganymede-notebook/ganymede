@@ -27,3 +27,18 @@ refuses a second `initialize`.
   last for a client that joins or catches up.
 - A process being ended can still write; its messages no longer reach the
   next process's clients (they could now answer its `initialize`).
+
+## 2026-12-28, Client fixes from review (#1461)
+
+- A move and a reload give a cell another shared model under the same id;
+  both watchers (problems and type errors) now follow it.
+- Reconnects wait a random part of the backoff, half to all of it.
+- `match` and `case` start a block only when the line ends in `:`; more of
+  IPython's help and assignment forms are masked; a version from disk seeds
+  the cells' language again.
+- Two tabs on one notebook are covered end to end, and with real ruff and
+  pyright: two notebooks opened together on cold servers both get marks
+  from one process each.
+- A `pyrightconfig.json` at the root had no effect: pyright read it in a
+  direct test only when `initialize` named `workspaceFolders`, and
+  `@codemirror/lsp-client` sends `rootUri` alone. Not changed here.

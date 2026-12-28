@@ -132,11 +132,11 @@ export class LanguageServerConnection<T> {
       rootUri: this.options.rootUri,
       timeout: INITIALIZE_TIMEOUT_MS,
       workspace: c => (session.workspace = new NotebookWorkspace(c)),
-      // The client's own log these to the console; a server's messages are
-      // its own business.
+      // The client's own handler logs these to the console; a server's
+      // messages are its own business. (Its dialog for `window/showMessage`
+      // needs an editor's view, and the workspace has none.)
       notificationHandlers: {
         'window/logMessage': () => true,
-        'window/showMessage': () => true,
         'textDocument/publishDiagnostics': (_, params) => {
           this.published(session, params);
           return true;
@@ -172,8 +172,10 @@ export class LanguageServerConnection<T> {
     if (typeof message !== 'object' || message === null) return;
     if (message.method === undefined && message.id === session.initialize) {
       session.initialize = undefined;
-      // The process is shared, so another editor may have initialized it:
-      // ruff answers a second one with an error, and is ready all the same.
+      // Ganymede initializes a shared server once and answers the rest
+      // itself, but a connected machine can run the release before that,
+      // which passes each one on: once another editor has initialized it,
+      // ruff answers with an error, and is ready all the same.
       if (ALREADY_INITIALIZED.has(message.error?.code as number)) {
         session.receive?.(
           JSON.stringify({
@@ -198,8 +200,9 @@ export class LanguageServerConnection<T> {
     const { uri, version, diagnostics } = (params ?? {}) as Record<string, unknown>;
     if (this.session !== session || !shown || typeof uri !== 'string') return;
     if (!sameUri(uri, shown.uri) || !Array.isArray(diagnostics)) return;
-    // About a text since replaced. A later version than ours is another
-    // editor's count of the same document, which Ganymede numbers itself.
+    // About a text since replaced. Ganymede answers in this client's own
+    // versions; an older one, as on a connected machine, numbers a document
+    // several editors hold from the first's, which may run ahead of ours.
     const current = session.workspace?.version;
     if (typeof version === 'number' && current !== undefined && version < current) return;
     this.diagnostics = diagnostics as unknown[];
@@ -242,7 +245,9 @@ export class LanguageServerConnection<T> {
 
   private retry(): void {
     if (this.disposed) return;
-    this.timer = setTimeout(() => this.connect(), this.delay);
+    // Jitter, so editors whose sockets closed together don't all come back
+    // at once.
+    this.timer = setTimeout(() => this.connect(), this.delay * (0.5 + Math.random() / 2));
     this.delay = Math.min(this.delay * 2, RECONNECT_MAX_MS);
   }
 }

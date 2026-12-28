@@ -206,7 +206,8 @@ export function attachTypeErrors(
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Cells whose editor has marks of ours. */
   const marked = new Set<string>();
-  const watched = new Map<string, () => void>();
+  /** The shared model each code cell's watcher is on. */
+  const watched = new Map<string, { shared: object; unwatch: () => void }>();
   let disposed = false;
 
   /** Answer a waiting check, and forget it (#1151). */
@@ -353,18 +354,22 @@ export function attachTypeErrors(
       if (model.type !== 'code') continue;
       const id = model.id;
       present.add(id);
-      if (watched.has(id)) continue;
+      // A move or a reload gives the cell another model under the same id.
+      const known = watched.get(id);
+      if (known?.shared === model.sharedModel) continue;
+      known?.unwatch();
       const onChange = (_: unknown, change: { sourceChange?: unknown }) => {
         if (!change.sourceChange) return;
         // New text: the retries start over.
         unknown.delete(id);
         schedule(id);
       };
-      model.sharedModel.changed.connect(onChange);
-      watched.set(id, () => model.sharedModel.changed.disconnect(onChange));
+      const shared = model.sharedModel;
+      shared.changed.connect(onChange);
+      watched.set(id, { shared, unwatch: () => shared.changed.disconnect(onChange) });
     }
     // A cell that went, or is no longer code: its marks go with it.
-    for (const [id, unwatch] of watched) {
+    for (const [id, { unwatch }] of watched) {
       if (present.has(id)) continue;
       unwatch();
       watched.delete(id);
@@ -391,7 +396,7 @@ export function attachTypeErrors(
       disposed = true;
       link.dispose();
       settleAll();
-      for (const unwatch of watched.values()) unwatch();
+      for (const { unwatch } of watched.values()) unwatch();
       watched.clear();
       changed.disconnect(onSwitch);
       if (!notebook.isDisposed) notebook.model?.cells.changed.disconnect(syncCells);

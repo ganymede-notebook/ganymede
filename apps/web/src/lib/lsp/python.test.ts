@@ -17,6 +17,15 @@ const CASES: [string, string, string][] = [
   ['a magic assigned', 'a, b = %who_ls', 'a, b = {}[0]##'],
   ['a timed statement', '%time df = load()', '0;    df = load()'],
   ['a timed value assigned', 'y = %time f(1)', 'y =       f(1)'],
+  ['a timed `match` value', '%time match.group()', '0;    match.group()'],
+  ['a timed `match` statement', '%time match x:', '...###########'],
+  ['help with a wildcard', '*foo*?', '...###'],
+  ['help on an item’s attribute', 'a.b[0].c?', '...######'],
+  ['help before a dotted name', '?a.b', '...#'],
+  ['a command assigned to an item', 'x[0] = !ls', 'x[0] = []#'],
+  ['a magic assigned to an item of an attribute', 'x.y[0] = %magic', 'x.y[0] = {}[0]#'],
+  ['a command after a comment with a bracket', 'x = 1  # (\n!ls', 'x = 1  # (\n...'],
+  ['a command after a quote left open', 's = "abc\n!ls', 's = "abc\n...'],
   ['a timed block', '%time for i in x: pass', '...###################'],
   ['help after', 'len?', '...#'],
   ['more help', 'np.linspace??', '...##########'],
@@ -133,6 +142,44 @@ describe('maskPython', () => {
     expect(ignored('if x:\n    y', 'y', UNUSED)).toBe(false);
     expect(ignored('for i in x: y', 'y', UNUSED)).toBe(false);
     expect(ignored('y\n%matplotlib inline', 'y', UNUSED)).toBe(false);
+  });
+
+  it('takes `match` and `case` as names unless the line ends in `:`', () => {
+    for (const source of [
+      'match',
+      'x = 1\nmatch[0]',
+      'match.group()',
+      'case',
+      'match(a, b)  # c:',
+      'match[1:2]',
+      'match.group(":")',
+      'match (\n x)',
+      'match({1:\n2})',
+    ]) {
+      const from = source.indexOf(source.startsWith('x') ? '\n' : source[0]!);
+      const d = { message: '', ...UNUSED };
+      expect(maskPython(source).ignores(d, from + 1, source.length), source).toBe(true);
+    }
+    for (const source of [
+      'match x:\n    case 1:\n        y',
+      'match (\n    x\n):  # c\n    case _:\n        y',
+      'match x \\\n:\n    case _:\n        y',
+    ]) {
+      expect(ignored(source, 'match', UNUSED), source).toBe(false);
+    }
+    // Still being typed, with no body yet.
+    for (const source of ['match (\n    x\n):', 'match x \\\n:']) {
+      expect(ignored(source, 'match', UNUSED), source).toBe(false);
+    }
+  });
+
+  it('looks past a comment after `;` for the last statement', () => {
+    expect(ignored('x;  # done', 'x', UNUSED)).toBe(true);
+  });
+
+  it('keeps another tool’s message that reads like pyright’s', () => {
+    expect(ignored('await f()', 'await f()', { ...AWAIT, source: 'other' })).toBe(false);
+    expect(ignored('def g(x: int = await f()):\n    pass', 'await f()', AWAIT)).toBe(true);
   });
 
   it('drops what is said about text it wrote over', () => {

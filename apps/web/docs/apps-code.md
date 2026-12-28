@@ -1,8 +1,9 @@
 # Writing code
 
-Help the apps give while you write TypeScript: type errors, signatures,
-definitions and renames, the TypeScript the in-app kernel runs, and the
-live Markdown preview.
+Help the apps give while you write: type errors, signatures, definitions
+and renames for TypeScript, the TypeScript the in-app kernel runs,
+problems from language servers for other languages, and the live Markdown
+preview.
 
 ## Type errors
 
@@ -79,8 +80,12 @@ What isn't available:
   notebook on a connected machine uses that machine's servers.
 - Ganymede in multi-root mode (`mounts`) runs none.
 - An older Ganymede, or a stock Jupyter server: nothing is shown.
-- Two tabs on one notebook: the one opened second may show a server's
-  marks only after an edit.
+- A cell indented as a whole, which IPython dedents before running it,
+  gets the server's indentation errors.
+- With pyright, a module beside a notebook in a subfolder isn't found:
+  the document pyright reads is under `.virtual_documents/`, not in that
+  folder. A `pyrightconfig.json` doesn't help, as pyright doesn't read one
+  from these connections.
 
 ## Signatures, definitions and renames
 

@@ -47,3 +47,36 @@ test('marks the cell with the mistake, follows it, and clears when fixed', async
   for (let i = 0; i < ' + lspbad'.length; i++) await page.keyboard.press('Backspace');
   await expect(marks).toHaveCount(0);
 });
+
+// Two tabs share one server process: it is initialized once, each tab's marks
+// are about its own text, and a tab opened second has them at once (#1461).
+test('marks both of two tabs on their own text', async ({ page, context }) => {
+  writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['x = lspbad']));
+  const onTheName = (of: typeof page) => of.locator('.jp-CodeCell .cm-lintRange-error');
+  await openWithToken(page);
+  await openNotebook(page, NOTEBOOK);
+  await expect(onTheName(page)).toHaveText(['lspbad']);
+
+  // Nothing is edited: the server has the text already and won't speak again.
+  const second = await context.newPage();
+  await openWithToken(second);
+  await openNotebook(second, NOTEBOOK);
+  await expect(onTheName(second)).toHaveText(['lspbad']);
+
+  // Lines above the name in one tab. The second mark shows the server has
+  // answered for that text.
+  await page.bringToFront();
+  await page.locator('.jp-CodeCell .cm-content').click();
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.type('y = 1\nz = lspbad\n');
+  // Both tabs, which share edits here: each mark on its name, on the line
+  // that has it.
+  for (const tab of [page, second]) {
+    const lines = tab.locator('.jp-CodeCell .cm-line');
+    await expect(lines).toHaveText(['y = 1', 'z = lspbad', 'x = lspbad']);
+    await expect(onTheName(tab)).toHaveText(['lspbad', 'lspbad']);
+    for (const line of [1, 2]) {
+      await expect(lines.nth(line).locator('.cm-lintRange-error')).toHaveText('lspbad');
+    }
+  }
+});

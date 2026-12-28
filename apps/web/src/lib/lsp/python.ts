@@ -9,14 +9,17 @@ import type { DiagnosticFacts, LanguageAdapter, MaskedCell } from './notebook-do
 /** `%%` magics whose body is Python that runs in the notebook. */
 const PYTHON_BODY = new Set(['time', 'timeit', 'capture', 'prun']);
 /** A line starting a block: what follows its `:` is not the cell's value. */
-const COMPOUND = /^(async|def|class|if|elif|else|for|while|with|try|except|finally|match|case)\b/;
+const COMPOUND = /^(async|def|class|if|elif|else|for|while|with|try|except|finally)\b/;
+/** `match` and `case` start one only when the line ends in `:`; else they are names. */
+const SOFT = /^(match|case)\b/;
 const FUNCTION = /^(async\s+def|def|class)\b/;
-/** `name?`, `name??`, `?name`. */
+/** `name?`, `name??`, `?name`, `*wild*?`, `a.b[0].c?`. */
 const HELP =
-  /^(\?{1,2}\s*%{0,2}[\p{L}_][\p{L}\p{N}_.*]*|%{0,2}[\p{L}_][\p{L}\p{N}_.*]*(\[[^\]]*\])?\?{1,2})$/u;
-/** `x = !command` and `a, b = %magic`: the group is all before the `!` or `%`. */
-const ASSIGNED =
-  /^(\s*[\p{L}_][\p{L}\p{N}_.]*(?:\s*,\s*[\p{L}_][\p{L}\p{N}_.]*)*\s*=\s*)[!%](?!=)/u;
+  /^(\?{1,2}\s*%{0,2}[\p{L}_*][\p{L}\p{N}_.*]*|%{0,2}[\p{L}_*][\p{L}\p{N}_.*]*(\[[^\]]*\][\p{L}\p{N}_.*]*)*\?{1,2})$/u;
+/** A name, attribute or item assigned to. */
+const TARGET = String.raw`[\p{L}_][\p{L}\p{N}_.]*(?:\[[^\]]*\][\p{L}\p{N}_.]*)*`;
+/** `x = !command` and `a, b[0] = %magic`: the group is all before the `!` or `%`. */
+const ASSIGNED = new RegExp(String.raw`^(\s*${TARGET}(?:\s*,\s*${TARGET})*\s*=\s*)[!%](?!=)`, 'u');
 
 /** A logical line: its first character, and from where it is inside a `def` or `class`. */
 interface Line {
@@ -62,6 +65,43 @@ export function maskPython(source: string): MaskedCell {
     }
     masked.push([from, end]);
     return nextLine(end);
+  };
+
+  /** Whether the logical line at `from`, without its comment, ends in `:`. */
+  const endsInColon = (from: number): boolean => {
+    let quote = '';
+    let depth = 0;
+    let last = '';
+    for (let i = from; i < source.length; i++) {
+      const c = source[i]!;
+      if (quote) {
+        if (c === '\\') i++;
+        else if (source.startsWith(quote, i)) {
+          i += quote.length - 1;
+          quote = '';
+        }
+      } else if (c === '#') {
+        i = lineEnd(i) - 1;
+      } else if (c === '"' || c === "'") {
+        quote = source.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+        i += quote.length - 1;
+        last = c;
+      } else if (c === '\\') {
+        i = nextLine(i + 1) - 1;
+      } else if (c === '\n' || c === '\r') {
+        if (!depth) break;
+      } else if (c !== ' ' && c !== '\t') {
+        if ('([{'.includes(c)) depth++;
+        else if (')]}'.includes(c)) depth--;
+        last = c;
+      }
+    }
+    return last === ':';
+  };
+  /** Whether the statement at `from` starts a block. */
+  const compound = (from: number) => {
+    const text = source.slice(from);
+    return SOFT.test(text) ? endsInColon(from) : COMPOUND.test(text);
   };
 
   const lines: Line[] = [];
@@ -119,14 +159,14 @@ export function maskPython(source: string): MaskedCell {
       while (blocks.length && indent <= blocks.at(-1)!) blocks.pop();
       line = { from, inside: blocks.length ? from : undefined };
       lines.push(line);
-      last = indent === 0 && !COMPOUND.test(stripped) ? from : undefined;
+      last = indent === 0 && !compound(from) ? from : undefined;
       if (FUNCTION.test(stripped)) {
         blocks.push(indent);
         header = line;
       }
       const timed = /^%time[ \t]+(?![-\s])/.exec(stripped);
       const assigned = ASSIGNED.exec(content);
-      if (timed && !COMPOUND.test(stripped.slice(timed[0].length))) {
+      if (timed && !compound(from + timed[0].length)) {
         // The statement being timed still defines its names.
         write(from, '0;   ');
         masked.push([from, from + 5]);
@@ -175,7 +215,7 @@ export function maskPython(source: string): MaskedCell {
       } else if (c === ':' && !depth && header) {
         header.inside = i;
         header = undefined;
-      } else if (c === ';' && !depth && last !== undefined) {
+      } else if (c === ';' && last !== undefined) {
         const rest = /^[ \t]*/.exec(source.slice(i + 1, end))![0].length;
         const next = i + 1 + rest;
         if (next < end && source[next] !== '#') last = next;

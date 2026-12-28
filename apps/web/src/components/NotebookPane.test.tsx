@@ -3696,6 +3696,26 @@ describe('NotebookPane', () => {
     });
   });
 
+  it('seeds the cells’ language again for a version from disk (#352)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { fake, latest } = await changedOnDisk();
+    const language = () => modelOf().getMetadata('language_info') as { name?: string };
+    expect(language().name).toBe('python');
+    // The file says nothing of `language_info`, as before any kernel ran.
+    const changed = structuredClone(NOTEBOOK);
+    changed.cells[0]!.source = 'print("from the agent")';
+    fake.contents.get.mockImplementation((async (_: string, o?: { content?: boolean }) =>
+      o?.content
+        ? { path: 'moons/Io.ipynb', last_modified: '2026-10-20T10:05:00Z', content: changed }
+        : { last_modified: '2026-10-20T10:05:00Z' }) as never);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() =>
+      expect(modelOf().cells.get(0).sharedModel.getSource()).toBe('print("from the agent")'),
+    );
+    expect(language().name).toBe('python');
+    expect(latest()!.dirty).toBe(false);
+  });
+
   it('locks instead while a cell runs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { latest, change } = await changedOnDisk();

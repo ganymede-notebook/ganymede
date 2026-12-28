@@ -49,5 +49,9 @@ describe('document URIs', () => {
     expect(sameUri('file:///x(1).ipynb', 'file:///x%281%29.ipynb')).toBe(true);
     expect(sameUri('file:///x.ipynb', 'file:///y.ipynb')).toBe(false);
     expect(sameUri('file:///%', 'file:///%')).toBe(true);
+    expect(sameUri('file:///C:/a.ipynb', 'file:///c%3A/a.ipynb')).toBe(true);
+    // Only the drive letter's case.
+    expect(sameUri('file:///C:/a.ipynb', 'file:///C:/A.ipynb')).toBe(false);
+    expect(sameUri('file:///Ab/a.ipynb', 'file:///ab/a.ipynb')).toBe(false);
   });
 });

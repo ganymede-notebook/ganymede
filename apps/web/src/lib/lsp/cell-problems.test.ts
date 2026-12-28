@@ -11,6 +11,23 @@ import { Signal } from '@lumino/signaling';
 import { FakeSocket, diagnostic, fakeSettings } from '../../test/fake-language-server';
 import type { LanguageServerStatus } from './status';
 
+/** Listeners on the type errors switch now. */
+const switches = vi.hoisted(() => new Set<() => void>());
+vi.mock('../type-errors', async importOriginal => {
+  const actual = await importOriginal<typeof import('../type-errors')>();
+  return {
+    ...actual,
+    onTypeErrorsSwitch: (listen: () => void) => {
+      switches.add(listen);
+      const stop = actual.onTypeErrorsSwitch(listen);
+      return () => {
+        switches.delete(listen);
+        stop();
+      };
+    },
+  };
+});
+
 // JupyterLab's real Notebook and CodeMirror editors in jsdom, with stand-in
 // sockets for the language servers.
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -21,6 +38,7 @@ const { NotebookModel, NotebookActions } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 const { TYPE_ERRORS_DELAY_MS, attachTypeErrors, resetTypeErrorsForTests, setTypeErrorsEnabled } =
   await import('../type-errors');
+const { setDiagnostics } = await import('@codemirror/lint');
 const { attachCellProblems } = await import('./cell-problems');
 const { attachLanguageServers } = await import('./load');
 
@@ -344,6 +362,99 @@ describe('attachCellProblems', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(live()).toEqual([]);
     expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it.each([
+    ['moved', () => notebook.moveCell(1, 0), 0],
+    [
+      'reloaded',
+      () => {
+        const content = notebook.model!.toJSON() as nbformat.INotebookContent;
+        (notebook.model as InstanceType<typeof NotebookModel>).fromJSON(content);
+      },
+      1,
+    ],
+  ])('hears edits to a cell after it is %s', async (_, change, at) => {
+    open([code('a', 'x'), code('b', 'y')]);
+    attach();
+    await start('pyright', 'ruff');
+    const before = source(1);
+    change();
+    await pause();
+    // The same id over another shared model.
+    expect(notebook.model!.cells.get(at).id).toBe('b');
+    expect(source(at)).not.toBe(before);
+    type(at, 'yz');
+    await pause();
+    expect(FakeSocket.of('pyright').of('textDocument/didChange').at(-1).contentChanges).toEqual([
+      { text: at ? 'x\n\nyz\n' : 'yz\n\nx\n' },
+    ]);
+  });
+
+  it('marks a cell whose editor comes later', async () => {
+    open([code('a', 'zz')]);
+    // The notebook's own wait for the editor first.
+    await flush();
+    const cell = notebook.widgets[0]!;
+    const editor = cell.editor;
+    let made = () => {};
+    const ready = new Promise<void>(resolve => (made = resolve));
+    let hidden = true;
+    Object.defineProperty(cell, 'editor', { get: () => (hidden ? null : editor) });
+    Object.defineProperty(cell, 'ready', { get: () => ready });
+    attach();
+    await start('pyright', 'ruff');
+    FakeSocket.of('pyright').publish(URI, 0, [diagnostic(0, 0, 2)]);
+    hidden = false;
+    expect(marks(0)).toEqual([]);
+    made();
+    await flush();
+    expect(marks(0).map(m => m[0])).toEqual(['zz']);
+  });
+
+  it('leaves marks that aren’t its own on a cell it says nothing about', async () => {
+    open([code('a', 'zz')]);
+    attach();
+    await start('pyright', 'ruff');
+    const view = (notebook.widgets[0]!.editor as CodeMirrorEditor).editor;
+    view.dispatch(
+      setDiagnostics(view.state, [{ from: 0, to: 2, severity: 'error', message: 'other' }]),
+    );
+    FakeSocket.of('pyright').publish(URI, 0, []);
+    expect(marks(0).map(m => m[2])).toEqual(['other']);
+  });
+
+  it('matches a server by the language’s MIME type', () => {
+    open([code('a', 'x')], '');
+    attached = attachCellProblems(
+      notebook,
+      fakeSettings(),
+      { ...STATUS, servers: [{ name: 'byMime', languages: [], mimeTypes: ['text/x-foo'] }] },
+      () => path,
+    );
+    notebook.model!.setMetadata('language_info', { name: 'foo', mimetype: 'text/x-foo' });
+    expect(live().map(s => s.url.split('?')[0])).toEqual(['ws://test.invalid/lsp/ws/byMime']);
+  });
+
+  it('leaves nothing listening when disposed', async () => {
+    open([code('a', 'x')]);
+    const model = notebook.model!;
+    const signals = [model.cells.changed, model.metadataChanged, source(0).changed];
+    const spies = signals.map(signal => ({
+      connect: vi.spyOn(signal, 'connect'),
+      disconnect: vi.spyOn(signal, 'disconnect'),
+    }));
+    const switched = switches.size;
+    attach();
+    expect(switches.size).toBe(switched + 1);
+    attached!.dispose();
+    expect(switches.size).toBe(switched);
+    for (const { connect, disconnect } of spies) {
+      expect(connect).toHaveBeenCalled();
+      for (const [slot] of connect.mock.calls) {
+        expect(disconnect.mock.calls.map(c => c[0])).toContain(slot);
+      }
+    }
   });
 
   it('never writes on a cell the kernel’s type errors have, through a change of kernel', async () => {

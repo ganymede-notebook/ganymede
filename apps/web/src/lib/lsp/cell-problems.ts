@@ -102,7 +102,8 @@ export function attachCellProblems(
   const marked = new Set<string>();
   /** Cells waiting for their editor. */
   const waiting = new Set<Cell>();
-  const watched = new Map<string, () => void>();
+  /** The shared model each code cell's watcher is on. */
+  const watched = new Map<string, { shared: object; unwatch: () => void }>();
   let language = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -219,14 +220,18 @@ export function attachCellProblems(
     for (const cell of model.cells) {
       if (cell.type !== 'code') continue;
       present.add(cell.id);
-      if (watched.has(cell.id)) continue;
+      // A move or a reload gives the cell another model under the same id.
+      const known = watched.get(cell.id);
+      if (known?.shared === cell.sharedModel) continue;
+      known?.unwatch();
       const onChange = (_: unknown, change: { sourceChange?: unknown }) => {
         if (change.sourceChange) schedule();
       };
-      cell.sharedModel.changed.connect(onChange);
-      watched.set(cell.id, () => cell.sharedModel.changed.disconnect(onChange));
+      const shared = cell.sharedModel;
+      shared.changed.connect(onChange);
+      watched.set(cell.id, { shared, unwatch: () => shared.changed.disconnect(onChange) });
     }
-    for (const [id, unwatch] of watched) {
+    for (const [id, { unwatch }] of watched) {
       if (present.has(id)) continue;
       unwatch();
       watched.delete(id);
@@ -255,7 +260,7 @@ export function attachCellProblems(
       disconnect();
       disposed = true;
       unswitch();
-      for (const unwatch of watched.values()) unwatch();
+      for (const { unwatch } of watched.values()) unwatch();
       watched.clear();
       if (!model.isDisposed) {
         model.cells.changed.disconnect(onCells);

@@ -35,6 +35,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   FakeSocket.all = [];
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // The longest wait the jitter gives.
+  vi.spyOn(Math, 'random').mockReturnValue(1);
 });
 
 afterEach(() => {
@@ -127,7 +129,7 @@ describe('LanguageServerConnection', () => {
     onDiagnostics.mockClear();
     socket().publish(URI, 0, marks);
     expect(onDiagnostics).not.toHaveBeenCalled();
-    // Ganymede numbers a document several editors hold, from the first's.
+    // An older Ganymede numbers a document several editors hold, from the first's.
     socket().publish(URI, 7, marks);
     expect(onDiagnostics).toHaveBeenCalledWith('ab\n', marks);
   });
@@ -186,6 +188,47 @@ describe('LanguageServerConnection', () => {
     socket().close();
     await wait(1000);
     expect(FakeSocket.all).toHaveLength(9);
+  });
+
+  it('waits from half to all of the delay before connecting again', async () => {
+    for (const [random, delay] of [
+      [0, 500],
+      [0.5, 750],
+    ] as const) {
+      vi.mocked(Math.random).mockReturnValue(random);
+      connect();
+      const count = FakeSocket.all.length;
+      socket().close();
+      await wait(delay - 1);
+      expect(FakeSocket.all).toHaveLength(count);
+      await wait(1);
+      expect(FakeSocket.all).toHaveLength(count + 1);
+      connections.at(-1)!.dispose();
+    }
+  });
+
+  it('doesn’t hand on an answer from a connection that went', async () => {
+    const c = connect();
+    show(c, 'a\n');
+    socket().start();
+    await flush();
+    socket().publish(URI, 0, []);
+    socket().close();
+    onDiagnostics.mockClear();
+    show(c, 'a\n');
+    expect(onDiagnostics).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t hand on an answer about text since replaced', async () => {
+    const c = connect();
+    show(c, 'a\n');
+    socket().start();
+    await flush();
+    socket().publish(URI, 0, []);
+    onDiagnostics.mockClear();
+    show(c, 'ab\n');
+    show(c, 'ab\n');
+    expect(onDiagnostics).not.toHaveBeenCalled();
   });
 
   it('drops during initialize, and connects again', async () => {
@@ -261,9 +304,34 @@ describe('LanguageServerConnection', () => {
     for (const data of ['nonsense', '3', 'null', new ArrayBuffer(1)]) {
       socket().onmessage!({ data });
     }
-    socket().receive({ method: 'window/logMessage', params: { type: 1, message: 'boom' } });
-    const error = vi.spyOn(console, 'error');
+  });
+
+  it('keeps a server’s messages out of the console', async () => {
+    connect();
+    socket().start();
     await flush();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const method of ['window/logMessage', 'window/showMessage']) {
+      for (const type of [1, 2, 3]) {
+        socket().receive({ method, params: { type, message: 'boom' } });
+      }
+    }
+    await flush();
+    expect(log).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('warns about a message the client can’t read, without throwing', async () => {
+    connect();
+    socket().start();
+    await flush();
+    // The client looks the method up in a plain object.
+    expect(() => socket().receive({ method: '__proto__' })).not.toThrow();
+    expect(console.warn).toHaveBeenCalledWith(
+      'Couldn’t read a message from pyright:',
+      expect.any(TypeError),
+    );
   });
 });

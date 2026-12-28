@@ -12,14 +12,19 @@ export function documentUri(virtualDocumentsUri: string, path: string): string {
   return [virtualDocumentsUri.replace(/\/+$/, ''), ...parts].join('/');
 }
 
-/** Whether two URIs name one file: servers escape some characters their own way. */
+/**
+ * Whether two URIs name one file: servers escape some characters their own
+ * way, and write a Windows drive letter in either case.
+ */
 export function sameUri(a: string, b: string): boolean {
   const decode = (uri: string) => {
+    let decoded = uri;
     try {
-      return decodeURIComponent(uri);
+      decoded = decodeURIComponent(uri);
     } catch {
-      return uri;
+      // Not escaped as a URI is: compared as written.
     }
+    return decoded.replace(/^file:\/\/\/[A-Za-z]:/, drive => drive.toLowerCase());
   };
   return decode(a) === decode(b);
 }

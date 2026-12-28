@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SessionContext } from '@jupyterlab/apputils';
 import type * as nbformat from '@jupyterlab/nbformat';
-import { type Notebook, NotebookActions, NotebookModel } from '@jupyterlab/notebook';
+import {
+  type INotebookModel,
+  type Notebook,
+  NotebookActions,
+  NotebookModel,
+} from '@jupyterlab/notebook';
 import type { ISharedNotebook, NotebookChange, YNotebook } from '@jupyter/ydoc';
 import type { Contents, Kernel, KernelSpec } from '@jupyterlab/services';
 import type { IDisposable } from '@lumino/disposable';
@@ -592,6 +597,20 @@ function intendedKernel(
 }
 
 /**
+ * The cells' language from the file, or else from the kernel it would start,
+ * for a notebook that doesn't say (#352).
+ */
+function seedFromFile(
+  model: INotebookModel,
+  specs: KernelSpec.ISpecModels | null | undefined,
+  wanted: nbformat.IKernelspecMetadata | undefined,
+  intended: string | undefined,
+): void {
+  const named = typeof wanted?.language === 'string' ? wanted.language : undefined;
+  seedLanguage(model, named ?? (intended ? specs?.kernelspecs[intended]?.language : undefined));
+}
+
+/**
  * The kernel's status, or `busy` when it reports `idle` or nothing yet while
  * a run this page started hasn't finished (#655). A kernel's status is the
  * last `status` message on its iopub. The server's own probes of a kernel
@@ -1007,12 +1026,7 @@ export function NotebookPane({
       quietKernelErrors(session);
       // The cells' language until the kernel starts and reports its own, so
       // they highlight while editing before the first run (#352).
-      const intendedName = intendedRef.current.name;
-      const fileLanguage = typeof wanted?.language === 'string' ? wanted.language : undefined;
-      seedLanguage(
-        model,
-        fileLanguage ?? (intendedName ? specs?.kernelspecs[intendedName]?.language : undefined),
-      );
+      seedFromFile(model, specs, wanted, intendedRef.current.name);
       // Before the notebook gets its model, so saved widget outputs render
       // from the file's widget state.
       // A room that is reconnecting (#701, #702), or another Ganymede server
@@ -2329,7 +2343,11 @@ export function NotebookPane({
       // declared device capabilities, which the app asks about if it has
       // no answer yet. Grants are the person's answers, kept per notebook;
       // the file's list only prompts, so a new version can't widen them.
-      setIntended(intendedKernel(services.kernelspecs.specs, content.metadata?.kernelspec));
+      const specs = services.kernelspecs.specs;
+      const intended = intendedKernel(specs, content.metadata?.kernelspec);
+      setIntended(intended);
+      // The version from disk may not name the cells' language (#352).
+      seedFromFile(model, specs, content.metadata?.kernelspec, intended.name);
       declareDevice(saver.path, content.metadata);
       notebook.activeCellIndex = Math.min(active, model.cells.length - 1);
       scroller.scrollTop = top;
