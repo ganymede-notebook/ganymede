@@ -1,0 +1,49 @@
+// Problems from language servers in cells (#1461): the app, a real
+// `ganymede serve`, and the stand-in server global-setup configures for
+// Python (fake-lsp.mjs), which objects to `lspbad`.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { ROOT_DIR } from './env';
+import { openNotebook, openWithToken, pythonNotebook, removeFromServer } from './helpers';
+
+const NOTEBOOK = 'language servers.ipynb';
+
+test.beforeEach(() => {
+  writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['x = 1', 'y = x']));
+});
+
+test.afterEach(async () => {
+  await removeFromServer(NOTEBOOK);
+});
+
+test('marks the cell with the mistake, follows it, and clears when fixed', async ({ page }) => {
+  await openWithToken(page);
+  await openNotebook(page, NOTEBOOK);
+  const cells = page.locator('.jp-CodeCell');
+  const marks = page.locator('.jp-CodeCell .cm-lintRange-error');
+  await expect(marks).toHaveCount(0);
+
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' + lspbad');
+  await expect(cells.nth(1).locator('.cm-lintRange-error')).toHaveText('lspbad');
+  await expect(marks).toHaveCount(1);
+  await cells.nth(1).locator('.cm-lintRange-error').hover();
+  await expect(page.locator('.cm-tooltip-lint')).toContainText('lspbad is not allowed here');
+
+  // A cell inserted above: the mark stays with its own cell.
+  await cells.nth(0).locator('.cm-content').click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('a');
+  await expect(cells).toHaveCount(3);
+  await cells.nth(0).locator('.cm-content').click();
+  await page.keyboard.type('z = 0');
+  await expect(cells.nth(2).locator('.cm-lintRange-error')).toHaveText('lspbad');
+  await expect(marks).toHaveCount(1);
+
+  await cells.nth(2).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  for (let i = 0; i < ' + lspbad'.length; i++) await page.keyboard.press('Backspace');
+  await expect(marks).toHaveCount(0);
+});

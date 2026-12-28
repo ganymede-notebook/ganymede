@@ -22,4 +22,10 @@ export const ROOT_DIR = (process.env.E2E_ROOT_DIR ??= join(
   `ganymede-ui-e2e-${process.pid}`,
 ));
 
+/** The config file of the run's servers, which global-setup writes. */
+export const CONFIG_FILE = (process.env.E2E_CONFIG_FILE ??= join(
+  tmpdir(),
+  `ganymede-ui-e2e-${process.pid}.toml`,
+));
+
 export const FIXTURE = 'Galilean moons.ipynb';

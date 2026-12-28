@@ -9,8 +9,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { startMountProxy, type MountProxy } from './mount-proxy';
-import { FIXTURE, GANYMEDE_URL, KERNEL, ROOT_DIR, TOKEN } from './env';
-import { openNotebook, outputs, sidebarItem, waitForIdle } from './helpers';
+import { CONFIG_FILE, FIXTURE, GANYMEDE_URL, KERNEL, ROOT_DIR, TOKEN } from './env';
+import { openNotebook, pythonNotebook, outputs, sidebarItem, waitForIdle } from './helpers';
 
 const MACHINE_PORT = Number(process.env.E2E_MACHINE_PORT ?? 18889);
 const PROXY_PORT = Number(process.env.E2E_PROXY_PORT ?? 14274);
@@ -34,6 +34,9 @@ test.beforeAll(async () => {
     process.env.GANYMEDE_BIN ?? 'ganymede',
     [
       'serve',
+      // The stand-in language server, on the machine too.
+      '--config',
+      CONFIG_FILE,
       '--port',
       String(MACHINE_PORT),
       '--token',
@@ -146,6 +149,17 @@ test('opens a notebook live in the machine’s room, on its kernel, and saves th
   // Recents are the machine's own.
   const recents = await page.evaluate(() => localStorage.getItem('ganymede-ui:recents'));
   expect(JSON.parse(recents!)).toEqual({ [`machine:${ID}`]: [NOTEBOOK] });
+});
+
+test('marks a Python cell with the machine’s language server', async ({ page }) => {
+  const sockets: string[] = [];
+  page.on('websocket', ws => sockets.push(new URL(ws.url()).pathname));
+  writeFileSync(join(ROOT2, 'Problems.ipynb'), pythonNotebook(['x = 1', 'y = lspbad']));
+  await openMachineWindow(page);
+  await openNotebook(page, 'Problems.ipynb');
+  const cells = page.locator('.jp-CodeCell');
+  await expect(cells.nth(1).locator('.cm-lintRange-error')).toHaveText('lspbad');
+  expect(sockets.filter(s => s.includes('/lsp/'))).toEqual([`/machines/${ID}/lsp/ws/fake`]);
 });
 
 test('lists the journals and opens one', async ({ page }) => {

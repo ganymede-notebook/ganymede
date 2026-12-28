@@ -73,6 +73,12 @@ export function setTypeErrorsEnabled(on: boolean): void {
   changed.emit(on);
 }
 
+/** Hear the switch change, in this window or another. Returns how to stop. */
+export function onTypeErrorsSwitch(listen: () => void): () => void {
+  changed.connect(listen);
+  return () => void changed.disconnect(listen);
+}
+
 /** For tests: forget a switch kept only in this page. */
 export function resetTypeErrorsForTests(): void {
   fallback = undefined;
@@ -81,6 +87,22 @@ export function resetTypeErrorsForTests(): void {
   } catch {
     // Nothing kept.
   }
+}
+
+/**
+ * A range that shows: an empty one is widened to the character at it (or
+ * before it, at the end). `null` in an empty text.
+ */
+export function widenEmpty(
+  code: string,
+  from: number,
+  to: number,
+): { from: number; to: number } | null {
+  if (from !== to) return { from, to };
+  // The whole character: a surrogate pair is one.
+  if (to < code.length) return { from, to: to + (code.codePointAt(to)! > 0xffff ? 2 : 1) };
+  if (from > 0) return { from: from - (code.codePointAt(from - 2)! > 0xffff ? 2 : 1), to };
+  return null;
 }
 
 /**
@@ -97,21 +119,15 @@ export function toDiagnostics(code: string, raw: unknown): Diagnostic[] {
     if (!Number.isInteger(d.start) || !Number.isInteger(d.end) || typeof d.message !== 'string') {
       continue;
     }
-    let from = codePointToOffset(code, d.start as number);
-    let to = Math.max(from, codePointToOffset(code, d.end as number));
-    if (from === to) {
-      if (to < code.length) {
-        // The whole character: a surrogate pair is one.
-        to += code.codePointAt(to)! > 0xffff ? 2 : 1;
-      } else if (from > 0) {
-        from -= code.codePointAt(from - 2)! > 0xffff ? 2 : 1;
-      } else {
-        continue;
-      }
-    }
+    const start = codePointToOffset(code, d.start as number);
+    const shown = widenEmpty(
+      code,
+      start,
+      Math.max(start, codePointToOffset(code, d.end as number)),
+    );
+    if (!shown) continue;
     out.push({
-      from,
-      to,
+      ...shown,
       severity: d.severity === 'warning' ? 'warning' : d.severity === 'error' ? 'error' : 'info',
       message: d.message,
       ...(typeof d.code === 'number' ? { source: `TS${d.code}` } : {}),

@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { maskPython } from './python';
+
+/** What each source is read as: the same length, with the same line breaks. */
+const CASES: [string, string, string][] = [
+  ['a line magic', '%matplotlib inline', '...###############'],
+  ['a command', '!pip install x', '...###########'],
+  ['a short one', '!a', '0#'],
+  ['the shortest', '!', '0'],
+  [
+    'an indented body',
+    'if x:\n    %time\n    !ls\nelse:\n    !w',
+    'if x:\n    ...##\n    ...\nelse:\n    0#',
+  ],
+  ['a command assigned', 'files = !ls -a', 'files = {}[0]#'],
+  ['a short one assigned', 'files = !ls', 'files = []#'],
+  ['a magic assigned', 'a, b = %who_ls', 'a, b = {}[0]##'],
+  ['a timed statement', '%time df = load()', '0;    df = load()'],
+  ['a timed value assigned', 'y = %time f(1)', 'y =       f(1)'],
+  ['a timed block', '%time for i in x: pass', '...###################'],
+  ['help after', 'len?', '...#'],
+  ['more help', 'np.linspace??', '...##########'],
+  ['help before', '?print', '...###'],
+  ['help on a magic', '%time?', '...###'],
+  [
+    'a continued command',
+    '!pip install \\\n  numpy \\\n  scipy\nx',
+    '...###########\n#########\n#######\nx',
+  ],
+  ['CRLF', '!ls\r\nx = 1\r\n%who\r\n', '...\r\nx = 1\r\n...#\r\n'],
+  ['non-ASCII', '!echo é🪐\nimport é', '...######\nimport é'],
+  ['a `%%` magic of another language', '%%bash\necho "hi\n\nls', '######\n########\n\n##'],
+  ['`%%writefile`', '\n%%writefile a.py\n  x', '\n################\n###'],
+  ['`%%time`', '%%time\nx = 1\n!ls', '######\nx = 1\n...'],
+  ['`%%timeit` with options', '%%timeit -n 3\nf()', '#############\nf()'],
+  ['`%%capture` naming its output', '%%capture out\nf()', 'out={}[0]####\nf()'],
+  ['an empty cell', '', ''],
+];
+
+/** Sources that are read as they are. */
+const PYTHON = [
+  's = """\n%not a magic\n!nor this\n"""',
+  "s = '''\nwhat?\n'''",
+  'x = (10\n% 3)',
+  'x = [1,\n!y]',
+  'x = 10 \\\n% 3',
+  's = "a\\\n%b"',
+  'x %= 3\ny != x\nz = x % y',
+  '# %not\n#!nor?',
+  'a = b == !c',
+  'print("?")\nd = {"a?": 1}',
+];
+
+describe('maskPython', () => {
+  it.each(CASES)('reads %s', (_, source, read) => {
+    const { text } = maskPython(source);
+    expect(text).toBe(read);
+    expect(text).toHaveLength(source.length);
+  });
+
+  it.each(PYTHON)('leaves %j alone', source => {
+    expect(maskPython(source).text).toBe(source);
+  });
+
+  it('finds the magic after a string that ends', () => {
+    const before = "s = f'{a}' '# (' '\\' '\n";
+    expect(maskPython(`${before}%ls`).text).toBe(`${before}...`);
+  });
+
+  /** Whether the diagnostic on the first `at` of `source` is dropped. */
+  const ignored = (source: string, at: string, d: object) => {
+    const from = source.indexOf(at);
+    expect(from).toBeGreaterThanOrEqual(0);
+    return maskPython(source).ignores({ message: '', ...d }, from, from + at.length);
+  };
+  const AWAIT = { source: 'Pyright', message: '"await" allowed only within async function' };
+  const ASYNC = {
+    source: 'basedpyright',
+    message: 'Use of "async" not allowed outside of async function',
+  };
+  const PLE = {
+    source: 'Ruff',
+    code: 'PLE1142',
+    message: '`await` should be used within an async function',
+  };
+  const F704 = { source: 'Ruff', code: 'F704', message: '`await` statement outside of a function' };
+  const UNUSED = { source: 'Pyright', code: 'reportUnusedExpression' };
+
+  it('drops top-level await, async for and async with', () => {
+    for (const d of [AWAIT, PLE, F704]) {
+      expect(ignored('await f()', 'await f()', d)).toBe(true);
+      expect(ignored('if x:\n    y = await f()', 'await f()', d)).toBe(true);
+      expect(ignored('def g():\n    pass\nawait f()', 'await f()', d)).toBe(true);
+    }
+    expect(ignored('async for x in y:\n    pass', 'async', ASYNC)).toBe(true);
+    expect(ignored('for i in x:\n    async with y:\n        pass', 'async', ASYNC)).toBe(true);
+    expect(ignored('def g(a=await f()):\n    pass', 'await', AWAIT)).toBe(true);
+  });
+
+  it('keeps await inside a def or class', () => {
+    for (const source of [
+      'def g():\n    await f()',
+      'def g():\n    if x:\n        await f()',
+      'def g(): await f()',
+      'def g(\n    a: int,\n) -> None: await f()',
+      'class C:\n    await f()',
+      '@d\ndef g(x={1: 2}): await f()',
+      'def g():\n# a note\n\n    await f()',
+    ]) {
+      expect(ignored(source, 'await f()', AWAIT), source).toBe(false);
+      expect(ignored(source, 'await f()', PLE), source).toBe(false);
+    }
+    expect(
+      ignored('yield 1', 'yield 1', {
+        code: 'F704',
+        message: '`yield` statement outside of a function',
+      }),
+    ).toBe(false);
+  });
+
+  it('drops an unused expression only on the cell’s last statement', () => {
+    for (const code of ['reportUnusedExpression', 'B018', 'B015', 'E703']) {
+      const d = { code };
+      expect(ignored('x = 1\nx', '\nx', d)).toBe(false);
+      expect(maskPython('x = 1\nx').ignores({ message: '', ...d }, 6, 7)).toBe(true);
+      expect(maskPython('x\ny = 1').ignores({ message: '', ...d }, 0, 1)).toBe(false);
+    }
+    expect(ignored('a = 1\n[a,\n a]\n# done', '[a,', UNUSED)).toBe(true);
+    expect(ignored('a; b.c', 'b.c', UNUSED)).toBe(true);
+    expect(ignored('a; b.c', 'a', UNUSED)).toBe(false);
+    expect(ignored('df.head();', 'df', UNUSED)).toBe(true);
+    // Not shown: nested in a block, or followed by a command.
+    expect(ignored('if x:\n    y', 'y', UNUSED)).toBe(false);
+    expect(ignored('for i in x: y', 'y', UNUSED)).toBe(false);
+    expect(ignored('y\n%matplotlib inline', 'y', UNUSED)).toBe(false);
+  });
+
+  it('drops what is said about text it wrote over', () => {
+    expect(ignored('if x:\n    !ls', '!ls', { code: 'PIE790' })).toBe(true);
+    expect(ignored('%time x', '%time', { code: 'E702' })).toBe(true);
+    expect(ignored('%%bash\nls', 'ls', { code: 'F821' })).toBe(true);
+    expect(ignored('!ls\nzz', 'zz', { code: 'F821' })).toBe(false);
+  });
+
+  it('knows the names IPython adds, and imports at the top of a cell', () => {
+    for (const code of ['F821', 'reportUndefinedVariable']) {
+      expect(ignored('display(1)', 'display', { code })).toBe(true);
+      expect(ignored('get_ipython()', 'get_ipython', { code })).toBe(true);
+      expect(ignored('displays(1)', 'displays', { code })).toBe(false);
+    }
+    const E402 = { code: 'E402' };
+    expect(
+      ignored('# setup\n%load_ext x\nimport a\nfrom b import c', 'from b import c', E402),
+    ).toBe(true);
+    expect(ignored('x = 1\nimport a', 'import a', E402)).toBe(false);
+  });
+
+  it('keeps other mistakes', () => {
+    expect(ignored('zz', 'zz', { code: 'reportUndefinedVariable', source: 'Pyright' })).toBe(false);
+  });
+});

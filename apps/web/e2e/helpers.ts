@@ -387,3 +387,22 @@ export async function toolbarMenu(page: Page, button: string, item: string | Reg
 
 /** Run All, from the toolbar's run menu. */
 export const runAll = (page: Page) => toolbarMenu(page, 'More run actions', 'Run All');
+
+/** A Python notebook with these code cells, for the language server specs. */
+export const pythonNotebook = (sources: string[]) =>
+  JSON.stringify({
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata: {
+      kernelspec: { name: 'python3', display_name: 'Python 3', language: 'python' },
+      language_info: { name: 'python' },
+    },
+    cells: sources.map((source, i) => ({
+      cell_type: 'code',
+      id: `cell-${i}`,
+      metadata: {},
+      source,
+      outputs: [],
+      execution_count: null,
+    })),
+  });

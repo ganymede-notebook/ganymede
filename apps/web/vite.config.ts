@@ -94,6 +94,8 @@ const toServer: ProxyOptions = {
 };
 const proxy: Record<string, ProxyOptions> = {
   '/api': toServer,
+  // Language servers (#1461): `lsp/status` and `lsp/ws/<name>`.
+  '/lsp': toServer,
   // Server terminals WebSocket (`/terminals/websocket/<name>`, #123).
   '/terminals': toServer,
   // Publish as Web Page (#563): the server's HTML export.

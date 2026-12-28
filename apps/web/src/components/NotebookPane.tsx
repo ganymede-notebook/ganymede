@@ -34,6 +34,7 @@ import { LANGUAGES } from '../lib/kernel-comm';
 import { attachTypeErrors, type TypeErrorsHandle } from '../lib/type-errors';
 import { appFollowsKeyboard } from '../lib/on-screen-keyboard';
 import { attachLanguageFeatures, type LanguageFeatures } from '../lib/language-editor';
+import { attachLanguageServers } from '../lib/lsp/load';
 import { installTableOutput } from '../lib/table-output';
 import { CellMenu } from './CellMenu';
 import {
@@ -1194,6 +1195,15 @@ export function NotebookPane({
             onSaving,
             onUnconfirmed,
           });
+      // Problems from language servers (#1461), for the other languages: of
+      // the server the notebook is on. The browser's own backend has none.
+      const serverSettings =
+        backend.config.kind === 'ganymede'
+          ? (services.contents?.serverSettings ?? services.serverSettings)
+          : undefined;
+      const languageServers = serverSettings
+        ? attachLanguageServers(notebook, serverSettings, () => saver.path)
+        : undefined;
       const onKey = (e: KeyboardEvent) => {
         if ((e.target as Element | null)?.closest('.expanded-view')) return;
         // This listener runs before the notebook's own, so an offline or
@@ -1264,6 +1274,7 @@ export function NotebookPane({
           sourceExpand,
           typeErrors,
           language,
+          ...(languageServers ? [languageServers] : []),
           runStatus,
           outputLabels,
           {

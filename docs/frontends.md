@@ -289,13 +289,15 @@ Ganymede answers a client's `shutdown` itself and forwards neither it nor
 `exit`; the process stops when the last client's socket closes. Both
 endpoints are forwarded to a
 [connected machine](embedding.md#connected-machines) below
-`/machines/{id}/`, where the URIs are the machine's.
+`/machines/{id}/`, where the URIs are the machine's. Ganymede's own app
+uses these servers to mark
+[problems in notebook cells](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#problems-from-language-servers).
 
 > [!NOTE]
 > **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`, the
-> handling of `shutdown` and `exit`, and forwarding to a connected machine,
-> are available only from a build of `main` (HEAD), not in the latest
-> release.
+> handling of `shutdown` and `exit`, forwarding to a connected machine, and
+> the app's use of these servers are available only from a build of `main`
+> (HEAD), not in the latest release.
 
 ## What isn't there
 
