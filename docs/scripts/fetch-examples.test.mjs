@@ -66,10 +66,12 @@ test("only HTML that can't run anything leaves the frame", () => {
 test("HTML with its own styles is in the page, with no script, and its styles stay with it", () => {
   const show = (html) => output({ output_type: "display_data", data: { "text/html": html } }, "p", new Map());
   const card = show('<style>\nb{color:red}\n\ni{}</style><div\n title="t"><pre>1\n\n2</pre></div>');
-  const [, name] = card.match(/^<style>\n\.(nb-css-[0-9a-f]{8}) \{\nb\{color:red\}\n\ni\{\}\n\}\n<\/style>\n\n/);
-  assert.equal(card.split("</style>\n\n")[1], `<div class="nb-output nb-html vp-raw ${name}" v-pre><div  title="t"><pre>1&#10;&#10;2</pre></div></div>`);
+  // The class is the same on both, or the rules would reach nothing.
+  assert.match(card, /^<style>\n\.(nb-css-[0-9a-f]{8}) \{\nb\{color:red\}\n\ni\{\}\n\}\n<\/style>\n\n<div class="nb-output nb-html vp-raw \1" v-pre>/);
+  assert.ok(card.endsWith('<div  title="t"><pre>1&#10;&#10;2</pre></div></div>'));
   // These can't be nested in the class.
   assert.throws(() => show("<style>@keyframes x{}</style><b>x</b>"), /@keyframes/);
+  assert.throws(() => show("<style>b{}</style><style>i{}<b>x</b>"), /isn't closed/);
 });
 
 test("a page has each output stylesheet once", () => {

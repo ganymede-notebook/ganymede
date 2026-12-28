@@ -82,9 +82,12 @@ const oneLine = (html) => html.replace(/(<[^>]*>)|\n/g, (_, tag) => (tag ? tag.r
  * stylesheet, and onceEach drops the repeats.
  */
 function styledHTML(html) {
-  const css = [];
-  const body = html.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, rules) => (css.push(rules.trim()), "")).trim();
-  const rules = css.join("\n");
+  // split() with a group gives body, rules, body, and so on.
+  const parts = html.split(/<style\b[^>]*>([\s\S]*?)<\/style>/i);
+  const body = parts.filter((_, i) => i % 2 === 0).join("").trim();
+  const rules = parts.filter((_, i) => i % 2 === 1).map((css) => css.trim()).join("\n");
+  // One that isn't closed would style the whole page.
+  if (/<style/i.test(body)) throw new Error("an HTML output has a <style> that isn't closed");
   // These can't be nested, so they would be dropped without a word.
   const at = rules.match(/@(import|keyframes|font-face|charset|namespace|property)\b/i);
   if (at) throw new Error(`an HTML output's styles use ${at[0]}, which can't be kept to the output`);
