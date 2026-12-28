@@ -1,4 +1,4 @@
-## 2026-12-28, CI: app jobs build one library slice, and only main saves Rust caches (#1397)
+## 2026-12-28, CI: app jobs build one library slice, and main saves the large caches (#1397)
 
 Each app job in CI built `GanymedeFFI.xcframework` with all three slices and
 linked one. In `apple-ios` (run 52077275736, 2026-12-27) that step took
@@ -7,25 +7,22 @@ linked one. In `apple-ios` (run 52077275736, 2026-12-27) that step took
 `apps.yml` job for its platform cached.
 
 GitHub keeps 10 GB of caches for a repository and evicts the least recently
-used. The three-slice framework was a 1.7 GB entry for each version of
-`crates/`, and in that run `apple-macos` also saved its `target/` twice (0.9 GB
-each: one Rust cache step for the XCFramework, one for the CLI) and
-`apple-ios` 0.7 GB. Entries were evicted before anything read them. So:
+used. In that run the two app jobs saved about 4.5 GB: the Swift packages
+(1.8 GB, evicted between `apple-macos` restoring them and `apple-ios` asking
+44 minutes later), `target/` twice from `apple-macos` (0.9 GB each, one Rust
+cache step for the XCFramework and one for the CLI) and once from `apple-ios`
+(0.7 GB), and the XCFramework (0.2 GB). A pull request's entries can be read
+only by that pull request, but count the same. So:
 
-- `Swatinem/rust-cache` saves only on `main`. A pull request's copy can be
-  read only by that pull request. A first push still restores `main`'s; what
-  is lost is a second push reusing its own first build after a `Cargo.lock`
-  change. `v8-spike.yml` keeps its own, since it never runs on `main`.
-- The CLI's Rust cache has one key for every job that builds it, where each
-  web e2e job had its own copy of the same build, and `apple-setup` skips it
-  when the XCFramework's step already covers `target/`.
-- The CI XCFramework has no line tables. For the iOS features built on
-  Linux, they are 230 of the static library's 391 MB. A crash report from a
-  test run still names the Rust functions, without lines. Signed builds keep
-  them.
-- The CLI's CI build uses the XCFramework build's `strip`, debug and
-  deployment target settings, so on a Mac its dependencies aren't compiled a
-  second time.
-
-Caches stored under the old keys aren't read any more, so the first run on
-`main` after the merge builds everything once.
+- `Swatinem/rust-cache` and the Swift packages are saved only on `main`. Pull
+  requests restore `main`'s. What is lost is a second push reusing its own
+  first build after a `Cargo.lock` or `Package.resolved` change.
+  `v8-spike.yml` keeps its own Rust cache, since it never runs on `main`.
+- The CLI's CI build has its own target folder and one Rust cache for every
+  job that builds it. The web e2e jobs each had a copy of the same build.
+  Sharing `target/` with the XCFramework would compile some dependencies once
+  instead of twice, but then whichever was built alone first would be saved
+  under the key both read.
+- The XCFramework's key leaves out `ganymede-cli` and `ganymede-engine`. A
+  merge that changes only those runs `apple-macos` but not `apple-ios`, so
+  `main` would have saved no simulator slice under the new key.

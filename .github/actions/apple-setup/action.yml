@@ -44,7 +44,10 @@ runs:
     # it is cached under a hash of everything ganymede-ffi compiles: the
     # workspace's Cargo files, crates/, the journal skill the server
     # embeds, and the build script. So only a change to those builds it
-    # (#486). Pull requests restore main's cache but can't write one main
+    # (#486). ganymede-cli and ganymede-engine are left out: ganymede-ffi
+    # doesn't use them (ci.yml's ffi job checks), and a merge that changes
+    # only those skips apple-ios, so main would have no entry for its slice
+    # (#1397). Pull requests restore main's cache but can't write one main
     # reads. Chosen slices are in the key, so a partial framework is never
     # restored as a full one.
     - id: ffi
@@ -52,7 +55,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ffi-cache/GanymedeFFI.xcframework
-        key: ganymede-xcframework-${{ runner.arch }}-${{ inputs.ffi-targets != '' && format('{0}-', inputs.ffi-targets) || '' }}${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', 'plugins/ganymede-journal/skills/**', 'scripts/build-xcframework.sh') }}
+        key: ganymede-xcframework-${{ runner.arch }}-${{ inputs.ffi-targets != '' && format('{0}-', inputs.ffi-targets) || '' }}${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', '!crates/ganymede-cli/**', '!crates/ganymede-engine/**', 'plugins/ganymede-journal/skills/**', 'scripts/build-xcframework.sh') }}
     - if: ${{ steps.ffi.outputs.cache-hit != 'true' }}
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
@@ -72,8 +75,6 @@ runs:
         target: aarch64-apple-darwin
         features: crash-reporting
         caches: ${{ inputs.caches }}
-        # On an XCFramework miss the step above caches this same target/.
-        rust-cache: ${{ steps.ffi.outputs.cache-hit }}
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
@@ -83,26 +84,25 @@ runs:
       run: npm ci
       working-directory: apps/web
     # Swift package checkouts, by Package.resolved: resolving them takes
-    # about 2.5 minutes, which each app job would pay (#543).
-    - if: ${{ inputs.caches == 'true' }}
+    # about 2.5 minutes, which each app job would pay (#543). They are a
+    # 1.8 GB entry, the largest here, so only main saves it (#1397).
+    - if: ${{ inputs.caches == 'true' && github.ref == 'refs/heads/main' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: apps/apple/build/DerivedData/SourcePackages
+        key: swift-packages-${{ runner.os }}-${{ hashFiles('apps/apple/Package.resolved') }}
+    - if: ${{ inputs.caches == 'true' && github.ref != 'refs/heads/main' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: apps/apple/build/DerivedData/SourcePackages
         key: swift-packages-${{ runner.os }}-${{ hashFiles('apps/apple/Package.resolved') }}
     - shell: bash
       run: brew install xcodegen
     # A CI build is only tested, never shipped, so a quick one will do (as
-    # in ci.yml's ffi job); a signed build keeps Cargo.toml's profile. No
-    # line tables either: they are over half of the library, which is cached
-    # (#1397), and a crash in a test still names the Rust functions.
+    # in ci.yml's ffi job); a signed build keeps Cargo.toml's profile.
     - if: ${{ inputs.caches == 'true' }}
       shell: bash
-      run: |
-        {
-          echo "CARGO_PROFILE_RELEASE_LTO=off"
-          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
-          echo "CARGO_PROFILE_RELEASE_DEBUG=0"
-        } >> "$GITHUB_ENV"
+      run: echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV" && echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
     # On a cache miss bootstrap.sh builds the XCFramework in this checkout
     # (scripts/build-xcframework.sh); on a hit it copies the cached one.
     - shell: bash
