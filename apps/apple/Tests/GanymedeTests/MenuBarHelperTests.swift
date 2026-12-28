@@ -1487,7 +1487,7 @@ final class MenuBarHelperTests: XCTestCase {
         }
         try await poll { held != nil }
         XCTAssertTrue(controller.restartBackgroundServer())
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100))  // allow-sleep: shows the restart does not start while the other runs
         XCTAssertEqual(backend.ops, [])
         held?.resume()
         let outcome = await inPlace.value
@@ -1516,7 +1516,7 @@ final class MenuBarHelperTests: XCTestCase {
             await controller.restartInPlace(
                 stillNeeded: { asked += 1; return false }, perform: { .restarted })
         }
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100))  // allow-sleep: shows nothing is asked while the first restart runs
         XCTAssertEqual(asked, 0)
         // It may be refused, so it doesn't stand for this full restart.
         XCTAssertTrue(controller.restartBackgroundServer())

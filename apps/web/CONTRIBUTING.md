@@ -38,7 +38,8 @@ outside `parseJson` (`src/lib/parse-json.ts`), and browser storage outside
 the modules listed in `scripts/eslint-rules.mjs`. In `e2e/`, floating
 promises and `waitForTimeout` are refused. A new package's `src/` is covered without being listed;
 `packages/jupyterlab-device/src` is covered too (its types resolve from this install). `packages/device/src` gets the
-promise, throw, switch, sort and empty-`catch` rules only. What was there
+promise, throw, switch, sort and empty-`catch` rules only. `packages/probe/src` may call
+`JSON.parse` itself, because notebooks import it without the app. What was there
 when the rules came is counted per file and rule in
 `eslint-suppressions.json`; a new violation fails. So does a count higher
 than what is left: after fixing one, run `npx eslint . --prune-suppressions`
