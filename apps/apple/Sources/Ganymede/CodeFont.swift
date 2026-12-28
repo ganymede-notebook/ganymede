@@ -9,8 +9,9 @@ import UIKit
 #endif
 
 /// The code font (#354): face, size, ligatures and style (#565) for
-/// notebook cells and outputs, the file editor and the terminal; and the
-/// font of rendered Markdown in notebooks (#565).
+/// notebook cells and outputs, the file editor and the terminal, and all but
+/// the size for code in the agent panel (#1450); and the font of rendered
+/// Markdown in notebooks (#565).
 ///
 /// The fonts are the web build's (`public/fonts/`, `scripts/fonts.py`),
 /// listed in its `fonts/catalog.json`, which the page reads too. The app
@@ -285,19 +286,57 @@ enum CodeFont {
         return font
     }
 
+    /// What `face` has made, so a streamed reply doesn't make a font per row
+    /// on each snapshot. Keyed by all that goes into one, so never stale.
+    private struct FaceKey: Hashable {
+        let font: String
+        let style: String
+        let ligatures: Bool
+        let points: Double
+        let weight: CGFloat
+    }
+    private static var faces: [FaceKey: PlatformFont] = [:]
+
+    /// `setting`'s bundled face at `points`, whatever its own size is; nil for
+    /// the system's monospace font and for a face that isn't bundled.
+    static func face(
+        _ setting: CodeFontSetting, points: Double, weight: PlatformFont.Weight,
+        catalog: [CatalogFont] = catalog
+    ) -> PlatformFont? {
+        guard let entry = catalog.first(where: { $0.id == setting.font }) else { return nil }
+        let key = FaceKey(
+            font: setting.font, style: setting.style, ligatures: setting.ligatures,
+            points: points, weight: weight.rawValue
+        )
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let font = faces[key] { return font }
+        var sized = setting
+        sized.size = nil
+        let made = font(defaultSize: points, setting: sized, weight: weight, catalog: catalog)
+        guard made.familyName == entry.family else { return nil }
+        faces[key] = made
+        return made
+    }
+
     /// The font for `setting`, at its size or `size` when it has none.
-    static func font(defaultSize size: Double = defaultSize, setting: CodeFontSetting) -> PlatformFont {
+    static func font(
+        defaultSize size: Double = defaultSize, setting: CodeFontSetting,
+        weight: PlatformFont.Weight = .regular, catalog: [CatalogFont] = catalog
+    ) -> PlatformFont {
         let points = CGFloat(setting.size ?? size)
-        let fallback = PlatformFont.monospacedSystemFont(ofSize: points, weight: .regular)
-        guard let entry = entry(setting.font) else { return fallback }
+        let fallback = PlatformFont.monospacedSystemFont(ofSize: points, weight: weight)
+        guard let entry = catalog.first(where: { $0.id == setting.font }) else { return fallback }
         registerBundledFonts()
         let features = featureSettings(setting, font: entry)
         var attributes: [PlatformFontDescriptor.AttributeName: Any] = [
             .family: entry.family,
-            // Regular: the variable fonts' default instance is Light or
-            // ExtraLight (Fira Code, Monaspace).
-            .traits: [PlatformFontDescriptor.TraitKey.weight: PlatformFont.Weight.regular.rawValue],
-            PlatformFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [wghtAxis: 400],
+            // Named even when regular: the variable fonts' default instance is
+            // Light or ExtraLight (Fira Code, Monaspace).
+            .traits: [PlatformFontDescriptor.TraitKey.weight: weight.rawValue],
+            PlatformFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [
+                wghtAxis: axisValue(weight),
+            ],
         ]
         if !features.isEmpty { attributes[.featureSettings] = features }
         let descriptor = PlatformFontDescriptor(fontAttributes: attributes)
@@ -308,6 +347,16 @@ enum CodeFont {
         #endif
         // Core Text answers a family it doesn't have with a default face.
         return font.familyName == entry.family ? font : fallback
+    }
+
+    /// A weight on the `wght` axis, as CSS numbers it.
+    private static func axisValue(_ weight: PlatformFont.Weight) -> Int {
+        switch weight {
+        case .medium: 500
+        case .semibold: 600
+        case .bold: 700
+        default: 400
+        }
     }
 
     /// The `wght` axis's tag, as Core Text's variation dictionary keys it.
@@ -454,7 +503,7 @@ struct CodeFontSettings: View {
     }
 
     private var footer: String {
-        var text = "Notebook cells and outputs, the file editor and the terminal. "
+        var text = "Notebook cells and outputs, the file editor, the terminal and code in the agent panel. "
         #if os(macOS)
         text += "View › Bigger (⌘+) and Smaller (⌘−) change the size. "
         #endif

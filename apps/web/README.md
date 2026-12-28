@@ -370,7 +370,8 @@ font of pages from `ganymede nb publish`), or Monospace (the code font).
 
 Settings > Markdown font also sets the size of text cells, and Settings >
 Agent text the size of the text in the agent panel. Clear a field to go back
-to its default.
+to its default. Code in the agent panel is in the code font, with its style
+and ligatures, at a size that follows the agent text.
 
 These choices stay in this browser (`ganymede-ui:code-font` in local
 storage); the Mac and iPad apps keep their own, in their Settings.

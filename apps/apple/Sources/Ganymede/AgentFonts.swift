@@ -5,12 +5,20 @@ import AppKit
 import UIKit
 #endif
 
-/// The agent panel's text size (#1445, `CodeFontSetting.agentSize`): the
-/// size of reply text, which every other font in the panel scales with.
+/// The agent panel's fonts: its text size (#1445,
+/// `CodeFontSetting.agentSize`), the size of reply text, which every other
+/// font in the panel scales with, and the code font's face for its code
+/// (#1450).
 struct AgentFonts: Equatable {
     /// Points for callout text; nil keeps the system's own fonts, so iOS
     /// Dynamic Type still applies.
     var size: Double?
+    /// The code font's face, style and ligatures, without its sizes; nil for
+    /// the system's monospace font.
+    var code: CodeFontSetting?
+    /// The panel's Dynamic Type size, which `code`'s fonts are made at while
+    /// no size is set: unlike the system's, they don't follow it themselves.
+    var typeSize: DynamicTypeSize?
 
     /// The standard callout size: what a size is measured against.
     static var defaultSize: Double { standardPoints(.callout) }
@@ -35,16 +43,62 @@ struct AgentFonts: Equatable {
         Self.standardPoints(style) * scale
     }
 
-    func font(_ style: Font.TextStyle, design: Font.Design = .default) -> Font {
+    /// A text style's font. Monospaced text takes the code font's face when
+    /// one is chosen. Give `weight` here, not to the result: SwiftUI doesn't
+    /// embolden a face it didn't make.
+    func font(_ style: Font.TextStyle, design: Font.Design = .default, weight: Font.Weight? = nil) -> Font {
+        if design == .monospaced, let face = codeFont(style, weight: weight) {
+            return Font(face as CTFont)
+        }
+        let font = systemFont(style, design: design)
+        guard let weight else { return font }
+        return font.weight(weight)
+    }
+
+    /// The code font's face for a style, at the panel's size for it (never
+    /// the code font's own size). Nil with the system's monospace font, or
+    /// when the chosen face isn't bundled.
+    func codeFont(
+        _ style: Font.TextStyle, weight: Font.Weight? = nil, catalog: [CatalogFont] = CodeFont.catalog
+    ) -> PlatformFont? {
+        guard let code else { return nil }
+        return CodeFont.face(
+            code,
+            points: size == nil ? Self.currentPoints(style, at: typeSize) : points(style),
+            weight: Self.platformWeight(weight ?? (style == .headline ? Self.headlineWeight : .regular)),
+            catalog: catalog
+        )
+    }
+
+    /// The code font's bold face for a style; nil with the system's, which
+    /// SwiftUI emboldens itself.
+    func boldCodeFont(_ style: Font.TextStyle) -> Font? {
+        codeFont(style, weight: .bold).map { Font($0 as CTFont) }
+    }
+
+    private func systemFont(_ style: Font.TextStyle, design: Font.Design) -> Font {
         guard size != nil else { return .system(style, design: design) }
         let font = Font.system(size: points(style), design: design)
         guard style == .headline else { return font }
         // A sized font has no weight of its own.
+        return font.weight(Self.headlineWeight)
+    }
+
+    private static var headlineWeight: Font.Weight {
         #if os(macOS)
-        return font.weight(.bold)
+        .bold
         #else
-        return font.weight(.semibold)
+        .semibold
         #endif
+    }
+
+    private static func platformWeight(_ weight: Font.Weight) -> PlatformFont.Weight {
+        switch weight {
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        default: .regular
+        }
     }
 
     /// A button's control size, which sets its padding and corners; its text
@@ -121,6 +175,19 @@ struct AgentFonts: Equatable {
         case .caption2: .caption2
         default: .body
         }
+    }
+}
+
+extension AgentFonts {
+    /// The panel's fonts for a setting. Of the code font it keeps what shows
+    /// here, so a change to anything else compares equal.
+    init(setting: CodeFontSetting) {
+        self.init(
+            size: setting.agentSize,
+            code: setting.font == CodeFont.system
+                ? nil
+                : CodeFontSetting(font: setting.font, ligatures: setting.ligatures, style: setting.style)
+        )
     }
 }
 

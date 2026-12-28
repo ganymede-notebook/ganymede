@@ -677,6 +677,8 @@ struct AgentHighlightedCodeView: View {
     /// A fence info word or kernel language: `ts`, `typescript`, `python`, ...
     let language: String?
     let font: Font
+    /// Bold runs' font, for a face `.weight` doesn't embolden (#1450).
+    var boldFont: Font? = nil
 
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
@@ -688,7 +690,7 @@ struct AgentHighlightedCodeView: View {
                    code,
                    language: editorLanguage,
                    palette: NotebookSyntaxPalette.palette(for: colorScheme, theme: appTheme),
-                   boldFont: font.weight(.bold)
+                   boldFont: boldFont ?? font.weight(.bold)
                )
             {
                 Text(highlighted)

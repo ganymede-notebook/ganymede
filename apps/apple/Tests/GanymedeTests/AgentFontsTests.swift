@@ -3,6 +3,7 @@ import AppKit
 #else
 import UIKit
 #endif
+import CoreText
 import SwiftUI
 import XCTest
 
@@ -63,6 +64,122 @@ final class AgentFontsTests: XCTestCase {
         XCTAssertEqual(AgentFonts.startingSize(traits(.accessibilityExtraExtraExtraLarge)), 32)
         // What a size is measured against doesn't move.
         XCTAssertEqual(AgentFonts.defaultSize, standard)
+    }
+    #endif
+
+    // MARK: The code font (#1450)
+
+    /// The checkout's catalog, its files registered: the test bundle has no
+    /// web build to take them from.
+    private func catalog() throws -> [CatalogFont] {
+        let folder = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("../../../web/public/fonts")
+            .standardizedFileURL
+        let fonts = CodeFont.load(try Data(contentsOf: folder.appendingPathComponent("catalog.json")))
+        let urls = fonts.flatMap { $0.files.map { folder.appendingPathComponent($0.file) } }
+        XCTAssertFalse(urls.isEmpty)
+        // A file another test registered reports an error, and stays registered.
+        CTFontManagerRegisterFontURLs(urls as CFArray, .process, false, nil)
+        return fonts
+    }
+
+    /// The `wght` axis's value on a variable face.
+    private func axisWeight(_ font: PlatformFont) -> Double? {
+        let variation = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber]
+        return variation?[NSNumber(value: 0x7767_6874)]?.doubleValue
+    }
+
+    func testCodeTakesTheChosenFaceAtTheAgentSize() throws {
+        let fonts = try catalog()
+        // The code font's own size is for cells and the editor, not the panel.
+        let setting = CodeFontSetting(font: "fira-code", size: 30, agentSize: 18)
+        let agent = AgentFonts(setting: setting)
+        for style in [Font.TextStyle.callout, .caption, .caption2] {
+            let font = try XCTUnwrap(agent.codeFont(style, catalog: fonts))
+            XCTAssertEqual(font.familyName, "Fira Code")
+            XCTAssertEqual(Double(font.pointSize), agent.points(style), accuracy: 0.001)
+        }
+        XCTAssertEqual(agent, AgentFonts(setting: CodeFontSetting(font: "fira-code", agentSize: 18)))
+        // With no agent size, the style's own.
+        let unset = AgentFonts(setting: CodeFontSetting(font: "fira-code", size: 30))
+        let font = try XCTUnwrap(unset.codeFont(.caption, catalog: fonts))
+        XCTAssertEqual(Double(font.pointSize), AgentFonts().points(.caption), accuracy: 0.001)
+    }
+
+    func testSystemFontChangesNothing() throws {
+        let fonts = try catalog()
+        let setting = CodeFontSetting(size: 30, ligatures: false, agentSize: 18)
+        XCTAssertEqual(AgentFonts(setting: setting), AgentFonts(size: 18))
+        XCTAssertEqual(AgentFonts(setting: CodeFontSetting()), AgentFonts())
+        XCTAssertNil(AgentFonts().codeFont(.caption, catalog: fonts))
+        XCTAssertNil(AgentFonts().boldCodeFont(.caption))
+        XCTAssertEqual(
+            AgentFonts().font(.caption, design: .monospaced),
+            Font.system(.caption, design: .monospaced)
+        )
+        // A chosen face the bundle doesn't have: the system's monospace too.
+        let missing = AgentFonts(setting: CodeFontSetting(font: "fira-code"))
+        XCTAssertNil(missing.codeFont(.caption, catalog: []))
+    }
+
+    func testFaceStyleAndLigaturesCompareUnequal() {
+        let fira = AgentFonts(setting: CodeFontSetting(font: "fira-code"))
+        XCTAssertNotEqual(fira, AgentFonts())
+        XCTAssertNotEqual(fira, AgentFonts(setting: CodeFontSetting(font: "iosevka")))
+        XCTAssertNotEqual(fira, AgentFonts(setting: CodeFontSetting(font: "fira-code", style: "alternate-letters")))
+        XCTAssertNotEqual(fira, AgentFonts(setting: CodeFontSetting(font: "fira-code", ligatures: false)))
+        XCTAssertEqual(fira, AgentFonts(setting: CodeFontSetting(font: "fira-code", markdown: "serif")))
+    }
+
+    func testBoldCodeIsHeavier() throws {
+        let fonts = try catalog()
+        let fira = AgentFonts(setting: CodeFontSetting(font: "fira-code", agentSize: 18))
+        let regular = try XCTUnwrap(fira.codeFont(.callout, catalog: fonts))
+        let semibold = try XCTUnwrap(fira.codeFont(.callout, weight: .semibold, catalog: fonts))
+        let bold = try XCTUnwrap(fira.codeFont(.callout, weight: .bold, catalog: fonts))
+        XCTAssertEqual(axisWeight(regular), 400)
+        XCTAssertEqual(axisWeight(semibold), 600)
+        XCTAssertEqual(axisWeight(bold), 700)
+        XCTAssertEqual(bold.familyName, "Fira Code")
+        // Static faces: the bold file.
+        let iosevka = AgentFonts(setting: CodeFontSetting(font: "iosevka"))
+        let heavy = try XCTUnwrap(iosevka.codeFont(.callout, weight: .bold, catalog: fonts))
+        XCTAssertTrue(CTFontGetSymbolicTraits(heavy as CTFont).contains(.traitBold))
+    }
+
+    func testCodeFontsAreMadeOnce() throws {
+        let fonts = try catalog()
+        let agent = AgentFonts(setting: CodeFontSetting(font: "fira-code", agentSize: 18))
+        let first = try XCTUnwrap(agent.codeFont(.caption, catalog: fonts))
+        XCTAssertTrue(first === agent.codeFont(.caption, catalog: fonts))
+    }
+
+    func testInlineCodeKeepsTheChosenFace() throws {
+        let code = Font.system(size: 11)
+        let bold = Font.system(size: 13)
+        let text = AgentMarkdownInline.attributedString(
+            from: "`a` and **`b`**", codeFont: code, boldCodeFont: bold
+        )
+        for (word, font) in [("a", code), ("b", bold)] {
+            let run = try XCTUnwrap(text.runs.first { String(text[$0.range].characters) == word })
+            XCTAssertEqual(run.font, font)
+            // Either intent would have SwiftUI swap the face.
+            XCTAssertNotEqual(run.inlinePresentationIntent?.contains(.code), true)
+            XCTAssertNotEqual(run.inlinePresentationIntent?.contains(.stronglyEmphasized), true)
+        }
+    }
+
+    #if os(iOS)
+    func testCodeFollowsDynamicTypeWhileNoSizeIsSet() throws {
+        let fonts = try catalog()
+        var agent = AgentFonts(setting: CodeFontSetting(font: "fira-code"))
+        agent.typeSize = .large
+        let standard = try XCTUnwrap(agent.codeFont(.callout, catalog: fonts)).pointSize
+        let before = agent
+        agent.typeSize = .accessibility2
+        XCTAssertNotEqual(agent, before)
+        XCTAssertGreaterThan(try XCTUnwrap(agent.codeFont(.callout, catalog: fonts)).pointSize, standard)
     }
     #endif
 

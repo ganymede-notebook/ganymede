@@ -501,8 +501,15 @@ struct AgentInspectorView: View {
 
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var draft = ""
-    @State private var fonts = AgentFonts(size: CodeFont.setting.agentSize)
+    @State private var chosenFonts = AgentFonts(setting: CodeFont.setting)
+
+    private var fonts: AgentFonts {
+        var fonts = chosenFonts
+        fonts.typeSize = typeSize
+        return fonts
+    }
 
     var body: some View {
         Group {
@@ -523,8 +530,8 @@ struct AgentInspectorView: View {
         .accessibilityIdentifier("agent-inspector")
         .environment(\.agentFonts, fonts)
         .onReceive(NotificationCenter.default.publisher(for: .codeFontChanged)) { _ in
-            let current = AgentFonts(size: CodeFont.setting.agentSize)
-            if current != fonts { fonts = current }
+            let current = AgentFonts(setting: CodeFont.setting)
+            if current != chosenFonts { chosenFonts = current }
         }
     }
 
@@ -798,7 +805,8 @@ struct AgentInspectorView: View {
                 AgentHighlightedCodeView(
                     code: toolCode.code,
                     language: toolCode.language,
-                    font: fonts.font(.caption, design: .monospaced)
+                    font: fonts.font(.caption, design: .monospaced),
+                    boldFont: fonts.boldCodeFont(.caption)
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
@@ -1082,7 +1090,8 @@ private struct AgentToolCallRow: View {
                     AgentHighlightedCodeView(
                         code: toolCode.code,
                         language: toolCode.language,
-                        font: fonts.font(.caption2, design: .monospaced)
+                        font: fonts.font(.caption2, design: .monospaced),
+                        boldFont: fonts.boldCodeFont(.caption2)
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)
