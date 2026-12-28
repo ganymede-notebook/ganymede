@@ -366,8 +366,8 @@ written by a build signed by another team, or by hand), **Background
 Server** names the kernel. Remove the entry and restart the server
 (**Restart Server** in the menu bar, or `ganymede restart`); a signed app
 writes its own entry where there is none. The app asks the server again,
-and drops the message once the kernel is accepted, when you open Settings
-or come back to it.
+and drops the message once `reserve` no longer refuses the kernel, when you
+open Settings or come back to the app.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

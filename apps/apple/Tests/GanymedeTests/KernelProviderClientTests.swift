@@ -841,7 +841,7 @@ final class KernelProviderClientTests: XCTestCase {
         XCTAssertTrue(changed.fired, "Settings is told")
 
         // Past the retry delay, and after another check.
-        try await Task.sleep(for: .milliseconds(120))
+        try await Task.sleep(for: .milliseconds(120)) // allow-sleep: shows that no retry comes
         manager.sync(servers: [server])
         XCTAssertEqual(connects.count, 2)
         XCTAssertTrue(manager.activeKeys.isEmpty)
@@ -954,6 +954,30 @@ final class KernelProviderClientTests: XCTestCase {
         await eventually("python registered, cdp-browser refused again") {
             manager.reservedKernelNames == ["cdp-browser"] && manager.activeKeys.count == 1
         }
+        manager.disconnectAll(synchronous: true)
+    }
+
+    /// The server checks `reserve` before it looks for another provider, so
+    /// "already registered" means that `reserve` is no longer the cause.
+    @MainActor
+    func testANameHeldByAnotherProviderIsNoLongerNamedAsReserved() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        let manager = countingManager(ConnectCount())
+
+        manager.sync(servers: [providerServer(listener)])
+        let refused = try await answerRegisters(listener, error: Self.reservedError)
+        defer { for fd in refused { Darwin.close(fd) } }
+        await eventually("both refused") {
+            manager.activeKeys.isEmpty && manager.reservedKernelNames.count == 2
+        }
+
+        manager.retryReserved()
+        let answered = try await answerRegisters(listener) { name in
+            "a kernelspec named \(name) is already registered"
+        }
+        defer { for fd in answered { Darwin.close(fd) } }
+        await eventually("no name is reserved") { manager.reservedKernelNames.isEmpty }
         manager.disconnectAll(synchronous: true)
     }
 

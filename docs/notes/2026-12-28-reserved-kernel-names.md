@@ -19,4 +19,5 @@ A restart with `ganymede restart` keeps the server's pid, token and socket,
 so the app isn't told of it. `retryReserved` registers the refused names
 again whenever the app reads the background server's status, which Settings
 does as it opens and as the app becomes active. The message stays until the
-server accepts the name.
+server accepts the name or says that another program holds it: it checks
+`reserve` first, so either answer means the entry is no longer the cause.
