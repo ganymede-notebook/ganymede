@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import WebKit
 #if os(iOS)
 import UIKit
@@ -12,6 +13,8 @@ import AppKit
 @MainActor
 @Observable
 final class PageModel {
+    private static let log = Logger(subsystem: "com.ganymede-server.Ganymede", category: "page")
+
     /// Every page model currently attached to a `WKWebView`.
     static let attachedPages = NSHashTable<PageModel>.weakObjects()
     #if os(iOS)
@@ -445,6 +448,10 @@ final class PageModel {
         run("file-moved", arg: PageState.fileMoved(from: from, to: to, at: at, id: id))
     }
 
+    /// How long past a command's deadline the app still waits for the page's
+    /// answer (#1487), so what the page did just in time is reported as taken.
+    nonisolated static let answerGrace: Duration = .seconds(2)
+
     /// Runs a command that acts on the open notebook, such as the reference's
     /// `insert-snippet`, and answers whether the page took it (#1211): at once
     /// when the page's notebook has opened, else when it next does
@@ -454,58 +461,115 @@ final class PageModel {
     /// refuses (in the journal, read-only, or its room not live in time), or
     /// the notebook opens taking no edits, or the page is forgotten first, or
     /// no notebook opens within `timeout`.
+    ///
+    /// Also false when the page, once sent the command, doesn't answer within
+    /// `answerWithin` and `grace` (#1487; see `command`). 15 seconds because
+    /// the page itself waits up to 10 for the notebook's room to take edits
+    /// (`EDITABLE_WAIT_MS` in `NotebookPane.tsx`).
     func commandWhenNotebookOpens(
         _ id: String,
         arg: String? = nil,
-        timeout: Duration = .seconds(30)
+        timeout: Duration = .seconds(30),
+        answerWithin: Duration = .seconds(15),
+        grace: Duration = PageModel.answerGrace
     ) async -> Bool {
         usedByPerson = true
-        if ready, state.notebookHasOpened { return await command(id, arg: arg) }
+        if ready, state.notebookHasOpened {
+            return await command(id, arg: arg, answerWithin: answerWithin, grace: grace)
+        }
         return await withCheckedContinuation { done in
             let once = AnswerOnce(done)
             let entry = AwaitingCommand(
                 id: UUID(),
                 run: { [weak self] in
-                    Task { @MainActor in once.answer(await self?.command(id, arg: arg) ?? false) }
+                    Task { @MainActor in
+                        once.answer(
+                            await self?.command(id, arg: arg, answerWithin: answerWithin, grace: grace) ?? false)
+                    }
                 },
                 drop: { once.answer(false) }
             )
             awaitingNotebook.append(entry)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: timeout)
-                self?.awaitingNotebook.removeAll { $0.id == entry.id }
+                if let self {
+                    // `timeout` is only the wait for a notebook: a command
+                    // already sent has its own limit.
+                    guard self.awaitingNotebook.contains(where: { $0.id == entry.id }) else { return }
+                    self.awaitingNotebook.removeAll { $0.id == entry.id }
+                }
                 once.answer(false)
             }
         }
     }
 
+    /// The `before` a command sent at `sent` hands the page: `answerWithin`
+    /// later, in milliseconds since the epoch, as `Date.now()` counts.
+    static func commandDeadline(sent: Date, answerWithin: Duration) -> Double {
+        let (seconds, attoseconds) = answerWithin.components
+        let milliseconds = Double(seconds) * 1000 + Double(attoseconds) / 1e15
+        return (sent.timeIntervalSince1970 * 1000 + milliseconds).rounded(.down)
+    }
+
     /// Runs one of the page's commands now and answers whether it took it.
-    func command(_ id: String, arg: String?) async -> Bool {
-        if let commandCall { return await commandCall(id, arg) }
-        guard ready, let webView else { return false }
-        // The completion-handler form: the async one traps on a null answer.
+    /// With `answerWithin`, a page that hasn't answered `grace` after that is
+    /// taken to have refused (#1487): a suspended or stuck page never answers.
+    /// The page is told the deadline, and doesn't insert an example past it,
+    /// so no cell appears after the person was told it couldn't.
+    func command(
+        _ id: String,
+        arg: String?,
+        answerWithin: Duration? = nil,
+        grace: Duration = PageModel.answerGrace
+    ) async -> Bool {
+        let call = commandCall
+        let web = webView
+        if call == nil, !ready || web == nil { return false }
         return await withCheckedContinuation { done in
-            webView.callAsyncJavaScript(
-                "return window.ganymede ? await window.ganymede.command(id, arg ?? undefined) : false",
-                arguments: ["id": id, "arg": arg ?? NSNull()],
+            let once = AnswerOnce(done)
+            var before: Double?
+            if let answerWithin {
+                before = Self.commandDeadline(sent: Date(), answerWithin: answerWithin)
+                once.limit = Task { @MainActor in
+                    // Cancelled once the page answers.
+                    do { try await Task.sleep(for: answerWithin + grace) } catch { return }
+                    Self.log.notice("page gave no answer to \(id, privacy: .public) in time")
+                    once.answer(false)
+                }
+            }
+            if let call {
+                Task { @MainActor in once.answer(await call(id, arg)) }
+                return
+            }
+            // The completion-handler form: the async one traps on a null answer.
+            web?.callAsyncJavaScript(
+                "return window.ganymede ? await window.ganymede.command(id, arg ?? undefined, before ?? undefined) : false",
+                arguments: ["id": id, "arg": arg ?? NSNull(), "before": before ?? NSNull()],
                 in: nil,
                 in: .page
             ) { result in
+                let took: Bool
                 switch result {
-                case .success(let value): done.resume(returning: value as? Bool ?? false)
-                case .failure: done.resume(returning: false)
+                case .success(let value): took = value as? Bool ?? false
+                case .failure: took = false
                 }
+                MainActor.assumeIsolated { once.answer(took) }
             }
         }
     }
 
-    /// Resumes a continuation once, whichever answer comes first.
+    /// Resumes a continuation once, whichever answer comes first, and cancels
+    /// the time limit if it has one.
+    @MainActor
     private final class AnswerOnce {
         private var continuation: CheckedContinuation<Bool, Never>?
+        var limit: Task<Void, Never>?
         init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
         func answer(_ value: Bool) {
             continuation?.resume(returning: value)
             continuation = nil
+            limit?.cancel()
+            limit = nil
         }
     }
 

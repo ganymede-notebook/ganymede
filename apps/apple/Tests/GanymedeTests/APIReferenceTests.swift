@@ -1171,7 +1171,10 @@ final class APIReferenceTests: XCTestCase {
             insertTarget: nil,
             onInserted: { lonelyInserts += 1 }
         )
-        lonely.onInsert("x = 1", "python", nil)
+        var lonelyRefusals: [Int?] = []
+        lonely.reportInsertRefused = { lonelyRefusals.append($0) }
+        lonely.onInsert("x = 1", "python", 4)
+        XCTAssertEqual(lonelyRefusals, [4])
         XCTAssertFalse(lonely.insertEnabled)
         XCTAssertEqual(lonelyInserts, 0)
         // ...and the page is told so, rather than asked to open a notebook.
@@ -1189,6 +1192,23 @@ final class APIReferenceTests: XCTestCase {
             APIReferenceWebCoordinator.insertEnabledCall(enabled: true, unavailable: false),
             "window.__ganymedeReference?.setInsertEnabled(true)"
         )
+    }
+
+    /// The notebook can go away between Insert being enabled and the tap: the
+    /// page is told it couldn't insert, not left silent (#1487).
+    @MainActor
+    func testAnInsertWhoseTargetWentAwayIsRefused() {
+        let coordinator = APIReferenceWebCoordinator(root: root)
+        var refusals: [Int?] = []
+        coordinator.reportInsertRefused = { refusals.append($0) }
+        coordinator.configure(
+            insertEnabled: true,
+            insertTarget: { nil },
+            prepareInsert: { XCTFail("there is no notebook to ready") },
+            onInserted: { XCTFail("nothing was inserted") }
+        )
+        coordinator.onInsert("x = 1", "python", 7)
+        XCTAssertEqual(refusals, [7])
     }
 
     // MARK: - Reference example wiring (#1186)
@@ -1223,14 +1243,20 @@ final class APIReferenceTests: XCTestCase {
         let coordinator = APIReferenceWebCoordinator(root: root)
         var inserted: [(String, String)] = []
         coordinator.onInsert = { code, language, _ in inserted.append((code, language)) }
-        let body: [String: Any] = ["action": "insert", "code": "inserted()", "language": "typescript"]
+        var refusals: [Int?] = []
+        coordinator.reportInsertRefused = { refusals.append($0) }
+        let body: [String: Any] = [
+            "action": "insert", "code": "inserted()", "language": "typescript", "request": 3,
+        ]
 
         coordinator.handle(referenceExample: body, isMainFrame: true)
-        XCTAssertTrue(inserted.isEmpty, "Insert must do nothing while it is disabled")
+        XCTAssertTrue(inserted.isEmpty, "Insert must not run while it is disabled")
+        XCTAssertEqual(refusals, [3], "the page is told it couldn't insert (#1487)")
 
         coordinator.insertEnabled = true
         coordinator.handle(referenceExample: body, isMainFrame: false)
         XCTAssertTrue(inserted.isEmpty, "a message from a subframe must be ignored")
+        XCTAssertEqual(refusals, [3])
 
         coordinator.handle(referenceExample: body, isMainFrame: true)
         XCTAssertEqual(inserted.count, 1)

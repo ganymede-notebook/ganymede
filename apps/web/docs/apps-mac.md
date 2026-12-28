@@ -255,8 +255,8 @@ Settings > Remotes.
   in that window and switches to it. In the reference's own window, Insert
   goes to the frontmost notebook window with a TypeScript notebook and brings
   it to the front. If the notebook can't take the cell (its connection
-  doesn't come back within ten seconds, or it changed to the journal view
-  just then), the reference stays in front and the button reads "Couldn't
+  doesn't come back within ten seconds, it changed to the journal view just
+  then, or the notebook doesn't answer), the reference stays in front and the button reads "Couldn't
   insert". Insert is disabled while no TypeScript notebook is open.
 
 ## Kernels
