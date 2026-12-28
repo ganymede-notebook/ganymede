@@ -111,6 +111,15 @@ test("a stylesheet that doesn't parse stops the build", () => {
   assert.throws(() => shown("<style>b{</style><style>}</style><b>x</b>"), /Unclosed block/);
 });
 
+test("a bracket, string or comment left open in a style stops the build", () => {
+  // postcss takes this one, and a browser would read the rules after it as part of the condition.
+  for (const css of ["@media (a {b{}}", "@media [a) {b{}}"]) assert.throws(() => shown(`<style>${css}</style>`), /isn't closed/, css);
+  // Brackets in strings, escapes and comments are text.
+  for (const css of ['b{content:"("}', "b{content:'\\'['}", "b{content:\"\\\"{\"}", ".a\\({}", "/* it's ( */b{}", "b{x:a(b[c],{d})}"]) {
+    assert.match(shown(`<style>${css}</style>`), /^<style>/, css);
+  }
+});
+
 test("a <style>'s media condition is kept", () => {
   const css = (tag) => shown(`${tag}b{}</style><b>x</b>`).match(/^<style>\n\.nb-css-\w+ \{\n([\s\S]*)\n\}\n<\/style>/)[1];
   const wrapped = (media) => `@media ${media} {\nb{}\n}`;
@@ -119,12 +128,14 @@ test("a <style>'s media condition is kept", () => {
   assert.equal(css("<style media=print>"), wrapped("print"));
   assert.equal(css('<style media="(width > 600px)">'), wrapped("(width > 600px)"));
   assert.equal(css("<style title='a>b' media=\"print\">"), wrapped("print"));
-  assert.equal(css('<style media="screen and (min-width: 1px) &amp;&lt;&gt;&quot;&#39;">'), wrapped("screen and (min-width: 1px) &<>\"'"));
+  assert.equal(css('<style media="screen and (min-width: 1px) &amp;&lt;&gt;&quot;&quot;&#39;&#39;">'), wrapped("screen and (min-width: 1px) &<>\"\"''"));
   assert.equal(css('<style media="print" media="screen">'), wrapped("print"));
   for (const tag of ["<style>", '<style media="">', '<style media=" ">', "<style media>", '<style data-media="print">', "<style title=\"media='print'\">"]) {
     assert.equal(css(tag), "b{}", tag);
   }
-  for (const c of ["{", "}", ";"]) assert.throws(() => shown(`<style media="print ${c}">b{}</style>`), /isn't a media query/, c);
+  for (const c of ["{", "}", ";", "{}", "(a", "a)", "(a]", "/*", "'", "&quot;"]) {
+    assert.throws(() => shown(`<style media="print ${c}">b{}</style>`), /isn't a media query/, c);
+  }
   assert.match(shown('<style media="print">b{}</style><style media="screen">i{}</style><style>u{}</style>'),
     /\{\n@media print \{\nb\{\}\n\}\n@media screen \{\ni\{\}\n\}\nu\{\}\n\}\n<\/style>/);
 });

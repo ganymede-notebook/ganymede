@@ -108,6 +108,21 @@ function pageSelector(selector) {
   return /:(?:root|host|host-context|scope)(?![-\w])|(?<![-_.#:\p{L}\p{N}])(?:html|body)(?![-_\p{L}\p{N}])/iu.test(names);
 }
 
+/**
+ * Whether every bracket, string and comment in `css` ends. A browser reads on
+ * past one that doesn't, into the rules after it, and postcss lets some
+ * through.
+ */
+function closed(css) {
+  const open = [];
+  for (const [token] of css.matchAll(/\\[\s\S]|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\/\*|["'()[\]{}]/g)) {
+    if (token === "/*" || token === '"' || token === "'") return false;
+    if ("([{".includes(token)) open.push(token);
+    else if (")]}".includes(token) && open.pop() !== "([{"[")]}".indexOf(token)]) return false;
+  }
+  return open.length === 0;
+}
+
 // The at-rules that work nested in a class.
 const nestable = ["media", "supports", "container", "layer"];
 
@@ -116,6 +131,7 @@ function checkStyles(css) {
   // A syntax error throws: an unclosed block or a stray `}` would escape the
   // nesting. No source map, which postcss could read from a file.
   const root = postcss.parse(css, { map: false });
+  if (!closed(css)) throw new Error("an HTML output's styles have a bracket, string or comment that isn't closed");
   // These would be dropped, or do nothing, without a word.
   const refuse = (what) => {
     throw new Error(`an HTML output's styles ${what}, which can't be kept to the output`);
@@ -139,7 +155,7 @@ function mediaOf(attributes) {
   for (const [, name, double, single, bare] of attributes.matchAll(/([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
     if (name.toLowerCase() !== "media") continue;
     const media = (double ?? single ?? bare ?? "").replace(/&(quot|#39|amp|lt|gt);/g, (_, entity) => entities[entity]).trim();
-    if (/[{};]/.test(media)) throw new Error(`an HTML output's <style> has media="${media}", which isn't a media query`);
+    if (/[{};]/.test(media) || !closed(media)) throw new Error(`an HTML output's <style> has media="${media}", which isn't a media query`);
     return media;
   }
   return "";
