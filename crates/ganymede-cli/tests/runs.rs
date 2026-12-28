@@ -317,6 +317,18 @@ fn an_unusable_ledger_warns_once_and_changes_nothing_else() {
 /// its kernel has had the time to get busy.
 #[cfg(unix)]
 fn start_endless(p: &Place, cell: &str, more: &[&str]) -> KillOnDrop {
+    let (child, lines) = start_endless_with_stderr(p, cell, more);
+    std::thread::spawn(move || lines.for_each(drop));
+    child
+}
+
+/// [`start_endless`], with the lines of stderr still to come.
+#[cfg(unix)]
+fn start_endless_with_stderr(
+    p: &Place,
+    cell: &str,
+    more: &[&str],
+) -> (KillOnDrop, impl Iterator<Item = String> + Send + 'static) {
     p.notebook("a.ipynb", &["result m 1", cell]);
     let child = p
         .command("", &["execute", "--record", "-v", "--results", "a.ipynb"])
@@ -328,14 +340,14 @@ fn start_endless(p: &Place, cell: &str, more: &[&str]) -> KillOnDrop {
     let mut child = KillOnDrop(child);
     // `-v` says when the first cell has ended, so the second is going.
     let err = child.0.stderr.take().unwrap();
-    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(err));
+    let lines = std::io::BufRead::lines(std::io::BufReader::new(err));
+    let mut lines = lines.map(Result::unwrap);
     assert!(
-        lines.any(|l| l.unwrap().contains("cell 0 [1] ok")),
+        lines.any(|l| l.contains("cell 0 [1] ok")),
         "the first cell never ended"
     );
-    std::thread::spawn(move || lines.for_each(drop));
     assert_eq!(p.column("status"), ["running"]);
-    child
+    (child, lines)
 }
 
 #[cfg(unix)]
@@ -387,6 +399,19 @@ fn a_run_stopped_by_a_signal_is_recorded_as_cancelled_before_it_exits() {
         let line: Value = serde_json::from_str(out.trim()).unwrap();
         assert_eq!(p.column("id"), [line["run_id"].as_str().unwrap()]);
     }
+}
+
+/// A stopper may not wait for the kernel, so the row doesn't either.
+#[cfg(unix)]
+#[test]
+fn a_run_stopped_by_a_signal_is_recorded_before_its_kernel_is_stopped() {
+    let p = place();
+    let (mut child, mut lines) = start_endless_with_stderr(&p, "hang 600000", &[]);
+    signal(&child, "TERM");
+    assert!(lines.any(|l| l == "ganymede: stopping kernel"));
+    assert_eq!(p.column("status"), ["cancelled"]);
+    std::thread::spawn(move || lines.for_each(drop));
+    wait(&mut child);
 }
 
 #[cfg(unix)]
@@ -711,6 +736,30 @@ fn a_run_whose_file_id_cannot_be_stored_is_not_recorded() {
     other.execute_batch("BEGIN EXCLUSIVE").unwrap();
     not_recorded(&p);
     assert!(p.column("id").is_empty());
+    other.execute_batch("ROLLBACK").unwrap();
+
+    // It opens, and refuses the id.
+    other
+        .execute_batch(
+            "CREATE TRIGGER t BEFORE INSERT ON file_ids \
+             BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+    not_recorded(&p);
+    assert!(p.column("id").is_empty());
+}
+
+/// A mount with no folder on disk has an empty root. Its paths are not
+/// relative to the current directory.
+#[test]
+fn a_record_with_an_empty_root_is_not_listed() {
+    let p = place();
+    p.notebook("sub/a.ipynb", &["1"]);
+    assert!(p.record("", "sub/a.ipynb", &[]).status.success());
+    p.copies(1, &[("root", "''".into()), ("file_id", "'x'".into())]);
+    for path in ["sub", "sub/a.ipynb"] {
+        assert_eq!(p.count(path), 1, "{path}");
+    }
 }
 
 #[test]
