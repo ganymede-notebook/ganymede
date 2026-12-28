@@ -17,7 +17,7 @@ design is on [The iPad use case](ipados.md).
 ![Three ways to embed Ganymede: a Rust app calling the engine in-process; an app whose web view talks HTTP to the server that ganymede-ffi runs on loopback; and a wasm or iOS build with zmq and subprocess off, where the kernel sits behind an in-process transport.](images/architecture/embedding.svg)
 
 The crates are not on crates.io, so depend on them from git:
-`ganymede-engine = { git = "https://github.com/ganymede-notebook/ganymede", tag = "v0.25.0" }`.
+`ganymede-engine = { git = "https://github.com/ganymede-notebook/ganymede", tag = "v0.26.0" }`.
 
 ## The engine in a Rust app
 
@@ -532,11 +532,6 @@ or a NUL is a 400:
 - `lsp/status`, and `lsp/ws/{name}`, a language server's socket: the
   machine's [language servers](frontends.md#language-servers)
 
-> [!NOTE]
-> **Unreleased.** Forwarding `api/runs`, `api/runs/{id}`, `lsp/status` and
-> `lsp/ws/{name}` is available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `mcp`, the rest of `api/host` and everything else on the machine are never
 reachable this way. The rest of `api/host` is the cells' own host API, which
 a machine's kernels call on the machine itself, not through this one. A
@@ -780,10 +775,6 @@ the remote kernel ids. Start, interrupt and shutdown go over the remote
 REST API, a restart is a new remote kernel, and channels use its
 websocket. TLS is rustls with the platform's trust store. The server
 does the same for `gateway_url`; see [Gateway](reference.md#gateway).
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 `Gateway::with_password(url, password)` is the same for a server that logs
 in with a password, as a stock `jupyter_server` does; see [A server that

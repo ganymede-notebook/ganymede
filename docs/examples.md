@@ -26,12 +26,6 @@ The Mac, iPad and iPhone apps copy these TypeScript notebooks into a
 folder of your choice with **Open Example Notebooks**. They run on the
 TypeScript kernel bundled with the apps, with no external server.
 
-> [!NOTE]
-> **Unreleased.** The name `ganymede` in TypeScript cells is available
-> only in a build of `main` (HEAD). In the apps of the latest release,
-> write `jupyter`: it is the same object, and both names work from the
-> next release on.
-
 | Notebook | What it shows |
 | :--- | :--- |
 | [Start Here](examples/01-start-here.md) | Cells, state, and the kinds of output a cell can show |
@@ -43,10 +37,6 @@ TypeScript kernel bundled with the apps, with no external server.
 | [UI Frameworks](examples/07-ui-frameworks.md) | React, Preact and Lit components as output |
 | [Device](examples/08-device.md) | The `device` API: clipboard, haptics, dialogs, share and files |
 | [Document an API](examples/09-document-an-api.md) | A guide to a public API, with `probe`: calls, checks and a form |
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release. This is the notebook Document an API.
 
 The pages are built from the notebooks in
 [`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),

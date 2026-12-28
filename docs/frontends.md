@@ -291,12 +291,6 @@ endpoints are forwarded to a
 [connected machine](embedding.md#connected-machines) below
 `/machines/{id}/`, where the URIs are the machine's.
 
-> [!NOTE]
-> **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`, the
-> handling of `shutdown` and `exit`, and forwarding to a connected machine,
-> are available only from a build of `main` (HEAD), not in the latest
-> release.
-
 ## What isn't there
 
 JupyterLab server extensions are Python and are not implemented.

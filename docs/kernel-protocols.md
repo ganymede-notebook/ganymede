@@ -108,10 +108,6 @@ the request adds `copy`, the path of the executed notebook under `runs/`.
 also add `run_id`, the run's id in the
 [run ledger](reference.md#run-ledger), when the run was recorded.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ## Table output
 
 **Version:** unversioned. The MIME types carry no version; new fields,
@@ -346,10 +342,6 @@ A kernel's client is `@ganymede-notebook/device/remote` in TypeScript, and
 [preload](ganymede-ui/device.md#the-same-call-in-a-server-kernel), TypeScript
 has `ganymede.device()` too. Both clients offer only the methods that need no permission, in a server's kernel and
 in the apps' Python.
-
-> [!NOTE]
-> **Unreleased.** The Python device client and the TypeScript preload are
-> available only from a build of `main` (HEAD), not in the latest release.
 
 ## Implementing a kernel
 

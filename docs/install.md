@@ -97,7 +97,7 @@ machine:
   "display_name": "TypeScript (cdp-kernel, node)",
   "language": "typescript",
   "interrupt_mode": "message",
-  "metadata": { "runtime": "node", "denoCompat": false, "version": "0.21.0", "debugger": true }
+  "metadata": { "runtime": "node", "denoCompat": false, "version": "0.22.0", "debugger": true }
 }
 ```
 
@@ -541,17 +541,13 @@ gh attestation verify "$NAME.tar.gz" --owner tlockney --signer-repo tlockney/gan
 [`container/Dockerfile`](../container/Dockerfile) builds an image with
 Ganymede, Node 24, cdp-kernel's `cdp-node` kernelspec, and JupyterLab's
 frontend from `ganymede lab install`. It has no Python. Each release is
-published as `ghcr.io/tlockney/ganymede:<version>` (and `latest`), for
-amd64 and arm64:
+published as `ghcr.io/ganymede-notebook/ganymede:<version>` (and
+`latest`), for amd64 and arm64. Images through 0.25.0 stay at
+`ghcr.io/tlockney/ganymede`, which gets no new ones:
 
 ```sh
-docker run --rm -p 8888:8888 -v "$PWD:/notebooks" ghcr.io/tlockney/ganymede
+docker run --rm -p 8888:8888 -v "$PWD:/notebooks" ghcr.io/ganymede-notebook/ganymede
 ```
-
-> [!NOTE]
-> **Unreleased.** Releases after 0.25.0 publish the image as
-> `ghcr.io/ganymede-notebook/ganymede`. The old address keeps the images
-> through 0.25.0 and gets no new ones.
 
 It runs `ganymede lab --root-dir /notebooks` on port 8888, so it serves `/notebooks`, here the current
 directory. Open the URL it prints with `127.0.0.1` in place of

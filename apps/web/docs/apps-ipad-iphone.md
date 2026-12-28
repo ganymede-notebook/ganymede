@@ -277,9 +277,6 @@ first.
   command-mode keys work on the iPhone (`A`, `B`, `X`, `J`, `K`, `H` and
   `?` among them), and `⌘.` is `Esc`. While a cell is edited, keys type.
 
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
-
 Terminals and text files cover the screen.
 
 ## On both
@@ -341,9 +338,6 @@ Terminals and text files cover the screen.
   cells and the editor of a text cell keep the code size. Use Default Size
   goes back to the page's own size.
 
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
-
 - **Agent text**: Settings > Appearance sets the size of the reply text in
   the agent panel, and the rest of the panel's text scales with it, the text of most
   buttons up to 24 points, or the system's size if that is larger. With no size set, the panel follows the system text
@@ -351,9 +345,6 @@ Terminals and text files cover the screen.
   Code in the panel (code blocks, inline code, language labels, and what tool,
   approval and edit cards show) is in the code font, with its style and
   ligatures. Its size follows the agent text, not the code font's size.
-
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
 
 - **Help**: On the iPad, Settings > Help > API Reference and Help > API
   Reference in the menu bar open the bundled cell API reference in a tab
@@ -486,14 +477,8 @@ Terminals and text files cover the screen.
   ask the server for through `ganymede.host()` (`jupyter.host()` in
   TypeScript before cdp-kernel 0.21.0): the notebooks they may read,
   whether they may edit their own cells, and the notebooks they may run.
-
-  > **Unreleased.** On the apps' own kernels, cells ask through
-  > `ganymede.host()` only in a build of `main` (HEAD). In the latest
-  > release, TypeScript cells use `jupyter.host()` and Python cells have
-  > no client.
-
-  > **Unreleased.** In a build of `main` (HEAD), the notebooks they may
-  > read also give their past runs, parameters included.
+  The notebooks they may read also give their past runs, parameters
+  included.
 
   Each follows the server's default until you set it for this
   notebook. A notebook that lists what it wants in its metadata

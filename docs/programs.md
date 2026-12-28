@@ -69,10 +69,6 @@ ganymede runs fremont.ipynb              # its runs, newest first
 ganymede runs --status error --since 2026-12-01
 ```
 
-> [!NOTE]
-> **Unreleased.** `--record` and `ganymede runs` are available only from a
-> build of `main` (HEAD), not in the latest release.
-
 ### Check the results
 
 When the correct answers are known in advance (a textbook, a worked
@@ -147,10 +143,6 @@ keep the executed notebook under `runs/` (and get its path back as
 [`POST /api/notebooks/run`](reference.md#parameters-and-named-results)
 has the timeout and the errors.
 
-> [!NOTE]
-> **Unreleased.** The run record is in a build of `main` (HEAD) only; the
-> latest release writes nothing for a run without `"save": "copy"`.
-
 ## From a link or a Shortcut
 
 The Mac app opens `ganymede://` links and gives Shortcuts a Run Notebook
@@ -189,10 +181,6 @@ A notebook can also read [past runs](host-api.md#runs-list-and-runs-get) of
 the notebooks it may read, with their parameters and results:
 `await host!.call("runs.list", { path: "fremont.ipynb" })` answers
 `{ runs, next }`, newest first.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 ## Grants
 

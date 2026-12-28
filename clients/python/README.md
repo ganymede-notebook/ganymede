@@ -22,12 +22,6 @@ if device.has("ui.confirm"):
     await device.ui.confirm("Go on?")
 ```
 
-> [!NOTE]
-> **Unreleased.** The apps' Python has the client only in a build of `main`
-> (HEAD), and the latest release attaches no wheel and has no `host()`
-> (so no `h.runs`) or `device()`. Until the next release, install it from
-> a checkout.
-
 The Ganymede apps' own Python comes with it. For another Python, install a
 release's wheel by URL, or from a checkout with `pip install
 ./clients/python`. It is not on PyPI. [The Python
