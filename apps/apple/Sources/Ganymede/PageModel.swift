@@ -287,6 +287,38 @@ final class PageModel {
     /// Nil uses the web view (`callAsyncJavaScript`); tests replace it.
     @ObservationIgnored var commandCall: (@MainActor (String, String?) async -> Bool)?
 
+    /// A step of a command sent through `commandWhenNotebookOpens` (#1487).
+    /// Each is logged as `line(_:)`, with the command's id and nothing else.
+    enum CommandStep: Equatable, Sendable {
+        case waiting
+        case sent
+        case notReady
+        case neverOpened
+        case dropped
+        case noAnswer
+        case answered(Bool)
+
+        func line(_ id: String) -> String {
+            switch self {
+            case .waiting: "\(id): waiting for a notebook to open"
+            case .sent: "\(id): sent to the page"
+            case .notReady: "\(id): not sent, the page isn't ready"
+            case .neverOpened: "\(id): no notebook opened in time"
+            case .dropped: "\(id): dropped, the notebook takes no edits or the page was forgotten"
+            case .noAnswer: "\(id): page gave no answer in time"
+            case .answered(let took): "\(id): page answered \(took)"
+            }
+        }
+    }
+
+    /// Also given every `CommandStep` logged, for tests.
+    @ObservationIgnored var onCommandStep: ((CommandStep) -> Void)?
+
+    private func note(_ step: CommandStep, of id: String) {
+        Self.log.notice("\(step.line(id), privacy: .public)")
+        onCommandStep?(step)
+    }
+
     private struct AwaitingCommand {
         let id: UUID
         let run: @MainActor () -> Void
@@ -474,8 +506,9 @@ final class PageModel {
         grace: Duration = PageModel.answerGrace
     ) async -> Bool {
         usedByPerson = true
+        let onStep: @MainActor (CommandStep) -> Void = { [weak self] in self?.note($0, of: id) }
         if ready, state.notebookHasOpened {
-            return await command(id, arg: arg, answerWithin: answerWithin, grace: grace)
+            return await command(id, arg: arg, answerWithin: answerWithin, grace: grace, onStep: onStep)
         }
         return await withCheckedContinuation { done in
             let once = AnswerOnce(done)
@@ -483,13 +516,17 @@ final class PageModel {
                 id: UUID(),
                 run: { [weak self] in
                     Task { @MainActor in
-                        once.answer(
-                            await self?.command(id, arg: arg, answerWithin: answerWithin, grace: grace) ?? false)
+                        let took = await self?.command(
+                            id, arg: arg, answerWithin: answerWithin, grace: grace, onStep: onStep)
+                        once.answer(took ?? false)
                     }
                 },
-                drop: { once.answer(false) }
+                drop: {
+                    if once.answer(false) { onStep(.dropped) }
+                }
             )
             awaitingNotebook.append(entry)
+            onStep(.waiting)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: timeout)
                 if let self {
@@ -498,7 +535,7 @@ final class PageModel {
                     guard self.awaitingNotebook.contains(where: { $0.id == entry.id }) else { return }
                     self.awaitingNotebook.removeAll { $0.id == entry.id }
                 }
-                once.answer(false)
+                if once.answer(false) { onStep(.neverOpened) }
             }
         }
     }
@@ -516,15 +553,20 @@ final class PageModel {
     /// taken to have refused (#1487): a suspended or stuck page never answers.
     /// The page is told the deadline, and doesn't insert an example past it,
     /// so no cell appears after the person was told it couldn't.
+    /// `onStep` hears that it was sent and how it ended.
     func command(
         _ id: String,
         arg: String?,
         answerWithin: Duration? = nil,
-        grace: Duration = PageModel.answerGrace
+        grace: Duration = PageModel.answerGrace,
+        onStep: (@MainActor (CommandStep) -> Void)? = nil
     ) async -> Bool {
         let call = commandCall
         let web = webView
-        if call == nil, !ready || web == nil { return false }
+        if call == nil, !ready || web == nil {
+            onStep?(.notReady)
+            return false
+        }
         return await withCheckedContinuation { done in
             let once = AnswerOnce(done)
             var before: Double?
@@ -533,12 +575,15 @@ final class PageModel {
                 once.limit = Task { @MainActor in
                     // Cancelled once the page answers.
                     do { try await Task.sleep(for: answerWithin + grace) } catch { return }
-                    Self.log.notice("page gave no answer to \(id, privacy: .public) in time")
-                    once.answer(false)
+                    if once.answer(false) { onStep?(.noAnswer) }
                 }
             }
+            onStep?(.sent)
             if let call {
-                Task { @MainActor in once.answer(await call(id, arg)) }
+                Task { @MainActor in
+                    let took = await call(id, arg)
+                    if once.answer(took) { onStep?(.answered(took)) }
+                }
                 return
             }
             // The completion-handler form: the async one traps on a null answer.
@@ -553,23 +598,28 @@ final class PageModel {
                 case .success(let value): took = value as? Bool ?? false
                 case .failure: took = false
                 }
-                MainActor.assumeIsolated { once.answer(took) }
+                MainActor.assumeIsolated {
+                    if once.answer(took) { onStep?(.answered(took)) }
+                }
             }
         }
     }
 
     /// Resumes a continuation once, whichever answer comes first, and cancels
-    /// the time limit if it has one.
+    /// the time limit if it has one. `answer` says whether this one did.
     @MainActor
     private final class AnswerOnce {
         private var continuation: CheckedContinuation<Bool, Never>?
         var limit: Task<Void, Never>?
         init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
-        func answer(_ value: Bool) {
-            continuation?.resume(returning: value)
+        @discardableResult
+        func answer(_ value: Bool) -> Bool {
+            guard let waiting = continuation else { return false }
             continuation = nil
             limit?.cancel()
             limit = nil
+            waiting.resume(returning: value)
+            return true
         }
     }
 

@@ -808,6 +808,101 @@ final class PageModelTests: XCTestCase {
         XCTAssertTrue(took)
     }
 
+    /// The limit is `answerWithin` and `grace` together: an answer later than
+    /// either one alone, but inside their sum, counts.
+    func testAnAnswerAfterAnswerWithinButInsideTheGraceCounts() async {
+        let took = await slowAnswer(answerWithin: .milliseconds(20), grace: .seconds(5))
+        XCTAssertTrue(took)
+    }
+
+    func testAnAnswerAfterTheGraceButInsideAnswerWithinCounts() async {
+        let took = await slowAnswer(answerWithin: .seconds(5), grace: .milliseconds(1))
+        XCTAssertTrue(took)
+    }
+
+    /// A command on a page that answers true after about 100 ms.
+    private func slowAnswer(answerWithin: Duration, grace: Duration) async -> Bool {
+        let page = PageModel()
+        page.update(openNotebook)
+        page.commandCall = { _, _ in
+            try? await Task.sleep(for: .milliseconds(100)) // allow-sleep: a page that takes a while to answer
+            return true
+        }
+        return await page.commandWhenNotebookOpens(
+            "insert-snippet", arg: "{}", answerWithin: answerWithin, grace: grace)
+    }
+
+    // MARK: - What is logged for a command (#1487)
+
+    func testStepsOfACommandThePageTakes() async {
+        let page = PageModel()
+        page.update(openNotebook)
+        var steps: [PageModel.CommandStep] = []
+        page.onCommandStep = { steps.append($0) }
+        page.commandCall = { _, _ in true }
+        let took = await page.commandWhenNotebookOpens(
+            "insert-snippet", arg: "{}", answerWithin: .milliseconds(200), grace: .milliseconds(10))
+        XCTAssertTrue(took)
+        try? await Task.sleep(for: .milliseconds(400)) // allow-sleep: outlasts the limit to show it logs nothing
+        XCTAssertEqual(steps, [.sent, .answered(true)])
+    }
+
+    func testStepsOfACommandWhoseNotebookNeverOpens() async {
+        let page = PageModel()
+        var steps: [PageModel.CommandStep] = []
+        page.onCommandStep = { steps.append($0) }
+        page.commandCall = { _, _ in true }
+        let took = await page.commandWhenNotebookOpens("insert-snippet", arg: "{}", timeout: .milliseconds(50))
+        XCTAssertFalse(took)
+        XCTAssertEqual(steps, [.waiting, .neverOpened])
+    }
+
+    func testStepsOfACommandWhoseNotebookOpensAsTheJournal() async {
+        let page = PageModel()
+        var steps: [PageModel.CommandStep] = []
+        page.onCommandStep = { steps.append($0) }
+        page.commandCall = { _, _ in true }
+        let answer = Task { await page.commandWhenNotebookOpens("insert-snippet", arg: "{}") }
+        await settle { page.awaitingNotebookCount == 1 }
+        var journal = openNotebook
+        journal.journal = true
+        page.update(journal)
+        let took = await answer.value
+        XCTAssertFalse(took)
+        XCTAssertEqual(steps, [.waiting, .dropped])
+    }
+
+    func testStepsOfACommandWhosePageIsForgotten() async {
+        let page = PageModel()
+        var steps: [PageModel.CommandStep] = []
+        page.onCommandStep = { steps.append($0) }
+        page.commandCall = { _, _ in true }
+        let answer = Task { await page.commandWhenNotebookOpens("insert-snippet", arg: "{}") }
+        await settle { page.awaitingNotebookCount == 1 }
+        page.forgetPage()
+        let took = await answer.value
+        XCTAssertFalse(took)
+        XCTAssertEqual(steps, [.waiting, .dropped])
+    }
+
+    func testStepsOfACommandThePageNeverAnswers() async {
+        let page = PageModel()
+        var steps: [PageModel.CommandStep] = []
+        page.onCommandStep = { steps.append($0) }
+        var held: CheckedContinuation<Bool, Never>?
+        page.commandCall = { _, _ in await withCheckedContinuation { held = $0 } }
+        let answer = Task {
+            await page.commandWhenNotebookOpens(
+                "insert-snippet", arg: "{}", answerWithin: .milliseconds(20), grace: .milliseconds(10))
+        }
+        await settle { page.awaitingNotebookCount == 1 }
+        page.update(openNotebook)
+        let took = await answer.value
+        XCTAssertFalse(took)
+        XCTAssertEqual(steps, [.waiting, .sent, .noAnswer])
+        held?.resume(returning: true)
+    }
+
     func testTheCommandsDeadlineIsTheLimitAfterItIsSent() {
         let sent = Date(timeIntervalSince1970: 1_000)
         XCTAssertEqual(PageModel.commandDeadline(sent: sent, answerWithin: .seconds(15)), 1_015_000)

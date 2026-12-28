@@ -16,9 +16,16 @@ The page gets the deadline as `window.ganymede.command`'s third argument, and
 insert". The 30 second wait for a notebook to open no longer ends a command
 that was already sent.
 
-The log (subsystem `com.ganymede-server.Ganymede`) now has, in category
-`reference`, one line for each step with the click's request number: received,
-no notebook takes it or Insert is off, sent to the notebook, then notebook
-took it or notebook refused it or didn't answer. In category `page`, "page
-gave no answer to insert-snippet in time" tells a hang from a refusal. No
-"received" line after a tap means the message never reached the app.
+The log (subsystem `com.ganymede-server.Ganymede`) has, in category
+`reference`, the click's request number and one of: received, then Insert is
+off, no notebook takes it, or handed over followed by taken or couldn't
+insert. A message the app can't read logs "reference example message
+rejected". Neither a received nor a rejected line after a tap means the
+message never reached the app.
+
+A hand-over waits for a notebook before anything is sent, so category `page`
+says how far it got, naming only the command: waiting for a notebook to open;
+sent to the page; not sent, the page isn't ready; no notebook opened in time;
+dropped, the notebook takes no edits or the page was forgotten; page gave no
+answer in time; page answered true or false (false also when the call to the
+page fails). Other commands, such as rename, log none of these.

@@ -600,14 +600,12 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
             // says it couldn't (#1211).
             prepareInsert?()
             Task { @MainActor in
-                Self.log.notice("insert \(Self.logged(request), privacy: .public): sent to the notebook")
+                Self.log.notice("insert \(Self.logged(request), privacy: .public): handed over")
                 if await page.commandWhenNotebookOpens("insert-snippet", arg: arg) {
-                    Self.log.notice("insert \(Self.logged(request), privacy: .public): notebook took it")
+                    Self.log.notice("insert \(Self.logged(request), privacy: .public): taken")
                     onInserted?()
                 } else {
-                    Self.log.notice(
-                        "insert \(Self.logged(request), privacy: .public): notebook refused it or didn't answer"
-                    )
+                    Self.log.notice("insert \(Self.logged(request), privacy: .public): couldn't insert")
                     self?.insertRefused(request: request)
                 }
             }
@@ -670,7 +668,11 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
 
     /// Acts on a reference example's Copy or Insert message (#1186).
     func handle(referenceExample body: Any, isMainFrame: Bool) {
-        guard isMainFrame, let example = APIReferenceExampleMessage(body: body) else { return }
+        guard isMainFrame else { return }
+        guard let example = APIReferenceExampleMessage(body: body) else {
+            Self.log.notice("reference example message rejected")
+            return
+        }
         switch example.action {
         case .copy:
             onCopy(example.code)
