@@ -14,3 +14,9 @@ other permanent ones by the server's whole wording. `KernelProviderManager`
 is `@Observable` and keeps each refusal with the token it was made under, so
 it is forgotten wherever retries resume. Only the background server's
 refusals are named.
+
+A restart with `ganymede restart` keeps the server's pid, token and socket,
+so the app isn't told of it. `retryReserved` registers the refused names
+again whenever the app reads the background server's status, which Settings
+does as it opens and as the app becomes active. The message stays until the
+server accepts the name.

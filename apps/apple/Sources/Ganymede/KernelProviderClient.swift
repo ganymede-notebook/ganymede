@@ -894,7 +894,8 @@ final class KernelProviderManager {
     @ObservationIgnored private var retryAttempts: [ConnectionKey: Int] = [:]
     /// The keys whose `register` the server refused for good, preventing
     /// infinite retry loops while keeping sibling specs connected (#292).
-    /// Cleared if the server disappears, restarts or rotates its token.
+    /// Cleared if the server disappears, rotates its token or registers the
+    /// name, or if `serverRestarted` hears of a restart.
     private var refusals: [ConnectionKey: Refused] = [:]
 
     /// Default initializer wired to `AppKernels.shared` over real Unix sockets,
@@ -1029,6 +1030,17 @@ final class KernelProviderManager {
             retries.removeValue(forKey: key)?.cancel()
             retryAttempts[key] = nil
             if connections[key] == nil { connect(key: key, target: target) }
+        }
+    }
+
+    /// Registers again the names that were refused as reserved
+    /// (ganymede#1305). `ganymede restart` keeps the server's pid, token and
+    /// socket, so nothing says that it read a changed `reserve`. Each refusal
+    /// stays until the server accepts the name, so Settings doesn't flicker.
+    func retryReserved() {
+        for (key, target) in desired where refusals[key]?.refusal == .reserved {
+            guard connections[key] == nil, retries[key] == nil else { continue }
+            connect(key: key, target: target)
         }
     }
 

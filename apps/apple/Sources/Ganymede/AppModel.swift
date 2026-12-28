@@ -780,8 +780,8 @@ final class AppModel {
 
     /// Re-reads the background LaunchAgent status after Settings toggles,
     /// helper notifications, or app activation (#954, #1092): updates routing
-    /// status, refreshes This Mac checks and the background mount, and restarts
-    /// the embedded server if embedded tailnet sharing needs to be torn down or
+    /// status, refreshes This Mac checks and the background mount, registers
+    /// again the kernels refused as reserved, and restarts the embedded server if embedded tailnet sharing needs to be torn down or
     /// restored.
     func backgroundServerStatusChanged() {
         let previous = backgroundServerStatus
@@ -794,6 +794,7 @@ final class AppModel {
         // setting (the menu bar helper turned it on, or it was just approved).
         kernelProviderSettings.serverStatusChanged(updated)
         refreshThisMac()
+        kernelProviders.retryReserved()
         syncMachines(refreshTrust: false)
         if BackgroundServerRouting.shouldRestartEmbeddedForTailnetTransition(
             from: previous,

@@ -758,6 +758,8 @@ final class KernelProviderClientTests: XCTestCase {
             ("a kernelspec named reserved is installed already, so a provider cannot register it",
              .permanent),
             ("reserved", .permanent),
+            ("python is reserved for another program", .permanent),
+            ("kernelspec python is reserved", .permanent),
         ]
         for (message, expected) in cases {
             XCTAssertEqual(KernelProviderClient.classifyRegisterError(message), expected, message)
@@ -921,6 +923,55 @@ final class KernelProviderClientTests: XCTestCase {
             XCTAssertTrue(changed.fired, what)
             manager.disconnectAll(synchronous: true)
         }
+    }
+
+    /// `ganymede restart` keeps the pid, token and socket path, so the app
+    /// isn't told: Settings registers again as it opens.
+    @MainActor
+    func testRetryingReservedNamesClearsOnlyTheOnesTheServerNowAccepts() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        let connects = ConnectCount()
+        let manager = countingManager(connects)
+
+        manager.sync(servers: [providerServer(listener)])
+        let refused = try await answerRegisters(listener, error: Self.reservedError)
+        defer { for fd in refused { Darwin.close(fd) } }
+        await eventually("both refused") {
+            manager.activeKeys.isEmpty && manager.reservedKernelNames.count == 2
+        }
+
+        manager.retryReserved()
+        XCTAssertEqual(connects.count, 4)
+        XCTAssertEqual(manager.reservedKernelNames, ["cdp-browser", "python"], "until the server answers")
+        manager.retryReserved()
+        XCTAssertEqual(connects.count, 4, "already asking")
+
+        let answered = try await answerRegisters(listener) { name in
+            name == AppKernels.pyodideKernelName ? nil : Self.reservedError(name)
+        }
+        defer { for fd in answered { Darwin.close(fd) } }
+        await eventually("python registered, cdp-browser refused again") {
+            manager.reservedKernelNames == ["cdp-browser"] && manager.activeKeys.count == 1
+        }
+        manager.disconnectAll(synchronous: true)
+    }
+
+    @MainActor
+    func testRetryingReservedNamesLeavesOtherRefusalsAlone() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        let connects = ConnectCount()
+        let manager = countingManager(connects)
+
+        manager.sync(servers: [providerServer(listener)])
+        let peers = try await answerRegisters(listener, error: Self.installedError)
+        defer { for fd in peers { Darwin.close(fd) } }
+        await eventually("both refused") { manager.activeKeys.isEmpty }
+
+        manager.retryReserved()
+        XCTAssertEqual(connects.count, 2)
+        manager.disconnectAll(synchronous: true)
     }
 
     func testTheRefusedMessageNamesOneKernelOrTwo() {

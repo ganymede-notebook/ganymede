@@ -130,7 +130,8 @@ hand-run `ganymede serve` reads the same file and opens the socket too.
 
 Settings › General › **Background Server** names any in-app kernel that
 the server refuses because `reserve` keeps its name for another program.
-Remove that entry and restart the server.
+Remove that entry and restart the server. The app asks the server again
+when you open Settings or come back to it.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

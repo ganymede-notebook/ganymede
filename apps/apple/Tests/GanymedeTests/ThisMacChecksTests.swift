@@ -1281,6 +1281,7 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertTrue(has(model, [
             "kernelProviderSettings.serverStatusChanged(updated)",
             "refreshThisMac()",
+            "kernelProviders.retryReserved()",
         ]))
         XCTAssertTrue(has(model, [
             "kernelProviderSettings = KernelProviderSettings(",
