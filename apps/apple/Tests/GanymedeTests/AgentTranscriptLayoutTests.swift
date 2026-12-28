@@ -9,6 +9,30 @@ import XCTest
 @MainActor
 final class AgentTranscriptLayoutTests: XCTestCase {
     func testStreamingTranscriptLaysOutThroughRepeatedPasses() {
+        stream()
+    }
+
+    /// The same with a set agent text size (#1445), which changes while the
+    /// reply is still arriving.
+    func testStreamingTranscriptLaysOutAtAnAgentTextSize() {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        setAgentSize(24)
+        stream { step in
+            if step == 9 { self.setAgentSize(nil) }
+            if step == 18 { self.setAgentSize(24) }
+        }
+    }
+
+    private func setAgentSize(_ size: Double?) {
+        var setting = CodeFont.setting
+        setting.agentSize = size
+        CodeFont.setting = setting
+    }
+
+    /// Streams a turn into the inspector, calling `beforeStep` before each
+    /// snapshot.
+    private func stream(beforeStep: (Int) -> Void = { _ in }) {
         let page = PageModel()
         var state = PageState()
         state.path = "New.ipynb"
@@ -43,6 +67,7 @@ final class AgentTranscriptLayoutTests: XCTestCase {
         var calls: [AgentToolCall] = []
         var edits: [AgentPendingEdit] = []
         for step in 0..<(chunks.count * 4) {
+            beforeStep(step)
             let chunk = chunks[step % chunks.count]
             text += chunk
             if step % 3 == 0 {

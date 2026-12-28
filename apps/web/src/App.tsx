@@ -2716,7 +2716,9 @@ export function App() {
                     </button>
                   </div>
                 ) : (
-                  <Suspense fallback={<p className="inspector-empty">Loading Agent…</p>}>
+                  <Suspense
+                    fallback={<p className="inspector-empty agent-loading">Loading Agent…</p>}
+                  >
                     <LazyAgentPanel
                       snapshot={agentSnapshot}
                       cellCount={shown?.cellCount}

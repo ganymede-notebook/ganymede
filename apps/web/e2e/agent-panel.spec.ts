@@ -4,7 +4,7 @@
 // need an approval, what reaches the model, what the page keeps.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { serveDuckdb } from './duckdb-route';
 import { GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
 import { openWithToken, removeFromServer, sidebarItem, toolbarMenu, waitForIdle } from './helpers';
@@ -472,4 +472,168 @@ test('starts a new notebook at a renamed one’s old name with an empty conversa
   } finally {
     await removeFromServer(RENAMED);
   }
+});
+
+/** Buttons whose text overflows them, or that stick out of the panel's sides. */
+const misfitButtons = (scope: Locator) =>
+  scope.evaluate(root => {
+    const side = root.getBoundingClientRect();
+    return [...root.querySelectorAll('button')]
+      .filter(b => {
+        const box = b.getBoundingClientRect();
+        return (
+          b.scrollWidth > b.clientWidth + 1 ||
+          b.scrollHeight > b.clientHeight + 1 ||
+          box.left < side.left - 0.5 ||
+          box.right > side.right + 0.5
+        );
+      })
+      .map(b => b.textContent);
+  });
+
+const fontSize = (element: Locator) => element.evaluate(e => getComputedStyle(e).fontSize);
+
+/** The meta bar's rows: its controls, grouped by where they overlap vertically. */
+const metaRows = (page: Page) =>
+  panel(page)
+    .locator('.agent-meta-bar')
+    .evaluate(bar => {
+      const boxes = [...bar.querySelectorAll('.agent-model-label, select, button')]
+        .map(e => e.getBoundingClientRect())
+        .sort((a, b) => a.top - b.top);
+      let bottom = -Infinity;
+      let rows = 0;
+      for (const box of boxes) {
+        if (box.top >= bottom) rows++;
+        bottom = Math.max(bottom, box.bottom);
+      }
+      return rows;
+    });
+
+/** A turn that leaves a session badge, a ten-item list and an edit card. */
+async function fillPanel(page: Page) {
+  const list = Array.from({ length: 10 }, (_, i) => `${i + 1}. item`).join('\n');
+  const turns: Turn[] = [
+    { tools: [{ name: 'shell_run', args: { command: 'echo sized' } }] },
+    { text: list },
+    {
+      tools: [{ name: 'notebook_edit', args: { op: 'insert', index: 1, source: 'const a = 1;' } }],
+    },
+    { text: 'Proposed.' },
+  ];
+  await useMockModel(page, (_req, n) => turns[n] ?? { text: 'Done.' });
+  await openAgent(page);
+  await ask(page, 'run it');
+  await expect(approval(page)).toBeVisible({ timeout: 60_000 });
+}
+
+/** Approves for the session, then asks for the edit. */
+async function finishFilling(page: Page) {
+  await approval(page).locator('.push-button').nth(1).click();
+  await expect(transcript(page).locator('.agent-md ol > li')).toHaveCount(10, { timeout: 60_000 });
+  await expect(panel(page).locator('.agent-session-badge')).toBeVisible();
+  await ask(page, 'now add a cell');
+  await expect(panel(page).getByRole('region', { name: 'Proposed cell edit' })).toBeVisible({
+    timeout: 60_000,
+  });
+}
+
+test('fits a large agent text in the inspector (#1445)', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('ganymede-ui:code-font', JSON.stringify({ agentSize: 32 })),
+  );
+  await fillPanel(page);
+  expect((await panel(page).boundingBox())!.width).toBeLessThanOrEqual(300);
+  // The approval card's buttons, then the edit card's and the badge.
+  expect(await misfitButtons(panel(page))).toEqual([]);
+  await finishFilling(page);
+  expect(await misfitButtons(panel(page))).toEqual([]);
+  await expect(panel(page).getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+
+  // Room for "10.", at the size the items are.
+  const list = await transcript(page)
+    .locator('.agent-md ol')
+    .evaluate(ol => {
+      const style = getComputedStyle(ol.querySelector('li')!);
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.font = `${style.fontSize} ${style.fontFamily}`;
+      // The marker hangs left of the list, into the bubble's padding.
+      const bubble = getComputedStyle(ol.closest('.agent-msg')!);
+      return {
+        room: parseFloat(getComputedStyle(ol).paddingLeft),
+        padding: parseFloat(bubble.paddingLeft),
+        marker: context.measureText('10. ').width,
+      };
+    });
+  expect(list.room + list.padding).toBeCloseTo((28 * 32) / 12.5, 1);
+  expect(list.room + list.padding).toBeGreaterThanOrEqual(list.marker);
+});
+
+test("shortens a long model name, so the meta bar's buttons stay in (#1445)", async ({ page }) => {
+  await fillPanel(page);
+  await panel(page)
+    .locator('.agent-model-label')
+    .evaluate(label => (label.textContent = 'Local server · ' + 'a-long-model-name-'.repeat(6)));
+  expect(await metaRows(page)).toBe(1);
+  expect(await misfitButtons(panel(page))).toEqual([]);
+});
+
+test('keeps the meta bar to two rows with a session badge (#1445)', async ({ page }) => {
+  await fillPanel(page);
+  await finishFilling(page);
+  expect(await metaRows(page)).toBeLessThanOrEqual(2);
+  expect(await misfitButtons(panel(page))).toEqual([]);
+});
+
+test.describe('the agent views outside the panel (#1445)', () => {
+  // So the route below can hold the panel's chunk back.
+  test.use({ serviceWorkers: 'block' });
+
+  test('scale with the agent text size', async ({ page }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem('ganymede-ui:code-font', JSON.stringify({ agentSize: 32 })),
+    );
+    await openWithToken(page);
+    await sidebarItem(page, 'Agent panel e2e').click();
+    await expect(page.locator('.jp-Cell').first()).toBeVisible();
+    await toolbarMenu(page, 'More', 'Show Agent');
+    const off = page.locator('.agent-disabled');
+    const button = off.getByRole('button', { name: 'Turn On in Settings…' });
+    await expect(button).toBeVisible();
+    expect(await fontSize(button)).toBe('33.28px');
+    expect(await misfitButtons(off)).toEqual([]);
+    // Taller than its place, it scrolls from the title down.
+    await page.setViewportSize({ width: 1280, height: 420 });
+    const reach = await off.evaluate(view => {
+      view.scrollTop = 0;
+      const title = view.querySelector('.agent-disabled-title')!.getBoundingClientRect();
+      return {
+        over: view.scrollHeight - view.clientHeight,
+        top: title.top - view.getBoundingClientRect().top,
+      };
+    });
+    expect(reach.over).toBeGreaterThan(0);
+    expect(reach.top).toBeGreaterThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    await page.route(/\/assets\/AgentPanel-[\w-]+\.js/, async route => {
+      await held;
+      await route.continue();
+    });
+    await page.evaluate(() => {
+      const value = JSON.stringify({ enabled: true, provider: 'local', model: 'm' });
+      localStorage.setItem('ganymede-ui:agent', value);
+    });
+    await page.reload();
+    await expect(page.locator('.jp-Cell').first()).toBeVisible();
+    await toolbarMenu(page, 'More', 'Show Agent');
+    const loading = page.getByText('Loading Agent…');
+    await expect(loading).toBeVisible();
+    // Polled: the note is replaced while the page settles.
+    await expect(loading).toHaveCSS('font-size', '33.28px');
+    release();
+    await expect(panel(page)).toBeVisible();
+  });
 });

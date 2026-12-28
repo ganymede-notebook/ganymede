@@ -57,10 +57,21 @@ describe('parseCodeFont', () => {
       ligatures: false,
       style: 'dotted-zero',
       markdown: 'system',
+      agentSize: null,
     });
     expect(parseCodeFont({ font: 'fira-code', style: 'classic' }).style).toBe('standard');
     expect(parseCodeFont({ markdown: 'serif' }).markdown).toBe('serif');
     expect(parseCodeFont({ markdown: 'comic' }).markdown).toBe('system');
+  });
+
+  it("clamps the agent panel's size, and drops what isn't a number", () => {
+    expect(parseCodeFont({ agentSize: 18 }).agentSize).toBe(18);
+    expect(parseCodeFont({ agentSize: 99 }).agentSize).toBe(32);
+    expect(parseCodeFont({ agentSize: 1 }).agentSize).toBe(8);
+    for (const agentSize of [NaN, Infinity, '18', null, undefined]) {
+      expect(parseCodeFont({ agentSize }).agentSize).toBeNull();
+    }
+    expect(parseCodeFont({ font: 'fira-code', size: 14 }).agentSize).toBeNull();
   });
 
   it('turns a setting saved before styles into the style with its features', () => {
@@ -130,6 +141,15 @@ describe('applyCodeFont', () => {
     expect(root.getPropertyValue('--markdown-font')).toBe('');
   });
 
+  it("scales the agent panel by its size over the panel's own", () => {
+    const root = document.documentElement.style;
+    applyCodeFont({ ...DEFAULT_CODE_FONT, agentSize: 25 });
+    expect(root.getPropertyValue('--agent-scale')).toBe('2');
+    expect(root.getPropertyValue('--code-font-size')).toBe('');
+    applyCodeFont(DEFAULT_CODE_FONT);
+    expect(root.getPropertyValue('--agent-scale')).toBe('');
+  });
+
   it('gives Monospace Markdown the code font itself, with its style', () => {
     const setting = {
       ...DEFAULT_CODE_FONT,
@@ -174,6 +194,14 @@ describe('codeFontSetting', () => {
     });
     saveCodeFont({ ...DEFAULT_CODE_FONT, size: 100 });
     expect(document.documentElement.style.getPropertyValue('--code-font-size')).toBe('32px');
+    applyCodeFont(DEFAULT_CODE_FONT);
+    localStorage.clear();
+  });
+
+  it("saves the agent panel's size", () => {
+    localStorage.clear();
+    saveCodeFont({ ...DEFAULT_CODE_FONT, agentSize: 18 });
+    expect(codeFontSetting({}, localStorage).setting.agentSize).toBe(18);
     applyCodeFont(DEFAULT_CODE_FONT);
     localStorage.clear();
   });

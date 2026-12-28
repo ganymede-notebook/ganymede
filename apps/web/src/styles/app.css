@@ -382,6 +382,12 @@ button {
   font-weight: 600;
 }
 
+/* The agent panel's text size (#1445): `:where` adds no specificity, so
+ * the panel's own `.agent-*` sizes still win. */
+:where(.agent-panel) .link-button {
+  font-size: calc(11px * var(--agent-scale, 1));
+}
+
 .sidebar-footer {
   display: flex;
   align-items: center;
@@ -1100,6 +1106,14 @@ button {
   background: var(--control-bg-hover);
   font-size: 13px;
   font-weight: 500;
+}
+
+/* In the agent views (#1445) the button grows with its text. */
+:where(.agent-panel, .agent-disabled) .push-button {
+  height: auto;
+  min-height: 28px;
+  padding-block: 2px;
+  font-size: calc(13px * var(--agent-scale, 1));
 }
 
 .push-button:hover:not(:disabled) {
@@ -2614,20 +2628,36 @@ button {
   text-align: center;
 }
 
+/* Inherited from the body, so scaled here for the agent panel (#1445). */
+:where(.agent-panel) .inspector-empty {
+  font-size: calc(13px * var(--agent-scale, 1));
+}
+
+/* While the panel's code loads, its note has the panel's size (#1445). */
+.agent-loading {
+  font-size: calc(13px * var(--agent-scale, 1));
+}
+
 /* Built-in Agent panel (#123, #249). */
 .agent-disabled {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* `safe`: a large agent text (#1445) scrolls from the top, not cut off. */
+  justify-content: safe center;
   gap: 10px;
   padding: 24px 18px;
   text-align: center;
 }
 
+/* Scrolls rather than squeezing the button's text out of it. */
+.agent-disabled > * {
+  flex-shrink: 0;
+}
+
 .agent-disabled-title {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--agent-scale, 1));
   font-weight: 600;
   color: var(--heading);
 }
@@ -2635,7 +2665,7 @@ button {
 .agent-disabled-copy {
   margin: 0 0 6px;
   color: var(--meta-color);
-  font-size: 12px;
+  font-size: calc(12px * var(--agent-scale, 1));
   line-height: 1.5;
 }
 
@@ -2650,16 +2680,20 @@ button {
 
 .agent-meta-bar {
   display: flex;
+  /* A large agent text (#1445) puts the actions on their own lines. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 0.5px solid var(--separator);
-  font-size: 11px;
+  font-size: calc(11px * var(--agent-scale, 1));
   color: var(--meta-color);
 }
 
 .agent-model-label {
+  flex: 1 1 4em;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2668,9 +2702,11 @@ button {
 
 .agent-meta-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .agent-mode-select {
@@ -2679,7 +2715,7 @@ button {
   border-radius: 5px;
   background: var(--control-bg);
   color: var(--text);
-  font-size: 11px;
+  font-size: calc(11px * var(--agent-scale, 1));
   cursor: pointer;
 }
 
@@ -2703,7 +2739,7 @@ button {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 10px;
+  font-size: calc(10px * var(--agent-scale, 1));
   font-weight: 600;
   cursor: pointer;
 }
@@ -2718,7 +2754,7 @@ button {
   border-radius: 5px;
   background: var(--control-bg);
   color: var(--text);
-  font-size: 11px;
+  font-size: calc(11px * var(--agent-scale, 1));
   cursor: pointer;
 }
 
@@ -2742,7 +2778,7 @@ button {
   gap: 6px;
   padding: 8px 10px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--agent-scale, 1));
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -2799,21 +2835,21 @@ button {
 }
 
 .agent-md h1 {
-  font-size: 15px;
+  font-size: calc(15px * var(--agent-scale, 1));
 }
 
 .agent-md h2 {
-  font-size: 14px;
+  font-size: calc(14px * var(--agent-scale, 1));
 }
 
 .agent-md h3 {
-  font-size: 13px;
+  font-size: calc(13px * var(--agent-scale, 1));
 }
 
 .agent-md h4,
 .agent-md h5,
 .agent-md h6 {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--agent-scale, 1));
 }
 
 .agent-md a {
@@ -2843,14 +2879,14 @@ button {
   border-bottom: 0.5px solid var(--separator);
   background: var(--cell-output-bg);
   color: var(--meta-color);
-  font: 10.5px/1.3 var(--font-mono);
+  font: calc(10.5px * var(--agent-scale, 1))/1.3 var(--font-mono);
 }
 
 .agent-md-pre {
   margin: 0;
   padding: 7px 9px;
   overflow-x: auto;
-  font: 11.5px/1.45 var(--font-mono);
+  font: calc(11.5px * var(--agent-scale, 1))/1.45 var(--font-mono);
   white-space: pre;
   word-break: normal;
 }
@@ -2866,7 +2902,9 @@ button {
 .agent-md ul,
 .agent-md ol {
   margin: 0;
-  padding-left: 18px;
+  /* Room for the marker, "10." included, at the text's size (#1445). It
+     hangs into the bubble's 10px padding, which doesn't scale. */
+  padding-left: calc(28px * var(--agent-scale, 1) - 10px);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2887,7 +2925,7 @@ button {
 
 .agent-md-task-item {
   list-style: none;
-  margin-left: -14px;
+  margin-left: calc(-14px * var(--agent-scale, 1));
 }
 
 .agent-md-task {
@@ -2930,7 +2968,7 @@ button {
 .agent-md table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--agent-scale, 1));
   line-height: 1.4;
 }
 
@@ -2976,7 +3014,7 @@ button {
   border: 0.5px solid var(--separator);
   border-radius: 6px;
   background: var(--cell-output-bg);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--agent-scale, 1));
 }
 
 .agent-tool-summary {
@@ -2999,7 +3037,7 @@ button {
 }
 
 .agent-tool-status {
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--agent-scale, 1));
   color: var(--meta-color);
 }
 
@@ -3020,7 +3058,7 @@ button {
   border-radius: 5px;
   background: var(--window-bg);
   border: 0.5px solid var(--separator);
-  font: 11px/1.4 var(--font-mono);
+  font: calc(11px * var(--agent-scale, 1))/1.4 var(--font-mono);
   overflow-x: auto;
   max-height: 180px;
   white-space: pre-wrap;
@@ -3058,7 +3096,7 @@ button {
   border: 0.5px solid color-mix(in srgb, var(--amber, #d97706) 50%, transparent);
   background: color-mix(in srgb, var(--amber, #d97706) 14%, transparent);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--agent-scale, 1));
   line-height: 1.35;
 }
 
@@ -3071,7 +3109,7 @@ button {
 
 .agent-card-title {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--agent-scale, 1));
   font-weight: 600;
   color: var(--heading);
 }
@@ -3084,7 +3122,7 @@ button {
 
 .agent-card-actions .push-button {
   padding: 4px 9px;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--agent-scale, 1));
 }
 
 .agent-error {
@@ -3093,7 +3131,7 @@ button {
   border: 0.5px solid color-mix(in srgb, var(--red) 50%, transparent);
   background: color-mix(in srgb, var(--red) 10%, var(--window-bg));
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--agent-scale, 1));
 }
 
 .agent-composer {
@@ -3113,7 +3151,7 @@ button {
   border-radius: 7px;
   background: var(--cell-bg);
   color: var(--text);
-  font: 12.5px/1.4 var(--font-ui);
+  font: calc(12.5px * var(--agent-scale, 1))/1.4 var(--font-ui);
 }
 
 .agent-input:focus {

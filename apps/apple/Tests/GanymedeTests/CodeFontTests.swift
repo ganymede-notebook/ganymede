@@ -82,4 +82,42 @@ final class CodeFontTests: XCTestCase {
         XCTAssertEqual(object["markdown"] as? String, "serif")
         XCTAssertEqual(try JSONDecoder().decode(CodeFontSetting.self, from: data), setting)
     }
+
+    /// The agent panel's text size (#1445) is clamped like the code size,
+    /// and a setting saved without it loads as nil.
+    func testAgentSizeIsClampedAndOptional() throws {
+        let normalized = { (size: Double?) in
+            CodeFont.normalized(CodeFontSetting(agentSize: size), catalog: []).agentSize
+        }
+        XCTAssertEqual(normalized(18), 18)
+        XCTAssertEqual(normalized(99), 32)
+        XCTAssertEqual(normalized(1), 8)
+        XCTAssertNil(normalized(Double.nan))
+        XCTAssertNil(normalized(Double.infinity))
+        XCTAssertNil(normalized(nil))
+        let old = #"{"font":"system","size":14,"ligatures":true,"style":"standard","markdown":"serif"}"#
+        XCTAssertNil(try JSONDecoder().decode(CodeFontSetting.self, from: Data(old.utf8)).agentSize)
+    }
+
+    func testAgentSizeRoundTripsToThePage() throws {
+        let setting = CodeFontSetting(agentSize: 18)
+        let data = try XCTUnwrap(CodeFont.json(setting).data(using: .utf8))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["agentSize"] as? Double, 18)
+        XCTAssertEqual(try JSONDecoder().decode(CodeFontSetting.self, from: data), setting)
+    }
+
+    /// The editor and terminal don't redraw for it, and ⌘+, ⌘− and ⌘0
+    /// leave it alone.
+    func testAgentSizeIsNotTheCodeFont() {
+        XCTAssertNotEqual(CodeFontSetting(agentSize: 18), CodeFontSetting())
+        XCTAssertEqual(CodeFontSetting(agentSize: 18).codeOnly, CodeFontSetting().codeOnly)
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        CodeFont.setting = CodeFontSetting(agentSize: 18)
+        CodeFont.adjustSize(by: 1)
+        XCTAssertEqual(CodeFont.setting.agentSize, 18)
+        CodeFont.resetSize()
+        XCTAssertEqual(CodeFont.setting.agentSize, 18)
+    }
 }
