@@ -48,6 +48,9 @@ check_web_bundle() {
 if [[ ! -d "$app/Contents" && -f "$app/Info.plist" ]]; then
   # Flat iOS/iPadOS app bundle (Ganymede-iOS).
   check_web_bundle web
+  # Files and Mail can open notebooks with it (#1409).
+  [[ "$(plist "$app/Info.plist" UTImportedTypeDeclarations:0:UTTypeIdentifier)" == org.jupyter.ipynb ]] ||
+    fail "UTImportedTypeDeclarations doesn't declare org.jupyter.ipynb"
   # Share extension (#449) and notebook widget extension (#436).
   plugins=$app/PlugIns
   for ext in GanymedeShare:com.apple.share-services GanymedeWidgets:com.apple.widgetkit-extension; do

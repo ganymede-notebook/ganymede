@@ -1563,6 +1563,10 @@ final class KernelHostTests: XCTestCase {
             folders: FolderGrants(store: MemoryFolderStore()), secrets: hostSecrets, kernels: kernels, widgetCopies: copies
         )
         host.setPageRoot(PageRoot(url: mountA, mounts: table))
+        // Opened files' copies are told of the same moves and deletes (#1409).
+        var told: [[String]] = []
+        host.fileMoved = { told.append([$0, $1]) }
+        host.fileDeleted = { told.append([$0]) }
         let ui = uiView()
         host.attach(to: ui)
         host.uiWillLoad(server.url)
@@ -1639,6 +1643,10 @@ final class KernelHostTests: XCTestCase {
                 && kernelStore.load().map(\.notebook) == [otherPath]
                 && copies.list().map(\.path) == [otherNorm]
         }
+        XCTAssertEqual(told, [
+            [mountB.appendingPathComponent("trips").standardizedFileURL.path, mountB.appendingPathComponent("travel").standardizedFileURL.path],
+            [mountB.appendingPathComponent("travel").standardizedFileURL.path],
+        ], "Refused paths tell nothing")
     }
 
     /// `KernelHost.systemBridge` wires shared named secrets while `deviceRemote`

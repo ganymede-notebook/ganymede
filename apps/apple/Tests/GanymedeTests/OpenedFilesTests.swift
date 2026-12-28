@@ -5,26 +5,59 @@ import XCTest
 /// to their originals, on real temporary files with real bookmarks and
 /// hashes.
 final class OpenedFilesTests: XCTestCase {
-    /// What a test makes go wrong, and the clock.
+    /// What a test makes go wrong or happen meanwhile, and the clock.
     private final class Faults: @unchecked Sendable {
         private let lock = NSLock()
-        private var _cutWrite = false
-        private var _refuseWrite = false
+        private var flags: Set<Flag> = []
+        private var hooks: [Hook: @Sendable (URL) -> Void] = [:]
         private var _now = Date(timeIntervalSince1970: 1_000_000)
+        private var _bookmarks = 0
 
-        /// The next write of an original stops halfway.
-        var cutWrite: Bool {
-            get { lock.withLock { _cutWrite } }
-            set { lock.withLock { _cutWrite = newValue } }
+        enum Flag {
+            /// The next write of an original stops halfway.
+            case cutWrite
+            /// The next write lands, but says it failed.
+            case loseReply
+            /// The next write is claimed, and nothing lands.
+            case dropWrite
+            case refuseWrite, refuseSwap, staleBookmarks
         }
-        var refuseWrite: Bool {
-            get { lock.withLock { _refuseWrite } }
-            set { lock.withLock { _refuseWrite = newValue } }
+
+        enum Hook: Hashable {
+            case read, beforeReplace, afterReplace, beforeSwap
         }
+
+        func set(_ flag: Flag, _ on: Bool = true) {
+            lock.withLock { if on { flags.insert(flag) } else { flags.remove(flag) } }
+        }
+        func has(_ flag: Flag) -> Bool { lock.withLock { flags.contains(flag) } }
+        /// Whether `flag` was set, clearing it.
+        func take(_ flag: Flag) -> Bool { lock.withLock { flags.remove(flag) != nil } }
+
+        func on(_ hook: Hook, _ body: (@Sendable (URL) -> Void)?) { lock.withLock { hooks[hook] = body } }
+        func run(_ hook: Hook, _ url: URL) { lock.withLock { hooks[hook] }?(url) }
+
         var now: Date {
             get { lock.withLock { _now } }
             set { lock.withLock { _now = newValue } }
         }
+        var bookmarks: Int { lock.withLock { _bookmarks } }
+        func bookmarked() { lock.withLock { _bookmarks += 1 } }
+    }
+
+    /// Counts how many are inside at once.
+    private final class Gauge: @unchecked Sendable {
+        private let lock = NSLock()
+        private var inside = 0
+        private var _most = 0
+        var most: Int { lock.withLock { _most } }
+        func enter() {
+            lock.withLock {
+                inside += 1
+                _most = max(_most, inside)
+            }
+        }
+        func leave() { lock.withLock { inside -= 1 } }
     }
 
     private var base = URL(fileURLWithPath: "/")
@@ -51,21 +84,53 @@ final class OpenedFilesTests: XCTestCase {
         let places = OpenedFileStore.locations(harness: nil, support: support ?? self.support)
         var access = OpenedFilesAccess()
         let faults = faults
-        let replace = access.replace
+        let real = access
+        access.read = { url in
+            faults.run(.read, url)
+            return try real.read(url)
+        }
+        access.bookmark = { url in
+            faults.bookmarked()
+            return try real.bookmark(url)
+        }
+        access.resolve = { data in
+            let found = try real.resolve(data)
+            return (found.url, found.stale || faults.has(.staleBookmarks))
+        }
         access.replace = { url, change in
-            if faults.refuseWrite { throw CocoaError(.fileWriteNoPermission) }
-            if faults.cutWrite {
-                faults.cutWrite = false
-                _ = try replace(url) { current in
+            if faults.has(.refuseWrite) { throw CocoaError(.fileWriteNoPermission) }
+            faults.run(.beforeReplace, url)
+            if faults.take(.cutWrite) {
+                _ = try real.replace(url) { current in
                     try change(current).map { Data($0.prefix($0.count / 2)) }
                 }
                 throw CocoaError(.fileWriteUnknown)
             }
-            return try replace(url, change)
+            if faults.take(.dropWrite) {
+                _ = try real.replace(url) { current in
+                    _ = try change(current)
+                    return nil
+                }
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let wrote = try real.replace(url, change)
+            if faults.take(.loseReply) { throw CocoaError(.fileWriteUnknown) }
+            faults.run(.afterReplace, url)
+            return wrote
+        }
+        access.swap = { first, second in
+            if faults.has(.refuseSwap) { throw CocoaError(.fileWriteNoPermission) }
+            faults.run(.beforeSwap, second)
+            try real.swap(first, second)
         }
         access.now = { faults.now }
         return OpenedFileStore(
             directory: places.directory, index: places.index, appFolder: appFolder, access: access)
+    }
+
+    /// Where the store keeps what a write of `id` was writing.
+    private func pending(_ id: UUID) -> URL {
+        support.appendingPathComponent("Opened Files Pending/\(id.uuidString)", isDirectory: true)
     }
 
     @discardableResult
@@ -112,7 +177,7 @@ final class OpenedFilesTests: XCTestCase {
         let original = try write("one", to: "Notebooks/trip.ipynb")
         let store = makeStore()
         let (copy, id) = try await open(store, original)
-        faults.refuseWrite = true
+        faults.set(.refuseWrite)
         let report = await store.sync(id)
         XCTAssertEqual(report, OpenedFilesReport())
         XCTAssertEqual(text(original), "one")
@@ -192,14 +257,14 @@ final class OpenedFilesTests: XCTestCase {
         let store = makeStore()
         let (copy, id) = try await open(store, original)
         try save("two", to: copy)
-        faults.refuseWrite = true
+        faults.set(.refuseWrite)
         let first = await store.sync(id)
         XCTAssertEqual(first.messages.count, 1)
         XCTAssertTrue(first.messages.first?.contains("couldn’t save to the original") == true)
         let second = await store.sync(id)
         XCTAssertEqual(second.messages, [])
         XCTAssertEqual(text(original), "one")
-        faults.refuseWrite = false
+        faults.set(.refuseWrite, false)
         let third = await store.sync(id)
         XCTAssertEqual(third.messages, [])
         XCTAssertEqual(text(original), "two")
@@ -211,7 +276,7 @@ final class OpenedFilesTests: XCTestCase {
         let store = makeStore()
         let (copy, id) = try await open(store, original)
         try save("a longer second version", to: copy)
-        faults.cutWrite = true
+        faults.set(.cutWrite)
         _ = await store.sync(id)
         XCTAssertEqual(text(original), "a longer se")
         XCTAssertEqual(store.record(id)?.writing, true)
@@ -232,7 +297,7 @@ final class OpenedFilesTests: XCTestCase {
         let store = makeStore()
         let (copy, id) = try await open(store, original)
         try save("a longer second version", to: copy)
-        faults.cutWrite = true
+        faults.set(.cutWrite)
         _ = await store.sync(id)
         try Data("someone else’s".utf8).write(to: original)
         let report = await store.sync(id)
@@ -241,16 +306,529 @@ final class OpenedFilesTests: XCTestCase {
         XCTAssertEqual(text(copy), "someone else’s")
     }
 
-    func testOnlyAStrictPrefixCountsAsACutWrite() {
+    func testWhatCountsAsOurOwnWrite() {
         let baseline = OpenedFileStore.digest(Data("one".utf8))
-        func decide(_ original: String, writing: Bool) -> OpenedFileSync {
-            .decide(copy: Data("two two".utf8), original: Data(original.utf8), baseline: baseline, writing: writing)
+        func decide(_ original: String, pending: [String]) -> OpenedFileSync {
+            .decide(
+                copy: Data("three".utf8), original: Data(original.utf8), baseline: baseline,
+                pending: pending.map { Data($0.utf8) })
         }
-        XCTAssertEqual(decide("two", writing: true), .writeOriginal)
-        XCTAssertEqual(decide("", writing: true), .writeOriginal)
-        XCTAssertEqual(decide("two", writing: false), .conflict)
-        XCTAssertEqual(decide("tw0", writing: true), .conflict)
-        XCTAssertEqual(decide("two two two", writing: true), .conflict)
+        XCTAssertEqual(decide("two", pending: ["two two"]), .writeOriginal)
+        XCTAssertEqual(decide("two two", pending: ["two two"]), .writeOriginal)
+        XCTAssertEqual(decide("", pending: ["two two"]), .writeOriginal)
+        XCTAssertEqual(decide("two", pending: []), .conflict)
+        XCTAssertEqual(decide("tw0", pending: ["two two"]), .conflict)
+        XCTAssertEqual(decide("two two two", pending: ["two two"]), .conflict)
+    }
+
+    func testACutWriteThenANewerSaveWritesTheNewer() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("the second version", to: copy)
+        faults.set(.cutWrite)
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "the secon")
+        try save("a third", to: copy)
+        let report = await makeStore().sync(id)
+        XCTAssertEqual(report, OpenedFilesReport())
+        XCTAssertEqual(text(original), "a third")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pending(id).path), "Removed with the baseline")
+    }
+
+    func testAWholeWriteNeverRecordedThenANewerSaveWritesTheNewer() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("two", to: copy)
+        faults.set(.loseReply)
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "two")
+        XCTAssertEqual(store.record(id)?.baseline, OpenedFileStore.digest(Data("one".utf8)))
+        try save("three", to: copy)
+        let report = await store.sync(id)
+        XCTAssertEqual(report, OpenedFilesReport())
+        XCTAssertEqual(text(original), "three")
+    }
+
+    func testACutWriteIsStillKnownAfterAnAttemptThatWroteNothing() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("the second version", to: copy)
+        faults.set(.cutWrite)
+        _ = await store.sync(id)
+        try save("a third", to: copy)
+        faults.set(.dropWrite)
+        _ = await store.sync(id)
+        try save("a fourth", to: copy)
+        let report = await store.sync(id)
+        XCTAssertFalse(report.addedToAppFolder)
+        XCTAssertEqual(text(original), "a fourth")
+    }
+
+    // MARK: Following the copy
+
+    func testADuplicateIsNeverWrittenBackForADeletedCopy() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        let duplicate = copy.deletingLastPathComponent().appendingPathComponent("trip-Copy1.ipynb")
+        try FileManager.default.copyItem(at: copy, to: duplicate)
+        try save("the duplicate’s own", to: duplicate)
+        try FileManager.default.removeItem(at: copy)
+
+        let report = await store.sync(id)
+        XCTAssertEqual(text(original), "one")
+        XCTAssertEqual(store.record(id)?.detached, true)
+        XCTAssertEqual(report.messages.count, 1)
+        XCTAssertTrue(report.messages.first?.contains("can’t tell which notebook") == true)
+        XCTAssertTrue(report.messages.first?.contains("trip-Copy1.ipynb") == true)
+        XCTAssertTrue(report.addedToAppFolder)
+        XCTAssertEqual(text(appFolder.appendingPathComponent("trip-Copy1.ipynb")), "the duplicate’s own")
+        XCTAssertEqual(text(duplicate), "the duplicate’s own", "Copied, not moved")
+        let again = await store.sync(id)
+        XCTAssertEqual(again, OpenedFilesReport())
+        XCTAssertEqual(text(original), "one")
+    }
+
+    func testAnUneditedDuplicateLeftBehindIsNotWorthSaying() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try FileManager.default.copyItem(
+            at: copy, to: copy.deletingLastPathComponent().appendingPathComponent("trip-Copy1.ipynb"))
+        try FileManager.default.removeItem(at: copy)
+        let report = await store.sync(id)
+        XCTAssertEqual(report, OpenedFilesReport())
+        XCTAssertEqual(store.record(id)?.detached, true)
+    }
+
+    func testADeletedCopyIsMadeAgainOnOpen() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("never written", to: copy)
+        try FileManager.default.removeItem(at: copy)
+        let again = try await open(store, original)
+        XCTAssertEqual(again.id, id)
+        XCTAssertEqual(again.copy.path, copy.path)
+        XCTAssertEqual(text(again.copy), "one")
+        XCTAssertEqual(store.record(id)?.detached, false)
+        try save("two", to: again.copy)
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "two")
+    }
+
+    func testACopyMadeAgainLeavesWhatTookItsPlace() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try FileManager.default.removeItem(at: copy)
+        _ = await store.sync(id)
+        try save("another notebook", to: copy)
+        let again = try await open(store, original)
+        XCTAssertNotEqual(again.copy.path, copy.path)
+        XCTAssertEqual(text(again.copy), "one")
+        XCTAssertEqual(text(copy), "another notebook")
+        XCTAssertEqual(text(original), "one")
+    }
+
+    func testAMovedDirectoryOfTheCopyIsFollowed() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        let renamed = store.directory.appendingPathComponent("Renamed", isDirectory: true)
+        try FileManager.default.moveItem(at: copy.deletingLastPathComponent(), to: renamed)
+        _ = await store.sync(id)
+        XCTAssertEqual(store.record(id)?.copy, "Renamed/trip.ipynb")
+        try save("two", to: renamed.appendingPathComponent("trip.ipynb"))
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "two")
+    }
+
+    func testThePagesReportFollowsARenameASaveHasReplaced() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        let renamed = copy.deletingLastPathComponent().appendingPathComponent("holiday.ipynb")
+        try FileManager.default.moveItem(at: copy, to: renamed)
+        // A new inode before any sync: only the report says where it went.
+        try save("two", to: renamed)
+        let change = store.moved(from: copy.path, to: renamed.path)
+        XCTAssertEqual(change.ids, [id])
+        XCTAssertEqual(change.report, OpenedFilesReport())
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "two")
+    }
+
+    func testACopyMovedOutOfTheStoreIsLetGoAndSaid() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        let out = appFolder.appendingPathComponent("trip.ipynb")
+        try FileManager.default.moveItem(at: copy, to: out)
+        let change = store.moved(from: copy.path, to: out.path)
+        XCTAssertEqual(change.report.messages.count, 1)
+        XCTAssertTrue(change.report.messages.first?.contains("no longer reach the original “trip.ipynb”") == true)
+        try save("two", to: out)
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "one")
+    }
+
+    func testThePagesDeleteReportStopsWritesEvenWithANewFileThere() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try FileManager.default.removeItem(at: copy)
+        try save("a new notebook", to: copy)
+        XCTAssertEqual(store.deleted(copy.path).ids, [id])
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "one")
+
+        // Said again, after the copy was made again: ignored.
+        _ = try await open(store, original)
+        let made = try XCTUnwrap(store.record(id))
+        XCTAssertEqual(store.deleted(store.copyURL(made).path).ids, [])
+        XCTAssertEqual(store.record(id)?.detached, false)
+    }
+
+    // MARK: A save meanwhile
+
+    func testASaveDuringAPullIsKept() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try Data("elsewhere".utf8).write(to: original)
+        faults.on(.beforeSwap) { try? Data("late".utf8).write(to: $0, options: .atomic) }
+        let report = await store.sync(id)
+        XCTAssertEqual(text(copy), "elsewhere")
+        XCTAssertEqual(text(conflictCopy()), "late")
+        XCTAssertEqual(report.messages.count, 1)
+        XCTAssertTrue(report.addedToAppFolder)
+        XCTAssertEqual(text(original), "elsewhere")
+    }
+
+    func testASaveDuringAConflictIsWhatIsKept() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("mine", to: copy)
+        try Data("theirs".utf8).write(to: original)
+        faults.on(.beforeSwap) { try? Data("mine, later".utf8).write(to: $0, options: .atomic) }
+        _ = await store.sync(id)
+        XCTAssertEqual(text(conflictCopy()), "mine, later")
+        XCTAssertEqual(text(copy), "theirs")
+    }
+
+    func testAConflictThatCannotTakeTheOriginalLeavesNoAsideFile() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("mine", to: copy)
+        try Data("theirs".utf8).write(to: original)
+        faults.set(.refuseSwap)
+        let report = await store.sync(id)
+        XCTAssertEqual(report.messages.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: conflictCopy().path))
+        XCTAssertEqual(text(copy), "mine")
+    }
+
+    func testAnOriginalChangedMidSyncIsAConflict() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("mine", to: copy)
+        let faults = faults
+        faults.on(.beforeReplace) {
+            faults.on(.beforeReplace, nil)
+            try? Data("theirs".utf8).write(to: $0)
+        }
+        _ = await store.sync(id)
+        XCTAssertEqual(text(original), "theirs")
+        XCTAssertEqual(text(conflictCopy()), "mine")
+    }
+
+    func testACopySavedMidWriteIsWrittenAgain() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        try save("two", to: copy)
+        let faults = faults
+        faults.on(.afterReplace) { _ in
+            faults.on(.afterReplace, nil)
+            try? Data("three".utf8).write(to: copy, options: .atomic)
+        }
+        let report = await store.sync(id)
+        XCTAssertEqual(report, OpenedFilesReport())
+        XCTAssertEqual(text(original), "three")
+    }
+
+    // MARK: The original
+
+    func testAnOriginalMovedInFilesIsFollowed() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        let moved = base.appendingPathComponent("Archive/voyage.ipynb")
+        try FileManager.default.createDirectory(
+            at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: original, to: moved)
+        try save("two", to: copy)
+        let report = await store.sync(id)
+        XCTAssertEqual(report, OpenedFilesReport())
+        XCTAssertEqual(text(moved), "two")
+        XCTAssertNil(text(original))
+        XCTAssertEqual(store.record(id)?.originalName, "voyage.ipynb")
+    }
+
+    func testAnOriginalInTheTrashIsNotWritten() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (copy, id) = try await open(store, original)
+        let trashed = base.appendingPathComponent(".Trash/trip.ipynb")
+        try FileManager.default.createDirectory(
+            at: trashed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: original, to: trashed)
+        try save("two", to: copy)
+        let report = await store.sync(id)
+        XCTAssertTrue(report.messages.first?.contains("couldn’t reach the original") == true)
+        XCTAssertEqual(text(trashed), "one")
+    }
+
+    func testAStaleBookmarkIsRenewed() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (_, id) = try await open(store, original)
+        let before = faults.bookmarks
+        _ = await store.sync(id)
+        XCTAssertEqual(faults.bookmarks, before)
+        faults.set(.staleBookmarks)
+        _ = await store.sync(id)
+        XCTAssertEqual(faults.bookmarks, before + 1)
+    }
+
+    func testAnIndexThatCannotBeSavedIsSaidOnce() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let (_, id) = try await open(store, original)
+        let index = OpenedFileStore.locations(harness: nil, support: support).index
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
+        try Data("elsewhere".utf8).write(to: original)
+        let first = await store.sync(id)
+        XCTAssertEqual(first.messages.count, 1)
+        XCTAssertTrue(first.messages.first?.contains("couldn’t save its list") == true)
+        try Data("elsewhere again".utf8).write(to: original)
+        let second = await store.sync(id)
+        XCTAssertEqual(second.messages, [])
+    }
+
+    // MARK: Opening
+
+    func testAFileNotDownloadedIsReadBeforeItIsLookedFor() async throws {
+        let original = base.appendingPathComponent("Cloud/trip.ipynb")
+        // The coordinated read fetches it.
+        faults.on(.read) { url in
+            guard !FileManager.default.fileExists(atPath: url.path) else { return }
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data("downloaded".utf8).write(to: url)
+        }
+        let (copy, _) = try await open(makeStore(), original)
+        XCTAssertEqual(text(copy), "downloaded")
+    }
+
+    func testAStalledFileDoesNotHoldUpAnother() async throws {
+        let stalled = try write("one", to: "Slow/stalled.ipynb")
+        let other = try write("two", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let release = DispatchSemaphore(value: 0)
+        let reading = expectation(description: "reading")
+        faults.on(.read) { url in
+            guard url.lastPathComponent == "stalled.ipynb" else { return }
+            reading.fulfill()
+            release.wait()
+        }
+        let mounts = mounts
+        let slow = Task { await store.open(stalled, mounts: mounts) }
+        await fulfillment(of: [reading], timeout: 5)
+        let opened = expectation(description: "opened")
+        let quick = Task {
+            _ = await store.open(other, mounts: mounts)
+            opened.fulfill()
+        }
+        await fulfillment(of: [opened], timeout: 5)
+        release.signal()
+        _ = await slow.value
+        await quick.value
+        XCTAssertEqual(store.records.count, 2)
+    }
+
+    func testTwoOpensOfANewOriginalAtOnceMakeOneRecord() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        // Neither goes on until both have read.
+        let group = DispatchGroup()
+        group.enter()
+        group.enter()
+        let arrivals = Gauge()
+        faults.on(.read) { _ in
+            arrivals.enter()
+            if arrivals.most <= 2 {
+                group.leave()
+                _ = group.wait(timeout: .now() + 5)
+            }
+        }
+        let mounts = mounts
+        async let first = store.open(original, mounts: mounts)
+        async let second = store.open(original, mounts: mounts)
+        let both = await [first, second]
+        XCTAssertEqual(store.records.count, 1)
+        XCTAssertEqual(try both[0].file.get(), try both[1].file.get())
+        XCTAssertEqual(both[0].record, both[1].record)
+    }
+
+    // MARK: What syncs when
+
+    func testOnlyWhatIsShownOrDiffersSyncsOnReturn() async throws {
+        let store = makeStore()
+        let shown = try await open(store, write("a", to: "a/a.ipynb"))
+        let hidden = try await open(store, write("b", to: "b/b.ipynb"))
+        let dirty = try await open(store, write("c", to: "c/c.ipynb"))
+        try save("changed", to: dirty.copy)
+        let ids = await store.idsToSync(open: [shown.copy])
+        XCTAssertEqual(Set(ids), [shown.id, dirty.id])
+        let showing = await store.ids(showing: [hidden.copy])
+        XCTAssertEqual(showing, [hidden.id])
+    }
+
+    func testAtMostFourSyncAtOnce() async throws {
+        let store = makeStore()
+        var ids: [UUID] = []
+        for n in 0..<10 {
+            ids.append(try await open(store, write("\(n)", to: "\(n)/n.ipynb")).id)
+        }
+        let gauge = Gauge()
+        faults.on(.read) { _ in
+            gauge.enter()
+            Thread.sleep(forTimeInterval: 0.05)
+            gauge.leave()
+        }
+        _ = await store.sync(ids)
+        XCTAssertLessThanOrEqual(gauge.most, OpenedFileStore.syncLimit)
+        XCTAssertGreaterThan(gauge.most, 1)
+    }
+
+    @MainActor
+    func testAtLaunchOnlyWhatDiffersSyncsAndOldCopiesGo() async throws {
+        let clean = try write("a", to: "a/a.ipynb")
+        let dirty = try write("b", to: "b/b.ipynb")
+        let old = try write("c", to: "c/c.ipynb")
+        let mounts = mounts
+        let store = makeStore()
+        faults.now -= OpenedFileStore.pruneAge + 1
+        let oldCopy = try (await store.open(old, mounts: mounts)).file.get()
+        faults.now += OpenedFileStore.pruneAge + 1
+        let cleanCopy = try (await store.open(clean, mounts: mounts)).file.get()
+        let dirtyCopy = try (await store.open(dirty, mounts: mounts)).file.get()
+        try Data("elsewhere".utf8).write(to: clean)
+        try Data("changed".utf8).write(to: dirtyCopy, options: .atomic)
+
+        await OpenedFiles(store: makeStore()).start(references: [])
+        XCTAssertEqual(text(dirty), "changed")
+        XCTAssertEqual(text(cleanCopy), "a", "Syncs when a page shows it")
+        XCTAssertNil(text(oldCopy))
+    }
+
+    @MainActor
+    func testShowingACopyTakesWhatItsOriginalHolds() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let files = OpenedFiles(store: makeStore())
+        let copy = try (await files.open(original, mounts: mounts)).get()
+        try Data("elsewhere".utf8).write(to: original)
+        await files.shown([copy])
+        XCTAssertEqual(text(copy), "elsewhere")
+    }
+
+    @MainActor
+    func testASaveInTheCopyIsWrittenBack() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let files = OpenedFiles(store: makeStore())
+        let copy = try (await files.open(original, mounts: mounts)).get()
+        try Data("two".utf8).write(to: copy, options: .atomic)
+        // By the watcher alone.
+        for _ in 0..<100 where text(original) != "two" {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(text(original), "two")
+    }
+
+    @MainActor
+    func testWritingBackWaitsForTheEditorsSaves() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let store = makeStore()
+        let mounts = mounts
+        // Not through `OpenedFiles.open`: no watcher.
+        let copy = try (await store.open(original, mounts: mounts)).file.get()
+        let saving = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            try? Data("two".utf8).write(to: copy, options: .atomic)
+        }
+        await OpenedFiles(store: store).writeBack(open: [], after: [saving])
+        XCTAssertEqual(text(original), "two")
+    }
+
+    @MainActor
+    func testAFailureIsShownOnceEvenAfterItIsDismissed() async throws {
+        let original = try write("one", to: "Notebooks/trip.ipynb")
+        let files = OpenedFiles(store: makeStore())
+        let copy = try (await files.open(original, mounts: mounts)).get()
+        faults.set(.refuseWrite)
+        try Data("two".utf8).write(to: copy, options: .atomic)
+        await files.writeBack(open: [])
+        XCTAssertTrue(files.message?.contains("couldn’t save to the original") == true)
+        files.dismissMessage()
+        XCTAssertNil(files.message)
+        await files.writeBack(open: [])
+        XCTAssertNil(files.message)
+    }
+
+    @MainActor
+    func testWhatAPageShows() {
+        let tabs = IPadTabStore(maxLiveWebViews: 4, editorDocumentFactory: { EditorDocument($0, local: { nil }) })
+        _ = tabs.openNotebook(path: "Opened Files/a/trip.ipynb", place: .thisDevice)
+        XCTAssertEqual(
+            OpenedFiles.shownPaths(tabs: tabs, page: "not/this.ipynb", editors: ["Ganymede/x.txt"]),
+            ["Ganymede/x.txt", "Opened Files/a/trip.ipynb"])
+        XCTAssertEqual(
+            OpenedFiles.shownPaths(tabs: nil, page: "Opened Files/b.ipynb", editors: []), ["Opened Files/b.ipynb"])
+        XCTAssertEqual(OpenedFiles.appeared(old: ["a"], new: ["a"]), ["a"], "The first time")
+        XCTAssertEqual(OpenedFiles.appeared(old: ["a"], new: ["a", "b"]), ["b"])
+        XCTAssertEqual(OpenedFiles.appeared(old: ["a", "b"], new: ["b"]), [])
+    }
+
+    func testTheLastFileAskedForShows() {
+        var order = OpenOrder()
+        let first = order.ask()
+        let second = order.ask()
+        let third = order.ask()
+        XCTAssertTrue(order.show(second))
+        XCTAssertFalse(order.show(first), "Slower, and asked for earlier")
+        XCTAssertTrue(order.show(third))
+    }
+
+    func testPruneKeepsACopyItsOriginalDoesNotMatch() async throws {
+        let store = makeStore()
+        let changed = try write("a", to: "a/a.ipynb")
+        let gone = try write("b", to: "b/b.ipynb")
+        _ = try await open(store, changed)
+        _ = try await open(store, gone)
+        try Data("elsewhere".utf8).write(to: changed)
+        try FileManager.default.removeItem(at: gone)
+        faults.now += OpenedFileStore.pruneAge + 1
+        _ = await store.prune(references: [])
+        XCTAssertEqual(store.records.count, 2)
     }
 
     // MARK: Records
@@ -287,7 +865,7 @@ final class OpenedFilesTests: XCTestCase {
         try FileManager.default.moveItem(at: support, to: moved)
 
         let store = makeStore(support: moved)
-        let report = await store.syncAll()
+        let report = await store.sync([id])
         XCTAssertEqual(report, OpenedFilesReport())
         XCTAssertEqual(text(original), "two")
         let reopened = try await open(store, original)
@@ -301,10 +879,12 @@ final class OpenedFilesTests: XCTestCase {
         let (copy, id) = try await open(store, original)
         let renamed = copy.deletingLastPathComponent().appendingPathComponent("holiday.ipynb")
         try FileManager.default.moveItem(at: copy, to: renamed)
-        try save("two", to: renamed)
+        // Found by its inode, with no report.
         let report = await store.sync(id)
         XCTAssertEqual(report.messages, [])
         XCTAssertEqual(store.record(id)?.copy, "Notebooks/holiday.ipynb")
+        try save("two", to: renamed)
+        _ = await store.sync(id)
         XCTAssertEqual(text(original), "two")
         XCTAssertEqual(original.lastPathComponent, store.record(id)?.originalName)
     }
@@ -445,18 +1025,46 @@ final class OpenedFilesTests: XCTestCase {
             ["Ganymede/trip.ipynb", "Opened Files 2/a.ipynb"])
     }
 
+    func testTheSidebarListsNoHiddenFolderOnlyForThisDevice() {
+        let app = FolderMount(id: MountedFolders.appFolderID, name: "Ganymede", url: appFolder, isAppFolder: true)
+        let hidden = MountedFolders.openedFilesMount(base, existing: [app.name])
+        let here = MountedFolders.sidebar([app, hidden], thisDevice: true)
+        XCTAssertEqual(here.listed, [app])
+        XCTAssertEqual(here.hidden, ["Opened Files"])
+        let there = MountedFolders.sidebar([app, hidden], thisDevice: false)
+        XCTAssertEqual(there.listed, [])
+        XCTAssertEqual(there.hidden, [])
+    }
+
     @MainActor
     func testRestoredTabsOfOpenedFilesAreKept() {
         func makeTabs() -> IPadTabStore {
             IPadTabStore(maxLiveWebViews: 4, editorDocumentFactory: { EditorDocument($0, local: { nil }) })
         }
+        let mounted = [
+            FolderMount(id: MountedFolders.appFolderID, name: "Ganymede", url: appFolder, isAppFolder: true),
+            MountedFolders.openedFilesMount(base, existing: ["Ganymede"]),
+        ]
         let tabs = makeTabs()
         _ = tabs.openNotebook(path: "Opened Files/Notebooks/trip.ipynb", place: .thisDevice)
         let restored = makeTabs()
         restored.restore(
-            from: tabs.restorableTabSet, places: [.thisDevice], folders: ["Ganymede", "Opened Files"])
+            from: tabs.restorableTabSet, places: [.thisDevice],
+            folders: MountedFolders.restorableFolderNames(mounted))
         XCTAssertEqual(
             restored.allPageTabs.compactMap(\.target.notebookPath), ["Opened Files/Notebooks/trip.ipynb"])
+    }
+
+    @MainActor
+    func testReferencesIncludeTheIPadsTabs() throws {
+        let suite = "OpenedFilesTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let tabs = IPadTabStore(maxLiveWebViews: 4, editorDocumentFactory: { EditorDocument($0, local: { nil }) })
+        _ = tabs.openNotebook(path: "Opened Files/a/pad.ipynb", place: .thisDevice)
+        let lastOpen = LastOpen(defaults: defaults)
+        lastOpen.tabs = tabs.restorableTabSet.encoded()
+        XCTAssertEqual(OpenedFiles.references(recents: [], lastOpen: lastOpen), ["Opened Files/a/pad.ipynb"])
     }
 
     // MARK: Pruning's references, and the UI test hook
@@ -476,6 +1084,10 @@ final class OpenedFilesTests: XCTestCase {
             arguments: ["app", "-UITesting", "--uitest-open-file", "/tmp/x.ipynb", "--uitest-state", "/tmp/state"]))
         XCTAssertEqual(config.openFilePath, "/tmp/x.ipynb")
         XCTAssertNil(UITestHarness.parse(arguments: ["app", "-UITesting"])?.openFilePath)
+        XCTAssertEqual(
+            UITestHarness.parse(arguments: ["app", "-UITesting", "--uitest-open-file-on-return", "/tmp/y.ipynb"])?
+                .openFileOnReturnPath,
+            "/tmp/y.ipynb")
         let places = OpenedFileStore.locations(harness: config, support: support)
         XCTAssertEqual(places.directory.path, config.stateDirectory.appendingPathComponent("Opened Files").path)
         XCTAssertEqual(places.index.lastPathComponent, "Opened Files.json")

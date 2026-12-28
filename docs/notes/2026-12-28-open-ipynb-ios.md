@@ -11,8 +11,19 @@ place. A copy needs no server change, and writing back through
 `NSFileCoordinator` is what iCloud Drive and other providers expect.
 
 The write into the original isn't atomic, so the record is marked while
-it happens. A marked record whose original is the start of the copy is
-our own cut write, not someone else's change.
+it happens and the bytes are kept beside the index. A marked record whose
+original is those bytes, or their start, is our own write, whole or cut,
+not someone else's change, even after a newer save.
+
+A copy is followed by its path and inode and by the page's rename and
+delete reports, never by being the only notebook left: a duplicate has
+the same bytes, and writing it over the original would lose it. With no
+evidence the record stops writing.
+
+Pruning reads the original and removes a copy only when the two hold the
+same bytes.
 
 Every copy is watched from launch, not only those opened in that run: a
-restored tab or a recent opens a copy without going through `open`.
+restored tab or a recent opens a copy without going through `open`. Only
+those that differ are synced then; the rest when a page shows them, so
+launch and each return don't read every original.

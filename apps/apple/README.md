@@ -78,18 +78,34 @@ under **Always Open With**. There are three cases:
 - Any other file opens as a working copy in `Application Support/Opened
   Files`, a mount the server has and the sidebar doesn't list.
   `OpenedFiles.swift` writes each save back to the original with a file
-  coordinator: when the copy's directory changes, after the background
-  save, when the app becomes active, and on open.
+  coordinator.
 
-When both sides changed, the copy's content is saved in the app's folder
-as `<name> (edited in Ganymede).ipynb` and the original's replaces the
-copy. Renaming in the app renames only the copy. A cell can't read files
+A copy syncs when its directory changes, when it is opened or a page or
+editor comes to show it, and, if it is shown or differs from its
+original's last known bytes, when the app becomes active or goes to the
+background (after the pages' and editors' saves). At launch only those
+that differ sync. At most four sync at once.
+
+The copy is followed on evidence: its path, its inode (which a rename
+keeps) and the page's reports of renames and deletes, which `KernelHost`
+passes on. A copy that can't be found that way is detached: nothing more
+is written to its original until that is opened again. Another notebook
+beside it is never taken to be the copy.
+
+The bytes of a write to an original are kept in `Opened Files Pending`,
+beside the index, until the write is recorded, so a cut write is
+finished and not taken for someone else's change. When both sides
+changed, the copy's content is saved in the app's folder as
+`<name> (edited in Ganymede).ipynb` and the original's replaces the copy,
+swapped in atomically so a save made meanwhile is kept too. Renaming in
+the app renames only the copy. A cell can't read files
 next to the original, since iOS grants only the one file; add its folder
 with **Add Folder…** for that. The [app's guide](../../docs/app.md#opening-notebooks-from-files-and-mail)
 has what a person sees.
 
 `-UITesting --uitest-open-file <path>` hands the app a file once at
-launch, as Files does.
+launch, as Files does, and `--uitest-open-file-on-return <path>` when it
+comes back from the background.
 
 ## Crash reports
 

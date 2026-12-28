@@ -69,6 +69,9 @@ enum UITestHarness {
         /// `--uitest-open-file <path>`: opens that file once at launch, as
         /// if Files had handed it over (#1409).
         var openFilePath: String? = nil
+        /// `--uitest-open-file-on-return <path>`: opens that file once, when
+        /// the app comes back from the background (#1409).
+        var openFileOnReturnPath: String? = nil
         let suiteName: String
 
         var configDirectory: URL {
@@ -144,6 +147,7 @@ enum UITestHarness {
             dropsSceneTabs: arguments.contains("--uitest-drop-scene-tabs"),
             latePark: latePark,
             openFilePath: value(after: "--uitest-open-file"),
+            openFileOnReturnPath: value(after: "--uitest-open-file-on-return"),
             suiteName: "com.ganymede-server.Ganymede.uitesting.\(digest)"
         )
     }
@@ -292,6 +296,8 @@ enum UITestHarness {
         private var consumedInitialOpen = false
         private var consumedInitialWindowSize = false
         private var consumedOpenFile = false
+        private var wentToBackground = false
+        private var consumedOpenFileOnReturn = false
 
         init(config: Config) {
             self.config = config
@@ -331,6 +337,21 @@ enum UITestHarness {
             defer { lock.unlock() }
             guard !consumedOpenFile, let path = config.openFilePath else { return nil }
             consumedOpenFile = true
+            return path
+        }
+
+        func noteBackground() {
+            lock.lock()
+            defer { lock.unlock() }
+            wentToBackground = true
+        }
+
+        func takeOpenFileOnReturnPath() -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard wentToBackground, !consumedOpenFileOnReturn, let path = config.openFileOnReturnPath
+            else { return nil }
+            consumedOpenFileOnReturn = true
             return path
         }
 
@@ -479,6 +500,14 @@ enum UITestHarness {
 
     static func takeOpenFileURL() -> URL? {
         runtime?.takeOpenFilePath().map { URL(fileURLWithPath: $0, isDirectory: false) }
+    }
+
+    static func noteBackground() {
+        runtime?.noteBackground()
+    }
+
+    static func takeOpenFileOnReturnURL() -> URL? {
+        runtime?.takeOpenFileOnReturnPath().map { URL(fileURLWithPath: $0, isDirectory: false) }
     }
 
     @MainActor
@@ -644,6 +673,8 @@ enum UITestHarness {
     static func takeInitialOpenRelativePath() -> String? { nil }
     static func takeInitialWindowSize() -> CGSize? { nil }
     static func takeOpenFileURL() -> URL? { nil }
+    static func noteBackground() {}
+    static func takeOpenFileOnReturnURL() -> URL? { nil }
     @MainActor static func applyAppearance() {}
     static let hardwareKeyboard = false
     static let phoneAppCommands = false

@@ -2015,7 +2015,12 @@ final class AppModel {
                     }
                 }
             },
-            save: save
+            save: {
+                await save()
+                // An editor's save of an opened file's copy goes to its
+                // original while the task is still held (#1409).
+                await OpenedFiles.shared.writeBack(open: [])
+            }
         )
     }
 

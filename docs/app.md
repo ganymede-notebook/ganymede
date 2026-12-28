@@ -229,22 +229,31 @@ notebooks, hold a notebook in Files, tap **Get Info**, and pick it under
   Ganymede opens a working copy and writes each save back to the
   original. Opening the same file again uses the same copy.
 
+When you open several files at once, the last one asked for shows; open
+another from Files again to see it.
+
 If the original changed somewhere else and the copy changed too, neither
 is lost: your edits are saved in the Ganymede folder as
 `<name> (edited in Ganymede).ipynb`, the opened notebook takes the
 original's version, and Ganymede tells you both places. If the original
-can't be reached or written, Ganymede keeps your edits, tells you, and
-tries again when the notebook is next saved or opened, or the app comes
-back to the front.
+can't be reached or written, or is in Recently Deleted, Ganymede keeps
+your edits, tells you, and tries again when the notebook is next saved or
+opened, or the app comes back to the front. A change made to the original
+elsewhere shows up when the notebook does.
 
 Renaming the notebook in Ganymede renames only the working copy. The
-original keeps its name.
+original keeps its name. Delete the working copy, or move it to another
+folder, and nothing more is written to the original; opening the original
+again starts a new copy. If Ganymede can't tell which notebook is its
+copy, and another notebook beside it has edits, it copies that one to the
+Ganymede folder and tells you.
 
 Ganymede may use only the file you opened, so a cell can't read other
 files next to the original. To do that, add their folder with **Add
 Folder…** and open the notebook from there. A working copy you haven't
-opened for 30 days is removed once it matches its original, unless it is
-in your recents or would be reopened.
+opened from Files or Mail for 30 days is removed if its original, read
+then, holds the same bytes, unless it is in your recents or would be
+reopened.
 
 ### Kernels on another machine
 

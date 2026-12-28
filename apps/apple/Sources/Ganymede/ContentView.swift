@@ -207,6 +207,8 @@ struct ContentView: View {
     )
     @SceneStorage("ipad.tabs") private var savedIPadTabs = ""
     @State private var didRestoreIPadTabs = false
+    /// Which of several files opened at once shows (#1409).
+    @State private var openOrder = OpenOrder()
     /// Whether this scene's own saved tabs may still arrive (#1225).
     @State private var sceneStart = IPadSceneStart()
     /// This iPad scene's session, for the claim on the last tabs (#1225).
@@ -1394,6 +1396,7 @@ struct ContentView: View {
         // link to open a notebook (#640) or Settings (#494).
         // Or a notebook from Files, Mail or another app (#1409).
         .onOpenURL { openIncoming($0) }
+        .modifier(OpenedFilesShown(paths: openedFilesShownPaths, show: showOpenedFiles))
         // A notebook waiting for another folder's server (#640).
         // The page ready, checked against the folder its server was
         // started on. Only on the transition: a page from before the
@@ -1552,19 +1555,21 @@ struct ContentView: View {
             // Tear down SSH tunnels once background saving finishes so local
             // forwards live only while the app is active (#707).
             if phase == .background, oldPhase != .background {
-                openFiles.saveHidden()
+                let editorSaves = openFiles.saveHidden()
+                UITestHarness.noteBackground()
                 // Open iPad editor tabs are mounted in `IPadTabHost` as
                 // `EditorWindow(document:embeddedInTab: true)`, whose own
                 // `.editorBackgroundSave(document:model:)` coordinates saves
                 // with `UIBackgroundTask` and SSH tunnel teardown (#1066).
                 model.beginBackgroundSave()
-                saveNotebookOnBackground {
+                saveNotebookOnBackground(editorSaves: editorSaves) {
                     model.endBackgroundSave()
                 }
             }
             if phase == .active {
                 model.sceneBecameActive()
                 writeBackOpenedFiles()
+                openUITestFileOnReturn()
                 if isIPadTabbed {
                     for tab in iPadTabStore.livePageTabs {
                         (tab.page.webView?.navigationDelegate as? WebViewCoordinator)?.reloadIfTerminated()
@@ -2458,14 +2463,10 @@ struct ContentView: View {
         return (root, MachineFileSource(id: id, server: server))
     }
 
-    /// The folders the sidebar lists in `place`: this device's, without
-    /// the one opened files' copies are in (#1409).
-    private func listedFolders(in place: Place) -> [FolderMount] {
-        place.isThisDevice ? MountedFolders.listed(model.mountedFolders) : []
-    }
-
-    private func hiddenFolderNames(in place: Place) -> [String] {
-        place.isThisDevice ? model.mountedFolders.filter(\.isHidden).map(\.name) : []
+    /// The folders the sidebar lists in `place`, without the one opened
+    /// files' copies are in (#1409).
+    private func sidebarFolders(in place: Place) -> (listed: [FolderMount], hidden: [String]) {
+        MountedFolders.sidebar(model.mountedFolders, thisDevice: place.isThisDevice)
     }
 
     /// The sidebar of both layouts; a progress view for a machine until the
@@ -2481,8 +2482,8 @@ struct ContentView: View {
             IPadSidebar(
                 folder: scope.folder,
                 fileSource: scope.source,
-                mountedFolders: listedFolders(in: activePlace),
-                hiddenFolders: hiddenFolderNames(in: activePlace),
+                mountedFolders: sidebarFolders(in: activePlace).listed,
+                hiddenFolders: sidebarFolders(in: activePlace).hidden,
                 onAddFolder: activePlace.isThisDevice ? {
                     pickPurpose = .openFolder
                     picking = true
@@ -2949,7 +2950,7 @@ struct ContentView: View {
         iPadTabStore.restore(
             from: restored,
             places: Set(model.places.map(\.place)),
-            folders: model.mountedFolders.map(\.name))
+            folders: MountedFolders.restorableFolderNames(model.mountedFolders))
     }
 
     private func restoreArrivedIPadTabs(_ saved: String) {
@@ -3830,13 +3831,40 @@ struct ContentView: View {
 
     /// A file from Files, Mail or another app (#1409): once it, or its
     /// working copy, is in a served folder, it opens as a Shortcut's does.
+    /// Of several at once the last shows, and all go into the recents.
     private func openDocument(_ url: URL) {
+        let ticket = openOrder.ask()
         Task { @MainActor in
             switch await OpenedFiles.shared.open(url, mounts: model.mountTable) {
-            case .success(let file): openFromIntent(file)
+            case .success(let file):
+                RecentNotebookStore.shared.note(file)
+                if openOrder.show(ticket) { openFromIntent(file) }
             case .failure(let error): links.failedToOpen(error)
             }
         }
+    }
+
+    /// What this scene shows of this device, as server paths (#1409).
+    private var openedFilesShownPaths: [String] {
+        OpenedFiles.shownPaths(
+            tabs: isIPadTabbed ? iPadTabStore : nil,
+            page: currentPlace.isThisDevice ? currentPageModel.state.path : nil,
+            editors: openTextFiles)
+    }
+
+    private func openedFiles(_ paths: [String]) -> [URL] {
+        paths.compactMap { model.mountTable.fileURL(for: $0) }
+    }
+
+    private func showOpenedFiles(_ paths: [String]) {
+        let files = openedFiles(paths)
+        guard !files.isEmpty else { return }
+        Task { @MainActor in await OpenedFiles.shared.shown(files) }
+    }
+
+    /// `--uitest-open-file-on-return`, once the app has been away.
+    private func openUITestFileOnReturn() {
+        if let file = UITestHarness.takeOpenFileOnReturnURL() { openIncoming(file) }
     }
 
     /// `--uitest-open-file`, once a launch.
@@ -3939,12 +3967,15 @@ struct ContentView: View {
 
     /// Writes opened files' copies back, and takes changed originals (#1409).
     private func writeBackOpenedFiles() {
-        Task { @MainActor in await OpenedFiles.shared.syncAll() }
+        let shown = openedFiles(openedFilesShownPaths)
+        Task { @MainActor in await OpenedFiles.shared.writeBack(open: shown) }
     }
 
     /// Saves open notebook(s) before iOS suspends the scene (#808), then
     /// writes opened files back to their originals (#1409).
-    private func saveNotebookOnBackground(after: @escaping @MainActor () -> Void = {}) {
+    private func saveNotebookOnBackground(
+        editorSaves: [Task<Void, Never>] = [], after: @escaping @MainActor () -> Void = {}
+    ) {
         let pagesToSave: [PageModel]
         if isIPadTabbed {
             pagesToSave = iPadTabStore.pageTabsForBackgroundSave(requireWebView: true).map(\.page)
@@ -3984,7 +4015,7 @@ struct ContentView: View {
                 }
             }
             complete()
-            await OpenedFiles.shared.syncAll()
+            await OpenedFiles.shared.writeBack(open: openedFiles(openedFilesShownPaths), after: editorSaves)
             finish()
         }
     }
@@ -4126,6 +4157,19 @@ private struct FolderErrorAlert: ViewModifier {
 #endif
 
 #if os(iOS)
+/// Tells `show` which paths came to be shown (#1409), so an opened file's
+/// copy takes what its original holds by now.
+private struct OpenedFilesShown: ViewModifier {
+    var paths: [String]
+    var show: @MainActor ([String]) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: paths, initial: true) { old, new in
+            show(OpenedFiles.appeared(old: old, new: new))
+        }
+    }
+}
+
 /// Presents `OpenedFiles.message` (#1409), as `FolderErrorAlert` does the
 /// folder errors.
 private struct OpenedFilesAlert: ViewModifier {

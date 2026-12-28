@@ -34,5 +34,62 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
             waitUntil(timeout: 30) { cellCount() == 2 },
             "The original never got the new cell")
     }
+
+    func testAFileInTheServedFolderOpensThere() throws {
+        let state = temporaryDirectory("state")
+        let file = try writeNotebook(
+            relativePath: "inside.ipynb", in: rootDir, cells: [codeCell("console.log('inside-cell');")])
+        launchApp(extraArguments: ["--uitest-state", state.path, "--uitest-open-file", file.path])
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("inside-cell", timeout: 25)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: state.appendingPathComponent("Opened Files.json").path),
+            "No working copy of a file the server already has")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rootDir.appendingPathComponent("inside 2.ipynb").path))
+    }
+
+    func testAReadOnlyFileIsCopiedAndSaysSo() throws {
+        let elsewhere = temporaryDirectory("readonly")
+        let original = try writeNotebook(
+            relativePath: "locked.ipynb", in: elsewhere, cells: [codeCell("console.log('locked-cell');")])
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: original.path)
+        launchApp(extraArguments: ["--uitest-open-file", original.path])
+        let alert = app.alerts["Opened Files"]
+        waitFor(alert, timeout: 35)
+        alert.buttons["OK"].tap()
+        waitForTextInWebView("locked-cell", timeout: 35)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rootDir.appendingPathComponent("locked.ipynb").path))
+    }
+
+    func testAnInboxFileIsMovedToTheAppFolder() throws {
+        let inbox = rootDir.appendingPathComponent("Inbox", isDirectory: true)
+        let handed = try writeNotebook(
+            relativePath: "mail.ipynb", in: inbox, cells: [codeCell("console.log('mail-cell');")])
+        launchApp(extraArguments: ["--uitest-open-file", handed.path])
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("mail-cell", timeout: 25)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: handed.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rootDir.appendingPathComponent("mail.ipynb").path))
+    }
+
+    func testAFileOpensWhileTheAppRuns() throws {
+        let elsewhere = temporaryDirectory("running")
+        let original = try writeNotebook(
+            relativePath: "later.ipynb", in: elsewhere, cells: [codeCell("console.log('later-cell');")])
+        launchApp(extraArguments: ["--uitest-open-file-on-return", original.path])
+        waitFor(app.webViews.firstMatch, timeout: 35)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15) || app.wait(for: .runningBackgroundSuspended, timeout: 15))
+        app.activate()
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("later-cell", timeout: 25)
+    }
+
+    private func temporaryDirectory(_ name: String) -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ganymede-\(name)-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
 }
 #endif

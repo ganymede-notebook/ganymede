@@ -32,6 +32,18 @@ final class KernelHost: NSObject {
     /// uses `WidgetNotebooks.shared()`.
     private let widgetCopies: WidgetNotebooks?
     private weak var ui: WKWebView?
+    /// Told of the page's renames and deletes, as local paths, so opened
+    /// files' copies are followed (#1409). Replaced in tests.
+    var fileMoved: @MainActor (String, String) -> Void = { old, new in
+        #if os(iOS)
+        OpenedFiles.shared.moved(from: old, to: new)
+        #endif
+    }
+    var fileDeleted: @MainActor (String) -> Void = { path in
+        #if os(iOS)
+        OpenedFiles.shared.deleted(path)
+        #endif
+    }
     private var pageURL: URL?
     /// The permission ledger's prompt (#383); the bridge holds it weakly.
     let prompter: AppLedgerPrompter
@@ -382,6 +394,7 @@ final class KernelHost: NSObject {
         }
         WidgetCleanup.copiesMoved(from: old, to: new, copies: widgetCopies)
         kernels.moved(from: old, to: new)
+        fileMoved(old, new)
     }
 
     /// A file or folder was deleted: drop its published widgets and any
@@ -397,6 +410,7 @@ final class KernelHost: NSObject {
         device.notebookDeleted(resolved)
         WidgetCleanup.copiesDeleted(path: resolved, copies: widgetCopies)
         kernels.deleted(resolved)
+        fileDeleted(resolved)
     }
 
     static func isMutablePath(_ resolved: String, notebookRoot: URL?, mountTable: MountTable? = nil) -> Bool {

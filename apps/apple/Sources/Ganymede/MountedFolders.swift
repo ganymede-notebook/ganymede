@@ -183,6 +183,20 @@ enum MountedFolders {
             url: directory, isAppFolder: false, isHidden: true)
     }
 
+    /// What a sidebar of this device, or else of a machine, is given: the
+    /// folders it lists, and the names of those whose files its Find leaves
+    /// out.
+    static func sidebar(_ folders: [FolderMount], thisDevice: Bool) -> (listed: [FolderMount], hidden: [String]) {
+        guard thisDevice else { return ([], []) }
+        return (listed(folders), folders.filter(\.isHidden).map(\.name))
+    }
+
+    /// The folders restored iPad tabs may be in: every mounted one, listed
+    /// or not.
+    static func restorableFolderNames(_ folders: [FolderMount]) -> [String] {
+        folders.map(\.name)
+    }
+
     /// The folders the sidebar lists and counts.
     static func listed(_ folders: [FolderMount]) -> [FolderMount] {
         folders.filter { !$0.isHidden }
