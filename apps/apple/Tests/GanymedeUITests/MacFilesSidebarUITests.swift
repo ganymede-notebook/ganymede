@@ -166,10 +166,11 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         waitForTextInWebView("Zeta notebook prose", timeout: 25)
     }
 
-    /// Settings › Appearance's Sidebar size (#1451) reaches the open window's
-    /// sidebar. At the largest size the texts in its tabs, the fields and the
-    /// place menu are larger, everything stays inside it, and the row of tabs
-    /// stops growing early. Use Default Size brings the first sizes back.
+    /// The interface's text size in Settings › Appearance (#1451) reaches the
+    /// open window's sidebar. At the largest size the texts in its tabs, the
+    /// fields and the place menu are larger, everything stays inside it, and
+    /// the row of tabs stops growing early. Use Default Size brings the first
+    /// sizes back.
     func testTheSidebarFollowsItsTextSize() throws {
         try writeNotebook(relativePath: "A notebook with a very long name.ipynb", cells: [markdownCell("Long name")])
         // The place menu shows only beside another place, and the Find tab
@@ -287,7 +288,7 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         element.label.isEmpty ? element.value as? String ?? "" : element.label
     }
 
-    /// Settings › Appearance, scrolled to the Sidebar size.
+    /// Settings › Appearance, scrolled to the interface's text size.
     private func sizeStepper() -> XCUIElement {
         app.typeKey(",", modifierFlags: .command)
         let window = app.windows.containing(.any, identifier: "interface-text-size").firstMatch

@@ -737,6 +737,11 @@ targets:
       - path: Sources/Ganymede/Terminal/TerminalTarget.swift
       - path: Sources/Ganymede/PanelController.swift
       - path: Sources/Ganymede/InspectorController.swift
+      # The inspector, which follows the interface's text size (#1451), and
+      # what it takes from other files.
+      - path: Sources/Ganymede/Inspector.swift
+      - path: Sources/Ganymede/FillButton.swift
+      - path: Sources/Ganymede/Pasteboard.swift
       - path: Sources/Ganymede/AgentInspector.swift
       - path: Sources/Ganymede/AgentMarkdown.swift
       # The agent panel's text size (#1445).
@@ -947,6 +952,11 @@ targets:
       - path: Sources/Ganymede/Terminal/TerminalTarget.swift
       - path: Sources/Ganymede/PanelController.swift
       - path: Sources/Ganymede/InspectorController.swift
+      # The inspector, which follows the interface's text size (#1451), and
+      # what it takes from other files.
+      - path: Sources/Ganymede/Inspector.swift
+      - path: Sources/Ganymede/FillButton.swift
+      - path: Sources/Ganymede/Pasteboard.swift
       - path: Sources/Ganymede/AgentInspector.swift
       - path: Sources/Ganymede/AgentMarkdown.swift
       # The agent panel's text size (#1445).

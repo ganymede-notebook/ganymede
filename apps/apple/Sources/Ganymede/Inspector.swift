@@ -17,6 +17,9 @@ struct Inspector: View {
     var toggleFill: () -> Void = {}
     /// The width when a drag of the leading edge began.
     @State private var dragStart: Double?
+    /// The interface's text size (#1451), for the tab picker and Variables.
+    /// The Agent tab has its own (`AgentFonts`), so nothing here may reach it.
+    @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
 
     var body: some View {
         HStack(spacing: 0) {
@@ -30,10 +33,12 @@ struct Inspector: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    .interfaceControlSize()
                     .accessibilityIdentifier("inspector-tab-picker")
                     FillButton(fills: fills, area: "inspector", action: toggleFill)
                 }
                 .padding(8)
+                .followingInterfaceSize($fonts)
                 Divider()
                 switch inspector.tab {
                 case .variables:
@@ -42,6 +47,7 @@ struct Inspector: View {
                             toggleFill()
                         }
                     })
+                    .followingInterfaceSize($fonts)
                 case .agent:
                     AgentInspectorView(page: page, agent: page.agent, onJump: fills ? toggleFill : {})
                 }
@@ -94,8 +100,12 @@ struct FoldedStrip: View {
 
     let items: [Item]
     let axis: Axis
+    /// The interface's text size (#1451), which a column of icons follows.
+    /// A row, over or under the bottom panel, keeps its own.
+    @State private var chosen = InterfaceFonts(setting: CodeFont.setting)
 
     var body: some View {
+        let fonts = axis == .vertical ? chosen : InterfaceFonts()
         let layout = axis == .vertical
             ? AnyLayout(VStackLayout(spacing: 4))
             : AnyLayout(HStackLayout(spacing: 4))
@@ -104,7 +114,8 @@ struct FoldedStrip: View {
                 Button(action: item.action) {
                     if axis == .vertical {
                         Image(systemName: item.systemImage)
-                            .frame(width: 20, height: 20)
+                            .interfaceText()
+                            .frame(width: fonts.length(20), height: fonts.length(20))
                     } else {
                         Label(item.title, systemImage: item.systemImage)
                             .lineLimit(1)
@@ -120,9 +131,13 @@ struct FoldedStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("folded-strip")
         .padding(4)
-        .frame(width: axis == .vertical ? Self.thickness : nil, height: axis == .horizontal ? Self.thickness : nil)
+        .frame(
+            width: axis == .vertical ? fonts.length(Self.thickness) : nil,
+            height: axis == .horizontal ? Self.thickness : nil
+        )
         .frame(maxWidth: axis == .horizontal ? .infinity : nil, maxHeight: axis == .vertical ? .infinity : nil,
                alignment: .topLeading)
+        .followingInterfaceSize(axis == .vertical ? $chosen : .constant(InterfaceFonts()))
     }
 }
 
@@ -256,7 +271,7 @@ struct VariablesInspector: View {
         } else if let variables, variables.state == "ready", (!variables.rows.isEmpty || !pinned.isEmpty) {
             let list = List {
                 if !pinned.isEmpty {
-                    Section("Pinned") {
+                    Section {
                         ForEach(pinned) { entry in
                             PinnedVariableBlock(
                                 entry: entry,
@@ -273,6 +288,9 @@ struct VariablesInspector: View {
                                 onUnpin: { page.run("unpin-variable", arg: entry.id) }
                             )
                         }
+                    } header: {
+                        Text("Pinned")
+                            .interfaceHeader()
                     }
                 }
                 if !variables.rows.isEmpty {
@@ -388,6 +406,7 @@ private struct VariablesHiddenFunctionsEmpty: View {
 }
 
 private struct VariablesControlsBar: View {
+    @Environment(\.interfaceFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     let focusPath: [String]
@@ -443,12 +462,12 @@ private struct VariablesControlsBar: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.caption)
+                .font(fonts.font(.caption))
                 .foregroundStyle(.secondary)
                 #if os(iOS)
                 .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
                 #else
-                .frame(minWidth: 22, minHeight: 22)
+                .frame(minWidth: fonts.length(22), minHeight: fonts.length(22))
                 #endif
                 .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
@@ -460,11 +479,13 @@ private struct VariablesControlsBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 5) {
+        // A size wraps what the row has no room for.
+        let bar = fonts.rowLayout(spacing: 5)
+        return VStack(spacing: 0) {
+            bar {
                 HStack(spacing: 4) {
                     Image(systemName: "line.3.horizontal.decrease")
-                        .font(.caption2)
+                        .font(fonts.font(.caption2))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     TextField(
@@ -472,7 +493,7 @@ private struct VariablesControlsBar: View {
                         text: $filterText
                     )
                     .textFieldStyle(.plain)
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -487,7 +508,7 @@ private struct VariablesControlsBar: View {
                             sendFilter("")
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
+                                .font(fonts.font(.caption2))
                                 .foregroundStyle(.secondary)
                                 #if os(iOS)
                                 .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
@@ -501,6 +522,7 @@ private struct VariablesControlsBar: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                .interfaceFills(minimum: fonts.length(60))
 
                 if isFocusedCollection {
                     Menu {
@@ -521,13 +543,14 @@ private struct VariablesControlsBar: View {
                         }
                     } label: {
                         Text(collectionSortLabel)
-                            .font(.caption)
+                            .font(fonts.font(.caption))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
                             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                     }
+                    .interfaceControlSize()
                     .accessibilityLabel("Sort \(focusPath.last ?? "collection")")
                 } else {
                     Menu {
@@ -537,20 +560,21 @@ private struct VariablesControlsBar: View {
                         Button("Size") { onQuery(PageState.variableQueryRequest(rootSort: "size")) }
                     } label: {
                         Text(rootSortLabel)
-                            .font(.caption)
+                            .font(fonts.font(.caption))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
                             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                     }
+                    .interfaceControlSize()
                     .accessibilityLabel("Sort variables")
 
                     Button {
                         onQuery(PageState.variableQueryRequest(hideFunctions: !hideFunctions))
                     } label: {
                         Text("ƒ")
-                            .font(.system(.caption, design: .monospaced))
+                            .font(fonts.font(.caption, design: .monospaced))
                             .italic()
                             .fontWeight(fnToggle.isActive ? .semibold : .regular)
                             .foregroundStyle(
@@ -561,7 +585,7 @@ private struct VariablesControlsBar: View {
                             #if os(iOS)
                             .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
                             #else
-                            .frame(minWidth: 22, minHeight: 22)
+                            .frame(minWidth: fonts.length(22), minHeight: fonts.length(22))
                             #endif
                             .background(
                                 fnToggle.isActive
@@ -621,13 +645,14 @@ private struct VariablesControlsBar: View {
 }
 
 private struct VariablesFallbackBanner: View {
+    @Environment(\.interfaceFonts) private var fonts
     let count: Int
     let total: Int
 
     var body: some View {
         VStack(spacing: 0) {
             Text("Filtering/sorting current page only (\(count.formatted()) of \(total.formatted()))")
-                .font(.caption2)
+                .font(fonts.font(.caption2))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
@@ -639,6 +664,7 @@ private struct VariablesFallbackBanner: View {
 }
 
 private struct PinnedVariableBlock: View {
+    @Environment(\.interfaceFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     let entry: PageState.Variables.Pinned
@@ -672,13 +698,13 @@ private struct PinnedVariableBlock: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(entry.expression)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(fonts.font(.caption, design: .monospaced))
                         .fontWeight(.semibold)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Button(action: onUnpin) {
                         Image(systemName: "xmark")
-                            .font(.caption2)
+                            .font(fonts.font(.caption2))
                             .foregroundStyle(.secondary)
                             #if os(iOS)
                             .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
@@ -689,11 +715,11 @@ private struct PinnedVariableBlock: View {
                     .accessibilityLabel("Unpin \(entry.expression)")
                 }
                 Text(error)
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     .foregroundStyle(.primary)
                 if let hint = entry.hint, !hint.isEmpty {
                     Text(hint)
-                        .font(.system(.caption2, design: .monospaced))
+                        .font(fonts.font(.caption2, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -706,14 +732,14 @@ private struct PinnedVariableBlock: View {
         } else {
             HStack(spacing: 6) {
                 ProgressView()
-                    .controlSize(.mini)
+                    .controlSize(fonts.controlSize(.mini))
                 Text(entry.expression)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(fonts.font(.callout, design: .monospaced))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Button(action: onUnpin) {
                     Image(systemName: "xmark")
-                        .font(.caption2)
+                        .font(fonts.font(.caption2))
                         .foregroundStyle(.secondary)
                         #if os(iOS)
                         .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
@@ -728,6 +754,7 @@ private struct PinnedVariableBlock: View {
 }
 
 private struct VariablesEvalBar: View {
+    @Environment(\.interfaceFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     let supported: Bool
@@ -758,7 +785,7 @@ private struct VariablesEvalBar: View {
             Divider()
             if !supported {
                 Text("Read-only expression bar is unavailable for this kernel.")
-                    .font(.caption2)
+                    .font(fonts.font(.caption2))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
@@ -771,12 +798,12 @@ private struct VariablesEvalBar: View {
                 }
                 HStack(spacing: 5) {
                     Text("❯")
-                        .font(.system(.caption, design: .monospaced))
+                        .font(fonts.font(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     TextField("Inspect expression (read-only)…", text: $expression)
                         .textFieldStyle(.plain)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(fonts.font(.caption, design: .monospaced))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -795,7 +822,7 @@ private struct VariablesEvalBar: View {
                         .onKeyPress(.escape) { handleEscape() }
                     Button("Run") { submit() }
                         .buttonStyle(.plain)
-                        .font(.caption.weight(.semibold))
+                        .font(fonts.font(.caption, weight: .semibold))
                         .foregroundStyle(appTheme.color(.onAccent, for: colorScheme))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -817,18 +844,19 @@ private struct VariablesEvalBar: View {
     @ViewBuilder
     private func evalDrawer(_ result: PageState.Variables.EvalResult) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+            InterfaceRowStack(spacing: 6) {
                 Text(drawerTitle(for: result))
-                    .font(.caption2.weight(.semibold))
+                    .font(fonts.font(.caption2, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
-                Spacer(minLength: 4)
+                    .interfaceFills()
+                if fonts.size == nil { Spacer(minLength: 4) }
                 if result.kind == "result", let rootRow = result.rows?.first {
                     Button {
                         onExpand(rootRow)
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption2)
+                            .font(fonts.font(.caption2))
                             .foregroundStyle(.secondary)
                             #if os(iOS)
                             .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
@@ -844,7 +872,7 @@ private struct VariablesEvalBar: View {
                         onPin(result.expression)
                     }
                     .buttonStyle(.plain)
-                    .font(.caption.weight(.medium))
+                    .font(fonts.font(.caption, weight: .medium))
                     .foregroundStyle(
                         alreadyPinned
                             ? Color.secondary
@@ -857,7 +885,7 @@ private struct VariablesEvalBar: View {
                     onDismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption2)
+                        .font(fonts.font(.caption2))
                         .foregroundStyle(.secondary)
                         #if os(iOS)
                         .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
@@ -870,9 +898,9 @@ private struct VariablesEvalBar: View {
             if result.kind == "loading" {
                 HStack(spacing: 6) {
                     ProgressView()
-                        .controlSize(.mini)
+                        .controlSize(fonts.controlSize(.mini))
                     Text("Evaluating \(result.expression)…")
-                        .font(.system(.caption, design: .monospaced))
+                        .font(fonts.font(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -900,15 +928,15 @@ private struct VariablesEvalBar: View {
                         }
                     }
                 }
-                .frame(maxHeight: 160)
+                .frame(maxHeight: fonts.capped(at: 20).length(160))
             } else if result.kind == "error" {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(result.message ?? "Evaluation failed.")
-                        .font(.caption)
+                        .font(fonts.font(.caption))
                         .foregroundStyle(.primary)
                     if let hint = result.hint, !hint.isEmpty {
                         Text(hint)
-                            .font(.system(.caption2, design: .monospaced))
+                            .font(fonts.font(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -998,6 +1026,7 @@ private struct VariablesEvalBar: View {
 }
 
 private struct VariablesBreadcrumbs: View {
+    @Environment(\.interfaceFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     let path: [String]
@@ -1031,13 +1060,13 @@ private struct VariablesBreadcrumbs: View {
                             }
                         }
                     }
-                    .font(.system(.caption, design: .monospaced))
+                    .font(fonts.font(.caption, design: .monospaced))
                     .padding(.leading, 10)
                     .padding(.vertical, 6)
                 }
                 Button(action: onExpand) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption2)
+                        .font(fonts.font(.caption2))
                         .foregroundStyle(.secondary)
                         #if os(iOS)
                         .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
@@ -1058,18 +1087,40 @@ private struct VariablesBreadcrumbs: View {
     }
 }
 
-private struct VariableRow: View {
+struct VariableRow: View {
+    @Environment(\.interfaceFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     let row: PageState.Variables.Row
-    var allowFocus = true
+    let allowFocus: Bool
     let toggle: () -> Void
     let focus: () -> Void
-    var onExpand: (() -> Void)? = nil
-    var onUnpin: (() -> Void)? = nil
+    let onExpand: (() -> Void)?
+    let onUnpin: (() -> Void)?
     #if os(macOS)
-    @State private var hovered = false
+    @State private var hovered: Bool
     #endif
+
+    /// `hovered` is for tests, which have no pointer.
+    init(
+        row: PageState.Variables.Row,
+        allowFocus: Bool = true,
+        toggle: @escaping () -> Void,
+        focus: @escaping () -> Void,
+        onExpand: (() -> Void)? = nil,
+        onUnpin: (() -> Void)? = nil,
+        hovered: Bool = false
+    ) {
+        self.row = row
+        self.allowFocus = allowFocus
+        self.toggle = toggle
+        self.focus = focus
+        self.onExpand = onExpand
+        self.onUnpin = onUnpin
+        #if os(macOS)
+        _hovered = State(initialValue: hovered)
+        #endif
+    }
 
     private var canFocus: Bool { allowFocus && row.expandable }
 
@@ -1077,7 +1128,7 @@ private struct VariableRow: View {
         #if os(iOS)
         IPadLayout.minimumTouchTarget
         #else
-        14
+        fonts.length(14)
         #endif
     }
 
@@ -1099,78 +1150,11 @@ private struct VariableRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 5) {
-            disclosure
-                .padding(.leading, CGFloat(row.depth) * 12)
-            HStack(alignment: .center, spacing: 5) {
-                Text(row.name)
-                    .font(.system(.callout, design: .monospaced))
-                    .foregroundStyle(row.entryKind == "index" ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if row.entryKind == "map-entry" {
-                    Text("→")
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                Text(row.shownValue)
-                    .font(.system(.callout, design: .monospaced))
-                    .italic(row.tone == "null" || row.tone == "function")
-                    .foregroundStyle(valueColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let badge = row.badge, !badge.isEmpty {
-                    Text(badge)
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                if canFocus { focus() }
-            }
-            #if os(macOS)
-            if hovered && canFocus {
-                Button(action: focus) {
-                    Image(systemName: "scope")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Focus \(row.name)")
-                .accessibilityLabel("Focus \(row.name)")
-            }
-            if hovered, let onExpand {
-                Button(action: onExpand) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Open \(row.name) in modal")
-                .accessibilityLabel("Open \(row.name) in modal")
-            }
-            #endif
-            if let onUnpin {
-                Button(action: onUnpin) {
-                    Image(systemName: "xmark")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        #if os(iOS)
-                        .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
-                        .contentShape(Rectangle())
-                        #endif
-                }
-                .buttonStyle(.plain)
-                .help("Unpin \(row.name)")
-                .accessibilityLabel("Unpin \(row.name)")
+        Group {
+            if fonts.size == nil {
+                singleLine
+            } else {
+                wrapped
             }
         }
         #if os(macOS)
@@ -1196,6 +1180,150 @@ private struct VariableRow: View {
         .help(tooltip)
     }
 
+    /// The row while no size is set.
+    private var singleLine: some View {
+        HStack(alignment: .center, spacing: 5) {
+            disclosure
+                .padding(.leading, CGFloat(row.depth) * fonts.depthIndent)
+            HStack(alignment: .center, spacing: 5) {
+                name
+                entryArrow
+                value
+                countBadge
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                if canFocus { focus() }
+            }
+            #if os(macOS)
+            if hovered && canFocus { focusButton }
+            if hovered, let onExpand { expandButton(onExpand) }
+            #endif
+            if let onUnpin { unpinButton(onUnpin) }
+        }
+    }
+
+    /// The row at a set size, indented as far as it has room for: the chevron
+    /// stays on the name's line, and the value and badge wrap under them.
+    /// The hover buttons lie over the row's end, so they never change its
+    /// height.
+    private var wrapped: some View {
+        HStack(alignment: .center, spacing: 5) {
+            InterfaceWrapLayout(spacing: 5) {
+                HStack(alignment: .center, spacing: 5) {
+                    disclosure
+                        .anchorPreference(key: VariableRowParts.self, value: .bounds) { ["chevron": $0] }
+                    name
+                        .anchorPreference(key: VariableRowParts.self, value: .bounds) { ["name": $0] }
+                    entryArrow
+                }
+                value
+                    .interfaceFills(minimum: fonts.length(40))
+                countBadge
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                if canFocus { focus() }
+            }
+            .overlay(alignment: .topTrailing) {
+                #if os(macOS)
+                if hovered && (canFocus || onExpand != nil) {
+                    HStack(spacing: 5) {
+                        if canFocus { focusButton }
+                        if let onExpand { expandButton(onExpand) }
+                    }
+                    .padding(.horizontal, 4)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 4))
+                    .anchorPreference(key: VariableRowParts.self, value: .bounds) { ["buttons": $0] }
+                }
+                #endif
+            }
+            if let onUnpin { unpinButton(onUnpin) }
+        }
+        .modifier(InterfaceIndent(depth: row.depth, room: 50))
+    }
+
+    private var name: some View {
+        Text(row.name)
+            .font(fonts.font(.callout, design: .monospaced))
+            .foregroundStyle(row.entryKind == "index" ? .secondary : .primary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
+    @ViewBuilder
+    private var entryArrow: some View {
+        if row.entryKind == "map-entry" {
+            Text("→")
+                .font(fonts.font(.caption, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var value: some View {
+        Text(row.shownValue)
+            .font(fonts.font(.callout, design: .monospaced))
+            .italic(row.tone == "null" || row.tone == "function")
+            .foregroundStyle(valueColor)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var countBadge: some View {
+        if let badge = row.badge, !badge.isEmpty {
+            Text(badge)
+                .font(fonts.font(.caption2, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                .lineLimit(1)
+                .fixedSize(horizontal: fonts.size == nil, vertical: true)
+        }
+    }
+
+    #if os(macOS)
+    private var focusButton: some View {
+        Button(action: focus) {
+            Image(systemName: "scope")
+                .font(fonts.font(.caption))
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Focus \(row.name)")
+        .accessibilityLabel("Focus \(row.name)")
+    }
+
+    private func expandButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(fonts.font(.caption2))
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Open \(row.name) in modal")
+        .accessibilityLabel("Open \(row.name) in modal")
+    }
+    #endif
+
+    private func unpinButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(fonts.font(.caption2))
+                .foregroundStyle(.secondary)
+                #if os(iOS)
+                .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.plain)
+        .help("Unpin \(row.name)")
+        .accessibilityLabel("Unpin \(row.name)")
+    }
+
     @ViewBuilder
     private var disclosure: some View {
         if row.expandable {
@@ -1203,10 +1331,10 @@ private struct VariableRow: View {
                 Group {
                     if row.loading == true {
                         ProgressView()
-                            .controlSize(.mini)
+                            .controlSize(fonts.controlSize(.mini))
                     } else {
                         Image(systemName: row.expanded ? "chevron.down" : "chevron.right")
-                            .font(.caption)
+                            .font(fonts.font(.caption))
                     }
                 }
                 #if os(iOS)
@@ -1225,18 +1353,20 @@ private struct VariableRow: View {
 }
 
 private struct VariablePagerRow: View {
+    @Environment(\.interfaceFonts) private var fonts
     let pager: PageState.Variables.Pager
     let depth: Int
     let disabled: Bool
     let onPage: (Int, Int?) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        InterfaceRowStack(spacing: 6) {
             Text(pager.rangeLabel)
-                .font(.system(.caption, design: .monospaced))
+                .font(fonts.font(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
+                .lineLimit(fonts.size == nil ? 1 : nil)
+                .interfaceFills()
+            if fonts.size == nil { Spacer(minLength: 4) }
             VariablePagerNav(
                 pager: pager,
                 label: pager.path.last ?? "items",
@@ -1244,11 +1374,12 @@ private struct VariablePagerRow: View {
                 onPage: onPage
             )
         }
-        .padding(.leading, CGFloat(depth) * 12)
+        .modifier(InterfaceIndent(depth: depth, room: 70))
     }
 }
 
-private struct VariablesFooterPager: View {
+struct VariablesFooterPager: View {
+    @Environment(\.interfaceFonts) private var fonts
     private static let pageSizes = [25, 50, 100]
 
     let pager: PageState.Variables.Pager
@@ -1256,21 +1387,39 @@ private struct VariablesFooterPager: View {
     let disabled: Bool
     let onPage: (Int, Int?) -> Void
 
+    init(pager: PageState.Variables.Pager, label: String, disabled: Bool, onPage: @escaping (Int, Int?) -> Void) {
+        self.pager = pager
+        self.label = label
+        self.disabled = disabled
+        self.onPage = onPage
+    }
+
+    /// A borderless menu ignores a font set outside it, so a size is set on
+    /// the label's own text.
+    private var pageSizeLabel: Text {
+        let text = Text(verbatim: "\(pager.pageSize)/pg")
+        return fonts.size == nil ? text : text.font(fonts.font(.caption, design: .monospaced))
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 6) {
+            InterfaceRowStack(spacing: 6) {
                 Text(pager.rangeLabel)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(fonts.font(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Menu("\(pager.pageSize)/pg") {
+                    .lineLimit(fonts.size == nil ? 1 : nil)
+                    .interfaceFills()
+                if fonts.size == nil { Spacer(minLength: 4) }
+                Menu {
                     ForEach(Self.pageSizes, id: \.self) { size in
                         Button("\(size) per page") { onPage(0, size) }
                     }
+                } label: {
+                    pageSizeLabel
                 }
-                .font(.system(.caption, design: .monospaced))
+                .font(fonts.font(.caption, design: .monospaced))
+                .interfaceControlSize()
                 .disabled(disabled)
                 VariablePagerNav(pager: pager, label: label, disabled: disabled, onPage: onPage)
             }
@@ -1282,6 +1431,7 @@ private struct VariablesFooterPager: View {
 }
 
 private struct VariablePagerNav: View {
+    @Environment(\.interfaceFonts) private var fonts
     let pager: PageState.Variables.Pager
     let label: String
     let disabled: Bool
@@ -1293,7 +1443,7 @@ private struct VariablePagerNav: View {
                 onPage((pager.currentPage - 1) * pager.pageSize, pager.pageSize)
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     #if os(iOS)
                     .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
                     .contentShape(Rectangle())
@@ -1304,15 +1454,16 @@ private struct VariablePagerNav: View {
             .accessibilityLabel("Previous page of \(label)")
 
             Text("\(pager.currentPage + 1)/\(pager.totalPages)")
-                .font(.system(.caption, design: .monospaced))
+                .font(fonts.font(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .lineLimit(fonts.size == nil ? nil : 1)
 
             Button {
                 onPage((pager.currentPage + 1) * pager.pageSize, pager.pageSize)
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     #if os(iOS)
                     .frame(minWidth: IPadLayout.minimumTouchTarget, minHeight: IPadLayout.minimumTouchTarget)
                     .contentShape(Rectangle())
@@ -1321,6 +1472,49 @@ private struct VariablePagerNav: View {
             .buttonStyle(.borderless)
             .disabled(disabled || !pager.hasNext)
             .accessibilityLabel("Next page of \(label)")
+        }
+    }
+}
+
+/// Where a variable row's parts are at a set size, for tests.
+struct VariableRowParts: PreferenceKey {
+    static var defaultValue: [String: Anchor<CGRect>] { [:] }
+
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// A plain `HStack` while no size is set, as a `Spacer` in an `AnyLayout`
+/// may stretch the row. A size wraps what doesn't fit. A change between the
+/// two remakes the views, so no text field goes in one.
+private struct InterfaceRowStack<Content: View>: View {
+    @Environment(\.interfaceFonts) private var fonts
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if fonts.size == nil {
+            HStack(spacing: spacing) { content }
+        } else {
+            InterfaceWrapLayout(spacing: spacing) { content }
+        }
+    }
+}
+
+/// A row's indent for its `depth`. At a set size it gives way before the row
+/// has less than `room` (in standard points, scaled) left.
+private struct InterfaceIndent: ViewModifier {
+    let depth: Int
+    let room: CGFloat
+    @Environment(\.interfaceFonts) private var fonts
+
+    func body(content: Content) -> some View {
+        let indent = CGFloat(depth) * fonts.depthIndent
+        if fonts.size == nil {
+            content.padding(.leading, indent)
+        } else {
+            InterfaceIndentLayout(indent: indent, room: fonts.length(room)) { content }
         }
     }
 }
