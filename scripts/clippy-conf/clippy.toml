@@ -1,0 +1,24 @@
+# Only for scripts/clippy-baseline.mjs, which points CLIPPY_CONF_DIR here.
+# Not at the workspace root, so a plain `cargo clippy` stays quiet and the
+# `-D warnings` steps don't turn today's uses into errors (#1378).
+
+# A path that no longer resolves would silently stop being refused, so
+# keep clippy's warning for one (no `allow-invalid`).
+disallowed-methods = [
+    # Written in place: a crash leaves half a file, and a symlink is followed.
+    { path = "std::fs::write", reason = "use ganymede_nbformat::atomic_write, or for a secret what write_private in ganymede-server's auth.rs does, not an in-place write (#74, #172)" },
+    { path = "std::fs::File::create", reason = "use ganymede_nbformat::atomic_write, or for a secret what write_private in ganymede-server's auth.rs does, not an in-place write (#49, #169)" },
+    { path = "tokio::fs::write", reason = "use ganymede_nbformat::atomic_write in spawn_blocking, not an in-place write (#74, #172)" },
+    { path = "tokio::fs::File::create", reason = "use ganymede_nbformat::atomic_write in spawn_blocking, not an in-place write (#49, #169)" },
+    # `copy` writes the destination in place, and truncating does too.
+    { path = "std::fs::copy", reason = "copy into a temporary file and rename it, or use ganymede_nbformat::atomic_write (#74, #169)" },
+    { path = "tokio::fs::copy", reason = "copy into a temporary file and rename it, or use ganymede_nbformat::atomic_write (#74, #169)" },
+    { path = "std::fs::OpenOptions::truncate", reason = "use ganymede_nbformat::atomic_write, or for a secret what write_private in ganymede-server's auth.rs does, not a truncating open (#74, #169)" },
+    { path = "tokio::fs::OpenOptions::truncate", reason = "use ganymede_nbformat::atomic_write in spawn_blocking, not a truncating open (#74, #169)" },
+    # A queue with no bound grows until the process runs out of memory.
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "use tokio::sync::mpsc::channel with a capacity, and say what a full queue does (#436, #472)" },
+    { path = "std::sync::mpsc::channel", reason = "use std::sync::mpsc::sync_channel with a capacity (#579)" },
+    # Counted in test code only, outside a polling loop.
+    { path = "std::thread::sleep", reason = "in a test, poll for the thing itself in a loop with a deadline; a slow runner outlasts a fixed wait. A wait that has to stay ends its line with `// allow-sleep: <reason>` (#520, #1026)" },
+    { path = "tokio::time::sleep", reason = "in a test, poll for the thing itself in a loop with a deadline; a slow runner outlasts a fixed wait. A wait that has to stay ends its line with `// allow-sleep: <reason>` (#832, #1204)" },
+]

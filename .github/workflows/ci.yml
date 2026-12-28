@@ -95,6 +95,10 @@ jobs:
       # No Windows test job (#60); this at least type-checks the Windows
       # process code (job objects) on every PR.
       - run: cargo clippy -p ganymede-kernel-host --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+      # Lints today's code already breaks, held to a count that can only
+      # shrink (#1378, scripts/clippy-baseline.mjs).
+      - run: node --test scripts/clippy-baseline.test.mjs
+      - run: node scripts/clippy-baseline.mjs
       - name: cargo doc (warnings are errors)
         run: cargo doc --workspace --no-deps
         env:

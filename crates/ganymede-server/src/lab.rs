@@ -1231,7 +1231,9 @@ pub fn render_template(template: &str, config: &Value, base_url: &str) -> String
                 continue;
             }
         };
-        let Some(end) = tail.find(close) else {
+        // Searched past the opener: in `{#}` the closer overlaps it, and
+        // slicing between the two panics.
+        let Some(end) = tail.get(2..).and_then(|t| t.find(close)).map(|at| at + 2) else {
             out.push_str(tail);
             return out;
         };
@@ -1294,6 +1296,14 @@ pub(crate) fn html_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closer_overlapping_its_opener_does_not_panic() {
+        for template in ["a{#}b", "a{%}b"] {
+            assert_eq!(render_template(template, &json!({}), "/"), template);
+        }
+        assert_eq!(render_template("a{#}b#}c", &json!({}), "/"), "ac");
+    }
 
     /// A settings file's times, as chrono's `to_rfc3339` wrote them before
     /// the port to jiff.

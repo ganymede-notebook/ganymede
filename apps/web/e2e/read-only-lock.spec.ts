@@ -212,6 +212,8 @@ test('when the server that owns the notebook stops, the other becomes editable a
   await reader.keyboard.press('ControlOrMeta+End');
   await reader.keyboard.type('\n"now editable"');
   await expect(firstCode(reader)).toContainText('now editable');
+  // As below: only the file says the edit was kept (#1406).
+  await expect.poll(() => readFileSync(join(ROOT_DIR, FILE), 'utf8')).toContain('now editable');
   await reader.keyboard.press('Shift+Enter');
   await waitForIdle(reader);
   await expect(reader.locator('.jp-OutputArea-output').first()).toBeVisible();

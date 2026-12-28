@@ -1,0 +1,413 @@
+{
+  "crates/ganymede-api/src/bridge.rs": {
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 2
+  },
+  "crates/ganymede-api/src/kernels.rs": {
+    "let_underscore_must_use": 7
+  },
+  "crates/ganymede-api/src/kernels/handoff.rs": {
+    "disallowed_methods(tokio::time::sleep)": 8
+  },
+  "crates/ganymede-api/src/sessions.rs": {
+    "disallowed_methods(tokio::time::sleep)": 16,
+    "let_underscore_must_use": 8
+  },
+  "crates/ganymede-cli/src/console.rs": {
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-cli/src/info.rs": {
+    "let_underscore_must_use": 19
+  },
+  "crates/ganymede-cli/src/lab.rs": {
+    "disallowed_methods(std::fs::File::create)": 1,
+    "disallowed_methods(std::thread::sleep)": 1,
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-cli/src/lab/extension.rs": {
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-cli/src/main.rs": {
+    "disallowed_methods(std::fs::write)": 1,
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-cli/src/mcp.rs": {
+    "disallowed_methods(std::fs::OpenOptions::truncate)": 1,
+    "disallowed_methods(std::sync::mpsc::channel)": 1,
+    "let_underscore_must_use": 13
+  },
+  "crates/ganymede-cli/src/render.rs": {
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-cli/src/ui.rs": {
+    "disallowed_methods(std::thread::sleep)": 2
+  },
+  "crates/ganymede-cli/src/update.rs": {
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-cli/tests/cli.rs": {
+    "disallowed_methods(std::thread::sleep)": 5
+  },
+  "crates/ganymede-cli/tests/kernels.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2
+  },
+  "crates/ganymede-cli/tests/restart.rs": {
+    "disallowed_methods(std::thread::sleep)": 1,
+    "disallowed_methods(tokio::time::sleep)": 1
+  },
+  "crates/ganymede-cli/tests/runs.rs": {
+    "disallowed_methods(std::thread::sleep)": 1
+  },
+  "crates/ganymede-cli/tests/server.rs": {
+    "disallowed_methods(tokio::time::sleep)": 1
+  },
+  "crates/ganymede-contents/src/fileid.rs": {
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-contents/src/fs.rs": {
+    "let_underscore_must_use": 2,
+    "string_slice": 6
+  },
+  "crates/ganymede-contents/src/multi.rs": {
+    "expect_used": 3,
+    "indexing_slicing": 2
+  },
+  "crates/ganymede-contents/src/paths.rs": {
+    "string_slice": 1
+  },
+  "crates/ganymede-contents/src/trust.rs": {
+    "expect_used": 3,
+    "indexing_slicing": 1,
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-documents/src/depth.rs": {
+    "indexing_slicing": 19,
+    "unreachable": 1
+  },
+  "crates/ganymede-documents/src/merge.rs": {
+    "expect_used": 1
+  },
+  "crates/ganymede-documents/src/room.rs": {
+    "expect_used": 2,
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-documents/src/schema.rs": {
+    "expect_used": 1,
+    "string_slice": 3,
+    "unreachable": 1
+  },
+  "crates/ganymede-documents/tests/rooms.rs": {
+    "disallowed_methods(std::thread::sleep)": 6
+  },
+  "crates/ganymede-engine/src/kernel.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2,
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-exec/src/lib.rs": {
+    "disallowed_methods(std::thread::sleep)": 1,
+    "disallowed_methods(tokio::time::sleep)": 1
+  },
+  "crates/ganymede-ffi/src/lib.rs": {
+    "disallowed_methods(std::sync::mpsc::channel)": 1,
+    "let_underscore_must_use": 9
+  },
+  "crates/ganymede-gateway/src/lib.rs": {
+    "let_underscore_must_use": 6,
+    "string_slice": 1,
+    "unwrap_used": 4
+  },
+  "crates/ganymede-gateway/src/login.rs": {
+    "string_slice": 1
+  },
+  "crates/ganymede-gateway/src/mount.rs": {
+    "indexing_slicing": 2,
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-gateway/tests/mount.rs": {
+    "disallowed_methods(tokio::time::sleep)": 6
+  },
+  "crates/ganymede-gateway/tests/password.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2
+  },
+  "crates/ganymede-gateway/tests/remote.rs": {
+    "disallowed_methods(tokio::time::sleep)": 1
+  },
+  "crates/ganymede-host/src/lib.rs": {
+    "let_underscore_must_use": 4
+  },
+  "crates/ganymede-host/src/tests.rs": {
+    "disallowed_methods(tokio::time::sleep)": 3
+  },
+  "crates/ganymede-kernel-host/src/handoff.rs": {
+    "disallowed_methods(std::thread::sleep)": 1,
+    "indexing_slicing": 1,
+    "let_underscore_must_use": 7
+  },
+  "crates/ganymede-kernel-host/src/kernelspec.rs": {
+    "disallowed_methods(std::fs::copy)": 1
+  },
+  "crates/ganymede-kernel-host/src/process.rs": {
+    "disallowed_methods(std::fs::File::create)": 1,
+    "disallowed_methods(std::sync::mpsc::channel)": 2,
+    "disallowed_methods(std::thread::sleep)": 1,
+    "disallowed_methods(tokio::time::sleep)": 1,
+    "expect_used": 1,
+    "indexing_slicing": 8,
+    "let_underscore_must_use": 10,
+    "string_slice": 7
+  },
+  "crates/ganymede-kernel-host/src/registered.rs": {
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 1,
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-kernel-host/src/session.rs": {
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 1,
+    "disallowed_methods(tokio::time::sleep)": 7,
+    "indexing_slicing": 1,
+    "let_underscore_must_use": 6,
+    "unwrap_used": 2
+  },
+  "crates/ganymede-kernel-host/src/testing.rs": {
+    "indexing_slicing": 11,
+    "let_underscore_must_use": 4,
+    "string_slice": 2,
+    "unwrap_used": 4
+  },
+  "crates/ganymede-kernel-host/src/zmq.rs": {
+    "expect_used": 1,
+    "let_underscore_must_use": 1,
+    "unwrap_used": 1
+  },
+  "crates/ganymede-lsp/src/documents.rs": {
+    "indexing_slicing": 4,
+    "string_slice": 6
+  },
+  "crates/ganymede-lsp/src/lib.rs": {
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 2,
+    "expect_used": 3,
+    "let_underscore_must_use": 12,
+    "string_slice": 7
+  },
+  "crates/ganymede-lsp/src/router.rs": {
+    "indexing_slicing": 2,
+    "unreachable": 1
+  },
+  "crates/ganymede-lsp/src/shadow.rs": {
+    "disallowed_methods(tokio::fs::write)": 1
+  },
+  "crates/ganymede-nbformat/src/atomic.rs": {
+    "let_underscore_must_use": 1,
+    "string_slice": 1
+  },
+  "crates/ganymede-nbformat/src/expect.rs": {
+    "indexing_slicing": 1
+  },
+  "crates/ganymede-nbformat/src/export.rs": {
+    "string_slice": 2
+  },
+  "crates/ganymede-nbformat/src/hash.rs": {
+    "indexing_slicing": 3
+  },
+  "crates/ganymede-nbformat/src/highlight.rs": {
+    "indexing_slicing": 4,
+    "string_slice": 32
+  },
+  "crates/ganymede-nbformat/src/html.rs": {
+    "indexing_slicing": 4,
+    "string_slice": 26
+  },
+  "crates/ganymede-nbformat/src/multiline.rs": {
+    "string_slice": 2
+  },
+  "crates/ganymede-nbformat/src/reader.rs": {
+    "indexing_slicing": 8
+  },
+  "crates/ganymede-nbformat/src/writer.rs": {
+    "expect_used": 5,
+    "string_slice": 4
+  },
+  "crates/ganymede-protocol/src/message.rs": {
+    "expect_used": 1,
+    "indexing_slicing": 1
+  },
+  "crates/ganymede-protocol/src/wire.rs": {
+    "expect_used": 2,
+    "indexing_slicing": 9
+  },
+  "crates/ganymede-protocol/src/ws.rs": {
+    "indexing_slicing": 8,
+    "unwrap_used": 6
+  },
+  "crates/ganymede-server/src/auth.rs": {
+    "expect_used": 4,
+    "let_underscore_must_use": 1,
+    "string_slice": 1,
+    "unwrap_used": 1
+  },
+  "crates/ganymede-server/src/collab.rs": {
+    "disallowed_methods(std::thread::sleep)": 1,
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 1,
+    "disallowed_methods(tokio::time::sleep)": 21,
+    "expect_used": 22,
+    "indexing_slicing": 4,
+    "let_underscore_must_use": 15
+  },
+  "crates/ganymede-server/src/config.rs": {
+    "string_slice": 2
+  },
+  "crates/ganymede-server/src/config_file.rs": {
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-server/src/connections.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2,
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-server/src/execute.rs": {
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 1,
+    "expect_used": 1,
+    "indexing_slicing": 13,
+    "let_underscore_must_use": 13
+  },
+  "crates/ganymede-server/src/folder.rs": {
+    "indexing_slicing": 1
+  },
+  "crates/ganymede-server/src/host.rs": {
+    "indexing_slicing": 7,
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-server/src/kernel_providers.rs": {
+    "indexing_slicing": 1,
+    "let_underscore_must_use": 7
+  },
+  "crates/ganymede-server/src/lab.rs": {
+    "let_underscore_must_use": 1,
+    "string_slice": 5,
+    "unwrap_used": 2
+  },
+  "crates/ganymede-server/src/ledger.rs": {
+    "disallowed_methods(std::thread::sleep)": 4,
+    "disallowed_methods(tokio::time::sleep)": 1,
+    "indexing_slicing": 2,
+    "let_underscore_must_use": 5
+  },
+  "crates/ganymede-server/src/ledger/cli.rs": {
+    "indexing_slicing": 1
+  },
+  "crates/ganymede-server/src/login_path.rs": {
+    "disallowed_methods(std::sync::mpsc::channel)": 1,
+    "let_underscore_must_use": 7
+  },
+  "crates/ganymede-server/src/mcp.rs": {
+    "disallowed_methods(std::fs::write)": 2,
+    "expect_used": 3,
+    "indexing_slicing": 31,
+    "let_underscore_must_use": 5,
+    "string_slice": 2,
+    "unreachable": 1
+  },
+  "crates/ganymede-server/src/mcp/marks.rs": {
+    "indexing_slicing": 12,
+    "string_slice": 1
+  },
+  "crates/ganymede-server/src/mcp/search.rs": {
+    "indexing_slicing": 2,
+    "string_slice": 1
+  },
+  "crates/ganymede-server/src/mcp/skills.rs": {
+    "expect_used": 1,
+    "string_slice": 1
+  },
+  "crates/ganymede-server/src/mcp/snapshot.rs": {
+    "indexing_slicing": 7,
+    "string_slice": 16
+  },
+  "crates/ganymede-server/src/metrics.rs": {
+    "indexing_slicing": 4
+  },
+  "crates/ganymede-server/src/mount/proxy.rs": {
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-server/src/mounts.rs": {
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-server/src/path_locks.rs": {
+    "disallowed_methods(tokio::time::sleep)": 9
+  },
+  "crates/ganymede-server/src/recovery.rs": {
+    "expect_used": 2,
+    "indexing_slicing": 1
+  },
+  "crates/ganymede-server/src/restart.rs": {
+    "indexing_slicing": 2,
+    "string_slice": 2
+  },
+  "crates/ganymede-server/src/restart/state.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2,
+    "let_underscore_must_use": 5
+  },
+  "crates/ganymede-server/src/room_lock.rs": {
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-server/src/room_ops.rs": {
+    "indexing_slicing": 3
+  },
+  "crates/ganymede-server/src/routes.rs": {
+    "indexing_slicing": 3,
+    "unwrap_used": 2
+  },
+  "crates/ganymede-server/src/run.rs": {
+    "indexing_slicing": 9,
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-server/src/serve.rs": {
+    "disallowed_methods(tokio::time::sleep)": 6,
+    "expect_used": 1,
+    "let_underscore_must_use": 3
+  },
+  "crates/ganymede-server/src/server_info.rs": {
+    "expect_used": 2,
+    "indexing_slicing": 6
+  },
+  "crates/ganymede-server/src/stamping.rs": {
+    "disallowed_methods(tokio::time::sleep)": 26
+  },
+  "crates/ganymede-server/src/static_headers.rs": {
+    "indexing_slicing": 1
+  },
+  "crates/ganymede-server/src/svg.rs": {
+    "indexing_slicing": 2
+  },
+  "crates/ganymede-server/src/update.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2
+  },
+  "crates/ganymede-server/src/watch.rs": {
+    "disallowed_methods(tokio::sync::mpsc::unbounded_channel)": 1,
+    "disallowed_methods(tokio::time::sleep)": 2,
+    "let_underscore_must_use": 2
+  },
+  "crates/ganymede-server/src/write_observer.rs": {
+    "let_underscore_must_use": 1
+  },
+  "crates/ganymede-server/src/ws.rs": {
+    "let_underscore_must_use": 4
+  },
+  "crates/ganymede-server/tests/embedded.rs": {
+    "disallowed_methods(tokio::time::sleep)": 3
+  },
+  "crates/ganymede-server/tests/host.rs": {
+    "disallowed_methods(tokio::time::sleep)": 3
+  },
+  "crates/ganymede-server/tests/http.rs": {
+    "disallowed_methods(tokio::time::sleep)": 14
+  },
+  "crates/ganymede-server/tests/kernel_providers.rs": {
+    "disallowed_methods(tokio::time::sleep)": 5
+  },
+  "crates/ganymede-server/tests/run_ledger.rs": {
+    "disallowed_methods(std::thread::sleep)": 1
+  },
+  "crates/ganymede-terminals/src/lib.rs": {
+    "disallowed_methods(std::sync::mpsc::channel)": 1,
+    "disallowed_methods(tokio::time::sleep)": 1,
+    "let_underscore_must_use": 7
+  }
+}
