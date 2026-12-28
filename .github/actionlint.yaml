@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # Our own Mac mini (apps.yml, MINI_JOBS).
+  labels:
+    - ganymede-mini

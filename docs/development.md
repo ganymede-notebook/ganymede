@@ -235,6 +235,14 @@ prompt on known diffs and scores what it catches (on each change to
   workflow). `ffi (macos-latest)` is unaffected.
   `scripts/test-ci-changes.sh` (the `install-script` job) checks the
   script's outputs; add a case when you add a path.
+- **Our own Mac (#1419).** GitHub is short of Macs, so `apps.yml` can send
+  its Mac jobs (`apple-device-swift`, `apple-macos`, `apple-ios`) to a
+  Mac mini of ours. The repository variable `MINI_JOBS` lists them as
+  JSON, `["apple-device-swift"]`; it is unset, so all of them run on
+  GitHub's. Only runs that the owner started, on this repository's own
+  branches, go there, each job in a virtual machine that is deleted
+  afterwards. A pull request from a fork always runs on GitHub's Macs,
+  and so do signed builds and releases.
 - **Workflow files (#1199).** The `actionlint` job lints every workflow
   with actionlint (a pinned release, checked against its sha256) and
   shellcheck on their `run:` scripts. actionlint doesn't read a

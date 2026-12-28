@@ -39,6 +39,7 @@ jobs:
       device: ${{ steps.changes.outputs.device }}
       device_swift: ${{ steps.changes.outputs.device_swift }}
       jupyterlab: ${{ steps.changes.outputs.jupyterlab }}
+      mini_jobs: ${{ steps.mini.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +51,19 @@ jobs:
         env:
           # A push's base: main before the push (the script fetches it).
           BASE_SHA: ${{ github.event.before }}
+      # The repository variable MINI_JOBS lists the Mac jobs that run on our
+      # own Mac mini, as JSON: ["apple-device-swift"]. Unset, none does. Only
+      # for the owner's runs of this repository's branches; the mini refuses
+      # any other itself, this keeps them on GitHub's Macs.
+      - id: mini
+        env:
+          JOBS: ${{ vars.MINI_JOBS }}
+          OURS: ${{ github.actor == 'tlockney' && github.triggering_actor == 'tlockney' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: |
+          if [[ "$OURS" != true ]] || ! jobs=$(jq -cse '.[0] | arrays' <<< "$JOBS"); then
+            jobs='[]'
+          fi
+          echo "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
 
   web-build:
     needs: changes
@@ -154,7 +168,7 @@ jobs:
   apple-device-swift:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.device_swift != 'false' }}
-    runs-on: macos-latest
+    runs-on: ${{ contains(fromJSON(needs.changes.outputs.mini_jobs || '[]'), 'apple-device-swift') && 'ganymede-mini' || 'macos-latest' }}
     timeout-minutes: 30
     defaults:
       run:
@@ -334,7 +348,7 @@ jobs:
     # Also for a ganymede-cli or ganymede-engine change (macos_cli): the
     # tests and check-app-bundle.sh run the CLI built from the tree.
     if: ${{ !cancelled() && (needs.changes.outputs.macos != 'false' || needs.changes.outputs.macos_cli != 'false') }}
-    runs-on: macos-latest
+    runs-on: ${{ contains(fromJSON(needs.changes.outputs.mini_jobs || '[]'), 'apple-macos') && 'ganymede-mini' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -368,7 +382,7 @@ jobs:
   apple-ios:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
-    runs-on: macos-latest
+    runs-on: ${{ contains(fromJSON(needs.changes.outputs.mini_jobs || '[]'), 'apple-ios') && 'ganymede-mini' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
