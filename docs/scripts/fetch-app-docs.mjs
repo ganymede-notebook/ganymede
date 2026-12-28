@@ -18,24 +18,34 @@ const docs = fileURLToPath(new URL("../", import.meta.url));
 const src = join(docs, "../apps/web/docs");
 const out = join(docs, "ganymede-ui");
 
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
-if (existsSync(join(src, "images"))) {
-  cpSync(join(src, "images"), join(out, "images"), { recursive: true });
-  console.log("  images/");
-}
-for (const page of readdirSync(src).filter((f) => f.endsWith(".md") && f !== "notes.md").sort()) {
-  let markdown = readFileSync(join(src, page), "utf8");
+/**
+ * The page `markdown`, from the file `page` in apps/web/docs/, with the
+ * outputs of the notebook it names, if any. Returns it and the images it
+ * links, by their path beside it.
+ */
+export function pageOf(markdown, page) {
   const notebook = notebookOf(markdown);
   const files = new Map();
-  if (notebook) {
-    const nb = JSON.parse(readFileSync(join(src, notebook), "utf8"));
-    markdown = withOutputs(markdown, nb, page.replace(/\.md$/, ""), files);
+  if (!notebook) return { markdown, files };
+  const nb = JSON.parse(readFileSync(join(src, notebook), "utf8"));
+  return { markdown: withOutputs(markdown, nb, page.replace(/\.md$/, ""), files), files };
+}
+
+// Run as a script, not imported by the test.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  if (existsSync(join(src, "images"))) {
+    cpSync(join(src, "images"), join(out, "images"), { recursive: true });
+    console.log("  images/");
   }
-  writeFileSync(join(out, page), markdown);
-  for (const [name, body] of files) {
-    mkdirSync(dirname(join(out, name)), { recursive: true });
-    writeFileSync(join(out, name), body);
+  for (const page of readdirSync(src).filter((f) => f.endsWith(".md") && f !== "notes.md").sort()) {
+    const { markdown, files } = pageOf(readFileSync(join(src, page), "utf8"), page);
+    writeFileSync(join(out, page), markdown);
+    for (const [name, body] of files) {
+      mkdirSync(dirname(join(out, name)), { recursive: true });
+      writeFileSync(join(out, name), body);
+    }
+    console.log(`  ${page}${files.size ? ` (${files.size} images)` : ""}`);
   }
-  console.log(`  ${page}${files.size ? ` (${files.size} images)` : ""}`);
 }

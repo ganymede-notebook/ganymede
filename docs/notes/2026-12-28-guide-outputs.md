@@ -14,6 +14,6 @@ makes them again.
   because the page can't measure a frame of another origin. HTML that can't run
   anything now goes in a shadow root, which keeps its styles in and is as tall
   as it needs. HTML with a script, a handler or a `javascript:` link stays in
-  the frame. This changed the Document an API example page too.
+  the frame, also when the link is written with character references. This changed the Document an API example page too.
 - A widget on the page is not in a shadow root, so the page's styles for `code`
   and `details` reached into the form. Two rules in `custom.css` undo them.

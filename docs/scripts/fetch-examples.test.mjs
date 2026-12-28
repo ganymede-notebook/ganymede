@@ -56,7 +56,9 @@ test("outputs", () => {
 
 test("only HTML that can't run anything leaves the frame", () => {
   const show = (html) => output({ output_type: "display_data", data: { "text/html": `<style></style>${html}`, "text/plain": "a <b>\n\nc" } }, "p", new Map());
-  for (const html of ["<script>x</script>", '<img src="x"onerror=x()>', "<svg/onload=x()>", '<a href="javascript:x()">a</a>', "<iframe></iframe>"]) {
+  for (const html of ["<script>x</script>", '<img src="x"onerror=x()>', "<svg/onload=x()>", '<a href="javascript:x()">a</a>', "<iframe></iframe>",
+    '<link rel="stylesheet" href="x">', "<object data=x></object>", "<embed src=x>", '<meta http-equiv="refresh" content="0">', '<base href="x">',
+    '<a href="java&#115;cript:x()">a</a>', '<a href="java&#x73;cript:x()">a</a>', '<a href="java&Tab;script:x()">a</a>', '<a href="java\nscript&colon;x()">a</a>']) {
     assert.match(show(html), /^<iframe [^>]*sandbox="allow-scripts"/, html);
   }
   assert.match(show("<b>x</b>"), /<pre>a &lt;b&gt;&#10;&#10;c<\/pre><\/div>$/);

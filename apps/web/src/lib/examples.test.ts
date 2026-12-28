@@ -112,14 +112,23 @@ describe('the notebooks behind the guides', () => {
     expect(Object.keys(form!.state).filter(k => k.startsWith('_'))).toEqual([]);
   });
 
+  it('are out of date once the page sends a widget something else', () => {
+    const { stem, cells, path } = all.find(g => g.stem === 'probe-guide')!;
+    const saved = readFileSync(path, 'utf8');
+    const change = (to: object) => cells.map(c => ('sends' in c ? { ...c, ...to } : c));
+    for (const to of [{ sent: 'a click' }, { sends: { type: 'send', values: [] } }]) {
+      expect(serialize(rebuild(stem, change(to), path))).not.toBe(saved);
+    }
+  });
+
   it('take only the `ts cell` fences, with what each view sends', () => {
     const page =
-      '```ts no-run\na\n```\n\n```ts cell\nb\n```\n\n<!-- view sends: {"type":"x"} -->\n\n```ts cell\nc\n```\n';
+      '```ts no-run\na\n```\n\n```ts cell\nb\n```\n\n<!-- view sends for a click: {"type":"x"} -->\n\n```ts cell\nc\n```\n';
     expect(parseGuide(page)).toMatchObject([
-      { source: 'b', sends: { type: 'x' } },
+      { source: 'b', sent: 'a click', sends: { type: 'x' } },
       { source: 'c' },
     ]);
-    expect(() => parseGuide('<!-- view sends: {} -->')).toThrow('no cell before it');
+    expect(() => parseGuide('<!-- view sends for a click: {} -->')).toThrow('no cell before it');
   });
 });
 

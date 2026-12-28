@@ -18,8 +18,9 @@
  * It also builds the notebook behind each guide that shows its outputs
  * (GUIDES): the page's ```ts cell fences are the cells. The docs site puts
  * what each one showed after it (docs/scripts/fetch-app-docs.mjs). After a
- * cell that shows a widget, `<!-- view sends: {...} -->` gives a message to
- * send it as its view would, so the page shows what the kernel answered.
+ * cell that shows a widget, `<!-- view sends for a click: {...} -->` gives a
+ * message to send it as its view would, so the page shows what the kernel
+ * answered. Its note names the words between `for` and the colon.
  *
  * Set CHROMIUM to a Chromium binary when Playwright's own isn't installed.
  *
@@ -80,15 +81,15 @@ export function parseSource(text) {
   return cells;
 }
 
-/** A guide's cells: its ```ts cell fences, each with what its view `sends`. */
+/** A guide's cells: its ```ts cell fences, each with what its view `sends`, and for what. */
 export function parseGuide(text) {
   const cells = [];
   const parts = text
     .replace(/\r\n/g, '\n')
-    .matchAll(/^```ts cell\n([\s\S]*?)\n```$|^<!-- view sends: (.*) -->$/gm);
-  for (const [, source, sends] of parts) {
+    .matchAll(/^```ts cell\n([\s\S]*?)\n```$|^<!-- view sends for ([^:]+): (.*) -->$/gm);
+  for (const [, source, sent, sends] of parts) {
     if (source !== undefined) cells.push({ cell_type: 'code', source, run: true, error: false });
-    else if (cells.length) cells.at(-1).sends = JSON.parse(sends);
+    else if (cells.length) Object.assign(cells.at(-1), { sent, sends: JSON.parse(sends) });
     else throw new Error('A `view sends` comment has no cell before it.');
   }
   return cells;
@@ -132,7 +133,7 @@ const sourceText = s => (Array.isArray(s) ? s.join('') : s);
 
 /**
  * `stem`'s notebook from its source, keeping the outputs (and counts) of
- * code cells whose source is unchanged since the last run, and the saved
+ * code cells whose source (and message to the view) is unchanged since the last run, and the saved
  * widget state.
  */
 export function rebuild(stem, cells, path) {
@@ -145,10 +146,14 @@ export function rebuild(stem, cells, path) {
     const key = sourceText(was.source);
     saved.set(key, [...(saved.get(key) ?? []), was]);
   }
-  nb.cells.forEach(cell => {
+  nb.cells.forEach((cell, i) => {
     if (cell.cell_type !== 'code') return;
     const was = saved.get(sourceText(cell.source))?.shift();
     if (!was) return;
+    // A guide's widget that got another message has another answer.
+    const docs = was.outputs.map(o => o.metadata?.docs).find(Boolean);
+    if (docs?.view_sent !== cells[i].sent) return;
+    if (JSON.stringify(docs?.view_sends) !== JSON.stringify(cells[i].sends)) return;
     cell.execution_count = was.execution_count;
     cell.outputs = was.outputs;
   });
@@ -434,7 +439,10 @@ async function runAll(selected) {
         }
         // A guide's widgets run on its page.
         if (view && one.path)
-          view.metadata.docs = widgets.snapshot(view.data[WIDGET_VIEW].model_id);
+          view.metadata.docs = {
+            ...widgets.snapshot(view.data[WIDGET_VIEW].model_id),
+            ...(c.sends && { view_sent: c.sent, view_sends: c.sends }),
+          };
         const err = outputs[i].find(o => o.output_type === 'error');
         const first = c.source.split('\n')[0];
         console.log(

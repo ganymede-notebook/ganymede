@@ -254,7 +254,7 @@ const place = weather.form('GET /points/{latitude},{longitude}', {
 place;
 ```
 
-<!-- view sends: {"type":"send","seen":0,"values":["45.5152","-122.6784",""],"body":""} -->
+<!-- view sends for a press of Send: {"type":"send","seen":0,"values":["45.5152","-122.6784",""],"body":""} -->
 
 The next cell gets the last reply as `place.reply`, as `call` would give it.
 It is `undefined` until a Send gets an answer. The second argument is what
