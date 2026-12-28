@@ -22,3 +22,9 @@ them:
 A third spec, `page-kernels.spec.ts`, failed its first try in both complete
 local runs, but not because of the port: it loaded DuckDB from a CDN that
 refused some requests (#1405, its own note).
+
+The first complete run in CI also found a spec that failed on the narrow and
+short touch sizes, on any system: `probe-form.spec.ts`, new that day, tapped
+the sidebar's New Notebook button, which is hidden there, and then the form
+under the note about where the notebook is saved. It now uses the empty page's
+button and dismisses the note.

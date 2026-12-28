@@ -33,7 +33,7 @@ concurrency:
 jobs:
   web-e2e-webkit:
     runs-on: ${{ inputs.runner || (github.event.schedule == '47 9 * * 0' && 'macos-latest' || 'ubuntu-latest') }}
-    timeout-minutes: 75
+    timeout-minutes: 85
     defaults:
       run:
         working-directory: apps/web
@@ -88,12 +88,15 @@ jobs:
       # first (dispatched, 49717858401, 2026-12-16), 36-40 min for the
       # 2026-12-16 to 12-18 nightlies and a dispatched run (#1440). The
       # slowest leaves ~13 min of the 60; the slow end is the Pyodide
-      # interrupt specs. If runs pass ~50 min, split the Pyodide specs into
-      # their own job rather than raising the budget again. The job limit
-      # is 15 min above it: setup (~1.5 min measured on macOS) plus the network
-      # step below (its own server start and two tests with a 180 s timeout,
-      # each twice with the CI retry; its global timeout stops it at 10 min),
-      # with ~3 min to spare (#1432, #1335).
+      # interrupt specs. On Linux (dispatched, 52311363633, 2026-12-28) the
+      # suite took 40.6 min, 12 of them one spec timing out six times. If runs
+      # pass ~50 min, split the Pyodide specs into their own job rather than
+      # raising the budget again. The job limit is 25 min above it: setup
+      # (~1.5 min measured on macOS; 4.5 min on Linux, of which the CLI build
+      # is 3.5, and up to 5 more if apt is slow) plus the network step below
+      # (its own server start and two tests with a 180 s timeout, each twice
+      # with the CI retry; its global timeout stops it at 10 min), with ~5 min
+      # to spare (#1432, #1335, #1398).
       # The suite runs offline: only the next step sets E2E_NETWORK, so an
       # esm.sh or cdn.plot.ly outage shows on that step alone and the suite's
       # results and artifacts are kept (#1432).
