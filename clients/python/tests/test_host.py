@@ -160,6 +160,9 @@ def test_host_opens_the_comm_and_reads_the_hello(server):
         (lambda h: h.notebooks.search({"query": "q"}), "notebooks.search", {"query": "q"}),
         (lambda h: h.notebooks.results({"path": "p"}), "notebooks.results", {"path": "p"}),
         (lambda h: h.notebooks.run({"path": "p", "timeout": 5}), "notebooks.run", {"path": "p", "timeout": 5}),
+        (lambda h: h.runs.list(), "runs.list", {}),
+        (lambda h: h.runs.list({"path": "p", "status": "ok", "caller": "http", "since": "2026-12-01", "limit": 5, "cursor": "41"}), "runs.list", {"path": "p", "status": "ok", "caller": "http", "since": "2026-12-01", "limit": 5, "cursor": "41"}),
+        (lambda h: h.runs.get({"id": "r"}), "runs.get", {"id": "r"}),
         (lambda h: h.self.add({"cell_type": "code", "source": "1"}), "self.add", {"cell_type": "code", "source": "1"}),
         (lambda h: h.self.edit({"id": "c", "source": "2", "source_hash": "h"}), "self.edit", {"id": "c", "source": "2", "source_hash": "h"}),
         (lambda h: h.self.delete({"id": "c", "source_hash": "h"}), "self.delete", {"id": "c", "source_hash": "h"}),
@@ -174,6 +177,46 @@ def test_each_method_sends_its_message_and_returns_the_result(server, call, meth
         assert await call(h) == {"answer": [method, None]}
         (sent,) = server.opened[0].sent
         assert sent == {"id": sent["id"], "method": method, "params": params}
+
+    run(main())
+
+
+@pytest.mark.parametrize("cursor", ["41", None])
+def test_a_pages_next_goes_back_as_the_cursor_unchanged(server, cursor):
+    server.on_call = answering(lambda data: {"runs": [], "next": cursor})
+
+    async def main():
+        h = await ganymede.host()
+        page = await h.runs.list()
+        await h.runs.list({"cursor": page["next"]})
+        assert server.opened[0].sent[1]["params"] == {"cursor": cursor}
+
+    run(main())
+
+
+@pytest.mark.parametrize(
+    "call",
+    [lambda h: h.runs.list(), lambda h: h.runs.get({"id": "r"})],
+    ids=["list", "get"],
+)
+@pytest.mark.parametrize(
+    "message",
+    ["no host method {method}", "the run ledger isn't available"],
+    ids=["older server", "record off"],
+)
+def test_runs_that_are_unavailable_keep_the_servers_message(server, call, message):
+    def on_call(channel, data):
+        error = {"code": "unavailable", "message": message.format(method=data["method"])}
+        asyncio.get_running_loop().call_soon(channel.deliver, {"id": data["id"], "error": error})
+
+    server.on_call = on_call
+
+    async def main():
+        h = await ganymede.host()
+        with pytest.raises(HostError) as raised:
+            await call(h)
+        method = server.opened[0].sent[0]["method"]
+        assert (raised.value.code, str(raised.value)) == ("unavailable", message.format(method=method))
 
     run(main())
 
@@ -250,6 +293,27 @@ def test_a_timeout_cancels_the_call(server):
             await h.notebooks.list(timeout=0.01)
         assert raised.value.code == "timeout"
         sent = server.opened[0].sent
+        assert sent[1] == {"id": sent[0]["id"], "cancel": True}
+
+    run(main())
+
+
+@pytest.mark.parametrize(
+    "call, method",
+    [
+        (lambda h: h.runs.list(timeout=0.01), "runs.list"),
+        (lambda h: h.runs.get({"id": "r"}, timeout=0.01), "runs.get"),
+    ],
+    ids=["list", "get"],
+)
+def test_a_timeout_on_runs_cancels_the_call(server, call, method):
+    async def main():
+        h = await ganymede.host()
+        with pytest.raises(HostError) as raised:
+            await call(h)
+        assert raised.value.code == "timeout"
+        sent = server.opened[0].sent
+        assert sent[0]["method"] == method
         assert sent[1] == {"id": sent[0]["id"], "cancel": True}
 
     run(main())
