@@ -667,9 +667,10 @@ Open windows change at once. Rows, section headers, the name at the top, the
 folder line at the foot, the place menu and the Find and Filter fields follow
 it. The tab strip's symbols and name stop growing at 15 points, the system
 draws folder arrows and the Contents checkbox at their own size, and a name
-that doesn't fit its row is cut short. A size also picks the sidebar's row
-size (small below 12 points, large from 15). Use Default Size goes back to the
-sidebar's own fonts, and Sidebar icon size in System Settings > Appearance
+that doesn't fit its row is cut short. In the Running tab, a kernel's name and
+memory show only where there is room for them. A size also picks the sidebar's
+row size (small below 12 points, large from 15). Use Default Size goes back to
+the sidebar's own fonts, and Sidebar icon size in System Settings > Appearance
 applies again, as it does while no size is set. The agent panel keeps its own
 size, and the inspectors don't follow this one. ⌘+, ⌘− and ⌘0 change the code
 font only. iPad and iPhone have no such setting.

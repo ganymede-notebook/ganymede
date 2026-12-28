@@ -538,11 +538,7 @@ struct RunningList: View {
             Section {
                 ForEach(terminals.entries) { terminal in
                     Button(action: terminal.reveal) {
-                        HStack {
-                            InterfaceLabel(title: terminal.title, systemImage: "terminal")
-                                .lineLimit(1)
-                                .interfaceKeepsRoom()
-                            Spacer()
+                        InterfaceTitleRow(title: terminal.title, systemImage: "terminal", lineLimit: 1) {
                             Text(terminal.inPanel ? "Panel" : "Tab")
                                 .foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
                                 .interfaceCaption()
@@ -589,10 +585,7 @@ private struct KernelRow: View {
         Button {
             open()
         } label: {
-            HStack {
-                InterfaceLabel(title: session.title, systemImage: "bolt.fill")
-                    .interfaceKeepsRoom()
-                Spacer()
+            InterfaceTitleRow(title: session.title, systemImage: "bolt.fill") {
                 if let kernel = session.kernel {
                     Text(kernel).foregroundStyle(SidebarCaption()).font(fonts.font(.caption)).interfaceCaption()
                 }

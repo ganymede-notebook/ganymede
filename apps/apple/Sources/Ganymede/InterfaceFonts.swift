@@ -93,6 +93,10 @@ struct InterfaceLabel: View {
     let title: String
     let systemImage: String
     @Environment(\.interfaceFonts) private var fonts
+    @Environment(\.backgroundProminence) private var prominence
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    #endif
 
     var body: some View {
         if fonts.size == nil {
@@ -101,13 +105,63 @@ struct InterfaceLabel: View {
             HStack(spacing: fonts.length(5)) {
                 Image(systemName: systemImage)
                     .interfaceText()
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(symbolStyle)
                     .accessibilityHidden(true)
                 Text(title)
                     .interfaceRow()
             }
             .accessibilityElement(children: .combine)
         }
+    }
+
+    /// As a sidebar's `Label` colors its symbol: the text's color on a
+    /// selected row, whose fill is the accent too, and gray in a window that
+    /// isn't active.
+    private var symbolStyle: AnyShapeStyle {
+        if prominence == .increased { return AnyShapeStyle(.primary) }
+        #if os(macOS)
+        if !appearsActive { return AnyShapeStyle(.secondary) }
+        #endif
+        return AnyShapeStyle(.tint)
+    }
+}
+
+/// A list row's symbol and title, with what `trailing` adds at its end. While
+/// a size is set, that shows whole or, when it would leave the title less
+/// than `titleRoom`, not at all.
+struct InterfaceTitleRow<Trailing: View>: View {
+    let title: String
+    let systemImage: String
+    /// The title's lines while no size is set; nil for no limit.
+    var lineLimit: Int?
+    @ViewBuilder let trailing: Trailing
+    @Environment(\.interfaceFonts) private var fonts
+
+    /// The symbol's and title's least width beside `trailing`, in points at
+    /// the standard size.
+    private static var titleRoom: CGFloat { 80 }
+
+    var body: some View {
+        if fonts.size == nil {
+            HStack {
+                label
+                Spacer()
+                trailing
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    label.frame(
+                        minWidth: 0, idealWidth: fonts.length(Self.titleRoom), maxWidth: .infinity, alignment: .leading)
+                    HStack { trailing }.fixedSize()
+                }
+                label.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var label: some View {
+        InterfaceLabel(title: title, systemImage: systemImage).lineLimit(lineLimit)
     }
 }
 
@@ -121,12 +175,6 @@ extension View {
     /// A list row's text, on one line while a size is set.
     func interfaceRow() -> some View {
         modifier(InterfaceText(style: .body, weight: nil, singleLine: true))
-    }
-
-    /// The text a row can't do without, when others beside it are cut short
-    /// for want of room. Nothing while no size is set.
-    func interfaceKeepsRoom() -> some View {
-        modifier(InterfaceKeepsRoom())
     }
 
     /// A caption at a row's end, on one line while a size is set.
@@ -168,14 +216,6 @@ private struct InterfaceText: ViewModifier {
             .transformEnvironment(\.lineLimit) { limit in
                 if singleLine, fonts.size != nil { limit = 1 }
             }
-    }
-}
-
-private struct InterfaceKeepsRoom: ViewModifier {
-    @Environment(\.interfaceFonts) private var fonts
-
-    func body(content: Content) -> some View {
-        content.layoutPriority(fonts.size == nil ? 0 : 1)
     }
 }
 

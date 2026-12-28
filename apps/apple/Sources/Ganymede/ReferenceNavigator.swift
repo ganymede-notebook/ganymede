@@ -56,6 +56,7 @@ struct ReferenceNavigator: View {
             .textFieldStyle(.roundedBorder)
             .interfaceText()
             .interfaceControlSize()
+            .fixedSize(horizontal: false, vertical: fonts.size != nil)
             .accessibilityIdentifier("reference-filter")
             .padding(.horizontal, 10)
             .padding(.top, 8)

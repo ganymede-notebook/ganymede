@@ -14,13 +14,18 @@ Appearance. It is `interfaceSize` in the code font setting, clamped to 8 to
 - While a size is set, a row draws its symbol and title in a plain `HStack`.
   A sidebar `Label` keeps a fixed column for the symbol, which overlaps the
   title from about 24 points, and `sidebarRowSize` doesn't widen it.
-- The tab strip stops growing at 15 points: six tabs have no more room in the
-  sidebar's narrowest width.
+- That row colors its symbol as a sidebar's `Label` does: the text's color while
+  selected, since the selection is in the accent color too, and gray in an
+  inactive window.
+- The sidebar's row of navigator buttons stops growing at 15 points: six
+  buttons have no more room in the sidebar's narrowest width.
 - The Find field is AppKit's, so it takes the size from the environment
   itself.
 - The web page drops the key when it reads the setting, and saves only the
   browser's own setting, so it can't take it out of the app's.
-- In the Running tab, a kernel's name and memory give way to the notebook's
-  title when the row is too narrow for all of them.
+- In the Running tab, a kernel's name and memory show whole, or not at all when
+  the row has no room for them beside the notebook's title.
+- A borderless menu ignores every font, so the place menu is a plain button's
+  menu while a size is set.
 - `MacFilesSidebarUITests` sets the size in Settings and measures the real
   sidebar; the unit tests can't host it.

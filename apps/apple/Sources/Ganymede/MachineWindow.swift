@@ -29,7 +29,6 @@ struct PlaceMenu: View {
             }
         } label: {
             HStack(spacing: fonts.length(6)) {
-                // On the text: a borderless menu ignores a font from outside.
                 Text(currentTitle).interfaceText(weight: .semibold).fontWeight(.semibold).lineLimit(1)
                 if current.isThisMac && current.machineID != ThisMacServers.backgroundMountID {
                     ThisMacBadge()
@@ -40,9 +39,10 @@ struct PlaceMenu: View {
                     .accessibilityHidden(true)
                 Image(systemName: "chevron.down").font(fonts.font(.caption2))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: fonts.size == nil ? .leading : .center)
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .modifier(PlaceMenuStyle(sized: fonts.size != nil))
         .interfaceText()
         .interfaceControlSize()
         .accessibilityIdentifier("place-menu")
@@ -65,6 +65,20 @@ struct PlaceMenu: View {
     }
 }
 
+/// A borderless menu draws its title at the system's size whatever font it
+/// has, so a sized one is a plain button's, which draws its label as it is.
+private struct PlaceMenuStyle: ViewModifier {
+    let sized: Bool
+
+    func body(content: Content) -> some View {
+        if sized {
+            content.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        } else {
+            content.menuStyle(.borderlessButton)
+        }
+    }
+}
+
 /// The badge a machine that is this Mac's own server wears (#883).
 struct ThisMacBadge: View {
     @Environment(\.interfaceFonts) private var fonts
@@ -72,6 +86,7 @@ struct ThisMacBadge: View {
     var body: some View {
         Text("This Mac")
             .font(fonts.font(.caption2, weight: .semibold))
+            .transformEnvironment(\.lineLimit) { [fonts] in if fonts.size != nil { $0 = 1 } }
             .padding(.horizontal, fonts.length(5))
             .padding(.vertical, fonts.length(1))
             .background(Capsule().fill(Color.primary.opacity(0.1)))
@@ -175,6 +190,8 @@ struct StartFolderNoticeRow: View {
                 .font(fonts.font(.caption))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
+                // A list row's text is one line, which has no room when large.
+                .transformEnvironment(\.lineLimit) { [fonts] in if fonts.size != nil { $0 = nil } }
             Spacer(minLength: fonts.length(4))
             Button {
                 dismiss()

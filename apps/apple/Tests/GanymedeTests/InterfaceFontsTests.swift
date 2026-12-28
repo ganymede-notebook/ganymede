@@ -66,7 +66,7 @@ final class InterfaceFontsTests: XCTestCase {
         let saved = CodeFont.setting
         defer { CodeFont.setting = saved }
         setSize(nil)
-        let window = open()
+        let window = open(Rows())
         defer { window.close() }
 
         XCTAssertTrue(pump(window) { rowHeight(in: window) > 0 && field(in: window) != nil })
@@ -133,6 +133,42 @@ final class InterfaceFontsTests: XCTestCase {
         }
     }
 
+    /// With a size, a row's symbol and title stand side by side, each at its
+    /// own width: a sidebar's `Label` would run the title into the symbol.
+    func testASizedLabelKeepsItsSymbolClearOfItsTitle() {
+        let fonts = InterfaceFonts(size: 32)
+        func width(_ view: some View) -> CGFloat {
+            NSHostingView(rootView: view.fixedSize().environment(\.interfaceFonts, fonts)).fittingSize.width
+        }
+        let symbol = width(Image(systemName: "folder").font(.system(size: 32)))
+        let title = width(Text("Data").font(.system(size: 32)))
+        XCTAssertGreaterThan(symbol, 20)
+        XCTAssertEqual(
+            width(InterfaceLabel(title: "Data", systemImage: "folder")), symbol + fonts.length(5) + title, accuracy: 1)
+    }
+
+    /// In the sidebar's narrowest width what stands beside a long title shows
+    /// whole or not at all, and stays while no size is set.
+    func testARowsEndShowsWholeOrNotAtAll() {
+        final class EndView: NSView {}
+        struct End: NSViewRepresentable {
+            func makeNSView(context: Context) -> EndView { EndView() }
+            func updateNSView(_ view: EndView, context: Context) {}
+        }
+        func endWidth(at size: Double?) -> CGFloat? {
+            let row = InterfaceTitleRow(title: "A notebook with a very long name", systemImage: "bolt.fill") {
+                End().frame(width: 40, height: 10)
+            }
+            let window = open(row.environment(\.interfaceFonts, InterfaceFonts(size: size)))
+            defer { window.close() }
+            _ = pump(window) { !descendants(EndView.self, of: window.contentView).isEmpty }
+            return descendants(EndView.self, of: window.contentView).first { $0.frame.width > 0 }?.frame.width
+        }
+        XCTAssertEqual(endWidth(at: nil) ?? 0, 40, accuracy: 0.5)
+        XCTAssertEqual(endWidth(at: 13) ?? 0, 40, accuracy: 0.5)
+        XCTAssertNil(endWidth(at: 32))
+    }
+
     /// The sidebar's narrowest width.
     private static let width: CGFloat = 180
 
@@ -162,7 +198,7 @@ final class InterfaceFontsTests: XCTestCase {
         CodeFont.setting = setting
     }
 
-    private func open() -> NSWindow {
+    private func open(_ view: some View) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 520),
             styleMask: [.titled, .closable, .resizable],
@@ -170,7 +206,7 @@ final class InterfaceFontsTests: XCTestCase {
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Rows())
+        window.contentView = NSHostingView(rootView: view)
         window.setContentSize(NSSize(width: Self.width, height: 520))
         window.orderFront(nil)
         return window
