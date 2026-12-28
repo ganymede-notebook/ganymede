@@ -631,8 +631,8 @@ font).
 
 Agent Text, also in Settings > Appearance, sets the size of the reply text
 in the agent panel, from 8 to 32 points. Headings, code, tables, tool cards,
-approval and edit cards and the prompt field scale with it. Buttons grow in
-steps and stop at the system's large size. Use Default Size goes back to the
+approval and edit cards and the prompt field scale with it. Button
+text grows up to 18 points. Use Default Size goes back to the
 panel's own sizes. ⌘+, ⌘− and ⌘0 change the code font only. In a browser, the
 same size is under Agent text in Settings, and clearing the field goes back to
 the default.

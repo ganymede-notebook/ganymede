@@ -541,8 +541,10 @@ struct AgentInspectorView: View {
             .font(fonts.font(.caption))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
-            Button("Turn On in Settings…") {
+            Button {
                 openAgentSettings()
+            } label: {
+                fonts.buttonLabel("Turn On in Settings…")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(fonts.controlSize(.small))
@@ -604,11 +606,14 @@ struct AgentInspectorView: View {
     }
 
     private var newButton: some View {
-        Button("New") {
+        Button {
             send(.reset)
+        } label: {
+            fonts.buttonLabel("New")
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.mini))
+        .fixedSize()
         .help("Start a new agent conversation")
     }
 
@@ -620,6 +625,7 @@ struct AgentInspectorView: View {
         }
         .buttonStyle(.borderless)
         .controlSize(fonts.controlSize(.small))
+        .fixedSize()
         .help("Agent Settings")
         .accessibilityLabel("Agent Settings")
     }
@@ -847,8 +853,10 @@ struct AgentInspectorView: View {
     }
 
     private func allowOnceButton(_ approval: AgentPendingApproval) -> some View {
-        Button("Allow once") {
+        Button {
             send(.approve(id: approval.id, decision: .allowOnce))
+        } label: {
+            fonts.buttonLabel("Allow once")
         }
         .buttonStyle(.borderedProminent)
         .controlSize(fonts.controlSize(.small))
@@ -857,8 +865,10 @@ struct AgentInspectorView: View {
     }
 
     private func allowSessionButton(_ approval: AgentPendingApproval, title: String) -> some View {
-        Button(title) {
+        Button {
             send(.approve(id: approval.id, decision: .allowSession))
+        } label: {
+            fonts.buttonLabel(title)
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.small))
@@ -867,8 +877,10 @@ struct AgentInspectorView: View {
     }
 
     private func declineButton(_ approval: AgentPendingApproval) -> some View {
-        Button("Decline") {
+        Button {
             send(.approve(id: approval.id, decision: .deny))
+        } label: {
+            fonts.buttonLabel("Decline")
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.small))
@@ -903,13 +915,17 @@ struct AgentInspectorView: View {
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
             }
             HStack(spacing: 6) {
-                Button("Accept") {
+                Button {
                     send(.edit(id: edit.id, decision: .accept))
+                } label: {
+                    fonts.buttonLabel("Accept")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(fonts.controlSize(.small))
-                Button("Reject") {
+                Button {
                     send(.edit(id: edit.id, decision: .reject))
+                } label: {
+                    fonts.buttonLabel("Reject")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(fonts.controlSize(.small))
@@ -938,14 +954,18 @@ struct AgentInspectorView: View {
             HStack {
                 Spacer(minLength: 0)
                 if isRunning {
-                    Button("Stop") {
+                    Button {
                         send(.stop)
+                    } label: {
+                        fonts.buttonLabel("Stop")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(fonts.controlSize(.small))
                 } else {
-                    Button("Send") {
+                    Button {
                         sendDraft()
+                    } label: {
+                        fonts.buttonLabel("Send")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(fonts.controlSize(.small))

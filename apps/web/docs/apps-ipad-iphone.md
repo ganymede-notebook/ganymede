@@ -329,8 +329,8 @@ Terminals and text files cover the screen.
   screen a cell being edited stays at 16 points or more, so iOS doesn't
   zoom the page.
 - **Agent text**: Settings > Appearance sets the size of the reply text in
-  the agent panel, and the rest of the panel's text scales with it, except that
-  buttons grow in steps. With no size set, the panel follows the system text
+  the agent panel, and the rest of the panel's text scales with it, button text
+  up to 18 points. With no size set, the panel follows the system text
   size. Once a size is set, it is fixed until you tap Use Default Size.
 
   > **Unreleased.** Available only from a build of `main` (HEAD), not in

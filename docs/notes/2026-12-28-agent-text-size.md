@@ -6,9 +6,10 @@ panel keeps its own sizes, and iPad and iPhone still follow the system text
 size. The one exception is the browser's meta bar with a session badge.
 
 - Native panel: `AgentFonts` turns a text style into a font, scaled by the
-  size over the style's standard callout size. Button titles don't scale with
-  it: buttons grow through their control size, in steps up to `large`, since
-  AppKit bezels have fixed heights.
+  size over the style's standard callout size. Button titles grow up to 18
+  points, so the longest fits the narrowest inspector. Their font is on the
+  label's text: AppKit ignores one set on the button, but grows the bezel to
+  fit its label.
 - Native top bar: one row where it fits, otherwise the model's name over the
   controls, where the mode's label may truncate.
 - On iPad and iPhone the Settings stepper starts from the callout size at the

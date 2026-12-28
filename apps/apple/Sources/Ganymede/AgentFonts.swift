@@ -47,8 +47,8 @@ struct AgentFonts: Equatable {
         #endif
     }
 
-    /// Buttons grow through their control size, not their font: AppKit
-    /// bezels have fixed heights. One step up from 1.25 times the standard
+    /// A button's control size, which sets its padding and corners; its text
+    /// grows with `buttonLabel`. One step up from 1.25 times the standard
     /// size, two from 1.6, no further than `large`.
     func controlSize(_ base: ControlSize) -> ControlSize {
         let ladder: [ControlSize] = [.mini, .small, .regular, .large]
@@ -56,6 +56,17 @@ struct AgentFonts: Equatable {
         guard steps > 0, let index = ladder.firstIndex(of: base) else { return base }
         return ladder[min(index + steps, ladder.count - 1)]
     }
+
+    /// A bordered button's label. The font goes on the text: AppKit ignores
+    /// one on the button, but grows the bezel to fit its label. Capped so
+    /// the longest title fits the narrowest inspector.
+    func buttonLabel(_ title: String) -> Text {
+        guard size != nil else { return Text(title) }
+        return Text(title).font(.system(size: min(points(.subheadline), Self.maxButtonPoints)))
+    }
+
+    /// The largest button text, in points.
+    static let maxButtonPoints = 18.0
 
     /// The style's point size at the platform's standard text size.
     private static func standardPoints(_ style: Font.TextStyle) -> Double {
