@@ -2,7 +2,7 @@
 // test/comm.test.ts covers the link it opens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ANNOUNCE_TARGET, type CommLike } from "../src/comm.ts";
+import { ANNOUNCE_TARGET, type CommLike, connectDevice } from "../src/comm.ts";
 import install, { type KernelGanymede } from "../src/remote-preload.ts";
 
 function kernel() {
@@ -42,4 +42,18 @@ test("with no answer within `timeout` ms, the device isn't available", async () 
   const device = await ganymede.device!({ timeout: 20 });
   assert.ok(performance.now() - start < 2000, "waited `timeout`, not connectDevice's 5 s");
   assert.equal(device.available, false);
+});
+
+test("a second copy of the package shares the link", async () => {
+  const { ganymede, answer, opened } = kernel();
+  install({ ganymede });
+  answer.on = true;
+  await ganymede.device!();
+  const copy = (await import(new URL("../src/comm.ts?copy", import.meta.url).href)) as typeof import("../src/comm.ts");
+  const device = await copy.connectDevice(ganymede.comm, { timeoutMs: 20 });
+  assert.notEqual(copy.connectDevice, connectDevice);
+  assert.equal(device.available, true);
+  assert.equal((await ganymede.device!({ timeout: 20 })).available, true);
+  // The fake app answers no ping, so each later call announced again on the one link.
+  assert.ok(opened.every((target) => target === ANNOUNCE_TARGET));
 });

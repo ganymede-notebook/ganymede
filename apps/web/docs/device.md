@@ -56,6 +56,12 @@ if (device?.has('clipboard.readText')) {
 }
 ```
 
+For editor types, add this line once to a cell or a project file:
+
+```ts
+/// <reference types="@ganymede-notebook/device/globals" />
+```
+
 ### With `ganymede.device()`
 
 > [!NOTE]
@@ -63,7 +69,7 @@ if (device?.has('clipboard.readText')) {
 > the latest release.
 
 `await ganymede.device()` is the call Python cells use, and it needs no
-check for `undefined`: it always resolves to a device. `available` is
+check for `undefined`: it resolves to a device. `available` is
 `false` when no app answers, and then `has()` answers `false` and every
 call fails `unavailable`:
 
@@ -75,14 +81,12 @@ if (device.available) await device.clipboard.writeText('hello from a cell');
 - In the app's own TypeScript kernel, and in a run from the share sheet,
   Shortcuts or a widget, it is the same object as the `device` global.
 - In a server kernel it needs a preload
-  ([below](#ganymededevice-in-a-server-kernel)). Without one, cdp-kernel
-  0.21.0 and earlier have no `ganymede.device`; use `connectDevice`.
-
-For editor types of the `device` global, add this line once to a cell or a project file:
-
-```ts
-/// <reference types="@ganymede-notebook/device/globals" />
-```
+  ([below](#the-same-call-in-a-server-kernel)).
+- cdp-kernel 0.21.0 has no `ganymede.device` of its own. So the call
+  isn't there in a server kernel without the preload (use
+  `connectDevice`), or in the TypeScript kernel that a notebook page runs
+  in a browser. Type checking doesn't know the name either, and marks it
+  as an error in a cell that runs.
 
 ## From a server kernel
 
@@ -128,7 +132,7 @@ package, which isn't out yet
   an earlier `device` can fail too, for up to 10 s; call `connectDevice`
   again to reconnect at once.
 
-### `ganymede.device()` in a server kernel
+### The same call in a server kernel
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

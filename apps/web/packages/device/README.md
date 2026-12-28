@@ -74,6 +74,12 @@ Publishing the package separately is deferred (ganymede-ui#567).
 - `src/remote-preload.ts` (`/remote-preload`): the module such a kernel
   loads with `cdp-kernel install --preload`, so `ganymede.device()` calls
   `connectDevice`.
+
+> [!NOTE]
+> **Unreleased.** `ganymede.device()`, `/remote-preload` and
+> `device.available` are available only from a build of `main` (HEAD),
+> not in the latest release.
+
 - `src/frontend.ts` (`/frontend`): `answerDevice(kernel)`, the app's
   side of that transport, which the notebook page runs for each kernel
   connection and which forwards to the bridge's `deviceRemote` handler.
@@ -174,8 +180,8 @@ From this directory, after `npm ci` in `apps/web`:
 ```sh
 npm run check   # type check
 npm test        # unit tests; the browser test skips without CDPK_DIR
-# The browser test, as CI runs it, against cdp-kernel v0.9.0:
-git clone --branch v0.9.0 https://github.com/ganymede-notebook/cdp-kernel ../cdp-kernel
+# The browser test, as CI runs it, against cdp-kernel v0.21.0:
+git clone --branch v0.21.0 https://github.com/ganymede-notebook/cdp-kernel ../cdp-kernel
 (cd ../cdp-kernel && npm ci)
 npx playwright install --with-deps chromium
 CDPK_DIR=../cdp-kernel node --test test/browser.test.ts

@@ -5,7 +5,7 @@
 // bridge and comes back.
 //
 // Needs the playwright package and a cdp-kernel checkout with its `preload`
-// and `host` options (v0.7.1 or later; v0.7.2 for interrupts), named by CDPK_DIR. Skipped when
+// and `host` options (v0.21.0 or later, which passes `ganymede` to it), named by CDPK_DIR. Skipped when
 // CDPK_DIR is unset; fails when it is set but the setup isn't usable, so CI
 // can't pass with the test skipped.
 import { test } from "node:test";
@@ -34,8 +34,8 @@ try {
 }
 // Resolved once, so a relative path means the same thing to every use below.
 const CDPK_DIR = process.env.CDPK_DIR ? resolve(process.env.CDPK_DIR) : undefined;
-/** The oldest cdp-kernel whose interrupt aborts host requests (cdp-kernel#388). */
-const CDPK_MIN = [0, 7, 2];
+/** The oldest cdp-kernel that passes `ganymede` to a preload (cdp-kernel#619). */
+const CDPK_MIN = [0, 21, 0];
 const skip = CDPK_DIR ? false : "needs CDPK_DIR, a cdp-kernel checkout";
 
 /** Why the setup CDPK_DIR names can't run the test, or null when it can. */
@@ -177,6 +177,7 @@ test("a cell reads and writes the clipboard through the fake Swift bridge", { sk
   const { page, execute } = await openPage(t);
 
   assert.equal((await execute("device.has('clipboard.readText')")).text, "true");
+  assert.equal((await execute("(await ganymede.device()) === device && device.available")).text, "true");
   assert.equal((await execute("await device.clipboard.readText()")).text, "'from the fake bridge'");
   await execute("await device.clipboard.writeText('from a cell')");
   assert.equal((await execute("await device.clipboard.readText()")).text, "'from a cell'");

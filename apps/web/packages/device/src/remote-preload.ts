@@ -9,7 +9,10 @@ import type { Device } from "./device.ts";
 
 /** Options for `ganymede.device()`. */
 export interface DeviceOptions {
-  /** How long to wait for the app to answer, in ms: `connectDevice`'s `timeoutMs`. */
+  /**
+   * How long to wait for the app to answer, in ms: `connectDevice`'s
+   * `timeoutMs`. It stays in force for later calls that don't give one.
+   */
   timeout?: number;
 }
 

@@ -11,6 +11,8 @@ import { decodeBinary, encodeBinary } from "./binary.ts";
 import { type CallOptions, createDevice, type Device, type DeviceTransport, hello, type RunInput, runInput } from "./device.ts";
 import { DeviceError } from "./errors.ts";
 
+export { unavailableDevice } from "./device.ts";
+
 /** Swift's `__ganymedeDevice`: one message as JSON text in, the reply as JSON text out. */
 export type HostPost = (message: string) => Promise<string>;
 

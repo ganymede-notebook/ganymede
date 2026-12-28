@@ -265,6 +265,13 @@ checks for it first (\`device?.clipboard.readText()\`, or
 [\`Peripheral\`](#peripheral) examples a \`peripheral\` from
 [\`device.bluetooth.connect\`](#device-bluetooth-connect-id-options).
 
+\`await ganymede.device()\` gives the same object, where a kernel has that
+call: its \`available\` is \`false\` when no app answers.
+
+> [!NOTE]
+> **Unreleased.** \`ganymede.device()\` and \`available\` are available only
+> from a build of \`main\` (HEAD), not in the latest release.
+
 For editor types, add this line once to a cell or a project file:
 
 \`\`\`ts
