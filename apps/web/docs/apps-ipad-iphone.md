@@ -348,6 +348,9 @@ Terminals and text files cover the screen.
   the agent panel, and the rest of the panel's text scales with it, the text of most
   buttons up to 24 points, or the system's size if that is larger. With no size set, the panel follows the system text
   size. Once a size is set, it is fixed until you tap Use Default Size.
+  Code in the panel (code blocks, inline code, language labels, and what tool,
+  approval and edit cards show) is in the code font, with its style and
+  ligatures. Its size follows the agent text, not the code font's size.
 
   > **Unreleased.** Available only from a build of `main` (HEAD), not in
   > the latest release.

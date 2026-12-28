@@ -49,6 +49,30 @@ final class AgentInspectorSizeTests: XCTestCase {
         )
     }
 
+    /// Choosing a code font redraws an open panel (#1450). Iosevka is narrower
+    /// than the system's monospace font, so long inline code takes fewer lines.
+    func testACodeFontAppliesWhileShowing() throws {
+        try CodeFont.useCheckoutCatalog()
+        let saved = CodeFont.setting
+        defer {
+            CodeFont.setting = saved
+            CodeFont.catalog = []
+        }
+        CodeFont.setting = CodeFontSetting()
+        let reply = "`" + String(repeating: "load_the_data ", count: 80) + "`"
+        let window = open(snapshot(text: reply))
+        defer { window.close() }
+        let height = settledHeight(window)
+        XCTAssertGreaterThan(height, 0)
+
+        CodeFont.setting = CodeFontSetting(font: "iosevka")
+        XCTAssertEqual(CodeFont.setting.font, "iosevka")
+        XCTAssertTrue(
+            pump(window) { transcriptHeight(in: window) < height * 0.95 },
+            "the panel kept its code font: \(transcriptHeight(in: window)) of \(height)"
+        )
+    }
+
     func testApprovalCardGrows() {
         let approval = AgentPendingApproval(
             id: "a1",
@@ -140,6 +164,7 @@ final class AgentInspectorSizeTests: XCTestCase {
 
     /// Enough replies that the transcript is taller than its window.
     private func snapshot(
+        text: String = "Load the data, clean the columns and plot the totals by month.",
         approval: AgentPendingApproval? = nil,
         edits: [AgentPendingEdit] = [],
         scopes: [AgentApprovalScope] = []
@@ -148,7 +173,7 @@ final class AgentInspectorSizeTests: XCTestCase {
             AgentMessage(
                 id: "m\(index)",
                 role: index % 2 == 0 ? "user" : "assistant",
-                text: "Load the data, clean the columns and plot the totals by month.",
+                text: text,
                 streaming: false,
                 toolCalls: nil,
                 timestamp: Double(index)
