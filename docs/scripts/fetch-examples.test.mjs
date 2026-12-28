@@ -110,3 +110,15 @@ test("a page's Plotly cell keeps prose after it apart from the figure", async ()
   assert.match(md, /<\/pre>\n\nAfter\./);
   assert.match(md, /```\n\n<div class="nb-plotly"/);
 });
+
+test("a widget with no snapshot shows its bundle's HTML, when it has one", async () => {
+  const { output } = await import("./fetch-examples.mjs");
+  const widget = (data) => ({
+    output_type: "display_data",
+    data: { "application/vnd.jupyter.widget-view+json": { model_id: "m" }, "text/plain": "a form", ...data },
+  });
+  const files = new Map();
+  assert.match(output(widget({ "text/html": "<table><tr><td>kind</td></tr></table>" }), "p", files), /^<div class="nb-output" v-pre>\n<table>/);
+  assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /^<iframe class="nb-output"[^>]*sandbox="allow-scripts"/);
+  assert.match(output(widget({}), "p", files), /^::: info Widget\n/);
+});

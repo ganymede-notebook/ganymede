@@ -18,6 +18,7 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | 06 Widgets | Sliders and buttons that talk to the kernel |
 | 07 UI Frameworks | React, Preact and Lit components as output |
 | 08 Device | The `device` API: clipboard, haptics, dialogs, share and files |
+| 09 Document an API | A guide to a public API: calls, checks and a form |
 
 ## Cells keep their state
 

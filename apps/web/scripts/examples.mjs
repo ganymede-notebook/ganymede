@@ -23,7 +23,7 @@
  */
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -167,7 +167,13 @@ const base64 = (b) => {
   return btoa(text);
 };
 const header = (msg_type) => ({ msg_id: crypto.randomUUID(), msg_type, session: "examples", username: "", date: new Date().toISOString(), version: "5.3" });
-window.start = () => { kernel = startBrowserKernel({ createWorker: () => new Worker("/worker.js", { type: "module" }) }); };
+window.start = () => {
+  kernel = startBrowserKernel({
+    createWorker: () => new Worker("/worker.js", { type: "module" }),
+    // The probe package is not published: serve it, as the app does (kernel-modules.ts).
+    modules: { "npm:@ganymede-notebook/probe": new URL("/probe.js", location.href).href },
+  });
+};
 window.stop = () => kernel?.send("control", { header: header("shutdown_request"), parent_header: {}, metadata: {}, content: { restart: false } });
 /** Runs code; resolves to its iopub messages, in order, once the kernel is idle again. */
 window.run = (code, timeoutMs) => new Promise((done) => {
@@ -201,6 +207,10 @@ function serve() {
     '/': ['text/html', () => PAGE],
     '/kernel.js': ['text/javascript', () => readFileSync(join(dist, 'kernel.js'))],
     '/worker.js': ['text/javascript', () => readFileSync(join(dist, 'worker.js'))],
+    '/probe.js': [
+      'text/javascript',
+      () => stripTypeScriptTypes(readFileSync(join(root, 'packages/probe/src/mod.ts'), 'utf8')),
+    ],
   };
   const server = createServer((req, res) => {
     const file = files[new URL(req.url, 'http://x').pathname];

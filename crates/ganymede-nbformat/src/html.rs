@@ -1630,6 +1630,24 @@ mod tests {
         assert!(html(&n, &HtmlOptions::default()).contains("<h1>2026-11-11-quakes</h1>"));
     }
 
+    /// A widget needs a kernel. One that brings its own HTML, as probe's
+    /// form does, shows that instead of `Widget(id)`.
+    #[test]
+    fn a_widget_with_html_shows_the_html() {
+        let n = nb(
+            json!([{"cell_type": "code", "id": "w", "metadata": {}, "execution_count": 1,
+            "source": "form", "outputs": [{"output_type": "execute_result", "execution_count": 1,
+            "metadata": {}, "data": {
+                "application/vnd.jupyter.widget-view+json": {"model_id": "abc", "version_major": 2, "version_minor": 1},
+                "text/html": "<p>the still form</p>",
+                "text/plain": "Widget(abc)"
+            }}]}]),
+        );
+        let page = html(&n, &HtmlOptions::default());
+        assert!(page.contains("the still form"));
+        assert!(!page.contains("Widget("));
+    }
+
     #[test]
     fn markdown_fences_are_highlighted() {
         let n = nb(json!([

@@ -15,7 +15,7 @@
 // are. HTML renders in place, or, when it has a script, in a sandboxed
 // iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
-// kernel, so the page says so instead (only
+// kernel, so the page shows the HTML saved with it, or says so (only
 // cdp-kernel's reference pages, via fetch-cell-api.mjs, run theirs).
 //
 //   npm run fetch-examples
@@ -105,7 +105,11 @@ export function output(o, slug, files, widgets = {}) {
       const sent = model.view_sent ? `As the kernel left it after the docs build sent ${attr(model.view_sent)} from the view. ` : "";
       return `<div class="nb-widget" v-pre data-model="${attr(JSON.stringify(model))}"></div>\n\n<p class="nb-note">${sent}Running from the saved notebook, with no kernel behind this page.</p>`;
     }
-    return '::: info Widget\nAn interactive widget, which needs a running kernel. Open the notebook in the app to use it.\n:::';
+    // A widget may say in HTML what it shows with no kernel, such as a form's
+    // table of fields: that renders like any other HTML output.
+    if (!data["text/html"]) {
+      return '::: info Widget\nAn interactive widget, which needs a running kernel. Open the notebook in the app to use it.\n:::';
+    }
   }
   // Before the images and HTML a Plotly bundle also carries: its HTML is a
   // script that loads plotly.js from a CDN, which the page doesn't run.

@@ -36,6 +36,11 @@ TypeScript kernel bundled with the apps, with no external server.
 | [Widgets](examples/06-widgets.md) | Sliders and buttons that talk to the kernel |
 | [UI Frameworks](examples/07-ui-frameworks.md) | React, Preact and Lit components as output |
 | [Device](examples/08-device.md) | The `device` API: clipboard, haptics, dialogs, share and files |
+| [Document an API](examples/09-document-an-api.md) | A guide to a public API, with `probe`: calls, checks and a form |
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release. This is the notebook Document an API.
 
 The pages are built from the notebooks in
 [`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),
