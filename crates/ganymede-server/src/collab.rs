@@ -1574,7 +1574,7 @@ impl Collab {
     }
 
     /// [`Collab::leads_to`] off the async workers.
-    async fn led(self: &Arc<Self>, path: &str) -> Option<String> {
+    pub(crate) async fn led(self: &Arc<Self>, path: &str) -> Option<String> {
         let (collab, path) = (self.clone(), path.to_string());
         tokio::task::spawn_blocking(move || collab.leads_to(&path))
             .await
@@ -7992,8 +7992,8 @@ mod leads_to_tests {
     }
 
     /// Where a room's path led is not known when it changed while the file
-    /// was read, at a load or at either read of a reload; after a save it is
-    /// where the path leads then.
+    /// was read, at a load, at either read of a reload or after a rename;
+    /// after a save it is where the path leads then.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_room_takes_where_its_path_led_at_each_read_and_save() {
@@ -8038,5 +8038,14 @@ mod leads_to_tests {
         point(&link, "a.ipynb");
         save_room(&contents, &mut room, &mut disk, &clients, true).await;
         assert_eq!(disk.led.as_deref(), Some("a.ipynb"), "after a save");
+
+        // After a rename. Both targets hold what the room saved, so only the
+        // change of the link tells them apart.
+        std::fs::copy(dir.path().join("a.ipynb"), dir.path().join("same.ipynb")).unwrap();
+        *contents.next.lock().unwrap() = Some(("same.ipynb", false));
+        disk.moved(&contents).await;
+        assert_eq!(disk.led.as_deref(), unknown, "changed after a rename");
+        disk.moved(&contents).await;
+        assert_eq!(disk.led.as_deref(), Some("same.ipynb"));
     }
 }
