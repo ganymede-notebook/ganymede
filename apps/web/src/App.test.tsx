@@ -317,6 +317,27 @@ async function waitForBackend() {
   await commandOnceConnected('clear-recents');
 }
 
+/**
+ * Waits until App has the open notebook's controller, which the mock pane
+ * hands it in an effect, after the pane shows (#1442): a command, key or
+ * click sent before then can be refused. The toolbar draws its status line
+ * only with a controller, whatever that holds, and a chrome=native page, which
+ * has no toolbar, posts `notebookOpen` only with the open notebook's (pass
+ * what its `state` handler last got). The render behind either has also given
+ * `runCommand` and App's refs that controller. After another notebook is
+ * opened the status line stays, so wait for something of the new one then
+ * (`notebookOpen` is false until its controller is in).
+ */
+async function notebookReady(posted?: () => unknown) {
+  await waitFor(() => {
+    if (posted) expect(posted()).toMatchObject({ notebookOpen: true });
+    else expect(document.querySelector('.status-short')).not.toBeNull();
+  });
+  // Either can show before the effects that follow have run, among them the
+  // one that adds App's keydown listener for the shown notebook (#1353).
+  await act(async () => {});
+}
+
 describe('App', () => {
   it('shows the start screen, not the sheet, on first start (#815)', async () => {
     render(<App />);
@@ -1094,7 +1115,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     fireEvent.keyDown(window, {
       key: 'P',
@@ -1124,7 +1145,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const win = () => document.querySelector('.window')!;
     const collapsed = () => win().classList.contains('sidebar-collapsed');
@@ -1203,9 +1224,10 @@ describe('App', () => {
 
   it('runs the app’s own View commands from the palette, and binds no page toggles, in the Apple apps (#1166)', async () => {
     const postAppCommand = vi.fn();
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
       messageHandlers: {
-        state: { postMessage: vi.fn() },
+        state: { postMessage: postState },
         appCommand: { postMessage: postAppCommand },
       },
     });
@@ -1214,7 +1236,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?chrome=native&kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
 
     // The app's list takes the place of the page's own two.
     expect(
@@ -1385,9 +1407,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
     const pane = await screen.findByTestId('pane');
-    // Until the pane's controller has reached the window: the inspector needs
-    // the open notebook, as its palette row does.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Cell' })).toBeEnabled());
+    await notebookReady();
     const win = document.querySelector('.window')!;
     const collapsed = win.classList.contains('sidebar-collapsed');
 
@@ -1434,7 +1454,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
     const pane = await screen.findByTestId('pane');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Cell' })).toBeEnabled());
+    await notebookReady();
     const win = document.querySelector('.window')!;
     const collapsed = win.classList.contains('sidebar-collapsed');
 
@@ -1467,7 +1487,7 @@ describe('App', () => {
     // A window opened on a notebook starts with the sidebar away.
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     const win = document.querySelector('.window')!;
     expect(win.classList.contains('sidebar-collapsed')).toBe(true);
 
@@ -1559,7 +1579,7 @@ describe('App', () => {
       mocks.connect.mockResolvedValue(fakeBackend(fake.services));
       history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
       render(<App />);
-      await screen.findByTestId('pane');
+      await notebookReady();
       return fake;
     };
 
@@ -1735,7 +1755,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const openWith = async (query: string) => {
       expect(await window.ganymede!.command('command-palette')).toBe(true);
@@ -1760,8 +1780,9 @@ describe('App', () => {
 
   it('keeps the page’s inspector in the iPhone app, which has no app command handler (#1166)', async () => {
     // The iPhone draws native chrome and keeps the page's inspector.
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
-      messageHandlers: { state: { postMessage: vi.fn() } },
+      messageHandlers: { state: { postMessage: postState } },
     });
     mocks.controller = { dirty: false, save: vi.fn(async () => true), kernelName: 'python3' };
     const fake = fakeServices({ '': [{ name: 'Io.ipynb', type: 'notebook' }] });
@@ -1769,6 +1790,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?chrome=native&kernels=server&open=Io.ipynb');
     render(<App />);
     const pane = await screen.findByTestId('pane');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
 
     // Its sidebar is the app's alone, but the page's inspector is its own.
     expect(await window.ganymede!.command('command-palette')).toBe(true);
@@ -1851,7 +1873,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await userEvent.click(screen.getByTitle('More'));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show Variables' }));
     const view = screen.getByRole('complementary', { name: 'Variables' });
@@ -1866,9 +1888,10 @@ describe('App', () => {
 
   it('routes Command Palette toggle-variables and toggle-agent to the native inspector in the Apple apps (#123, #249, #276)', async () => {
     const postInspector = vi.fn();
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
       messageHandlers: {
-        state: { postMessage: vi.fn() },
+        state: { postMessage: postState },
         inspector: { postMessage: postInspector },
       },
     });
@@ -1877,7 +1900,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?chrome=native&kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
 
     // Open Command Palette and run "Show or Hide Variables".
     expect(await window.ganymede!.command('command-palette')).toBe(true);
@@ -1921,7 +1944,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     await userEvent.click(screen.getByTitle('More'));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show Variables' }));
@@ -1953,7 +1976,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await waitFor(() => expect(window.ganymede).toBeDefined());
 
     expect(
@@ -2004,9 +2027,8 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await waitFor(() => expect(window.ganymede).toBeDefined());
-    await waitFor(() => expect(mocks.onController).toBeDefined());
     const arg = JSON.stringify({ code: 'jupyter.display(1)', language: 'typescript' });
     const base = {
       name: 'Io.ipynb',
@@ -2076,7 +2098,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await waitFor(() =>
       expect(states.at(-1)).toMatchObject({ path: 'Io.ipynb', editingCell: false }),
     );
@@ -2105,9 +2127,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     const { unmount } = render(<App />);
-    await screen.findByTestId('pane');
-    // Wait until NotebookPane's onController effect has reached Toolbar and postState.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Cell' })).toBeEnabled());
+    await notebookReady();
     await waitFor(() =>
       expect(states.at(-1)).toMatchObject({
         path: 'Io.ipynb',
@@ -2248,6 +2268,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
     await waitFor(() => expect(states.at(-1)).toMatchObject({ path: 'Io.ipynb', variables: null }));
+    await notebookReady();
     // Not read until the app shows them.
     expect(kernel.requestDebug).not.toHaveBeenCalled();
 
@@ -2493,6 +2514,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
     await waitFor(() => expect(states.at(-1)).toMatchObject({ path: 'Io.ipynb' }));
+    await notebookReady();
     const run = window.ganymede!.command;
     expect(await run('inspect-variables', 'on')).toBe(true);
     await waitFor(() => expect(states.at(-1)?.variables).toMatchObject({ state: 'ready' }));
@@ -2591,7 +2613,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     const { container } = render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     // Open the web Inspector on Variables and expand `a` into VariableModal via VariablesPanel.
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
@@ -2668,7 +2690,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show Agent' }));
@@ -2802,7 +2824,7 @@ describe('App', () => {
       '/?kernels=page&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     // Runtime is NOT loaded until Agent is actually opened.
     expect(mocks.createAgentSession).not.toHaveBeenCalled();
@@ -2958,7 +2980,7 @@ describe('App', () => {
       '/?kernels=server&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     expect(await window.ganymede!.command('agent-open', 'on')).toBe(true);
     await waitFor(() => expect(mocks.createAgentSession).toHaveBeenCalledTimes(1));
@@ -3016,7 +3038,7 @@ describe('App', () => {
       '/?kernels=server&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     expect(await window.ganymede!.command('agent-open', 'on')).toBe(true);
     await waitFor(() => expect(mocks.createAgentSession).toHaveBeenCalledTimes(1));
@@ -3104,7 +3126,7 @@ describe('App', () => {
       '/?kernels=server&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const run = window.ganymede!.command;
     expect(await run('agent-open', 'on')).toBe(true);
@@ -3191,7 +3213,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const run = window.ganymede!.command;
     // Mount the lazy Agent panel once on Io.ipynb (in 'running' status so both Stop and New render),
@@ -3203,6 +3225,7 @@ describe('App', () => {
 
     // Switch to Europa.ipynb synchronously: cleanup clears agentSessionRef.current to null and
     // queues a fresh dynamic import('./lib/agent-runtime') in agentReadyRef.current.
+    // No notebookReady() for Europa: the clicks must beat the import, so its controller has to arrive in this act.
     act(() => {
       void run('open', 'Europa.ipynb');
     });
@@ -3341,6 +3364,7 @@ describe('App', () => {
       }),
     );
 
+    await notebookReady();
     // The toolbar's kernel menu names where a kernel runs, and says when
     // that remote isn't answering.
     await userEvent.click(screen.getByRole('button', { name: /^(Saved|Edited|Locked)/ }));
@@ -3748,8 +3772,9 @@ describe('App', () => {
   });
 
   it('keeps the Notebook Access and Publish sheets through a native move of the notebook (#1282)', async () => {
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
-      messageHandlers: { state: { postMessage: () => {} }, openFile: { postMessage: () => {} } },
+      messageHandlers: { state: { postMessage: postState }, openFile: { postMessage: () => {} } },
     });
     mocks.controller = { dirty: false, save: vi.fn(async () => true) };
     mocks.loadHostGrants.mockResolvedValue({
@@ -3762,13 +3787,15 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&chrome=native&open=Io.ipynb');
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('Io.ipynb');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
     const move = (from: string, to: string) =>
       window.ganymede!.command('file-moved', JSON.stringify({ from, to }));
 
-    await waitFor(async () => expect(await window.ganymede!.command('publish')).toBe(true));
+    expect(await window.ganymede!.command('publish')).toBe(true);
     const publish = await screen.findByRole('dialog', { name: /Publish/ });
     expect(await move('Io.ipynb', 'Europa.ipynb')).toBe(true);
     await waitFor(() => expect(screen.getByTestId('pane')).toHaveTextContent('Europa.ipynb'));
+    await notebookReady(() => postState.mock.lastCall?.[0]);
     await act(() => new Promise(r => setTimeout(r, 100)));
     expect(screen.getByRole('dialog', { name: /Publish/ })).toBe(publish);
     await userEvent.click(within(publish).getByRole('button', { name: 'Cancel' }));
@@ -4531,6 +4558,7 @@ describe('App', () => {
       history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
       render(<App />);
       expect(await screen.findByTestId('pane')).toHaveTextContent('work/Orbits.ipynb');
+      await notebookReady();
       expect(await window.ganymede!.command('connect')).toBe(true);
       await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
       return { dispose };
@@ -4693,6 +4721,7 @@ describe('App', () => {
       history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
       render(<App />);
       expect(await screen.findByTestId('pane')).toBeInTheDocument();
+      await notebookReady();
       // The data view takes the notebook's place (which saves the dirty
       // notebook first under #808); its stale controller stays behind, so
       // switching backends afterwards must not save it again.
@@ -5545,9 +5574,7 @@ describe('closing a notebook with unsaved edits (#808)', () => {
     history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('work/Orbits.ipynb');
-    if (controller.dirty) {
-      await screen.findByRole('button', { name: /^Edited/ });
-    }
+    await notebookReady();
     return fake;
   };
 
@@ -6406,6 +6433,7 @@ describe('multi-root mounts (#465)', () => {
     );
     render(<App />);
 
+    await notebookReady(() => states.at(-1));
     await waitFor(() =>
       expect(states.at(-1)).toMatchObject({
         path: 'Notes/Plan.ipynb',
@@ -6779,6 +6807,7 @@ describe('multi-root mounts (#465)', () => {
 
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('Notes/Plan.ipynb');
+    await notebookReady();
     await waitFor(() => expect(MultiRootEventSocket.instances).toHaveLength(1));
 
     // Remove Notes without a live event and trigger a resync (diffMounts synthetic removal).
@@ -6900,33 +6929,29 @@ describe('keys for the palette’s commands (#1169)', () => {
   const NOTEBOOK = '/?kernels=server&open=Io.ipynb';
   const base = () => ({ dirty: false, save: vi.fn(async () => true), kernelName: 'python3' });
 
-  /** Presses `key` until the command it is bound to has run: the notebook has loaded. */
-  const untilRuns = async (fn: ReturnType<typeof vi.fn>, press: () => void) => {
-    await waitFor(() => {
-      press();
-      expect(fn).toHaveBeenCalled();
-    });
+  /** Presses once the key that `fn`'s command is bound to, and checks it ran. */
+  const pressRuns = (fn: ReturnType<typeof vi.fn>, press: () => void) => {
+    press();
+    expect(fn).toHaveBeenCalled();
     fn.mockClear();
   };
 
   it('runs an enabled command on its key, and takes the key', async () => {
     const runAll = vi.fn(async () => {});
     await open({ ...base(), runAll }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:run-all', [['Alt F5']]);
-    await waitFor(() => {
-      const event = F5(alt);
-      expect(event.defaultPrevented).toBe(true);
-      expect(runAll).toHaveBeenCalled();
-    });
+    const event = F5(alt);
+    expect(event.defaultPrevented).toBe(true);
+    expect(runAll).toHaveBeenCalled();
   });
 
   it('leaves a key the cell editor already took (defaultPrevented) alone', async () => {
     const runAll = vi.fn(async () => {});
     await open({ ...base(), runAll }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:run-all', [['Alt F5']]);
-    await untilRuns(runAll, () => F5(alt));
+    pressRuns(runAll, () => F5(alt));
     // The editor's own binding handles the key in the capture phase.
     const take = (e: Event) => e.preventDefault();
     window.addEventListener('keydown', take, true);
@@ -6941,10 +6966,10 @@ describe('keys for the palette’s commands (#1169)', () => {
   it('leaves AltGr’s ] to the cell when a palette command is on Ctrl+Alt+9', async () => {
     const runAll = vi.fn(async () => {});
     await open({ ...base(), runAll }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:run-all', [['Ctrl Alt 9']]);
     const zero = (key: string) => press(key, 57, { ctrlKey: true, altKey: true }, window);
-    await untilRuns(runAll, () => zero('9'));
+    pressRuns(runAll, () => zero('9'));
     // AltGr+9 types ] on some layouts; Windows reports it as Ctrl+Alt.
     const brace = zero(']');
     expect(brace.defaultPrevented).toBe(false);
@@ -6956,10 +6981,10 @@ describe('keys for the palette’s commands (#1169)', () => {
     const trust = vi.fn(async () => {});
     // A trusted notebook: Trust Notebook is dimmed, Interrupt Kernel isn't.
     await open({ ...base(), interrupt, trust }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:interrupt', [['Alt F5']]);
     setKeys('palette:trust', [['Alt F6']]);
-    await untilRuns(interrupt, () => F5(alt));
+    pressRuns(interrupt, () => F5(alt));
     const event = F6(alt);
     expect(event.defaultPrevented).toBe(true);
     expect(trust).not.toHaveBeenCalled();
@@ -6968,12 +6993,10 @@ describe('keys for the palette’s commands (#1169)', () => {
   it('opens the palette on the name prompt for Rename Notebook…', async () => {
     const rename = vi.fn(async () => true);
     await open({ ...base(), rename, path: 'Io.ipynb' }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:rename', [['Alt F6']]);
-    const palette = await waitFor(() => {
-      F6(alt);
-      return screen.getByRole('dialog', { name: 'Command palette' });
-    });
+    F6(alt);
+    const palette = screen.getByRole('dialog', { name: 'Command palette' });
     const field = within(palette).getByPlaceholderText('New name');
     expect(field).toHaveValue('Io');
     await userEvent.clear(field);
@@ -6993,12 +7016,10 @@ describe('keys for the palette’s commands (#1169)', () => {
 
   it('opens the palette on its list, not the old prompt, after Rename was closed', async () => {
     await open({ ...base(), rename: vi.fn(async () => true), path: 'Io.ipynb' }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:rename', [['Alt F6']]);
-    await waitFor(() => {
-      F6(alt);
-      screen.getByPlaceholderText('New name');
-    });
+    F6(alt);
+    expect(screen.getByPlaceholderText('New name')).toBeInTheDocument();
     // Esc leaves the prompt for the list, and Esc again closes the palette.
     await userEvent.keyboard('{Escape}');
     await userEvent.keyboard('{Escape}');
@@ -7011,12 +7032,10 @@ describe('keys for the palette’s commands (#1169)', () => {
   it('opens the palette on its list, not the old prompt, after Rename was run', async () => {
     const rename = vi.fn(async () => true);
     await open({ ...base(), rename, path: 'Io.ipynb' }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:rename', [['Alt F6']]);
-    await waitFor(() => {
-      F6(alt);
-      screen.getByPlaceholderText('New name');
-    });
+    F6(alt);
+    expect(screen.getByPlaceholderText('New name')).toBeInTheDocument();
     await userEvent.keyboard('{Enter}');
     expect(rename).toHaveBeenCalledWith('Io');
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument();
@@ -7027,12 +7046,10 @@ describe('keys for the palette’s commands (#1169)', () => {
 
   it('opens the palette on the cell number prompt for Go to Cell…', async () => {
     await open({ ...base(), path: 'Io.ipynb', goToCell: vi.fn(() => true) }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:go-to-cell-number', [['Alt F6']]);
-    await waitFor(() => {
-      F6(alt);
-      screen.getByPlaceholderText('Cell number');
-    });
+    F6(alt);
+    expect(screen.getByPlaceholderText('Cell number')).toBeInTheDocument();
   });
 
   it('runs New Notebook with the folder the palette would use', async () => {
@@ -7057,12 +7074,10 @@ describe('keys for the palette’s commands (#1169)', () => {
   it('runs the export row’s own format', async () => {
     const exportAs = vi.fn(async () => {});
     await open({ ...base(), exportAs }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:export:script', [['Alt F8']]);
-    await waitFor(() => {
-      press('F8', 119, alt);
-      expect(exportAs).toHaveBeenCalledWith('script');
-    });
+    press('F8', 119, alt);
+    expect(exportAs).toHaveBeenCalledWith('script');
     expect(exportAs).not.toHaveBeenCalledWith('markdown');
   });
 
@@ -7072,12 +7087,12 @@ describe('keys for the palette’s commands (#1169)', () => {
     const setup = async () => {
       runAll = vi.fn(async () => {});
       await open({ ...base(), runAll }, NOTEBOOK);
-      await screen.findByTestId('pane');
+      await notebookReady();
       setKeys('palette:run-all', [['F5']]);
       input = document.createElement('input');
       document.body.append(input);
       // The notebook has loaded when a press outside any field runs it.
-      await untilRuns(runAll, () => F5({}, document.body));
+      pressRuns(runAll, () => F5({}, document.body));
     };
     afterEach(() => input?.remove());
 
@@ -7119,7 +7134,7 @@ describe('keys for the palette’s commands (#1169)', () => {
     };
     const loaded = async () => {
       await open({ ...base() }, NOTEBOOK);
-      await screen.findByTestId('pane');
+      await notebookReady();
     };
 
     it('opens on Ctrl+Alt+/ and the same key closes it, taking the key', async () => {
@@ -7169,10 +7184,8 @@ describe('keys for the palette’s commands (#1169)', () => {
       editor.append(content);
       document.body.append(input, editor);
       try {
-        await waitFor(() => {
-          F6({}, content);
-          expect(overlay()).toBeInTheDocument();
-        });
+        F6({}, content);
+        expect(overlay()).toBeInTheDocument();
         fireEvent.keyDown(document.body, { key: 'Escape' });
         const event = F6({}, input);
         expect(event.defaultPrevented).toBe(false);
@@ -7207,10 +7220,8 @@ describe('keys for the palette’s commands (#1169)', () => {
     it('is a palette command with a row, a key that can change, and a Reset', async () => {
       await loaded();
       setKeys('palette:show-shortcuts', [['Alt F6']]);
-      await waitFor(() => {
-        F6(alt, document.body);
-        expect(overlay()).toBeInTheDocument();
-      });
+      F6(alt, document.body);
+      expect(overlay()).toBeInTheDocument();
       // The default no longer opens it, and the same new key closes it.
       F6(alt, document.body);
       expect(overlay()).not.toBeInTheDocument();
@@ -7410,9 +7421,9 @@ describe('keys for the palette’s commands (#1169)', () => {
   it('runs nothing while Settings › Shortcuts is open', async () => {
     const runAll = vi.fn(async () => {});
     await open({ ...base(), runAll }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:run-all', [['Alt F5']]);
-    await untilRuns(runAll, () => F5(alt));
+    pressRuns(runAll, () => F5(alt));
     act(() => void window.dispatchEvent(new Event('ganymede:show-shortcuts')));
     await screen.findByRole('dialog', { name: 'Keyboard Shortcuts' });
     F5(alt);
@@ -7422,9 +7433,9 @@ describe('keys for the palette’s commands (#1169)', () => {
   it('runs nothing while the palette is open and focus is outside its field', async () => {
     const runAll = vi.fn(async () => {});
     await open({ ...base(), runAll }, NOTEBOOK);
-    await screen.findByTestId('pane');
+    await notebookReady();
     setKeys('palette:run-all', [['Alt F5']]);
-    await untilRuns(runAll, () => F5(alt));
+    pressRuns(runAll, () => F5(alt));
     paletteKey();
     await screen.findByRole('dialog', { name: 'Command palette' });
     F5(alt, document.body);
@@ -7522,14 +7533,7 @@ describe('API Reference in the browser (#1178)', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services, config));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
-    // The pane's controller reaches the app in an effect after the pane shows;
-    // its keys and commands need it, so wait for the toolbar's status line.
-    await waitFor(() => expect(document.querySelector('.status-short')).not.toBeNull());
-    // The status line can show before the effects that follow it have run,
-    // among them the one that adds the app's keydown listener for the shown
-    // notebook; a key pressed before then is dropped (#1353, as #1459).
-    await act(async () => {});
+    await notebookReady();
   };
   const frames = () => screen.queryAllByTitle('API Reference') as HTMLIFrameElement[];
   const send = (data: unknown, source: unknown = frameWindow, origin = window.location.origin) =>
@@ -8083,7 +8087,7 @@ describe('a backend that arrives while the first one still serves the page (#122
     history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('work/Orbits.ipynb');
-    await screen.findByRole('button', { name: /^Edited/ });
+    await notebookReady();
 
     expect(await window.ganymede!.command('connect')).toBe(true);
     await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
@@ -8225,6 +8229,7 @@ describe('a backend that arrives while the first one still serves the page (#122
       const publish = await screen.findByRole('dialog', { name: /Publish/ });
       act(() => mocks.onRenamed!('work/Moons.ipynb', 'work/Rings.ipynb'));
       await waitFor(() => expect(screen.getByTestId('pane')).toHaveTextContent('work/Rings.ipynb'));
+      await screen.findByText('Rings', { selector: '.title' });
       await act(() => new Promise(r => setTimeout(r, 100)));
       expect(screen.getByRole('dialog', { name: /Publish/ })).toBe(publish);
       await userEvent.click(within(publish).getByRole('button', { name: 'Cancel' }));
