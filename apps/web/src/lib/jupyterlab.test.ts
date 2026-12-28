@@ -424,6 +424,7 @@ describe('Tab and Shift+Tab with no kernel', () => {
 
   it.each([
     ['had died', () => (next.status = 'dead')],
+    ['rejects its info', () => (next = booting(Promise.reject(new Error('no reply'))))],
     [
       'dies while booting',
       () =>
@@ -465,15 +466,21 @@ describe('Tab and Shift+Tab with no kernel', () => {
   });
 
   it.each([
-    ['rejects its info', () => booting(Promise.reject(new Error('no reply')))],
-    ['dies while booting', () => booting(new Promise(() => {}))],
-  ])('still completes when the kernel %s', async (_, make) => {
+    ['rejects its info', () => booting(Promise.reject(new Error('no reply'))), () => {}],
+    [
+      'dies while booting',
+      () => booting(new Promise(() => {})),
+      () => {
+        next.status = 'dead';
+        next.statusChanged.emit('dead');
+      },
+    ],
+  ])('still completes when the kernel %s', async (_, make, die) => {
     next = make();
     const pressed = tab();
     finish();
     await new Promise(r => setTimeout(r, 0));
-    next.status = 'dead';
-    next.statusChanged.emit('dead');
+    die();
     await pressed;
     expect(invoke).toHaveBeenCalledTimes(1);
   });
