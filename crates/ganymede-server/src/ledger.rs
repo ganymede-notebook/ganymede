@@ -1842,6 +1842,28 @@ mod tests {
         drop(dead);
     }
 
+    /// A read succeeds while another holds the write lock, so only its sweep
+    /// can start the backoff.
+    #[tokio::test]
+    async fn a_busy_sweep_starts_the_backoff_for_reads() {
+        let (_dir, db) = temp();
+        let mut ledger = Ledger::at(db.clone());
+        ledger.backoff = Duration::from_secs(3600);
+        let ledger = Arc::new(ledger);
+        one(&ledger, "/r", outcome(Status::Ok)).await;
+        let dying = Arc::new(Ledger::at(db.clone()));
+        let dead = dying.begin(new_run("/r")).await.unwrap();
+        drop(dying.lock().instance.take());
+        let other = hold(&db);
+        let _counting = CountWaits::start();
+        for _ in 0..3 {
+            assert_eq!(all(&ledger, "/r").len(), 2);
+            assert_eq!(WAITS.get(), Some(1));
+        }
+        other.execute_batch("COMMIT").unwrap();
+        drop(dead);
+    }
+
     #[tokio::test]
     async fn a_connection_that_fails_is_replaced() {
         let (_dir, db) = temp();
