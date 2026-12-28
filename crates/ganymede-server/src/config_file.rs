@@ -733,6 +733,27 @@ edit_self = false
         );
     }
 
+    /// Reading the settings, and changing them, say where a mistake is
+    /// without the line, which may set a password.
+    #[test]
+    fn an_error_quotes_no_password() {
+        let line = "gateway_password = hunter2-sekrit\n";
+        let (dir, _) = temp_file(line);
+        let errors = [
+            read(Some(dir.path())).unwrap_err(),
+            set(Some(dir.path()), &json!({"port": 1})).unwrap_err(),
+            apply("", &json!({"gateway_password": 1234})).unwrap_err(),
+        ];
+        for err in errors {
+            for shown in [format!("{err:#}"), format!("{err:?}")] {
+                assert!(shown.contains("TOML parse error at line 1"), "{shown}");
+                for value in ["hunter2", "sekrit", "1234"] {
+                    assert!(!shown.contains(value), "{shown}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_missing_file_reads_empty() {
         let dir = tempfile::tempdir().unwrap();

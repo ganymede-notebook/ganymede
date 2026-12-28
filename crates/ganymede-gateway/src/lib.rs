@@ -27,7 +27,7 @@ use ganymede_kernel_host::{
 };
 use ganymede_protocol::ws::{legacy, v1};
 use ganymede_protocol::{Channel, Message};
-use login::{Credential, LoginError, SignIn};
+use login::{Credential, LoginError, Session, SignIn};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -320,6 +320,15 @@ impl Inner {
         self.sign_in.base.join(path).map_err(remote)
     }
 
+    /// The session to send. The only way here to one, so that no login is
+    /// dropped with the request it was for.
+    async fn session(
+        &self,
+        expired: Option<u64>,
+    ) -> std::result::Result<Option<Arc<Session>>, LoginError> {
+        self.sign_in.session_to_the_end(expired).await
+    }
+
     /// Sends a request with the credentials, logging in first with a
     /// password. When the server turns the session down and another login
     /// may help ([`SignIn::may_relogin`]), logs in and sends it once more.
@@ -356,7 +365,7 @@ impl Inner {
                     s.accepted.store(true, Ordering::Relaxed);
                 } else if expired.is_none() && self.sign_in.may_relogin(s) {
                     expired = Some(s.generation);
-                    match self.sign_in.session_to_the_end(expired).await {
+                    match self.session(expired).await {
                         Ok(_) => continue,
                         // The server's own answer, as it would have been.
                         Err(LoginError::TooSoon) => {}
@@ -438,7 +447,7 @@ impl Inner {
                         && sign_in.may_relogin(s) =>
                 {
                     expired = Some(s.generation);
-                    match sign_in.session_to_the_end(expired).await {
+                    match self.session(expired).await {
                         Ok(_) => {}
                         Err(LoginError::TooSoon) => {
                             return Err(remote(tungstenite::Error::Http(resp)))

@@ -33,8 +33,9 @@ impl std::fmt::Debug for Password {
 }
 
 /// Why a config file doesn't parse: where, and what is wrong. It quotes
-/// neither the line nor a value, unlike the TOML crates' own errors, since
-/// either may be a password or a token.
+/// neither the line nor a value of the wrong type, unlike the TOML crates'
+/// own errors, since either may be a password or a token. A name that is
+/// refused, such as a mount's, is still said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError(String);
 

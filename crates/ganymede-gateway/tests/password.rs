@@ -528,7 +528,7 @@ async fn what_the_server_repeats_has_no_password_or_cookie() {
                 _ => assert!(text.contains("500 Internal Server Error then"), "{text}"),
             }
             for secret in ["quoted", "word", "session-", "xsrf-"] {
-                assert!(!text.contains(secret), "{secret:?} in {text:?}");
+                assert!(!text.contains(secret), "not taken out: {text:?}");
             }
         }
     }
@@ -578,6 +578,42 @@ async fn a_request_dropped_during_the_login_does_not_lose_the_refusal() {
         assert_eq!(error(&gateway), "gateway refused the password");
     }
     assert_eq!(counts(&jl), (1, 1));
+}
+
+/// The same for the login that replaces an ended session, over REST and
+/// for the websocket.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_dropped_during_a_second_login_does_not_lose_the_refusal() {
+    for websocket in [false, true] {
+        let (gateway, kernel, jl) = launched(Some(Duration::ZERO)).await;
+        expire(&jl);
+        {
+            let mut s = jl.lock().unwrap();
+            s.password = "changed".into();
+            s.post_delay = Duration::from_millis(600);
+        }
+        let begun = async {
+            while counts(&jl).1 < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let request = async {
+            if websocket {
+                drop(gateway.connect(&kernel).await);
+            } else {
+                drop(gateway.refresh().await);
+            }
+        };
+        tokio::select! {
+            () = request => panic!("the login was not slow"),
+            () = begun => {}
+        }
+        for _ in 0..2 {
+            gateway.refresh().await.unwrap_err();
+            assert_eq!(error(&gateway), "gateway refused the password");
+        }
+        assert_eq!(counts(&jl), (2, 2), "websocket: {websocket}");
+    }
 }
 
 /// Without a password a redirect is followed, as it always was.
