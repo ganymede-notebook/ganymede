@@ -39,7 +39,7 @@
 #
 # workflows is whether the change touches a workflow or composite
 # action (.github/workflows/*, .github/actions/*), which ci.yml's
-# actionlint job lints (#1199), or that job's own scripts. Every
+# actionlint job lints (#1199), or that job's settings or own scripts. Every
 # workflow counts, including the scheduled and manual ones, which
 # never run on a pull request themselves.
 set -eu
@@ -77,7 +77,7 @@ while IFS= read -r f; do
     Cargo.lock | e2e/wasm-smoke/Cargo.lock | Cargo.toml | */Cargo.toml | deny.toml) deps=true ;;
   esac
   case $f in
-    .github/workflows/* | .github/actions/*) workflows=true ;;
+    .github/workflows/* | .github/actions/* | .github/actionlint.yaml) workflows=true ;;
     # The job's own script and its test (#1203).
     scripts/lint-composite-actions.sh | scripts/test-lint-composite-actions.sh) workflows=true ;;
     scripts/check-workflows.mjs | scripts/check-workflows.test.mjs) workflows=true ;;
@@ -112,7 +112,7 @@ while IFS= read -r f; do
     apps/web/scripts/python-client-wheel.ts) code=true ;;
     # And checks its list of device methods against this one (#1097).
     apps/web/packages/device/src/support.ts) code=true ;;
-    apps/* | .github/workflows/apps.yml | .github/actions/*) ;;
+    apps/* | .github/workflows/apps.yml | .github/actions/* | .github/actionlint.yaml) ;;
     crates/ganymede-cli/* | crates/ganymede-engine/*) code=true ;;
     # e2e/ is read by ganymede-cli's tests and validation/ is the
     # workstation job's Playwright and nb-cli tests.
