@@ -555,12 +555,16 @@ export function problemWith(id: string, keys: readonly string[]): string | undef
 
 /**
  * Add `commands`' bindings for the shortcuts `scopes` names, each in the
- * selectors given, and keep them in step with the user's changes. Dispose
- * to remove them.
+ * selectors given, and keep them in step with the user's changes. A selector
+ * that depends on the key is a function of the binding's keys. Dispose to
+ * remove them.
  */
 export function bindShortcuts(
   commands: CommandRegistry,
-  scopes: readonly (readonly [id: string, selectors: readonly string[]])[],
+  scopes: readonly (readonly [
+    id: string,
+    selectors: readonly (string | ((keys: readonly string[]) => string))[],
+  ])[],
 ): IDisposable {
   let bound = new DisposableSet();
   const bind = () => {
@@ -569,7 +573,13 @@ export function bindShortcuts(
     for (const [id, selectors] of scopes) {
       for (const keys of keysFor(id)) {
         for (const selector of selectors) {
-          bound.add(commands.addKeyBinding({ keys: [...keys], command: id, selector }));
+          bound.add(
+            commands.addKeyBinding({
+              keys: [...keys],
+              command: id,
+              selector: typeof selector === 'string' ? selector : selector(keys),
+            }),
+          );
         }
       }
     }

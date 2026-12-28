@@ -1437,6 +1437,45 @@ describe('NotebookPane', () => {
     expect(outputLabels.refresh).toHaveBeenCalled();
   });
 
+  const tabEnsureKernel = () => vi.mocked(attachEditing).mock.lastCall![4]!.ensureKernel!;
+
+  it('gives Tab a way to start the kernel a run would, and none on open', async () => {
+    const { latest } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    const session = fakes.sessions[0] as { changeKernel: ReturnType<typeof vi.fn> };
+    expect(session.changeKernel).not.toHaveBeenCalled();
+    await act(async () => expect(await tabEnsureKernel()()).toBe(true));
+    expect(session.changeKernel).toHaveBeenCalledWith({ name: 'python3' });
+  });
+
+  it('says why Tab could start no kernel when it isn’t installed', async () => {
+    const nb = structuredClone(NOTEBOOK);
+    nb.metadata.kernelspec = { name: 'julia', display_name: 'Julia' };
+    const { latest } = setup(vi.fn(async () => ({ path: 'moons/Io.ipynb', content: nb })));
+    await waitFor(() => expect(latest()).toBeDefined());
+    await act(async () => expect(await tabEnsureKernel()()).toBe(false));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Io.ipynb uses Julia, which isn’t installed here.',
+    );
+  });
+
+  it('says why when the kernel Tab asked for fails to start', async () => {
+    const get = vi.fn(async () => ({
+      path: 'moons/Io.ipynb',
+      content: structuredClone(NOTEBOOK),
+    }));
+    const { latest } = setup(get);
+    await waitFor(() => expect(latest()).toBeDefined());
+    const session = fakes.sessions[0] as { changeKernel: ReturnType<typeof vi.fn> };
+    session.changeKernel.mockRejectedValueOnce(new Error('spawn node ENOENT'));
+    const reads = get.mock.calls.length;
+    await act(async () => expect(await tabEnsureKernel()()).toBe(false));
+    // And looks again at whether the file may still be written, as a run does.
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
+    expect(screen.getByRole('alert')).toHaveTextContent('start the kernel');
+    expect(screen.getByRole('alert')).toHaveTextContent('spawn node ENOENT');
+  });
+
   it('only picks the kernel for the first run while none is running', async () => {
     const { latest } = setup();
     await waitFor(() => expect(latest()).toBeDefined());

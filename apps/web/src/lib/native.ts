@@ -372,7 +372,7 @@ export type PageState = {
   dirty: boolean;
   /** The kernel's state (`idle`, `busy`, `none`, …); null with no notebook open. */
   status: string | null;
-  /** The running kernel or the one the first run starts, by name. */
+  /** The running kernel or the one that will be started, by name. */
   kernel: string | null;
   /** That kernel's display name, or what the file asks for when it isn't installed. */
   kernelDisplayName: string | null;

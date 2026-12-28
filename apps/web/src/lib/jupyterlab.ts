@@ -46,7 +46,7 @@ import {
   standardRendererFactories,
 } from '@jupyterlab/rendermime';
 import type { IRenderMime } from '@jupyterlab/rendermime-interfaces';
-import type { Contents } from '@jupyterlab/services';
+import type { Contents, Kernel } from '@jupyterlab/services';
 import { createMarkdownParser } from '@jupyterlab/markedparser-extension';
 import { MathJaxTypesetter } from '@jupyterlab/mathjax-extension';
 import javascriptExtension from '@jupyterlab/javascript-extension';
@@ -467,9 +467,45 @@ const CELL_TOOLBAR: [name: string, icon: LabIcon, tooltip: string, action?: Cell
 export type EditingOptions = {
   /** The ⋯ toolbar button: open a cell's menu under `anchor`. */
   onCellMenu?(cell: Cell, anchor: HTMLElement): void;
-  /** False while the notebook is read-only: mutating cell toolbar buttons do nothing. */
+  /**
+   * False while the notebook is read-only: mutating cell toolbar buttons do
+   * nothing, and Tab and Shift+Tab start no kernel.
+   */
   canEdit?(): boolean;
+  /**
+   * For Tab and Shift+Tab with no kernel yet: start the one a run would, when
+   * the active cell is code. Resolves false when none could be started; it
+   * reports why itself, and never rejects.
+   */
+  ensureKernel?(): Promise<boolean>;
 };
+
+/**
+ * Whether a kernel that is starting gets as far as answering `kernel_info`.
+ * False when it dies or is disposed (swapped for another) first, either of
+ * which leaves `info` pending for good.
+ */
+function answers(kernel: Kernel.IKernelConnection): Promise<boolean> {
+  return new Promise(resolve => {
+    const done = (ok: boolean) => {
+      kernel.statusChanged.disconnect(onStatus);
+      kernel.disposed.disconnect(onDisposed);
+      resolve(ok);
+    };
+    const onStatus = () => {
+      if (kernel.status === 'dead') done(false);
+    };
+    const onDisposed = () => done(false);
+    if (kernel.isDisposed) return done(false);
+    kernel.statusChanged.connect(onStatus);
+    kernel.disposed.connect(onDisposed);
+    kernel.info.then(
+      () => done(true),
+      () => done(false),
+    );
+    onStatus();
+  });
+}
 
 /**
  * documentsearch's find bar, rendered only while it is in the page. The
@@ -507,9 +543,12 @@ function panelOf(notebook: Notebook): NotebookPanel {
  * extensions add to a notebook, wired by hand onto its command registry:
  *
  * - Tab in edit mode completes from the kernel (`complete_request`); Enter
- *   picks the highlighted item.
+ *   picks the highlighted item. At a line's start Tab indents instead.
  * - Shift+Tab shows the kernel's inspection of the name at the cursor
  *   (`inspect_request`) in a tooltip; Escape dismisses it.
+ * - In a code cell, either key starts the kernel first when there is none
+ *   (`EditingOptions.ensureKernel`), and then does nothing if the cell, its
+ *   text, the cursor, the mode or the focus changed while it started.
  * - Accel+F opens the find bar over the notebook, Accel+G and Shift+Accel+G
  *   step through the matches (as do Enter and Shift+Enter in the bar),
  *   Escape closes it.
@@ -550,7 +589,55 @@ export function attachEditing(
       session.sessionChanged.disconnect(onCompleterContext);
     }),
   );
-  commands.addCommand('completer:invoke', { execute: () => completion.invoke(id) });
+  // Tab and Shift+Tab with no kernel: start one first. Only the latest press
+  // goes on, so several while it starts open one popup.
+  let starting = 0;
+  let presses = 0;
+  const needsStart = () => !!options.ensureKernel && (starting > 0 || !session.session?.kernel);
+  /** Null when the key does nothing: not a code cell that may be edited. */
+  const startKernel = async () => {
+    const cell = notebook.activeCell;
+    const editor = cell?.editor;
+    if (options.canEdit?.() === false || cell?.model.type !== 'code' || !editor) return null;
+    const press = ++presses;
+    const source = editor.model.sharedModel.getSource();
+    const cursor = editor.getCursorPosition();
+    const mode = notebook.mode;
+    const focused = editor.hasFocus();
+    const unchanged = () => {
+      if (press !== presses) return false;
+      const now = editor.getCursorPosition();
+      return (
+        notebook.activeCell?.editor === editor &&
+        editor.model.sharedModel.getSource() === source &&
+        now.line === cursor.line &&
+        now.column === cursor.column &&
+        notebook.mode === mode &&
+        (!focused || editor.hasFocus())
+      );
+    };
+    starting++;
+    try {
+      await options.ensureKernel!();
+      const kernel = session.session?.kernel;
+      // Wait for it to boot: the completer gives the kernel only a second.
+      const ready = !!kernel && (await answers(kernel));
+      return { ready, unchanged };
+    } finally {
+      starting--;
+    }
+  };
+  const completeAfterStart = async () => {
+    const started = await startKernel();
+    if (!started) return;
+    // So the providers see the new session. With no kernel, the cell's own
+    // words still complete.
+    await updateCompleter();
+    if (started.unchanged()) completion.invoke(id);
+  };
+  commands.addCommand('completer:invoke', {
+    execute: () => (needsStart() ? completeAfterStart() : completion.invoke(id)),
+  });
   commands.addCommand('completer:select', { execute: () => completion.select(id) });
 
   // Inspection tooltip, as tooltip-extension does it.
@@ -562,6 +649,10 @@ export function attachEditing(
   commands.addCommand('tooltip:launch', {
     execute: async () => {
       dismissTooltip();
+      if (needsStart()) {
+        const started = await startKernel();
+        if (!started?.ready || !started.unchanged()) return;
+      }
       const editor: CodeEditor.IEditor | null | undefined = notebook.activeCell?.editor;
       const kernel = session.session?.kernel;
       if (!editor || !kernel) return;
@@ -680,7 +771,16 @@ export function attachEditing(
   const all = [`#${id}`, searchBar];
   disposables.add(
     bindShortcuts(commands, [
-      ['completer:invoke', [`${edit} .jp-mod-completer-enabled`]],
+      [
+        'completer:invoke',
+        [
+          // Plain Tab indents at a line's start; a key that types nothing
+          // completes there too.
+          keys =>
+            `${edit} .jp-mod-completer-enabled` +
+            (keys.join() === 'Tab' ? ':not(.jp-mod-at-line-beginning)' : ''),
+        ],
+      ],
       [
         'tooltip:launch',
         [

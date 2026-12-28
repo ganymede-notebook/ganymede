@@ -166,7 +166,7 @@ import { quietKernelErrors } from '../lib/session-errors';
 
 export type CellType = nbformat.CellType;
 
-/** `none`: no kernel yet; one starts on the first run. */
+/** `none`: no kernel yet; one starts on the first run, Tab or Shift+Tab. */
 export type KernelState = Kernel.Status | 'connecting' | 'none';
 
 /** What the toolbar needs from the open notebook. */
@@ -185,7 +185,7 @@ export type NotebookController = {
    */
   language?: string;
   status: KernelState;
-  /** The running kernel, or the one the first run will start. */
+  /** The running kernel, or the one that will be started when one is needed. */
   kernelName?: string;
   /**
    * The kernel the file asks for when it isn't installed here (its display
@@ -350,7 +350,7 @@ export type NotebookController = {
    * the file reopens. Rejects, with nothing moved, when `move` does.
    */
   moved(next: string, move: () => Promise<unknown>): Promise<void>;
-  /** The running kernel's connection, for the Variables view (#242); none before the first run. */
+  /** The running kernel's connection, for the Variables view (#242); none until one is started. */
   kernel?: Kernel.IKernelConnection;
   /** The open notebook's shared Yjs model, for built-in agent tools (#123). */
   sharedModel?: ISharedNotebook;
@@ -576,7 +576,7 @@ const TRUST_CHECK_DELAY_MS = 2_000;
 export const EDITABLE_WAIT_MS = 10_000;
 
 /**
- * The kernel a first run starts for a file naming `wanted`: that one if it
+ * The kernel started for a file naming `wanted`: that one if it
  * is installed, else the default; or, for one that isn't installed, its
  * name, which is not swapped for another.
  */
@@ -674,7 +674,7 @@ export function NotebookPane({
     kernelId,
     status !== 'dead',
   );
-  /** The kernel the first run starts, or the uninstalled one the file names. */
+  /** The kernel that will be started, or the uninstalled one the file names. */
   const [intended, setIntendedState] = useState<{ name?: string; missing?: string }>({});
   const intendedRef = useRef(intended);
   const setIntended = useCallback((next: { name?: string; missing?: string }) => {
@@ -986,9 +986,10 @@ export function NotebookPane({
       // One session per notebook, found by path. `initialize` rejoins the
       // session already running for this file (on the server or in this
       // page), but starts none: opening a notebook to read it shouldn't
-      // start a kernel. The first run starts the one the file names, or the
-      // default when it names none. A kernel it names that isn't installed
-      // here (a Python notebook with no Python) is not swapped for another.
+      // start a kernel. The first run, or Tab or Shift+Tab in a code cell,
+      // starts the one the file names, or the default when it names none. A
+      // kernel it names that isn't installed here (a Python notebook with no
+      // Python) is not swapped for another.
       const specs = services.kernelspecs.specs;
       const wanted = content.metadata?.kernelspec;
       setIntended(intendedKernel(specs, wanted));
@@ -1080,7 +1081,7 @@ export function NotebookPane({
         notebook.widgets.some(
           cell => cell.model.type === 'code' && (all || notebook.isSelectedOrActive(cell)),
         );
-      // Runs that come in while the kernel starts share that start.
+      // Runs and Tab presses that come in while the kernel starts share that start.
       let starting: Promise<boolean> | undefined;
       const ensureKernel = async (all = false) => {
         await joining;
@@ -1104,6 +1105,16 @@ export function NotebookPane({
         // The toolbar's ⋯ opens the same cell menu the touch controls do (#852).
         onCellMenu: (cell, anchor) => setMenu({ cell, anchor }),
         canEdit: () => !cantEditNow(),
+        // Tab and Shift+Tab start the kernel as a run does.
+        ensureKernel: async () => {
+          try {
+            return await ensureKernel();
+          } catch (e) {
+            watcherRef.current?.check();
+            setNotice(runFailed(session, services.kernelspecs, memory, e, 'start the kernel'));
+            return false;
+          }
+        },
       });
       const cellControls = attachCellControls(
         notebook,
@@ -2987,7 +2998,7 @@ export function NotebookPane({
         notebook.activate();
         return true;
       },
-      // With no kernel yet, this only picks the one the first run starts.
+      // With no kernel yet, this only picks the one to start.
       changeKernel: report('change the kernel', async (name: string) => {
         if (readOnlyRef.current) return;
         if (session.session) await open.track(session.changeKernel({ name }));
@@ -3003,7 +3014,7 @@ export function NotebookPane({
             display_name: spec.display_name,
             language: spec.language,
           });
-          // Before the first run, the cells switch to the new kernel's
+          // With no kernel yet, the cells switch to the new kernel's
           // language; a running kernel's info reply sets it otherwise.
           if (!session.session?.kernel) seedLanguage(model, spec.language, true);
         }
