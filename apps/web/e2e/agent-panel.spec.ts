@@ -565,7 +565,7 @@ test('fits a large agent text in the inspector (#1445)', async ({ page }) => {
         marker: context.measureText('10. ').width,
       };
     });
-  expect(list.room).toBeCloseTo((18 * 32) / 12.5, 1);
+  expect(list.room + list.padding).toBeCloseTo((28 * 32) / 12.5, 1);
   expect(list.room + list.padding).toBeGreaterThanOrEqual(list.marker);
 });
 
@@ -574,7 +574,7 @@ test("shortens a long model name, so the meta bar's buttons stay in (#1445)", as
   await panel(page)
     .locator('.agent-model-label')
     .evaluate(label => (label.textContent = 'Local server · ' + 'a-long-model-name-'.repeat(6)));
-  expect(await metaRows(page)).toBeLessThanOrEqual(2);
+  expect(await metaRows(page)).toBe(1);
   expect(await misfitButtons(panel(page))).toEqual([]);
 });
 

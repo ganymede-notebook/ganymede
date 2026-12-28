@@ -2902,8 +2902,9 @@ button {
 .agent-md ul,
 .agent-md ol {
   margin: 0;
-  /* Room for the marker, "10." included, at the text's size (#1445). */
-  padding-left: calc(18px * var(--agent-scale, 1));
+  /* Room for the marker, "10." included, at the text's size (#1445). It
+     hangs into the bubble's 10px padding, which doesn't scale. */
+  padding-left: calc(28px * var(--agent-scale, 1) - 10px);
   display: flex;
   flex-direction: column;
   gap: 3px;

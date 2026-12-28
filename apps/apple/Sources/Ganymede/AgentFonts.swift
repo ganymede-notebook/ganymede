@@ -65,11 +65,12 @@ struct AgentFonts: Equatable {
     }
 
     /// A button label's size; nil when no size is set, for the control's own.
-    /// `current` is the style's size with none set; the limit is never below
-    /// it, so a person with large system text doesn't get smaller buttons.
-    func buttonPoints(_ style: Font.TextStyle = .subheadline, current: Double? = nil) -> Double? {
+    /// The limit is never below the style's size at the person's text size
+    /// (or `typeSize`), so with large system text it doesn't shrink a button
+    /// that the chosen size wouldn't.
+    func buttonPoints(_ style: Font.TextStyle = .subheadline, at typeSize: DynamicTypeSize? = nil) -> Double? {
         guard size != nil else { return nil }
-        return min(points(style), max(Self.maxButtonPoints, current ?? Self.currentPoints(style)))
+        return min(points(style), max(Self.maxButtonPoints, Self.currentPoints(style, at: typeSize)))
     }
 
     /// The largest button text, in points, from a subheadline of 11 on the
@@ -82,13 +83,16 @@ struct AgentFonts: Equatable {
     static let maxButtonPoints = 24.0
     #endif
 
-    /// The style's point size at the person's text size, which only iPad and
-    /// iPhone have.
-    private static func currentPoints(_ style: Font.TextStyle) -> Double {
+    /// The style's point size at the person's text size, or at `typeSize`
+    /// when given; only iPad and iPhone have one.
+    private static func currentPoints(_ style: Font.TextStyle, at typeSize: DynamicTypeSize? = nil) -> Double {
         #if os(macOS)
-        standardPoints(style)
+        return standardPoints(style)
         #else
-        Double(UIFont.preferredFont(forTextStyle: platformStyle(style)).pointSize)
+        let traits = typeSize.map {
+            UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory($0))
+        }
+        return Double(UIFont.preferredFont(forTextStyle: platformStyle(style), compatibleWith: traits).pointSize)
         #endif
     }
 

@@ -16,11 +16,13 @@ in a narrow inspector with a long mode label.
   fit its label.
 - Native top bar: one row where it fits, otherwise the model's name over the
   controls, where the mode's label may truncate.
+- On iPad and iPhone, Accept and Reject stack when they don't fit side by
+  side, and New starts from the size the system gives it, 15 points (#1469).
 - On iPad and iPhone the Settings stepper starts from the callout size at the
   person's current text size.
 - Browser panel: `--agent-scale` on the root multiplies the panel's pixel font
-  sizes in `app.css`, those of the agent-off and loading views, and the list
-  indent.
+  sizes in `app.css`, and those of the agent-off and loading views. The list
+  indent keeps room for "10." at every size, in wide system fonts too.
 - Browser meta bar: with a session badge it did not fit one row at the default
   size, which cut off the Settings button. It wraps to two rows: the badge
   beside the model's name, then the mode, New and Settings. At large sizes it

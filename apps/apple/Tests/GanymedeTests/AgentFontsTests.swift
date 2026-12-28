@@ -72,11 +72,22 @@ final class AgentFontsTests: XCTestCase {
         XCTAssertEqual(slightly.buttonPoints(.caption2), slightly.points(.caption2))
         let unset = AgentFonts().points(.subheadline)
         XCTAssertGreaterThan(AgentFonts(size: AgentFonts.defaultSize * 1.25).buttonPoints() ?? 0, unset * 1.2)
-        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(current: unset), AgentFonts.maxButtonPoints)
-        // Large system text: the first step up doesn't shrink the buttons.
-        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(current: 28), min(28, AgentFonts(size: 32).points(.subheadline)))
+        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(at: .large), AgentFonts.maxButtonPoints)
         XCTAssertLessThan(AgentFonts(size: 8).buttonPoints() ?? 0, AgentFonts().points(.subheadline))
     }
+
+    #if os(iOS)
+    /// With large system text, the limit isn't below the size on screen.
+    func testButtonLimitFollowsThePersonsTextSize() throws {
+        let fonts = AgentFonts(size: 32)
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityLarge)
+        let current = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize
+        XCTAssertGreaterThan(Double(current), AgentFonts.maxButtonPoints)
+        let points = try XCTUnwrap(fonts.buttonPoints(at: .accessibility2))
+        XCTAssertEqual(points, min(Double(current), fonts.points(.subheadline)))
+        XCTAssertGreaterThan(points, AgentFonts.maxButtonPoints)
+    }
+    #endif
 
     func testStepperCountsFromItsStart() {
         @MainActor final class Setting { var size: Double? }

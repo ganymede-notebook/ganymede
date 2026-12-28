@@ -535,6 +535,7 @@ struct AgentInspectorView: View {
                 .foregroundStyle(.secondary)
             Text("Built-in Agent is off")
                 .font(fonts.font(.headline))
+                .multilineTextAlignment(.center)
             Text(
                 "Enable the optional built-in agent in Settings to read cells, propose notebook edits, inspect workspace files, and run approved code or shell commands."
             )
@@ -608,7 +609,13 @@ struct AgentInspectorView: View {
         Button {
             send(.reset)
         } label: {
+            // The size the system gives a mini button's label, which on iPad
+            // and iPhone is no smaller than the other buttons'.
+            #if os(macOS)
             fonts.buttonLabel("New", .caption2)
+            #else
+            fonts.buttonLabel("New")
+            #endif
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.mini))
@@ -923,21 +930,9 @@ struct AgentInspectorView: View {
                     .padding(6)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
             }
-            HStack(spacing: 6) {
-                Button {
-                    send(.edit(id: edit.id, decision: .accept))
-                } label: {
-                    fonts.buttonLabel("Accept")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(fonts.controlSize(.small))
-                Button {
-                    send(.edit(id: edit.id, decision: .reject))
-                } label: {
-                    fonts.buttonLabel("Reject")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(fonts.controlSize(.small))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { editButtons(edit) }
+                VStack(alignment: .leading, spacing: 6) { editButtons(edit) }
             }
         }
         .padding(10)
@@ -947,6 +942,24 @@ struct AgentInspectorView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(appTheme.color(.accent, for: colorScheme).opacity(0.35), lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private func editButtons(_ edit: AgentPendingEdit) -> some View {
+        Button {
+            send(.edit(id: edit.id, decision: .accept))
+        } label: {
+            fonts.buttonLabel("Accept")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(fonts.controlSize(.small))
+        Button {
+            send(.edit(id: edit.id, decision: .reject))
+        } label: {
+            fonts.buttonLabel("Reject")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(fonts.controlSize(.small))
     }
 
     private func composer(isRunning: Bool) -> some View {
