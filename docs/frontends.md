@@ -309,13 +309,11 @@ uses these servers to mark
 [problems in notebook cells](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#problems-from-language-servers).
 
 > [!NOTE]
-> **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`, the
-> handling of `shutdown` and `exit`, initializing a shared server once,
-> sending diagnostics only to the editors whose text they are about,
-> forwarding to a connected machine, and the app's use of these servers are
-> available only from a build of `main` (HEAD), not in the latest release.
-> The latest release passes every editor's `initialize` on and sends
-> diagnostics to every editor.
+> **Unreleased.** Initializing a shared server once, sending diagnostics
+> only to the editors whose text they are about, and the app's use of these
+> servers are available only from a build of `main` (HEAD), not in the
+> latest release. The latest release passes every editor's `initialize` on
+> and sends diagnostics to every editor.
 
 ## What isn't there
 

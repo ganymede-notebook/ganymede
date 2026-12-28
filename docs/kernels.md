@@ -350,20 +350,12 @@ seconds for it, then restarts, and output it sends meanwhile may be lost.
   TypeScript on cdp-kernel 0.20.1 and earlier) is closed by the restart;
   call it again.
 
-  > **Unreleased.** `ganymede.host()` in Python cells is available only
-  > from a build of `main` (HEAD), not in the latest release.
-
 - Only `ganymede serve` does this, not `lab`, `ui`, `mcp` or the apps, and
   not on Windows.
 
 When the restart changes `ip` or `port`, or generates a new token, the server
 prints its new URL. A changed `base_url`, or a token you set in the config
 file, may not be printed.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, which leaves the new URL only in the server's
-> [info file](reference.md#server-info-file).
 
 A Ctrl-C or SIGTERM during a restart stops the server, kernels and all. If
 the new server can't start after all, its kernels end with it.

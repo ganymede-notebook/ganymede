@@ -64,10 +64,6 @@ For editor types, add this line once to a cell or a project file:
 
 ### With `ganymede.device()`
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `await ganymede.device()` is the call Python cells use, and it needs no
 check for `undefined`: it resolves to a device. `available` is
 `false` when no app answers, and then `has()` answers `false` and every
@@ -82,11 +78,10 @@ if (device.available) await device.clipboard.writeText('hello from a cell');
   Shortcuts or a widget, it is the same object as the `device` global.
 - In a server kernel it needs a preload
   ([below](#the-same-call-in-a-server-kernel)).
-- cdp-kernel 0.21.0 has no `ganymede.device` of its own. So the call
-  isn't there in a server kernel without the preload (use
-  `connectDevice`), or in the TypeScript kernel that a notebook page runs
-  in a browser. Type checking doesn't know the name either, and marks it
-  as an error in a cell that runs.
+- In a server kernel without the preload, and in the TypeScript kernel
+  that a notebook page runs in a browser, `available` is `false`. In a
+  server kernel, use `connectDevice` then. cdp-kernel 0.21.0 and earlier
+  have no `ganymede.device` there, so the call itself fails.
 
 ## From a server kernel
 
@@ -134,10 +129,6 @@ package, which isn't out yet
 
 ### The same call in a server kernel
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Install the kernel with the device package's preload, and
 `ganymede.device()` asks the page as `connectDevice` does. It takes
 `timeout`, in ms, for `connectDevice`'s `timeoutMs`:
@@ -176,10 +167,6 @@ Shortcuts: the ledger keeps notebooks by their absolute path on this
 device, and a machine's paths aren't this device's.
 
 ### From Python
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 A Python cell has no `device` global. It asks with the
 [Python client](https://ganymede-notebook.com/docs/python-client#the-device-api),

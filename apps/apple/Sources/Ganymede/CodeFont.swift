@@ -9,8 +9,9 @@ import UIKit
 #endif
 
 /// The code font (#354): face, size, ligatures and style (#565) for
-/// notebook cells and outputs, the file editor and the terminal; and the
-/// font of rendered Markdown in notebooks (#565).
+/// notebook cells and outputs, the file editor and the terminal, and all but
+/// the size for code in the agent panel (#1450); and the font of rendered
+/// Markdown in notebooks (#565).
 ///
 /// The fonts are the web build's (`public/fonts/`, `scripts/fonts.py`),
 /// listed in its `fonts/catalog.json`, which the page reads too. The app
@@ -29,6 +30,9 @@ struct CodeFontSetting: Codable, Equatable {
     /// The rendered Markdown's font: `system`, `serif` or `mono`
     /// (`MARKDOWN_FONTS` in `src/lib/code-font.ts`).
     var markdown: String = "system"
+    /// The rendered Markdown's text size in points (#1449); nil keeps the
+    /// page's own.
+    var markdownSize: Double?
     /// The agent panel's text size in points (#1445, `AgentFonts`); nil
     /// keeps the panel's own.
     var agentSize: Double?
@@ -42,6 +46,7 @@ struct CodeFontSetting: Codable, Equatable {
         ligatures: Bool = true,
         style: String = CodeFont.standardStyle,
         markdown: String = "system",
+        markdownSize: Double? = nil,
         agentSize: Double? = nil
     ) {
         self.font = font
@@ -49,11 +54,12 @@ struct CodeFontSetting: Codable, Equatable {
         self.ligatures = ligatures
         self.style = style
         self.markdown = markdown
+        self.markdownSize = markdownSize
         self.agentSize = agentSize
     }
 
     private enum CodingKeys: String, CodingKey {
-        case font, size, ligatures, style, markdown, agentSize, features
+        case font, size, ligatures, style, markdown, markdownSize, agentSize, features
     }
 
     init(from decoder: Decoder) throws {
@@ -62,6 +68,7 @@ struct CodeFontSetting: Codable, Equatable {
         size = try c.decodeIfPresent(Double.self, forKey: .size)
         ligatures = try c.decodeIfPresent(Bool.self, forKey: .ligatures) ?? true
         markdown = try c.decodeIfPresent(String.self, forKey: .markdown) ?? "system"
+        markdownSize = try c.decodeIfPresent(Double.self, forKey: .markdownSize)
         agentSize = try c.decodeIfPresent(Double.self, forKey: .agentSize)
         if let style = try c.decodeIfPresent(String.self, forKey: .style) {
             self.style = style
@@ -70,11 +77,12 @@ struct CodeFontSetting: Codable, Equatable {
         }
     }
 
-    /// The code font alone, without the Markdown font, which only pages
-    /// use, and the agent panel's text size.
+    /// The code font alone, without the Markdown font and size, which only
+    /// pages use, and the agent panel's text size.
     var codeOnly: CodeFontSetting {
         var value = self
         value.markdown = "system"
+        value.markdownSize = nil
         value.agentSize = nil
         return value
     }
@@ -86,6 +94,7 @@ struct CodeFontSetting: Codable, Equatable {
         try c.encode(ligatures, forKey: .ligatures)
         try c.encode(style, forKey: .style)
         try c.encode(markdown, forKey: .markdown)
+        try c.encodeIfPresent(markdownSize, forKey: .markdownSize)
         try c.encodeIfPresent(agentSize, forKey: .agentSize)
     }
 }
@@ -133,7 +142,7 @@ enum CodeFont {
     static let system = "system"
     static let standardStyle = "standard"
     /// `.codeFontChanged`'s user-info key: true when the code font itself
-    /// didn't change, only the Markdown font or the agent text size.
+    /// didn't change, only the Markdown font or size or the agent text size.
     static let codeUnchangedKey = "codeUnchanged"
     /// The Markdown fonts, as the page names them.
     static let markdownFonts: [MarkdownFont] = [
@@ -149,6 +158,9 @@ enum CodeFont {
     static let defaultsKey = "codeFont"
     static let minSize = 8.0
     static let maxSize = 32.0
+    /// A text cell's size in the page when the setting has none
+    /// (`DEFAULT_MARKDOWN_SIZE` in `src/lib/code-font.ts`).
+    static let defaultMarkdownSize = 16.0
 
     /// The size of the editor and terminal when the setting has none.
     static var defaultSize: Double {
@@ -164,8 +176,9 @@ enum CodeFont {
         Bundle.main.url(forResource: "web", withExtension: nil)?.appendingPathComponent("fonts")
     }
 
-    /// The bundled fonts; empty when the bundle has none.
-    static let catalog: [CatalogFont] = {
+    /// The bundled fonts; empty when the bundle has none. Only the tests, whose
+    /// bundle has none, set it.
+    static var catalog: [CatalogFont] = {
         guard let url = folder?.appendingPathComponent("catalog.json"),
               let data = try? Data(contentsOf: url)
         else { return [] }
@@ -200,8 +213,9 @@ enum CodeFont {
             cacheLock.lock()
             cache = [:]
             cacheLock.unlock()
-            // The editor and terminal show neither the Markdown font nor the
-            // agent text: they skip a change to those alone (`observeCodeFont`).
+            // The editor and terminal show neither the Markdown font and size
+            // nor the agent text: they skip a change to those alone
+            // (`observeCodeFont`).
             NotificationCenter.default.post(
                 name: .codeFontChanged, object: nil,
                 userInfo: [codeUnchangedKey: old.codeOnly == value.codeOnly]
@@ -223,6 +237,7 @@ enum CodeFont {
         if font?.style(value.style) == nil { value.style = standardStyle }
         if !markdownFonts.contains(where: { $0.id == value.markdown }) { value.markdown = "system" }
         value.size = value.size.map { min(maxSize, max(minSize, $0)) }
+        value.markdownSize = value.markdownSize.flatMap { $0.isFinite ? min(maxSize, max(minSize, $0)) : nil }
         value.agentSize = value.agentSize.flatMap { $0.isFinite ? min(maxSize, max(minSize, $0)) : nil }
         return value
     }
@@ -272,19 +287,64 @@ enum CodeFont {
         return font
     }
 
-    /// The font for `setting`, at its size or `size` when it has none.
-    static func font(defaultSize size: Double = defaultSize, setting: CodeFontSetting) -> PlatformFont {
+    /// What `face` has made, so a streamed reply doesn't make a font per row
+    /// on each snapshot. Keyed by all that goes into one, so never stale.
+    private struct FaceKey: Hashable {
+        let font: String
+        let style: String
+        let ligatures: Bool
+        let points: Double
+        let weight: CGFloat
+        let italic: Bool
+    }
+    private static var faces: [FaceKey: PlatformFont] = [:]
+
+    /// `setting`'s bundled face at `points`, whatever its own size is; nil for
+    /// the system's monospace font and for a face that isn't bundled.
+    static func face(
+        _ setting: CodeFontSetting, points: Double, weight: PlatformFont.Weight,
+        italic: Bool = false, catalog: [CatalogFont] = catalog
+    ) -> PlatformFont? {
+        guard let entry = catalog.first(where: { $0.id == setting.font }) else { return nil }
+        let key = FaceKey(
+            font: setting.font, style: setting.style, ligatures: setting.ligatures,
+            points: points, weight: weight.rawValue, italic: italic
+        )
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if let font = faces[key] { return font }
+        var sized = setting
+        sized.size = nil
+        let made = font(defaultSize: points, setting: sized, weight: weight, italic: italic, catalog: catalog)
+        guard made.familyName == entry.family else { return nil }
+        faces[key] = made
+        return made
+    }
+
+    /// The font for `setting`, at its size or `size` when it has none. A face
+    /// with no italic file stays upright.
+    static func font(
+        defaultSize size: Double = defaultSize, setting: CodeFontSetting,
+        weight: PlatformFont.Weight = .regular, italic: Bool = false,
+        catalog: [CatalogFont] = catalog
+    ) -> PlatformFont {
         let points = CGFloat(setting.size ?? size)
-        let fallback = PlatformFont.monospacedSystemFont(ofSize: points, weight: .regular)
-        guard let entry = entry(setting.font) else { return fallback }
+        let fallback = PlatformFont.monospacedSystemFont(ofSize: points, weight: weight)
+        guard let entry = catalog.first(where: { $0.id == setting.font }) else { return fallback }
         registerBundledFonts()
         let features = featureSettings(setting, font: entry)
+        // The weight is named even when regular: the variable fonts' default
+        // instance is Light or ExtraLight (Fira Code, Monaspace).
+        var traits: [PlatformFontDescriptor.TraitKey: Any] = [.weight: weight.rawValue]
+        if italic, entry.files.contains(where: { $0.style == "italic" }) {
+            traits[.symbolic] = CTFontSymbolicTraits.traitItalic.rawValue
+        }
         var attributes: [PlatformFontDescriptor.AttributeName: Any] = [
             .family: entry.family,
-            // Regular: the variable fonts' default instance is Light or
-            // ExtraLight (Fira Code, Monaspace).
-            .traits: [PlatformFontDescriptor.TraitKey.weight: PlatformFont.Weight.regular.rawValue],
-            PlatformFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [wghtAxis: 400],
+            .traits: traits,
+            PlatformFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [
+                wghtAxis: axisValue(weight),
+            ],
         ]
         if !features.isEmpty { attributes[.featureSettings] = features }
         let descriptor = PlatformFontDescriptor(fontAttributes: attributes)
@@ -295,6 +355,16 @@ enum CodeFont {
         #endif
         // Core Text answers a family it doesn't have with a default face.
         return font.familyName == entry.family ? font : fallback
+    }
+
+    /// A weight on the `wght` axis, as CSS numbers it.
+    private static func axisValue(_ weight: PlatformFont.Weight) -> Int {
+        switch weight {
+        case .medium: 500
+        case .semibold: 600
+        case .bold: 700
+        default: 400
+        }
     }
 
     /// The `wght` axis's tag, as Core Text's variation dictionary keys it.
@@ -360,8 +430,8 @@ extension Notification.Name {
 }
 
 /// The face, size, ligatures and style, with a preview, the Markdown font
-/// and the agent panel's text size: the Mac's Settings › Appearance and the
-/// iPad and iPhone's Settings screen.
+/// and size, and the agent panel's text size: the Mac's Settings › Appearance
+/// and the iPad and iPhone's Settings screen.
 struct CodeFontSettings: View {
     @State private var setting = CodeFont.setting
 
@@ -417,22 +487,22 @@ struct CodeFontSettings: View {
                     Text(font.name).tag(font.id)
                 }
             }
+            TextSizeRows(
+                size: $setting.markdownSize,
+                startingSize: CodeFont.defaultMarkdownSize,
+                identifier: "markdown-text-size"
+            )
         } header: {
             Text("Markdown Font")
         } footer: {
-            Text("Text cells in notebooks. Serif is the font of pages from ganymede nb publish.")
+            Text("Text cells in notebooks. The size also applies to Markdown outputs. Serif is the font of pages from ganymede nb publish.")
         }
         Section {
-            Stepper(value: agentSizeBinding, in: CodeFont.minSize...CodeFont.maxSize, step: 1) {
-                LabeledContent("Size") {
-                    Text(setting.agentSize.map { "\(Self.points($0)) pt" } ?? "Default")
-                }
-            }
-            .accessibilityIdentifier("agent-text-size")
-            if setting.agentSize != nil {
-                Button("Use Default Size") { setting.agentSize = nil }
-                    .accessibilityIdentifier("agent-text-size-default")
-            }
+            TextSizeRows(
+                size: $setting.agentSize,
+                startingSize: agentStartingSize,
+                identifier: "agent-text-size"
+            )
         } header: {
             Text("Agent Text")
         } footer: {
@@ -441,7 +511,7 @@ struct CodeFontSettings: View {
     }
 
     private var footer: String {
-        var text = "Notebook cells and outputs, the file editor and the terminal. "
+        var text = "Notebook cells and outputs, the file editor, the terminal and code in the agent panel. "
         #if os(macOS)
         text += "View › Bigger (⌘+) and Smaller (⌘−) change the size. "
         #endif
@@ -474,12 +544,34 @@ struct CodeFontSettings: View {
         )
     }
 
-    private var agentSizeBinding: Binding<Double> {
+    private var agentStartingSize: Double {
         #if os(macOS)
-        $setting.agentSize.starting(at: AgentFonts.startingSize)
+        AgentFonts.startingSize
         #else
-        $setting.agentSize.starting(at: AgentFonts.startingSize())
+        AgentFonts.startingSize()
         #endif
+    }
+
+    /// A text size's stepper, showing Default while unset, and while set the
+    /// button that unsets it. `identifier` names the two for accessibility.
+    private struct TextSizeRows: View {
+        @Binding var size: Double?
+        /// What the first step counts from while `size` is unset.
+        let startingSize: Double
+        let identifier: String
+
+        var body: some View {
+            Stepper(value: $size.starting(at: startingSize), in: CodeFont.minSize...CodeFont.maxSize, step: 1) {
+                LabeledContent("Size") {
+                    Text(size.map { "\(CodeFontSettings.points($0)) pt" } ?? "Default")
+                }
+            }
+            .accessibilityIdentifier(identifier)
+            if size != nil {
+                Button("Use Default Size") { size = nil }
+                    .accessibilityIdentifier("\(identifier)-default")
+            }
+        }
     }
 }
 

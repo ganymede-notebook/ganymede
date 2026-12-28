@@ -27,7 +27,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { onceEach, output, text, widgetsOf } from "./fetch-examples.mjs";
+import { inNotebook, onceEach, output, text, widgetsOf } from "./fetch-examples.mjs";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "cell-api");
@@ -171,7 +171,7 @@ export function withOutputs(markdown, nb, slug, files) {
     if (!cell) throw new Error(`${slug}: a \`cell\` block isn't in its notebook as written:\n${source}`);
     out.push(`${indent}${fence}${lang}${rest.replace(/^\s+cell\b/, "")}`, ...body, lines[j] ?? fence);
     for (const o of cell.outputs ?? []) {
-      const md = output(o, slug, files, widgets);
+      const md = inNotebook(notebookOf(markdown) ?? slug, () => output(o, slug, files, widgets));
       if (md) out.push("", ...md.split("\n"));
     }
     // An HTML output runs to the next blank line, so prose right after the

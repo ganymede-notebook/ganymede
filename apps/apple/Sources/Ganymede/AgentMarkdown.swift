@@ -1123,7 +1123,8 @@ enum AgentMarkdownInline {
         from markdown: String,
         codeFont: Font = .system(.callout, design: .monospaced),
         codeBackground: Color = Color.primary.opacity(0.08),
-        linkColor: Color = .accentColor
+        linkColor: Color = .accentColor,
+        codeFaces: AgentCodeFaces? = nil
     ) -> AttributedString {
         let prepared = normalizeLineBreaks(markdown)
         let options = AttributedString.MarkdownParsingOptions(
@@ -1149,14 +1150,23 @@ enum AgentMarkdownInline {
             attributed[range].foregroundColor = linkColor
         }
 
-        let codeRuns: [(Range<AttributedString.Index>, Bool)] = attributed.runs.compactMap { run in
+        let codeRuns: [(Range<AttributedString.Index>, InlinePresentationIntent)] = attributed.runs.compactMap { run in
             guard let intent = run.inlinePresentationIntent, intent.contains(.code) else {
                 return nil
             }
-            return (run.range, intent.contains(.stronglyEmphasized))
+            return (run.range, intent)
         }
-        for (range, isBold) in codeRuns {
-            attributed[range].font = isBold ? codeFont.bold() : codeFont
+        for (range, intent) in codeRuns {
+            let isBold = intent.contains(.stronglyEmphasized)
+            if let codeFaces {
+                attributed[range].font =
+                    codeFaces.font(bold: isBold, italic: intent.contains(.emphasized)) ?? codeFont
+                // Without these SwiftUI leaves the run's font as it is.
+                attributed[range].inlinePresentationIntent =
+                    intent.subtracting([.code, .stronglyEmphasized, .emphasized])
+            } else {
+                attributed[range].font = isBold ? codeFont.bold() : codeFont
+            }
             attributed[range].backgroundColor = codeBackground
         }
 
@@ -1209,7 +1219,8 @@ private struct AgentMarkdownBlocksView: View {
             AgentMarkdownText(
                 text,
                 font: style.font,
-                codeFont: style.codeFont,
+                codeStyle: style.codeStyle,
+                codeWeight: style.codeWeight,
                 codeBackground: codeBackground,
                 linkColor: linkColor
             )
@@ -1220,7 +1231,7 @@ private struct AgentMarkdownBlocksView: View {
             AgentMarkdownText(
                 text,
                 font: fonts.font(.callout),
-                codeFont: fonts.font(.callout, design: .monospaced),
+                codeStyle: .callout,
                 codeBackground: codeBackground,
                 linkColor: linkColor
             )
@@ -1268,28 +1279,16 @@ private struct AgentMarkdownBlocksView: View {
         }
     }
 
-    private func headingStyle(for level: Int) -> (font: Font, codeFont: Font) {
+    private func headingStyle(for level: Int) -> (font: Font, codeStyle: Font.TextStyle, codeWeight: Font.Weight) {
         switch level {
         case 1:
-            return (
-                fonts.font(.headline).weight(.bold),
-                fonts.font(.headline, design: .monospaced).weight(.bold)
-            )
+            return (fonts.font(.headline).weight(.bold), .headline, .bold)
         case 2:
-            return (
-                fonts.font(.callout).weight(.bold),
-                fonts.font(.callout, design: .monospaced).weight(.bold)
-            )
+            return (fonts.font(.callout).weight(.bold), .callout, .bold)
         case 3:
-            return (
-                fonts.font(.callout).weight(.semibold),
-                fonts.font(.callout, design: .monospaced).weight(.semibold)
-            )
+            return (fonts.font(.callout).weight(.semibold), .callout, .semibold)
         default:
-            return (
-                fonts.font(.subheadline).weight(.semibold),
-                fonts.font(.subheadline, design: .monospaced).weight(.semibold)
-            )
+            return (fonts.font(.subheadline).weight(.semibold), .subheadline, .semibold)
         }
     }
 }
@@ -1297,20 +1296,25 @@ private struct AgentMarkdownBlocksView: View {
 private struct AgentMarkdownText: View {
     let text: String
     let font: Font
-    let codeFont: Font
+    /// Inline code's text style and weight, in the panel's monospaced font.
+    let codeStyle: Font.TextStyle
+    let codeWeight: Font.Weight?
     let codeBackground: Color
     let linkColor: Color
+    @Environment(\.agentFonts) private var fonts
 
     init(
         _ text: String,
         font: Font,
-        codeFont: Font,
+        codeStyle: Font.TextStyle,
+        codeWeight: Font.Weight? = nil,
         codeBackground: Color,
         linkColor: Color
     ) {
         self.text = text
         self.font = font
-        self.codeFont = codeFont
+        self.codeStyle = codeStyle
+        self.codeWeight = codeWeight
         self.codeBackground = codeBackground
         self.linkColor = linkColor
     }
@@ -1319,9 +1323,10 @@ private struct AgentMarkdownText: View {
         Text(
             AgentMarkdownInline.attributedString(
                 from: text,
-                codeFont: codeFont,
+                codeFont: fonts.font(codeStyle, design: .monospaced, weight: codeWeight),
                 codeBackground: codeBackground,
-                linkColor: linkColor
+                linkColor: linkColor,
+                codeFaces: fonts.codeFaces(codeStyle, weight: codeWeight)
             )
         )
         .font(font)
@@ -1348,7 +1353,7 @@ private struct AgentMarkdownCodeBlockView: View {
                 AgentHighlightedCodeView(
                     code: code,
                     language: language,
-                    font: fonts.font(.caption, design: .monospaced)
+                    style: .caption
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(7)
@@ -1377,7 +1382,7 @@ private struct AgentMarkdownListView: View {
                     AgentMarkdownText(
                         item.text,
                         font: fonts.font(.callout),
-                        codeFont: fonts.font(.callout, design: .monospaced),
+                        codeStyle: .callout,
                         codeBackground: codeBackground,
                         linkColor: linkColor
                     )
@@ -1446,7 +1451,8 @@ private struct AgentMarkdownTableView: View {
                         AgentMarkdownText(
                             header,
                             font: fonts.font(.caption).weight(.semibold),
-                            codeFont: fonts.font(.caption, design: .monospaced).weight(.semibold),
+                            codeStyle: .caption,
+                            codeWeight: .semibold,
                             codeBackground: codeBackground,
                             linkColor: linkColor
                         )
@@ -1474,7 +1480,7 @@ private struct AgentMarkdownTableView: View {
                             AgentMarkdownText(
                                 cell,
                                 font: fonts.font(.caption),
-                                codeFont: fonts.font(.caption, design: .monospaced),
+                                codeStyle: .caption,
                                 codeBackground: codeBackground,
                                 linkColor: linkColor
                             )

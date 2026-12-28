@@ -45,6 +45,14 @@ test("a card's green and red are at least 4.5:1 in both themes", () => {
   }
 });
 
+test("the Pages workflow runs these tests when the probe's colours change", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/pages.yml", import.meta.url), "utf8");
+  // push's and pull_request's.
+  const lists = [...workflow.matchAll(/^ +paths: \[(.*)\]$/gm)].map((m) => m[1].split(", "));
+  assert.equal(lists.length, 2);
+  for (const paths of lists) assert.ok(paths.includes("apps/web/packages/probe/src/mod.ts"), paths.join(", "));
+});
+
 // A light panel behind an output that takes the page's colours, or VitePress's
 // dark rows in it, makes its text unreadable in one of the themes (#1457).
 test("outputs drawn in the page's colours have no panel of their own", () => {

@@ -1,7 +1,7 @@
 {
   "name": "ganymede-ui",
   "private": true,
-  "version": "0.25.0",
+  "version": "0.26.0",
   "type": "module",
   "engines": {
     "node": ">=22.12"
@@ -35,7 +35,7 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@fortawesome/fontawesome-free": "5.15.4",
-    "@ganymede-notebook/cdp-kernel": "0.21.0",
+    "@ganymede-notebook/cdp-kernel": "0.22.0",
     "@ganymede-notebook/device": "0.0.0",
     "@jupyter-widgets/base": "6.0.12",
     "@jupyter-widgets/controls": "5.0.13",

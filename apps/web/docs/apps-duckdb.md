@@ -47,11 +47,6 @@ left as JavaScript, and a Markdown fence marked `duckdb` is highlighted the
 same way. The first argument of ``ganymede.sql.query(`…`)`` is
 highlighted as DuckDB SQL too, as a `sql` tag is.
 
-> [!NOTE]
-> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
-> own kernel is available only from a build of `main` (HEAD). In the
-> latest release, write `jupyter`: ``jupyter.sql`select …` ``.
-
 DuckDB wasm is the build SQL in a notebook uses, in a worker of its own: the
 first console fetches it (36 MB, once, then kept), and later ones run offline.
 There is one DuckDB for as long as the console is open, so the tables you

@@ -26,10 +26,6 @@ Shortcuts in the Mac, iPad and iPhone apps, and the sheet in a browser.
 On the iPhone, the command-mode keys work with a hardware keyboard too,
 after a tap on a cell, and `⌘.` is `Esc` there as well.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Command mode is when a cell is selected but not being edited (press `Esc`
 to get there); edit mode is when the cursor is in a cell (press `Enter`).
 Single-letter shortcuts such as `M` (make the cell Markdown) work only in

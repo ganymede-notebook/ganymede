@@ -123,7 +123,7 @@ These variables make the end-to-end tests strict or add to them:
   lockfile stale, refresh it:
   `cargo update --manifest-path e2e/wasm-smoke/Cargo.toml --workspace`.
 
-CI runs the e2e job on Linux and macOS with Node 24, cdp-kernel 0.21.0,
+CI runs the e2e job on Linux and macOS with Node 24, cdp-kernel 0.22.0,
 and ipykernel, plus a portability job for iOS, Android, and wasm, where
 a compiler warning fails the build. Its
 `workstation` job follows [Install](install.md) on Linux and macOS
@@ -383,7 +383,11 @@ the code architecture primer, which the maintainer keeps and rebuilds
 by hand. A small fix, such as a broken link, can go straight into
 `index.html`; tell the maintainer so the primer gets it too. These docs are
 Markdown in `docs/`, built by VitePress. `$...$` and `$$...$$` are math (TeX) on
-every page but the development log, so put shell variables in code spans, or write `\$`:
+every page but the development log, so put shell variables in code spans, or write `\$`.
+TeX that KaTeX can't read fails the build, except on the cell API pages, where it
+stays as source with a warning. A notebook output also fails it, naming the notebook,
+when its HTML leaves a tag open or its styles can't be kept to it (a rule for `body`).
+To build the site:
 
 ```sh
 cd docs && npm install

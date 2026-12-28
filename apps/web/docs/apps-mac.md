@@ -612,7 +612,7 @@ status bar) and are saved on this Mac.
 ### Code font
 
 Settings > Appearance sets the code font: notebook cells and text
-outputs, the text editor and the terminal take it at once. Pick the
+outputs, the text editor, and the terminal take it at once. Pick the
 system's monospace font or one of the bundled fonts (JetBrains Mono, Fira
 Code, Cascadia Code, the five Monaspace faces, Iosevka), the size, and,
 for fonts that have them, ligatures and a style: Standard, or a few named
@@ -623,11 +623,17 @@ The Markdown Font beside it sets the font of text cells: System, Serif
 (the font of pages from `ganymede nb publish`), or Monospace (the code
 font).
 
-### Agent text
+Size, under Markdown Font, sets the size of the text in text cells, from 8
+to 32 points. Headings, tables and code in Markdown scale with it, as does the
+width of a text cell's column, up to the width of the notebook. It also
+applies to Markdown outputs of code cells and to the journal view. It leaves
+code cells, their editors (a text cell's too, while you edit it) and pages
+from `ganymede nb publish` alone. Use Default Size goes back to the page's own
+size, 16 points in a text cell. ⌘+, ⌘− and ⌘0 change the code font only. In a
+browser, the same size is under Markdown font in Settings, and clearing the
+field goes back to the default.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
+### Agent text
 
 Agent Text, also in Settings > Appearance, sets the size of the reply text
 in the agent panel, from 8 to 32 points. Headings, code, tables, tool cards,
@@ -636,6 +642,10 @@ of most buttons stops at 15 points. Use Default Size goes back to the
 panel's own sizes. ⌘+, ⌘− and ⌘0 change the code font only. In a browser,
 the size for its panel is under Agent text in Settings, and clearing the
 field goes back to the default.
+
+Code in the panel (code blocks, inline code, language labels, and what tool,
+approval and edit cards show) is in the code font, with its style and
+ligatures. Its size follows the agent text, not the code font's size.
 
 Ganymede > Agent Settings… (⌥⌘,) and Kernel > Manage Remotes… open those
 Settings tabs, as do the command palette's Settings… and Connect to a

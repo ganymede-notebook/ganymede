@@ -61,10 +61,6 @@ import pandas as pd
 Starting Python and importing bundled packages never makes a request to
 PyPI or a CDN.
 
-> [!NOTE]
-> **Unreleased.** `ganymede` is bundled only in a build of `main` (HEAD),
-> not in the latest release.
-
 > [!TIP]
 > A bundled package loads only when Python can parse the cell that
 > imports it. Any line it can't parse, such as a magic other than
@@ -212,10 +208,6 @@ call each. The browser web app doesn't offer runs with parameters.
 
 ## The Ganymede client
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 The app comes with the
 [Python client](https://ganymede-notebook.com/docs/python-client), at the
 app's version. It needs no install:
@@ -265,10 +257,6 @@ button.on_click(lambda _: clicked.set_result(True))
 display(button)
 await clicked
 ```
-
-> [!NOTE]
-> **Unreleased.** `ganymede.host()`, below, is available only from a build
-> of `main` (HEAD), not in the latest release.
 
 This is also what the server's
 [host API](https://ganymede-notebook.com/docs/host-api) needs, so in-app

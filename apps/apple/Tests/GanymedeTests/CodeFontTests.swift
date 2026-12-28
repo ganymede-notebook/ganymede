@@ -120,4 +120,43 @@ final class CodeFontTests: XCTestCase {
         CodeFont.resetSize()
         XCTAssertEqual(CodeFont.setting.agentSize, 18)
     }
+
+    /// The Markdown text size (#1449) is clamped like the code size, and a
+    /// setting saved without it loads as nil.
+    func testMarkdownSizeIsClampedAndOptional() throws {
+        let normalized = { (size: Double?) in
+            CodeFont.normalized(CodeFontSetting(markdownSize: size), catalog: []).markdownSize
+        }
+        XCTAssertEqual(normalized(18), 18)
+        XCTAssertEqual(normalized(99), 32)
+        XCTAssertEqual(normalized(1), 8)
+        XCTAssertNil(normalized(Double.nan))
+        XCTAssertNil(normalized(Double.infinity))
+        XCTAssertNil(normalized(nil))
+        let old = #"{"font":"system","size":14,"ligatures":true,"style":"standard","markdown":"serif","agentSize":18}"#
+        XCTAssertNil(try JSONDecoder().decode(CodeFontSetting.self, from: Data(old.utf8)).markdownSize)
+    }
+
+    func testMarkdownSizeRoundTripsToThePage() throws {
+        let setting = CodeFontSetting(markdownSize: 18, agentSize: 20)
+        let data = try XCTUnwrap(CodeFont.json(setting).data(using: .utf8))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["markdownSize"] as? Double, 18)
+        XCTAssertEqual(object["agentSize"] as? Double, 20)
+        XCTAssertEqual(try JSONDecoder().decode(CodeFontSetting.self, from: data), setting)
+    }
+
+    /// The editor and terminal don't redraw for it, and ⌘+, ⌘− and ⌘0
+    /// leave it alone.
+    func testMarkdownSizeIsNotTheCodeFont() {
+        XCTAssertNotEqual(CodeFontSetting(markdownSize: 18), CodeFontSetting())
+        XCTAssertEqual(CodeFontSetting(markdownSize: 18).codeOnly, CodeFontSetting().codeOnly)
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        CodeFont.setting = CodeFontSetting(markdownSize: 18)
+        CodeFont.adjustSize(by: 1)
+        XCTAssertEqual(CodeFont.setting.markdownSize, 18)
+        CodeFont.resetSize()
+        XCTAssertEqual(CodeFont.setting.markdownSize, 18)
+    }
 }

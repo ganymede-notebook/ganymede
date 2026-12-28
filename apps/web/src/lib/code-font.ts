@@ -1,7 +1,7 @@
 /**
  * The code font (#354): the face, size, ligatures and style of notebook
- * cells and text outputs, the font of rendered Markdown (#565), and the
- * agent panel's text size (#1445).
+ * cells and text outputs, the font (#565) and size (#1449) of rendered
+ * Markdown, and the agent panel's text size (#1445).
  *
  * The fonts are bundled in `public/fonts/` (`scripts/fonts.py`), with
  * `catalog.json` listing each one's family, files and OpenType features;
@@ -71,6 +71,8 @@ export type CodeFontSetting = {
   /** `STANDARD_STYLE` or one of the font's `styles`. */
   style: string;
   markdown: MarkdownFont;
+  /** Rendered Markdown's text size in CSS pixels; null keeps its own. */
+  markdownSize: number | null;
   /** The agent panel's text size in CSS pixels; null keeps its own. */
   agentSize: number | null;
 };
@@ -81,6 +83,7 @@ export const DEFAULT_CODE_FONT: CodeFontSetting = {
   ligatures: true,
   style: STANDARD_STYLE,
   markdown: 'system',
+  markdownSize: null,
   agentSize: null,
 };
 
@@ -88,6 +91,8 @@ export const MIN_SIZE = 8;
 export const MAX_SIZE = 32;
 /** The notebook's code size when the setting has none (`jupyter.css`). */
 export const DEFAULT_SIZE = 12.5;
+/** A notebook text cell's size when the setting has none (`jupyter.css`). */
+export const DEFAULT_MARKDOWN_SIZE = 16;
 /** The agent panel's reply size when the setting has none (`app.css`). */
 export const DEFAULT_AGENT_SIZE = 12.5;
 
@@ -137,6 +142,7 @@ export function parseCodeFont(value: unknown): CodeFontSetting {
     ligatures: v.ligatures !== false,
     style: style ?? STANDARD_STYLE,
     markdown,
+    markdownSize: parseSize(v.markdownSize),
     agentSize: parseSize(v.agentSize),
   };
 }
@@ -207,6 +213,10 @@ export function applyCodeFont(
   root.setProperty('--code-font-features', featureSettings(setting));
   if (setting.markdown !== 'system') root.setProperty('--markdown-font', markdownFamily(setting));
   else root.removeProperty('--markdown-font');
+  // Rendered Markdown's sizes are multiples of this (`jupyter.css`, `app.css`).
+  if (setting.markdownSize !== null) {
+    root.setProperty('--markdown-scale', String(setting.markdownSize / DEFAULT_MARKDOWN_SIZE));
+  } else root.removeProperty('--markdown-scale');
   // The agent panel's sizes are all multiples of this (`app.css`).
   if (setting.agentSize !== null) {
     root.setProperty('--agent-scale', String(setting.agentSize / DEFAULT_AGENT_SIZE));

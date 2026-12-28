@@ -67,10 +67,6 @@ password:
   Mac** or **This Device** under **Where Kernels Run** and then the remote
   again.
 
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release. The latest release doesn't run kernels on a
-  > password remote.
-
   Its terminal
   windows go through the app's own connection to the machine, so they work
   once it is connected, and end if the app's server restarts. **Check

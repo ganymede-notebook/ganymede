@@ -105,10 +105,6 @@ ganymede serve --root-dir . --port 8888          # point VS Code or JupyterLab a
 ganymede lab                                     # JupyterLab, opened in the browser
 ```
 
-> [!NOTE]
-> **Unreleased.** `execute --record` and `runs` are available only from a
-> build of `main` (HEAD), not in the latest release.
-
 [Getting started](docs/getting-started.md) walks through these, and
 [CLI and configuration](docs/reference.md) lists every command and flag.
 

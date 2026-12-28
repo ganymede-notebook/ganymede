@@ -165,18 +165,9 @@ were saved with their outputs, marked trusted:
 | 08 Device              | The `device` API, each call checked with `device.has`               |
 | 09 Document an API     | A guide to a public API, with `probe`: calls, checks and a form     |
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release. This is the notebook 09 Document an API.
-
 They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how
 they are built.
-
-> [!NOTE]
-> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
-> own kernel is available only from a build of `main` (HEAD). In the
-> latest release, write `jupyter`.
 
 Open a notebook from the sidebar, which also lists running kernels. The
 toolbar runs cells (Run Cell, with Run All and restarts in its menu),
@@ -364,22 +355,15 @@ The page fetches only the font you pick.
 Settings > Markdown font sets the font of text cells: System, Serif (the
 font of pages from `ganymede nb publish`), or Monospace (the code font).
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
-Settings > Agent text sets the size of the text in the agent panel. Clear
-the field to go back to the default.
+Settings > Markdown font also sets the size of text cells, and Settings >
+Agent text the size of the text in the agent panel. Clear a field to go back
+to its default. Code in the agent panel is in the code font, with its style
+and ligatures, at a size that follows the agent text.
 
 These choices stay in this browser (`ganymede-ui:code-font` in local
 storage); the Mac and iPad apps keep their own, in their Settings.
 
 ### Offline SQL
-
-> [!NOTE]
-> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
-> own kernel is available only from a build of `main` (HEAD). In the
-> latest release, write `jupyter`.
 
 `ganymede.sql` in the browser's kernels, the DuckDB console and Parquet
 files run on DuckDB, whose wasm and worker (36 MB) come from jsDelivr.
