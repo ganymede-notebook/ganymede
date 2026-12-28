@@ -18,7 +18,7 @@ import {
   type DialogHandler,
   type DialogRequest,
   type DialogResult,
-} from '@tlockney/ganymede-device/browser';
+} from '@ganymede-notebook/device/browser';
 
 /** What is asking, such as "Io.ipynb", read when each prompt shows. */
 export type Asker = () => string | undefined;

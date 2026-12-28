@@ -12,7 +12,7 @@ export const WITH_URL = `http://127.0.0.1:${Number(process.env.E2E_WITH_PORT ?? 
 /** A server whose JupyterLab doesn't. */
 export const WITHOUT_URL = `http://127.0.0.1:${Number(process.env.E2E_WITHOUT_PORT ?? 18932)}`;
 /** The extension's name, as JupyterLab lists it. */
-export const EXTENSION = '@tlockney/jupyterlab-ganymede-device';
+export const EXTENSION = '@ganymede-notebook/jupyterlab-device';
 
 /**
  * Everything a run writes: the notebooks' folder, the servers' data and

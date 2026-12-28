@@ -11,8 +11,8 @@
  */
 import { startBrowserKernel, type BrowserKernel } from '@tlockney/cdp-kernel/browser';
 import workerUrl from '@tlockney/cdp-kernel/browser/worker?worker&url';
-import { findMessageHandler, webkitHost } from '@tlockney/ganymede-device/webkit';
-import devicePreloadUrl from '@tlockney/ganymede-device/preload.js?url&no-inline';
+import { findMessageHandler, webkitHost } from '@ganymede-notebook/device/webkit';
+import devicePreloadUrl from '@ganymede-notebook/device/preload.js?url&no-inline';
 import sqlPreloadUrl from 'virtual:sql-preload';
 import {
   decodeMessage,

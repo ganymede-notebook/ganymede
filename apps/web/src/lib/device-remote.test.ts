@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ISessionContext } from '@jupyterlab/apputils';
 import { Signal } from '@lumino/signaling';
-import type { Forward, KernelComm, KernelCommMessage } from '@tlockney/ganymede-device/frontend';
+import type { Forward, KernelComm, KernelCommMessage } from '@ganymede-notebook/device/frontend';
 import { DeviceMutes, mutedMessage } from './device-mute';
 import {
   askMessage,

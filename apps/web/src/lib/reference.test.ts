@@ -97,7 +97,7 @@ describe('renderReferenceMarkdown', () => {
         id: 'device',
         label: 'device',
         title: 'device reference',
-        packageName: '@tlockney/ganymede-device',
+        packageName: '@ganymede-notebook/device',
         packageVersion: '0.0.0',
         markdown: DEVICE_REFERENCE_MD,
       },
@@ -859,7 +859,7 @@ describe('mountReferenceApp navigation and filtering', () => {
       id: 'device',
       label: 'device',
       title: 'device reference',
-      packageName: '@tlockney/ganymede-device',
+      packageName: '@ganymede-notebook/device',
       packageVersion: '0.0.0',
       markdown: [
         '# `device` reference',

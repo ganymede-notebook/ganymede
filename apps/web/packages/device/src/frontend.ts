@@ -5,7 +5,7 @@
 // Ganymede app it posts to the Swift bridge's remote handler
 // (`DeviceBridge.registerRemote`), which takes only the remote subset.
 //
-//   import { answerDevice } from "@tlockney/ganymede-device/frontend";
+//   import { answerDevice } from "@ganymede-notebook/device/frontend";
 //   const answerer = answerDevice(kernel, { forward: webkitForward() });
 //   // … when the page stops showing that kernel connection:
 //   answerer.dispose();

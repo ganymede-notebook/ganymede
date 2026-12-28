@@ -340,7 +340,7 @@ server reaches the app through the notebook page that shows it.
 The methods, the error codes and the announce handshake are in
 [the device protocol](https://github.com/ganymede-notebook/ganymede/blob/main/apps/web/packages/device/docs/protocol.md#over-a-jupyter-comm-remote-kernels).
 
-A kernel's client is `@tlockney/ganymede-device/remote` in TypeScript, and
+A kernel's client is `@ganymede-notebook/device/remote` in TypeScript, and
 [`ganymede.device()`](python-client.md#the-device-api) in Python. Both
 offer only the methods that need no permission, in a server's kernel and
 in the apps' Python.
@@ -365,7 +365,7 @@ Which parts to do first:
 the run contract, tables, paging and the host client. For Python, [the
 Python client](python-client.md) has them too, and the apps' in-app
 Python comes with it. The device client is
-`@tlockney/ganymede-device/remote` in
+`@ganymede-notebook/device/remote` in
 [`apps/web/packages/device`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/packages/device),
 and for Python it is in the Python client.
 [Other kernels](kernels.md) lists what a kernel like ipykernel gets
