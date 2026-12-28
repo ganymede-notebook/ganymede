@@ -1758,7 +1758,7 @@ final class ThisMacChecksTests: XCTestCase {
         log.terminals = 1
         await check(checks)
         XCTAssertEqual(log.prompts.count, 1)
-        try await Task.sleep(for: .milliseconds(250))
+        try await Task.sleep(for: .milliseconds(250))  // allow-sleep: outlasts retryDelay to show no second prompt
         await checks.waitForChecks()
         XCTAssertEqual(log.prompts.count, 1)
     }

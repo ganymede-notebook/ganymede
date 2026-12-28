@@ -88,6 +88,7 @@ run_case "e2e"                                $PR true,false,false,false,false e
 run_case "test-workstation.sh"                $PR true,false,false,false,false scripts/test-workstation.sh
 run_case "test-install.sh"                    $PR true,false,false,false,false scripts/test-install.sh
 run_case "ci.yml"                             $PR true,true,false,false,true .github/workflows/ci.yml
+run_case "changelog rules"                    $PR true,false,false,false,false cliff.toml apps/web/cliff.toml
 run_case "unknown top-level file"             $PR true,true,false,false,false something.toml
 run_case "evals plus a crate"                 $PR true,true,false,false,false evals/x.mjs crates/ganymede-core/src/x.rs
 run_case "docs plus evals"                    $PR true,false,false,false,false docs/guide.md evals/x.mjs
@@ -99,6 +100,7 @@ run_case "apple-build-number.sh and its test" $PR true,false,false,false,false s
 run_case "composite action alone"             $PR false,false,false,false,true .github/actions/ganymede-cli/action.yml
 run_case "composite action lint script"       $PR true,false,false,false,true scripts/lint-composite-actions.sh
 run_case "composite action lint test"         $PR true,false,false,false,true scripts/test-lint-composite-actions.sh
+run_case "workflow rules and their test"        $PR true,false,false,false,true scripts/check-workflows.mjs scripts/check-workflows.test.mjs
 run_case "pages.yml alone"                    $PR true,false,false,false,true .github/workflows/pages.yml
 run_case "apps.yml and its actions"            $PR false,false,false,false,true .github/workflows/apps.yml .github/actions/apple-setup/action.yml
 run_case "apps filter script"                 $PR true,false,false,false,false scripts/apps-ci-changes.sh
@@ -233,6 +235,33 @@ run_apps_case "docs plus a crate"                 $PR false,true,true,false,fals
 run_apps_case "schedule runs everything"          schedule true,true,true,true,true,true,true docs/guide.md
 run_apps_case "manual run runs everything"        workflow_dispatch true,true,true,true,true,true,true docs/guide.md
 run_apps_case "no event runs everything"         "" true,true,true,true,true,true,true docs/guide.md
+
+# Moving code into docs/ takes code away, so it isn't a docs-only change
+# (#434, #464). The file is long enough for git to see a rename.
+n=$((n + 1))
+repo=$work/rename
+mkdir -p "$repo/crates/ganymede-core/src" "$repo/docs"
+(
+  cd "$repo"
+  git init -q .
+  git config user.email t@example.invalid
+  git config user.name t
+  git config commit.gpgsign false
+  seq 1 50 > crates/ganymede-core/src/x.rs
+  git add -A
+  git commit -q -m base
+  git mv crates/ganymede-core/src/x.rs docs/x.md
+  git commit -q -m move
+)
+for filter in "$script code" "$(dirname "$script")/apps-ci-changes.sh e2e"; do
+  got=$(cd "$repo" && GITHUB_EVENT_NAME=$PR "${filter% *}" | grep "^${filter##* }=" || true)
+  if [ "$got" = "${filter##* }=true" ]; then
+    echo "ok   code renamed into docs: ${filter##*/}"
+  else
+    echo "FAIL code renamed into docs: ${filter##*/}: got '$got'"
+    fail=1
+  fi
+done
 
 # package.json counts as release metadata when only "version" changes.
 n=$((n + 1))

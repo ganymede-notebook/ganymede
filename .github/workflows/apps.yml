@@ -79,6 +79,20 @@ jobs:
       - run: node scripts/check-no-e2e-hooks.mjs
       # The bundled API reference stays out of the page's start-up chunks (#1158).
       - run: npm run check:agent-reference
+      # The Apple simulator scripts, with stubs for xcrun and xcodebuild: a
+      # Simulator that doesn't boot fails the run (ganymede-ui#1341, #1344).
+      - name: Simulator script tests
+        working-directory: .
+        run: |
+          shellcheck apps/apple/scripts/test-run-uitests.sh
+          apps/apple/scripts/test-run-uitests.sh
+      # Swift source checks that need no Mac: ignored Keychain failures,
+      # fixed sleeps in tests, `await` in an XCTAssert, empty catches.
+      - name: Swift source checks
+        working-directory: .
+        run: |
+          node --test apps/apple/scripts/check-sources.test.mjs
+          node apps/apple/scripts/check-sources.mjs
 
   # The `device` package in apps/web/packages/device (#560): its type check,
   # unit tests and build, then its preload in a real Worker under

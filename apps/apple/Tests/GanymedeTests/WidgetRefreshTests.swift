@@ -334,7 +334,9 @@ final class WidgetRefreshTests: XCTestCase {
         do {
             _ = try await source.rename(folder.appendingPathComponent("real-group/missing.ipynb"), to: "X.ipynb")
             XCTFail("expected error")
-        } catch {}
+        } catch {
+            // The failure is what the test set up.
+        }
 
         // Delete single notebook through LocalFileSource drops canonical `/private/var/...` entry.
         _ = try await source.delete(renamedOne)
@@ -483,7 +485,9 @@ final class WidgetRefreshTests: XCTestCase {
         do {
             _ = try await failingSource.delete(archiveURL)
             XCTFail("expected 500 error")
-        } catch {}
+        } catch {
+            // The failure is what the test set up.
+        }
         XCTAssertEqual(store.load().count, 2)
 
         // Successful DELETE removes `archive` entries and leaves `work2/B.ipynb` intact.
