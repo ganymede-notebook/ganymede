@@ -158,19 +158,27 @@ old_kernel() { # failing-call expected-calls; leaves the output in $work/out
 	[ "$(cat "$work/npm/log")" = "$2" ] || fail "npm calls when '$1' fails: $(cat "$work/npm/log")"
 }
 old_kernel "" "$add"
-if grep -q "each other runtime" "$work/out"; then fail "a move with no old kernel: $(cat "$work/out")"; fi
+if grep -q "other runtimes too" "$work/out"; then fail "a move with no old kernel: $(cat "$work/out")"; fi
 touch "$work/npm/old"
 old_kernel "" "$try
 $remove
 $add"
 grep -q "Installed cdp-kernel 1.2.3" "$work/out" || fail "moving to the new kernel: $(cat "$work/out")"
-grep -q "each other runtime" "$work/out" || fail "no word on other runtimes: $(cat "$work/out")"
+grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes: $(cat "$work/out")"
 # npm can't fetch the new package: the old one stays.
 touch "$work/npm/old"
 old_kernel "--prefix" "$try"
 [ -e "$work/npm/old" ] || fail "removed the old kernel with no new one"
 grep -q "npm $remove" "$work/out" || fail "no command to remove the old kernel: $(cat "$work/out")"
+# The new package fails after the old one is gone: the word on other
+# runtimes is still there.
+touch "$work/npm/old"
+old_kernel "^install -g @" "$try
+$remove
+$add"
+grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes after a failure: $(cat "$work/out")"
 # npm can't remove the old one, as in a directory that needs root.
+touch "$work/npm/old"
 old_kernel "^uninstall\|^install -g @" "$try
 $remove
 $add"

@@ -153,7 +153,6 @@ install_kernel() { # runtime
 		return 0
 	fi
 	say "Installing cdp-kernel with npm"
-	moved=
 	if has_old_kernel; then
 		# Install the new package in a scratch directory first: that shows
 		# npm can fetch it, and leaves it in npm's cache, before the old
@@ -166,7 +165,10 @@ install_kernel() { # runtime
 			return 0
 		fi
 		say "Removing the old package, @tlockney/cdp-kernel"
-		if npm uninstall -g @tlockney/cdp-kernel >/dev/null; then moved=1; fi
+		if npm uninstall -g @tlockney/cdp-kernel >/dev/null; then
+			say "If you use other runtimes too, afterwards run cdp-kernel install --runtime NAME"
+			say "again for each."
+		fi
 	fi
 	if ! npm install -g @ganymede-notebook/cdp-kernel >/dev/null; then
 		say ""
@@ -183,9 +185,6 @@ install_kernel() { # runtime
 		say "cdp-kernel install failed (see above). Ganymede itself is installed;"
 		say "fix the error, then run: cdp-kernel install --runtime $1"
 		return 0
-	fi
-	if [ -n "$moved" ]; then
-		say "For each other runtime you use, run cdp-kernel install --runtime NAME again."
 	fi
 	say "Installed cdp-kernel $(cdp-kernel version 2>/dev/null || echo '(version unknown)')"
 }
