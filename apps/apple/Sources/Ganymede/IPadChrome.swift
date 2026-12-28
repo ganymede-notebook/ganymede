@@ -713,14 +713,15 @@ struct IPadSidebar: View {
     @ViewBuilder
     private func iPadFindResults(sections: [FindLayout.Section]) -> some View {
         let foundNotebook = FindLayout.answer(for: query, in: page.state.notebookFind)
-        let fileSearch = FindLayout.fileAnswer(for: query, in: page.state.search)
+        let search = MountedFolders.listed(page.state.search, hiding: hiddenFolders)
+        let fileSearch = FindLayout.fileAnswer(for: query, in: search)
         let notebookMatches = foundNotebook?.matches ?? []
-        let fileMatches = MountedFolders.listedMatches(fileSearch?.matches ?? [], hiding: hiddenFolders)
+        let fileMatches = fileSearch?.matches ?? []
         let presentation = FindLayout.resultsPresentation(
             query: query,
             hasNotebook: page.state.hasNotebook,
             notebookFind: page.state.notebookFind,
-            fileSearch: page.state.search
+            fileSearch: search
         )
         ForEach(sections, id: \.self) { section in
             switch section {

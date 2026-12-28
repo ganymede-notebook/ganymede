@@ -235,18 +235,24 @@ another from Files again to see it.
 If the original changed somewhere else and the copy changed too, neither
 is lost: your edits are saved in the Ganymede folder as
 `<name> (edited in Ganymede).ipynb`, the opened notebook takes the
-original's version, and Ganymede tells you both places. If the original
-can't be reached or written, or is in Recently Deleted, Ganymede keeps
-your edits, tells you, and tries again when the notebook is next saved or
-opened, or the app comes back to the front. A change made to the original
-elsewhere shows up when the notebook does.
+original's version, and Ganymede tells you both places. A save made while
+that happens, which can't be put in the Ganymede folder, stays in the
+working copy, or else Ganymede holds it, says so, and syncs that notebook
+again once it has put it there. A Shortcut that runs a notebook's cells in
+the background writes a working copy back before it finishes.
+
+If the original can't be reached or written, or is in Recently Deleted,
+Ganymede keeps your edits, tells you, and tries again when the notebook is
+next saved or opened, or the app comes back to the front. A change made to
+the original elsewhere shows up when the notebook does.
 
 Renaming the notebook in Ganymede renames only the working copy. The
-original keeps its name. Delete the working copy, or move it to another
-folder, and nothing more is written to the original; opening the original
-again starts a new copy. If Ganymede can't tell which notebook is its
-copy, and another notebook beside it has edits, it copies that one to the
-Ganymede folder and tells you.
+original keeps its name. Delete the working copy, or move it out of
+Opened Files (the private folder that holds the copies), and nothing more
+is written to the original; opening the original again starts a new copy.
+If Ganymede can't tell which notebook is its copy, and another notebook
+beside it has edits, it copies that one to the Ganymede folder and tells
+you.
 
 Ganymede may use only the file you opened, so a cell can't read other
 files next to the original. To do that, add their folder with **Add

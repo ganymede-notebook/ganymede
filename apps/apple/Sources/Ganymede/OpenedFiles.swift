@@ -102,17 +102,16 @@ enum OpenedFileRoute: Equatable {
     /// A copy another app handed over, in `Documents/Inbox`: moved to the
     /// app's folder.
     case inbox
-    /// A file that can't be written: copied to the app's folder.
-    case readOnly
-    case workingCopy
+    /// Anywhere else: a working copy, or for a file that can't be written
+    /// (known once it is read) a copy in the app's folder.
+    case outside
 
     /// For a notebook that exists. The Inbox is checked first: it is inside
     /// the app's folder, which is mounted.
-    static func decide(_ url: URL, mounts: MountTable, appFolder: URL, isWritable: Bool) -> OpenedFileRoute {
+    static func decide(_ url: URL, mounts: MountTable, appFolder: URL) -> OpenedFileRoute {
         let inbox = appFolder.appendingPathComponent("Inbox", isDirectory: true)
         if AppURL.contains(base: AppURL.resolvedURL(inbox).path, AppURL.resolvedURL(url).path) { return .inbox }
-        if mounts.virtualPath(for: url) != nil { return .mounted }
-        return isWritable ? .workingCopy : .readOnly
+        return mounts.virtualPath(for: url) == nil ? .outside : .mounted
     }
 }
 
@@ -198,6 +197,10 @@ final class OpenedFileStore: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [UUID: OpenedFile] = [:]
     private var queues: [UUID: DispatchQueue] = [:]
+    /// Callers of the next sync of a record; there while one runs. However
+    /// many ask, one is queued behind it, so a stalled original holds one
+    /// thread.
+    private var waiting: [UUID: [CheckedContinuation<OpenedFilesReport, Never>]] = [:]
     private var loadProblem: String?
     private var toldSaveProblem = false
     /// Matching or reserving a record and taking a name in the app's folder,
@@ -347,8 +350,12 @@ final class OpenedFileStore: @unchecked Sendable {
 
     /// Beside the index, out of the server's reach.
     private func pendingFolder(_ id: UUID) -> URL {
-        index.deletingPathExtension().deletingLastPathComponent()
-            .appendingPathComponent(Self.directoryName + " Pending", isDirectory: true)
+        sideFolder("Pending", id)
+    }
+
+    private func sideFolder(_ kind: String, _ id: UUID) -> URL {
+        index.deletingLastPathComponent()
+            .appendingPathComponent("\(Self.directoryName) \(kind)", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
@@ -382,6 +389,36 @@ final class OpenedFileStore: @unchecked Sendable {
     /// the next write clears it.
     private func removePending(_ id: UUID) {
         try? FileManager.default.removeItem(at: pendingFolder(id))
+    }
+
+    // MARK: Saves held
+
+    /// A save that could neither go to the app's folder nor back into the
+    /// copy waits here until it can be kept.
+    private func heldSaves(_ id: UUID) -> [URL] {
+        let folder = sideFolder("Held", id)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.sorted().map { folder.appendingPathComponent($0, isDirectory: false) }
+    }
+
+    /// Moves `file` to where `heldSaves` finds it, or leaves it where it is.
+    private func hold(_ file: URL, of record: OpenedFile) -> URL {
+        let folder = sideFolder("Held", record.id)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let target = freeURL(in: folder, name: asideName(record))
+            try FileManager.default.moveItem(at: file, to: target)
+            return target
+        } catch {
+            return file
+        }
+    }
+
+    private func failHeld(_ record: inout OpenedFile, _ file: URL, report: inout OpenedFilesReport) {
+        // No error text: said once, however the next try fails.
+        fail(&record, "held", "A newer save of “\(record.originalName)” couldn’t be kept in the Ganymede folder or put "
+            + "back into Ganymede’s copy. Ganymede holds it as “\(file.lastPathComponent)” and moves it to the Ganymede "
+            + "folder when it can. Until then the original and the copy aren’t synced.", report: &report)
     }
 
     // MARK: Where the copy is
@@ -542,13 +579,13 @@ final class OpenedFileStore: @unchecked Sendable {
         defer { if accessing { access.stopScope(url) } }
         do {
             // By its path alone, before anything is read.
-            switch OpenedFileRoute.decide(url, mounts: mounts, appFolder: appFolder, isWritable: true) {
+            switch OpenedFileRoute.decide(url, mounts: mounts, appFolder: appFolder) {
             case .mounted:
                 return Opened(file: .success(url))
             case .inbox:
                 try LinkFolders.checkNotebook(url)
                 return try openQueue.sync { try importInbox(url) }
-            case .readOnly, .workingCopy:
+            case .outside:
                 break
             }
             let data = try readNotebook(url)
@@ -747,7 +784,39 @@ final class OpenedFileStore: @unchecked Sendable {
     /// Brings a record's copy and original together, one sync at a time for
     /// each record.
     func sync(_ id: UUID) async -> OpenedFilesReport {
-        await run(on: workers) { self.queue(id).sync { self.syncNow(id) } }
+        await withCheckedContinuation { caller in
+            let idle: Bool = lock.withLock {
+                if waiting[id] == nil {
+                    waiting[id] = []
+                    return true
+                }
+                waiting[id]?.append(caller)
+                return false
+            }
+            if idle { startSync(id, for: [caller]) }
+        }
+    }
+
+    /// One sync for `callers`, the first of whom gets what it says, and then
+    /// one for those who asked meanwhile.
+    private func startSync(_ id: UUID, for callers: [CheckedContinuation<OpenedFilesReport, Never>]) {
+        queue(id).async {
+            let report = self.syncNow(id)
+            let next: [CheckedContinuation<OpenedFilesReport, Never>] = self.lock.withLock {
+                let next = self.waiting[id] ?? []
+                self.waiting[id] = next.isEmpty ? nil : []
+                return next
+            }
+            for (n, caller) in callers.enumerated() {
+                caller.resume(returning: n == 0 ? report : OpenedFilesReport())
+            }
+            if !next.isEmpty { self.startSync(id, for: next) }
+        }
+    }
+
+    /// Those waiting for a sync of `id` that hasn't started, for tests.
+    func waitingSyncs(_ id: UUID) -> Int {
+        lock.withLock { waiting[id]?.count ?? 0 }
     }
 
     /// Those records, `syncLimit` at a time.
@@ -789,6 +858,7 @@ final class OpenedFileStore: @unchecked Sendable {
     }
 
     private func isDirty(_ record: OpenedFile) -> Bool {
+        if !heldSaves(record.id).isEmpty { return true }
         guard !record.detached, record.identity != nil else { return false }
         guard !record.writing, let data = try? Data(contentsOf: copyURL(record)) else { return true }
         return Self.digest(data) != record.baseline
@@ -806,7 +876,23 @@ final class OpenedFileStore: @unchecked Sendable {
     /// On the record's queue.
     private func syncNow(_ id: UUID) -> OpenedFilesReport {
         var report = OpenedFilesReport()
-        guard var record = self.record(id), !record.detached, record.identity != nil else { return report }
+        guard var record = self.record(id) else { return report }
+        for file in heldSaves(id) {
+            do {
+                let aside = try keepAside(Data(contentsOf: file), of: record)
+                try FileManager.default.removeItem(at: file)
+                report.messages.append(
+                    "The save of “\(record.originalName)” that Ganymede was holding is now in "
+                        + "“\(aside.lastPathComponent)” in the Ganymede folder.")
+                report.addedToAppFolder = true
+                record.reported = nil
+                save(record, reportingTo: &report)
+            } catch {
+                failHeld(&record, file, report: &report)
+                return report
+            }
+        }
+        guard !record.detached, record.identity != nil else { return report }
         let name = record.originalName
         // Before the original is waited for, so a save's new inode is noted.
         do {
@@ -856,24 +942,19 @@ final class OpenedFileStore: @unchecked Sendable {
                 return report
             case .pullOriginal:
                 do {
-                    let temp = try stage(theirs, beside: copy)
-                    do {
-                        try access.swap(temp, copy)
-                    } catch {
-                        try? FileManager.default.removeItem(at: temp)
-                        throw error
-                    }
-                    // `temp` has what the copy had: a save since it was read
-                    // is kept.
-                    let displaced = try Data(contentsOf: temp)
-                    if displaced != ours, displaced != theirs {
+                    // A save since the copy was read is kept.
+                    try replaceCopy(copy, with: theirs, of: record) { displaced in
+                        guard displaced != ours, displaced != theirs else { return }
                         let aside = try keepAside(displaced, of: record)
                         report.messages.append(
                             "“\(record.originalName)” was saved in Ganymede while it was taking the original’s "
                                 + "changes. That save is in “\(aside.lastPathComponent)” in the Ganymede folder.")
                         report.addedToAppFolder = true
                     }
-                    try? FileManager.default.removeItem(at: temp)
+                } catch let stranded as Stranded {
+                    noteIdentity(id, at: copy, report: &report)
+                    failHeld(&record, stranded.file, report: &report)
+                    return report
                 } catch {
                     if !FileManager.default.fileExists(atPath: copy.path) { continue }
                     fail(&record, "pull", "Ganymede couldn’t update its copy of “\(name)”: \(error.localizedDescription)", report: &report)
@@ -886,24 +967,21 @@ final class OpenedFileStore: @unchecked Sendable {
                 let aside: URL
                 do {
                     aside = try keepAside(ours, of: record)
-                    var swapped = false
                     do {
-                        let temp = try stage(theirs, beside: copy)
-                        do {
-                            try access.swap(temp, copy)
-                        } catch {
-                            try? FileManager.default.removeItem(at: temp)
-                            throw error
-                        }
-                        swapped = true
                         // A save since the copy was read is the newer one.
-                        let displaced = try Data(contentsOf: temp)
-                        if displaced != ours { try displaced.write(to: aside, options: .atomic) }
-                        try? FileManager.default.removeItem(at: temp)
+                        try replaceCopy(copy, with: theirs, of: record) { displaced in
+                            if displaced != ours { try displaced.write(to: aside, options: .atomic) }
+                        }
                     } catch {
-                        if !swapped { try? FileManager.default.removeItem(at: aside) }
+                        // Put back, the copy holds as much as `aside` does.
+                        if !(error is Stranded) { try? FileManager.default.removeItem(at: aside) }
                         throw error
                     }
+                } catch let stranded as Stranded {
+                    noteIdentity(id, at: copy, report: &report)
+                    failHeld(&record, stranded.file, report: &report)
+                    report.addedToAppFolder = true
+                    return report
                 } catch {
                     if !FileManager.default.fileExists(atPath: copy.path) { continue }
                     fail(&record, "conflict", "“\(name)” changed both in Ganymede and where it came from, and Ganymede "
@@ -958,11 +1036,47 @@ final class OpenedFileStore: @unchecked Sendable {
         return temp
     }
 
+    /// What was swapped out of the copy could neither be kept nor put back.
+    private struct Stranded: Error {
+        let file: URL
+    }
+
+    /// Swaps `data` into `copy` and hands what that displaced to `keep`. If
+    /// `keep` fails, the swap is undone.
+    private func replaceCopy(
+        _ copy: URL, with data: Data, of record: OpenedFile, keeping keep: (Data) throws -> Void
+    ) throws {
+        let temp = try stage(data, beside: copy)
+        do {
+            try access.swap(temp, copy)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+        do {
+            try keep(Data(contentsOf: temp))
+        } catch {
+            do {
+                try access.swap(temp, copy)
+                // A save between the two swaps is the newest: it stays.
+                if let back = try? Data(contentsOf: temp), back != data { try access.swap(temp, copy) }
+            } catch {
+                throw Stranded(file: hold(temp, of: record))
+            }
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+        try? FileManager.default.removeItem(at: temp)
+    }
+
+    private func asideName(_ record: OpenedFile) -> String {
+        "\((record.originalName as NSString).deletingPathExtension) (edited in Ganymede).ipynb"
+    }
+
     /// Keeps Ganymede's side of a conflict in the app's folder.
     private func keepAside(_ data: Data, of record: OpenedFile) throws -> URL {
-        let stem = (record.originalName as NSString).deletingPathExtension
-        return try openQueue.sync {
-            let aside = freeURL(in: appFolder, name: "\(stem) (edited in Ganymede).ipynb")
+        try openQueue.sync {
+            let aside = freeURL(in: appFolder, name: asideName(record))
             try FileManager.default.createDirectory(at: appFolder, withIntermediateDirectories: true)
             try data.write(to: aside, options: .atomic)
             return aside
@@ -1036,7 +1150,7 @@ final class OpenedFileStore: @unchecked Sendable {
             return
         }
         // A write not known to be done: the copy may be all that is whole.
-        guard let record = self.record(id), !record.writing,
+        guard let record = self.record(id), !record.writing, heldSaves(id).isEmpty,
               // By the end of the path: the container's part changes.
               !references.contains(where: { ("/" + $0).hasSuffix("/" + record.copy) })
         else { return }
@@ -1176,6 +1290,19 @@ final class OpenedFiles {
     func writeBack(open: [URL], after saves: [Task<Void, Never>] = []) async {
         for save in saves { await save.value }
         await sync(await store.idsToSync(open: open))
+    }
+
+    /// How long after a run the server may take to save the notebook: its
+    /// room saves a second after the last edit.
+    @ObservationIgnored var autosaveDelay: Duration = .seconds(2)
+
+    /// A Shortcut ran `file` in the background: writes it back before the
+    /// intent returns, after which iOS may suspend the app.
+    func writeBack(savedTo file: URL) async {
+        let copies = AppURL.resolvedURL(store.directory).path
+        guard AppURL.contains(base: copies, AppURL.resolvedURL(file).path) else { return }
+        try? await Task.sleep(for: autosaveDelay)
+        await writeBack(open: [])
     }
 
     /// `files` came to be shown: they take what their originals hold now.

@@ -51,6 +51,8 @@ if [[ ! -d "$app/Contents" && -f "$app/Info.plist" ]]; then
   # Files and Mail can open notebooks with it (#1409).
   [[ "$(plist "$app/Info.plist" UTImportedTypeDeclarations:0:UTTypeIdentifier)" == org.jupyter.ipynb ]] ||
     fail "UTImportedTypeDeclarations doesn't declare org.jupyter.ipynb"
+  [[ "$(plist "$app/Info.plist" CFBundleDocumentTypes:0:LSItemContentTypes:0)" == org.jupyter.ipynb ]] ||
+    fail "CFBundleDocumentTypes doesn't open org.jupyter.ipynb"
   # Share extension (#449) and notebook widget extension (#436).
   plugins=$app/PlugIns
   for ext in GanymedeShare:com.apple.share-services GanymedeWidgets:com.apple.widgetkit-extension; do

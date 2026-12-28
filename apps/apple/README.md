@@ -84,7 +84,9 @@ A copy syncs when its directory changes, when it is opened or a page or
 editor comes to show it, and, if it is shown or differs from its
 original's last known bytes, when the app becomes active or goes to the
 background (after the pages' and editors' saves). At launch only those
-that differ sync. At most four sync at once.
+that differ sync. At most four sync at once, one sync of a record runs
+with at most one waiting behind it, and the Shortcuts that run a
+notebook's cells write a copy back before they return.
 
 The copy is followed on evidence: its path, its inode (which a rename
 keeps) and the page's reports of renames and deletes, which `KernelHost`

@@ -27,3 +27,8 @@ Every copy is watched from launch, not only those opened in that run: a
 restored tab or a recent opens a copy without going through `open`. Only
 those that differ are synced then; the rest when a page shows them, so
 launch and each return don't read every original.
+
+One sync of a record runs and at most one waits behind it, however many
+triggers there are, so a stalled original holds one thread. The run
+Shortcuts wait a moment for the room's save and write back before they
+return, since iOS may then suspend the app.

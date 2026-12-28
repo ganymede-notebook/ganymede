@@ -543,6 +543,35 @@ final class KernelHostTests: XCTestCase {
             contentWorld: .page)
     }
 
+    /// A window's host, as made by default, tells the opened files of the
+    /// page's moves and deletes (#1409).
+    @MainActor
+    func testTheHostsMovesAndDeletesReachTheOpenedFiles() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KernelHostTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        let original = base.appendingPathComponent("Notebooks/trip.ipynb")
+        try FileManager.default.createDirectory(
+            at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: original)
+        let places = OpenedFileStore.locations(harness: nil, support: base.appendingPathComponent("Support"))
+        let files = OpenedFiles(store: OpenedFileStore(
+            directory: places.directory, index: places.index,
+            appFolder: base.appendingPathComponent("Documents", isDirectory: true)))
+        let copy = try (await files.open(original, mounts: MountTable([]))).get()
+        let id = try XCTUnwrap(files.store.records.first?.id)
+        let host = KernelHost(
+            device: DeviceBridge(presenter: SilentPresenter()), kernels: AppKernels(), openedFiles: files)
+
+        let renamed = copy.deletingLastPathComponent().appendingPathComponent("holiday.ipynb")
+        try FileManager.default.moveItem(at: copy, to: renamed)
+        host.fileMoved(copy.path, renamed.path)
+        XCTAssertEqual(files.store.record(id)?.copy, "Notebooks/holiday.ipynb")
+        try FileManager.default.removeItem(at: renamed)
+        host.fileDeleted(renamed.path)
+        XCTAssertEqual(files.store.record(id)?.detached, true)
+    }
+
     /// The notebook page gets the remote subset of `device`, not from a
     /// frame, and only its own reset closes what it opened.
     @MainActor

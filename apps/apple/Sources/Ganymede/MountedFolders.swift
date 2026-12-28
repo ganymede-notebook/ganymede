@@ -219,6 +219,14 @@ enum MountedFolders {
         matches.filter { match in !names.contains { FolderEntry.path(match.path, isAt: $0) } }
     }
 
+    /// `search` with only its listed matches, so that what is said about
+    /// the results agrees with the rows.
+    static func listed(_ search: PageState.Search?, hiding names: [String]) -> PageState.Search? {
+        var search = search
+        search?.matches = listedMatches(search?.matches ?? [], hiding: names)
+        return search
+    }
+
     /// Matches `ganymede_contents::validate_mount_name`: non-empty single path
     /// segment, not starting with `.`, no `/`, `\`, `\0`, or `:`.
     static func isValidMountName(_ name: String) -> Bool {

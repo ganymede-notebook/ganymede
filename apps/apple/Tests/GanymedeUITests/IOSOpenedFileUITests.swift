@@ -85,6 +85,55 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
         waitForTextInWebView("later-cell", timeout: 25)
     }
 
+    /// A copy restored at the next launch, which nothing opened, is still
+    /// written back.
+    func testACopyRestoredAtLaunchStillReachesTheOriginal() throws {
+        let elsewhere = temporaryDirectory("restored")
+        let original = try writeNotebook(
+            relativePath: "kept.ipynb", in: elsewhere, cells: [codeCell("console.log('kept-cell');")])
+        XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
+        launchApp(extraArguments: ["--uitest-open-file", original.path])
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("kept-cell", timeout: 25)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        })
+        app.terminate()
+
+        launchApp(keepState: true)
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("kept-cell", timeout: 25)
+        let addCell = selectedWebView(timeout: 25).buttons
+            .matching(NSPredicate(format: "label IN %@", ["Add Code Cell", "Add Cell Below", "Add Cell at End"]))
+            .firstMatch
+        waitFor(addCell, timeout: 15)
+        addCell.tap()
+        // The server saves by itself; the app stays in front.
+        XCTAssertTrue(
+            waitUntil(timeout: 30) {
+                guard let data = try? Data(contentsOf: original),
+                      let notebook = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else { return false }
+                return (notebook["cells"] as? [Any])?.count == 2
+            },
+            "The original never got the new cell")
+    }
+
+    /// Only the app's start at launch says this.
+    func testAnUnreadableListIsSaidAtLaunch() throws {
+        let state = temporaryDirectory("state")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: state.appendingPathComponent("Opened Files.json"))
+        // Kept state, or the harness clears the folder at launch.
+        launchApp(keepState: true, extraArguments: ["--uitest-state", state.path])
+        let alert = app.alerts["Opened Files"]
+        waitFor(alert, timeout: 35)
+        XCTAssertTrue(alert.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS 'read its list of opened files'")).firstMatch.exists)
+        alert.buttons["OK"].tap()
+    }
+
     private func temporaryDirectory(_ name: String) -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ganymede-\(name)-\(UUID().uuidString)", isDirectory: true)
