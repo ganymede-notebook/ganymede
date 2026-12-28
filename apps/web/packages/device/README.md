@@ -146,8 +146,10 @@ dir="$HOME/.local/share/ganymede/labextensions/@ganymede-notebook"   # Ganymede 
 mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-device"
 ```
 
-For Jupyter Server, copy it to `$(jupyter --data-dir)/labextensions/@ganymede-notebook/`
-instead. Its README has the details and its tests.
+For Jupyter Server, copy it to
+`$(jupyter --data-dir)/labextensions/@ganymede-notebook/jupyterlab-device`
+instead. Its README has the details, its tests, and the old folder to
+delete if you installed it before December 28, 2026.
 
 ## Using it in an app
 
