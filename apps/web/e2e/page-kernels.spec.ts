@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { serveDuckdb } from './duckdb-route';
 import { GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
 import {
   outputs,
@@ -51,6 +52,7 @@ test('keeps notebooks on the server and runs kernels in the page', async ({ page
 });
 
 test('runs New Notebook from File on the in-page kernel', async ({ page }) => {
+  await serveDuckdb(page);
   writeFileSync(
     join(ROOT_DIR, 'moons.csv'),
     'name,radius_km\nIo,1821.6\nEuropa,1560.8\nGanymede,2634.1\n',
