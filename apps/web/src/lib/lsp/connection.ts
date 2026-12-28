@@ -47,9 +47,29 @@ export function socketUrl(settings: ServerConnection.ISettings, name: string): s
 /** The part of the client's capabilities the connection rewrites. */
 interface ClientCapabilities {
   textDocument?: {
+    completion?: object;
     signatureHelp?: { signatureInformation?: { documentationFormat?: string[] } };
   };
 }
+
+/**
+ * What the completer does with completion items (`features.ts`). It shows
+ * documentation as text, takes no snippets, and narrows its list itself.
+ * Edits elsewhere are not asked for later: a server sends them with the item.
+ */
+const COMPLETION = {
+  contextSupport: true,
+  completionItem: {
+    snippetSupport: false,
+    documentationFormat: ['plaintext'],
+    insertReplaceSupport: true,
+    deprecatedSupport: true,
+    tagSupport: { valueSet: [1] },
+    labelDetailsSupport: true,
+    resolveSupport: { properties: ['documentation', 'detail'] },
+  },
+  completionList: { itemDefaults: ['editRange', 'insertTextFormat', 'data'] },
+};
 
 /** JSON-RPC's codes for a second `initialize`, which some servers refuse. */
 const ALREADY_INITIALIZED = new Set([-32600, -32601]);
@@ -81,6 +101,9 @@ export class LanguageServerConnection<T> {
   private delay = RECONNECT_MS;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
+  private settle: (() => void) | undefined;
+  /** Until the first connection is ready, or is known not to be. */
+  private first: Promise<void> | undefined = new Promise(resolve => (this.settle = resolve));
 
   constructor(private readonly options: ConnectionOptions<T>) {
     this.connect();
@@ -98,6 +121,11 @@ export class LanguageServerConnection<T> {
       this.options.onDiagnostics(document.snapshot, this.diagnostics);
     }
     this.send();
+  }
+
+  /** Settles once the first connection does; undefined after that. */
+  get starting(): Promise<void> | undefined {
+    return this.first;
   }
 
   /** The server has answered `initialize` and the socket is up. */
@@ -177,6 +205,12 @@ export class LanguageServerConnection<T> {
     this.disposed = true;
     clearTimeout(this.timer);
     this.close();
+    this.started();
+  }
+
+  private started(): void {
+    this.first = undefined;
+    this.settle?.();
   }
 
   private send(): void {
@@ -215,9 +249,11 @@ export class LanguageServerConnection<T> {
           session.initialize = sent.id;
           // The client's own extensions can't narrow a list: they merge
           // arrays into objects.
-          const info = sent.params?.capabilities?.textDocument?.signatureHelp;
-          if (info?.signatureInformation) {
-            info.signatureInformation.documentationFormat = ['plaintext'];
+          const text = sent.params?.capabilities?.textDocument;
+          if (text) {
+            const signature = text.signatureHelp?.signatureInformation;
+            if (signature) signature.documentationFormat = ['plaintext'];
+            text.completion = COMPLETION;
             message = JSON.stringify(sent);
           }
         }
@@ -261,6 +297,7 @@ export class LanguageServerConnection<T> {
         session.ready = true;
         session.since = Date.now();
         this.send();
+        this.started();
       },
       (e: unknown) => {
         if (this.session !== session) return;
@@ -353,6 +390,7 @@ export class LanguageServerConnection<T> {
   }
 
   private retry(): void {
+    this.started();
     if (this.disposed) return;
     // Jitter, so editors whose sockets closed together don't all come back
     // at once.

@@ -2,8 +2,8 @@
 
 Help the apps give while you write: type errors, signatures, definitions
 and renames for TypeScript, the TypeScript the in-app kernel runs,
-problems, hover and the rest from language servers for other languages,
-and the live Markdown preview.
+problems, completion, hover and the rest from language servers for other
+languages, and the live Markdown preview.
 
 ## Type errors
 
@@ -77,7 +77,6 @@ What isn't available:
 
 - TypeScript and JavaScript cells use the kernel's language service only,
   for these and for what follows.
-- Completion comes from the kernel, not from the servers.
 - The in-browser backend has no language servers, and neither does the
   server inside the iPad and iPhone app, which can't start processes. A
   notebook on a connected machine uses that machine's servers.
@@ -89,6 +88,44 @@ What isn't available:
   the document pyright reads is under `.virtual_documents/`, not in that
   folder. A `pyrightconfig.json` doesn't help, as pyright doesn't read one
   from these connections.
+
+## Completion from language servers
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Tab in a code cell of another language, such as Python, also lists what
+the [language servers](#problems-from-language-servers) offer. Where a
+server can complete and there is no kernel yet, Tab asks it and starts no
+kernel. While a server is still connecting, Tab waits up to a second for
+it, and then starts the kernel as it does without one. It also starts the
+kernel inside IPython syntax (`%ti`, `!ls`), which no server reads; the
+statement in `%time f(x)` does complete from a server.
+
+With a kernel, one list holds the kernel's names, then what only the
+servers have, then the words of the cell, each name once. The kernel's
+item stays where both have a name, and shows the server's documentation
+if it has none of its own. Every server is asked, and one that fails or
+has not answered within 0.9 seconds is left out; a kernel that has not
+answered within a second is left out too.
+
+A server's item shows its type, and replaces what the server says it
+replaces. The documentation of the highlighted item shows beside the list,
+as plain text; it does so only in notebooks where a server completes.
+Choosing an item that needs an edit elsewhere, such as pyright's automatic
+import, makes that edit too, as one change in each cell, so undo takes it
+back cell by cell. pyright puts an import after the imports already there,
+or else at the top of the notebook: above a `%magic` line, but in the next
+cell when the first one is a `%%` magic it doesn't read. An item is not
+offered when its edits would cross the end of a cell or change IPython
+syntax, and nothing is inserted if another cell changed while the list was
+open. pyright offers automatic imports only for modules it has already
+read, such as ones something in the notebook imports.
+
+The list opens on Tab only, and typing narrows it without asking again, so
+a list a server calls incomplete stays as it was; close it and press Tab
+to ask anew. Snippet items are not offered.
 
 ## Signatures, definitions and renames
 

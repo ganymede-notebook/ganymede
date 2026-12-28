@@ -1,3 +1,33 @@
+## 2026-12-28, Completion from language servers (#1486)
+
+In cells of languages other than TypeScript and JavaScript, Tab now also
+lists what the language servers offer, before a kernel without starting
+one.
+
+- A third provider (`server-completion.ts`) sits between the kernel's and
+  the context's in the shared manager; `lsp/features.ts`, loaded on demand,
+  converts the protocol behind `LanguageBackend.completion`.
+- JupyterLab's reconciliator merges replies in provider order, fits their
+  different starts to the latest one and drops repeated names, so the
+  kernel's item wins and the cell's words still follow, as they did beside
+  the kernel's alone.
+- Its completer model can't say which range an item replaces, or apply
+  edits elsewhere: `createPatch` is given only the text. The app's model
+  finds the chosen item by it, returns that item's own range, and applies an
+  item with `additionalTextEdits` itself, under a rename's rules. Lines may
+  also be put above a line magic, which leaves it as it was.
+- Resolving an item writes the provider's copy over the fitted one, so the
+  model restores names afterwards.
+- A server gets 0.9 seconds, under the manager's second, so a slow one
+  doesn't take the others' items with it.
+- The client declares `additionalTextEdits` as not resolvable, so pyright
+  sends them with the list. A server another editor initialized may send
+  them only on resolve; they are used if they are above the cursor.
+- The documentation panel was off in this app. It is now on for notebooks
+  where a server completes; TypeScript notebooks are as they were.
+- The capabilities the client library builds are replaced in `initialize`
+  for completion, since its lists merge into objects.
+
 ## 2026-12-28, Hover, signatures, definitions and renames from language servers (#1476)
 
 In cells of languages other than TypeScript and JavaScript, the web app now

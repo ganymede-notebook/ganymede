@@ -5,8 +5,11 @@
 import type { ServerConnection } from '@jupyterlab/services';
 import type { Notebook } from '@jupyterlab/notebook';
 import type { IDisposable } from '@lumino/disposable';
+import { LANGUAGES } from '../kernel-comm';
 import type { LanguageBackend } from '../language-service';
 import { fetchLanguageServers } from './status';
+
+export type LanguageServers = ReturnType<typeof attachLanguageServers>;
 
 export function attachLanguageServers(
   notebook: Notebook,
@@ -15,10 +18,16 @@ export function attachLanguageServers(
 ): IDisposable & {
   /** What answers hover and the rest (#1476), once the client has loaded. */
   backend(): LanguageBackend | undefined;
+  /**
+   * While it isn't known what a server here can do: settles when it is.
+   * Undefined otherwise, and for notebooks no server is asked about.
+   */
+  settling(): Promise<void> | undefined;
 } {
   let attached: (IDisposable & { backend: LanguageBackend }) | undefined;
   let disposed = false;
-  void fetchLanguageServers(settings)
+  let loaded = false;
+  const loading = fetchLanguageServers(settings)
     .then(async status => {
       if (!status || disposed) return;
       const { attachCellProblems } = await import('./cell-problems');
@@ -27,9 +36,17 @@ export function attachLanguageServers(
         attached = attachCellProblems(notebook, settings, status, path);
       }
     })
-    .catch((e: unknown) => console.warn('Couldn’t start the language servers:', e));
+    .catch((e: unknown) => console.warn('Couldn’t start the language servers:', e))
+    .finally(() => (loaded = true));
+  const backend = () => (disposed ? undefined : attached?.backend);
   return {
-    backend: () => (disposed ? undefined : attached?.backend),
+    backend,
+    settling() {
+      const info = notebook.model?.getMetadata('language_info') as { name?: unknown } | undefined;
+      const name = typeof info?.name === 'string' ? info.name.toLowerCase() : '';
+      if (disposed || !name || LANGUAGES.test(name)) return undefined;
+      return loaded ? backend()?.connecting?.() : loading.then(() => backend()?.connecting?.());
+    },
     get isDisposed() {
       return disposed;
     },

@@ -1,16 +1,19 @@
 /**
- * Hover, signature help, go to definition and rename from the language
- * servers (#1476): the `LanguageBackend` `language-service.ts` asks in
+ * Completion (#1486), hover, signature help, go to definition and rename
+ * (#1476) from the language servers: the `LanguageBackend` `language-service.ts` asks in
  * notebooks whose kernel doesn't serve them. The requests go over the
  * connections `cell-problems.ts` holds, about its one document, and every
  * answer is read against the snapshot the question was made from.
  *
  * Each ready server that says it can is asked at once, and the first by
- * name with an answer is used. A server that couldn't say what it can do
- * is asked too, and its errors are no answer.
+ * name with an answer is used; completion joins every server's items. A
+ * server that couldn't say what it can do is asked too, and its errors are
+ * no answer.
  */
 import type {
   CellEdit,
+  CompletionEntry,
+  Completions,
   Definition,
   Hover,
   LanguageBackend,
@@ -25,6 +28,41 @@ import type { LanguageServerConnection, Reply } from './connection';
 import type { DocumentCell, NotebookDocument, Position } from './notebook-document';
 import { sameUri } from './workspace';
 
+/**
+ * How long a server has to complete: under the completer's own second, past
+ * which it would drop the other servers' items with the slow one's.
+ */
+export const COMPLETION_TIMEOUT_MS = 900;
+
+/** `CompletionItemKind` (from 1) as the completer's types. */
+const KINDS = [
+  'text',
+  'function',
+  'function',
+  'function',
+  'field',
+  'instance',
+  'class',
+  'interface',
+  'module',
+  'property',
+  'unit',
+  'value',
+  'enum',
+  'keyword',
+  'snippet',
+  'color',
+  'file',
+  'reference',
+  'folder',
+  'enum member',
+  'constant',
+  'struct',
+  'event',
+  'operator',
+  'type parameter',
+];
+
 /** JSON-RPC: the server has no such method. */
 const METHOD_NOT_FOUND = -32601;
 
@@ -33,6 +71,7 @@ const PROVIDERS = {
   signature: 'signatureHelpProvider',
   definition: 'definitionProvider',
   rename: 'renameProvider',
+  completion: 'completionProvider',
 } as const;
 
 /** The document as the servers now have it, and where it is. */
@@ -209,12 +248,23 @@ const refusal = (message: string): RenameAnswer => ({ kind: 'error', message });
 const OPERATIONS: Record<string, string> = { create: 'create', rename: 'move', delete: 'delete' };
 
 /**
+ * Whether the edit puts whole lines above a command the server didn't read,
+ * leaving it as it was. Not above a cell magic, which must stay first.
+ */
+function above(cell: DocumentCell, from: number, to: number, text: string): boolean {
+  const { source, masked } = cell;
+  if (from !== to || !text.endsWith('\n') || /^\s*%%/.test(source)) return false;
+  return from === 0 || (source[from - 1] === '\n' && !masked?.masks(from - 1, from));
+}
+
+/**
  * A `WorkspaceEdit` as edits of cells, all of them or none: a change to
  * another file, a file operation, an edit past a cell's end or on text
  * the server didn't read as it is refuses the lot. Null when it holds
- * nothing, or can't be read.
+ * nothing, or can't be read. With `inserting`, lines may also be put above
+ * a command.
  */
-export function toRenameEdits(shown: Shown, raw: unknown): RenameAnswer {
+export function toRenameEdits(shown: Shown, raw: unknown, inserting = false): RenameAnswer {
   if (!isObject(raw)) return null;
   const { document } = shown;
   const files: [string, unknown][] = [];
@@ -247,7 +297,10 @@ export function toRenameEdits(shown: Shown, raw: unknown): RenameAnswer {
       if (!found) return null;
       const at = within(document, found);
       if (!at) return refusal('one of its changes crosses the end of a cell.');
-      if (at.cell.masked?.masks(at.from, at.to)) {
+      if (
+        at.cell.masked?.masks(at.from, at.to) &&
+        !(inserting && above(at.cell, at.from, at.to, entry.newText))
+      ) {
         return ipython(at.cell.source, at.from);
       }
       edits.push({
@@ -267,6 +320,172 @@ export function toRenameEdits(shown: Shown, raw: unknown): RenameAnswer {
   return { kind: 'edits', edits };
 }
 
+/** The word a completion at `cursor` of `source` goes on from starts here. */
+const wordStart = (source: string, cursor: number) =>
+  cursor - /[\p{ID_Continue}]*$/u.exec(source.slice(0, cursor))![0].length;
+
+/** `text` as it reads from `start`, when it replaces from `from`. */
+function fromWord(source: string, start: number, from: number, text: string): string {
+  if (from > start) return source.slice(start, from) + text;
+  const before = source.slice(from, start);
+  return text.startsWith(before) ? text.slice(before.length) : text;
+}
+
+/** Whether `cursor` of the cell is in, or right after, text the server didn't read. */
+const unread = ({ masked }: DocumentCell, cursor: number) =>
+  !!masked && (masked.masks(cursor, cursor) || (cursor > 0 && masked.masks(cursor - 1, cursor)));
+
+/** What a completion was asked about. */
+export interface Asked {
+  shown: Shown;
+  /** The cursor's cell, and the cursor in it. */
+  cell: DocumentCell;
+  cursor: number;
+}
+
+/** A server's `completionItem/resolve`, or nothing where it has none. */
+type Resolve = (item: object) => Promise<unknown>;
+
+/** `detail` and `documentation`, as the text of the panel. */
+const describe = (item: Record<string, unknown>): string =>
+  [typeof item.detail === 'string' ? item.detail : '', documentation(item.documentation)]
+    .filter(part => part.trim())
+    .join('\n\n');
+
+/**
+ * The edits that go with an item, as edits of cells: all of them, or null.
+ * `main` is what the item itself replaces, which none may overlap.
+ */
+function additional(
+  { shown, cell }: Asked,
+  raw: unknown,
+  main: { from: number; to: number },
+): CellEdit[] | null {
+  if (raw === undefined || raw === null || (Array.isArray(raw) && !raw.length)) return [];
+  const answer = toRenameEdits(shown, { changes: { [shown.uri]: raw } }, true);
+  if (answer?.kind !== 'edits') return null;
+  const index = indexOf(shown.document, cell);
+  const overlaps = answer.edits.some(e => e.cell === index && e.from < main.to && e.to > main.from);
+  return overlaps ? null : answer.edits;
+}
+
+/**
+ * One server's answer to `textDocument/completion` (a list, or
+ * `CompletionItem[]`), in its `sortText` order. An item is left out when it
+ * can't be used as it says: a snippet, a range that isn't around the cursor
+ * on its own line or that touches IPython syntax, or edits elsewhere that
+ * can't all be made. Null when nothing is left.
+ */
+export function toCompletions(
+  asked: Asked,
+  raw: unknown,
+  resolve?: Resolve,
+): CompletionEntry[] | null {
+  const list = Array.isArray(raw) ? raw : isObject(raw) ? raw.items : undefined;
+  if (!Array.isArray(list)) return null;
+  const defaults = isObject(raw) && isObject(raw.itemDefaults) ? raw.itemDefaults : {};
+  const { shown, cell, cursor } = asked;
+  const { source } = cell;
+  const start = wordStart(source, cursor);
+  const line = shown.document.positionAt(cell.from + cursor).line;
+
+  /** The range an edit replaces, in the cell's terms; the `insert` one of two. */
+  const range = (edit: unknown): { from: number; to: number } | undefined => {
+    if (!isObject(edit)) return undefined;
+    const found = isObject(edit.insert) ? edit.insert : edit;
+    const offset = offsets(shown.document, found);
+    const at = offset && within(shown.document, offset);
+    // The cursor's line is in its cell alone.
+    if (!at || position(found.start)?.line !== line) return undefined;
+    if (position(found.end)?.line !== line || at.from > cursor || at.to < cursor) return undefined;
+    return cell.masked?.masks(at.from, at.to) && at.from < at.to ? undefined : at;
+  };
+
+  const sorted = list
+    .flatMap((item: unknown) =>
+      isObject(item) && typeof item.label === 'string' && item.label
+        ? [{ item, label: item.label }]
+        : [],
+    )
+    .map(entry => ({
+      ...entry,
+      key: typeof entry.item.sortText === 'string' ? entry.item.sortText : entry.label,
+    }))
+    // Stable, so equal keys keep the order they came in.
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+  const entries = sorted.flatMap(({ item, label }): CompletionEntry[] => {
+    if ((item.insertTextFormat ?? defaults.insertTextFormat) === 2) return [];
+    const edit = isObject(item.textEdit) ? item.textEdit : undefined;
+    const editRange = edit ? (edit.range ? edit.range : edit) : defaults.editRange;
+    let replaced = { from: start, to: cursor };
+    let text = typeof item.insertText === 'string' ? item.insertText : label;
+    if (editRange !== undefined) {
+      const found = range(editRange);
+      if (!found) return [];
+      replaced = found;
+      const newText = edit ? edit.newText : (item.textEditText ?? label);
+      if (typeof newText !== 'string') return [];
+      text = newText;
+    }
+    const main = { from: replaced.from, to: replaced.to };
+    let edits = additional(asked, item.additionalTextEdits, main);
+    if (!edits) return [];
+
+    const details = isObject(item.labelDetails) ? item.labelDetails : {};
+    const shownLabel =
+      label +
+      (typeof details.detail === 'string' ? details.detail : '') +
+      (typeof details.description === 'string' ? `  ${details.description}` : '');
+    const kind = typeof item.kind === 'number' ? KINDS[item.kind - 1] : undefined;
+    const docs = describe(item);
+    const deprecated =
+      item.deprecated === true || (Array.isArray(item.tags) && item.tags.includes(1));
+    // As the server sent it, `data` and all, for it to know again.
+    const original =
+      item.data === undefined && defaults.data !== undefined
+        ? { ...item, data: defaults.data }
+        : item;
+    let refused = false;
+    return [
+      {
+        label: shownLabel,
+        insertText: fromWord(source, start, replaced.from, text),
+        ...(kind ? { type: kind } : {}),
+        ...(docs ? { documentation: docs } : {}),
+        ...(deprecated ? { deprecated } : {}),
+        server: {
+          ...main,
+          text,
+          filterText: typeof item.filterText === 'string' ? item.filterText : label,
+          edits: () => (refused ? null : edits),
+          ...(resolve
+            ? {
+                async resolve() {
+                  const resolved = await resolve({ ...original });
+                  if (!isObject(resolved)) return null;
+                  if (!edits!.length) {
+                    // Sent only now, they may be about a later text; what
+                    // is above the cursor's word reads the same in both.
+                    const late = additional(asked, resolved.additionalTextEdits, main);
+                    const index = indexOf(shown.document, cell);
+                    const above = late?.every(
+                      e => e.cell < index || (e.cell === index && e.to <= main.from),
+                    );
+                    if (late && above) edits = late;
+                    else refused = true;
+                  }
+                  return { documentation: describe(resolved) };
+                },
+              }
+            : {}),
+        },
+      },
+    ];
+  });
+  return entries.length ? entries : null;
+}
+
 /** What asking the servers came to. */
 interface Outcome<T> {
   value?: T;
@@ -282,8 +501,12 @@ export function createServerBackend(
   servers: Servers,
   timeout = LANGUAGE_TIMEOUT_MS,
 ): LanguageBackend {
-  /** The signature and hover requests out, which the next one overtakes. */
-  const latest: { signature?: AbortController; hover?: AbortController } = {};
+  /** The requests out which the next one of their kind overtakes. */
+  const latest: {
+    signature?: AbortController;
+    hover?: AbortController;
+    completion?: AbortController;
+  } = {};
 
   const able = (feature: keyof typeof PROVIDERS) =>
     servers.connections().filter(c => c.ready && c.provides(PROVIDERS[feature]) !== false);
@@ -345,7 +568,7 @@ export function createServerBackend(
     }
   };
 
-  const overtaking = (kind: 'signature' | 'hover') => {
+  const overtaking = (kind: keyof typeof latest) => {
     latest[kind]?.abort();
     return (latest[kind] = new AbortController()).signal;
   };
@@ -356,6 +579,70 @@ export function createServerBackend(
     },
 
     offers: feature => able(feature).length > 0,
+
+    connecting() {
+      const pending = servers.connections().flatMap(c => c.starting ?? []);
+      if (!pending.length) return undefined;
+      // Enough once one that completes is ready.
+      return new Promise<void>(resolve => {
+        const ready = pending.map(async one => {
+          await one;
+          if (able('completion').length) resolve();
+        });
+        const done = () => resolve();
+        Promise.all(ready).then(done, done);
+      });
+    },
+
+    completesAt(query) {
+      if (!able('completion').length) return false;
+      const at = place(query);
+      return !!at && !unread(at.cell, query.cursor);
+    },
+
+    async completion(query): Promise<Completions | null> {
+      const signal = overtaking('completion');
+      const asked = able('completion');
+      if (!asked.length) return null;
+      const at = place(query);
+      if (!at || unread(at.cell, query.cursor)) return null;
+      const about: Asked = { shown: at.shown, cell: at.cell, cursor: query.cursor };
+      const params = () => ({ ...at.params(), context: { triggerKind: 1 } });
+      const answers = await Promise.all(
+        asked.map(async connection => {
+          const reply = await connection.request(
+            'textDocument/completion',
+            params(),
+            COMPLETION_TIMEOUT_MS,
+            signal,
+          );
+          if (reply?.kind !== 'result') return [];
+          const offered =
+            connection.provides(PROVIDERS.completion) === null ||
+            connection.capability(PROVIDERS.completion).resolveProvider;
+          const resolve: Resolve | undefined = offered
+            ? async item => {
+                const resolved = await connection.request(
+                  'completionItem/resolve',
+                  item,
+                  LANGUAGE_TIMEOUT_MS,
+                );
+                return resolved?.kind === 'result' ? resolved.result : null;
+              }
+            : undefined;
+          return toCompletions(about, reply.result, resolve) ?? [];
+        }),
+      );
+      // Each name once: the first by server name, then by its own order.
+      const names = new Set<string>();
+      const items = answers.flat().filter(item => {
+        const name = item.insertText.trim();
+        if (names.has(name)) return false;
+        names.add(name);
+        return true;
+      });
+      return items.length ? { start: wordStart(at.cell.source, query.cursor), items } : null;
+    },
 
     async hover(query) {
       const signal = overtaking('hover');

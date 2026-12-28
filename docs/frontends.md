@@ -307,7 +307,9 @@ endpoints are forwarded to a
 `/machines/{id}/`, where the URIs are the machine's. Ganymede's own app
 uses these servers to mark
 [problems in notebook cells](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#problems-from-language-servers)
-and for
+for
+[completion](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#completion-from-language-servers)
+and
 [hover, signature help, go to definition and rename](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#with-a-language-server)
 there.
 

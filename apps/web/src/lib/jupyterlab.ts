@@ -25,7 +25,10 @@ import {
 } from '@jupyterlab/codemirror';
 import {
   CompletionProviderManager,
+  CONTEXT_PROVIDER_ID,
   ContextCompleterProvider,
+  type ICompletionContext,
+  KERNEL_PROVIDER_ID,
   KernelCompleterProvider,
 } from '@jupyterlab/completer';
 import { PathExt, Text } from '@jupyterlab/coreutils';
@@ -71,6 +74,14 @@ import { installOutputFrames } from './output-frames';
 import { installTableOutput } from './table-output';
 import { installVegaOutput } from './vega-output';
 import { bindShortcuts, SHOW_SHORTCUTS_EVENT } from './shortcuts';
+import type { LanguageServers } from './lsp/load';
+import {
+  queryAt,
+  SERVER_PROVIDER_ID,
+  ServerCompleterModel,
+  ServerCompleterProvider,
+  setServerBackend,
+} from './server-completion';
 import { dismissSignatureHelp, SIGNATURE_OPEN } from './language-editor';
 
 // JupyterLab's own stylesheets for the notebook and everything it pulls in
@@ -391,14 +402,23 @@ export function createCommands(
 
 /**
  * Completion providers, shared by every notebook, as completer-extension
- * sets them up: the kernel's `complete_request`, and words from the
- * notebook's own text.
+ * sets them up: the kernel's `complete_request`, the notebook's language
+ * servers (`server-completion.ts`), and words from the notebook's own text.
  */
 const completion = new CompletionProviderManager();
-completion.registerProvider(new KernelCompleterProvider());
+/** The first provider's model is the completer's. */
+class KernelProvider extends KernelCompleterProvider {
+  modelFactory = async (context: ICompletionContext) => new ServerCompleterModel(context);
+}
+completion.registerProvider(new KernelProvider());
+completion.registerProvider(new ServerCompleterProvider());
 completion.registerProvider(new ContextCompleterProvider());
+// Of one name from several, the first listed stays.
+completion.activateProvider([KERNEL_PROVIDER_ID, SERVER_PROVIDER_ID, CONTEXT_PROVIDER_ID]);
 // completer-extension's default `providerTimeout`.
 completion.setTimeout(1000);
+/** How long Tab waits for a server still connecting before it starts the kernel. */
+export const SERVER_WAIT_MS = 1000;
 
 /**
  * Check the cell toolbar against a Markdown cell's content again once the
@@ -478,6 +498,8 @@ export type EditingOptions = {
    * reports why itself, and never rejects.
    */
   ensureKernel?(): Promise<boolean>;
+  /** The notebook's language servers (`lsp/load.ts`), which complete too. */
+  servers?(): Pick<LanguageServers, 'backend' | 'settling'> | undefined;
 };
 
 /**
@@ -542,12 +564,15 @@ function panelOf(notebook: Notebook): NotebookPanel {
  * What JupyterLab's completer, tooltip, document search and cell toolbar
  * extensions add to a notebook, wired by hand onto its command registry:
  *
- * - Tab in edit mode completes from the kernel (`complete_request`); Enter
- *   picks the highlighted item. At a line's start Tab indents instead.
+ * - Tab in edit mode completes from the kernel (`complete_request`) and the
+ *   notebook's language servers; Enter picks the highlighted item. At a
+ *   line's start Tab indents instead. With no kernel and a server that can
+ *   complete there, Tab asks it and starts no kernel.
  * - Shift+Tab shows the kernel's inspection of the name at the cursor
  *   (`inspect_request`) in a tooltip; Escape dismisses it.
  * - In a code cell, either key starts the kernel first when there is none
- *   (`EditingOptions.ensureKernel`), and then does nothing if the cell, its
+ *   (`EditingOptions.ensureKernel`; Tab not where a server completes),
+ *   and then does nothing if the cell, its
  *   text, the cursor, the mode or the focus changed while it started.
  * - Accel+F opens the find bar over the notebook, Accel+G and Shift+Accel+G
  *   step through the matches (as do Enter and Shift+Enter in the bar),
@@ -594,18 +619,21 @@ export function attachEditing(
   let starting = 0;
   let presses = 0;
   const needsStart = () => !!options.ensureKernel && (starting > 0 || !session.session?.kernel);
-  /** Null when the key does nothing: not a code cell that may be edited. */
-  const startKernel = async () => {
+  /** The editor a press may act on: a code cell's, in a notebook that may be edited. */
+  const target = () => {
     const cell = notebook.activeCell;
-    const editor = cell?.editor;
-    if (options.canEdit?.() === false || cell?.model.type !== 'code' || !editor) return null;
-    const press = ++presses;
+    const editable = options.canEdit?.() !== false && cell?.model.type === 'code';
+    return editable ? cell.editor : null;
+  };
+  /** A press of a key, and whether what it was about still holds. */
+  const press = (editor: CodeEditor.IEditor) => {
+    const current = ++presses;
     const source = editor.model.sharedModel.getSource();
     const cursor = editor.getCursorPosition();
     const mode = notebook.mode;
     const focused = editor.hasFocus();
-    const unchanged = () => {
-      if (press !== presses) return false;
+    return () => {
+      if (current !== presses) return false;
       const now = editor.getCursorPosition();
       return (
         notebook.activeCell?.editor === editor &&
@@ -616,6 +644,12 @@ export function attachEditing(
         (!focused || editor.hasFocus())
       );
     };
+  };
+  /** Null when the key does nothing: not a code cell that may be edited. */
+  const startKernel = async () => {
+    const editor = target();
+    if (!editor) return null;
+    const unchanged = press(editor);
     starting++;
     try {
       await options.ensureKernel!();
@@ -633,10 +667,40 @@ export function attachEditing(
     // So the providers see the new session. With no kernel, the cell's own
     // words still complete.
     await updateCompleter();
-    if (started.unchanged()) completion.invoke(id);
+    if (started.unchanged()) complete();
+  };
+  const backend = () => options.servers?.()?.backend();
+  setServerBackend(notebook, backend);
+  const complete = () => {
+    // The panel beside the list, where a server's items have something for it.
+    completion.setShowDocumentationPanel(!!backend()?.offers?.('completion'));
+    completion.invoke(id);
+  };
+  /** Whether a language server completes where the cursor is. */
+  const serverCompletes = (editor: CodeEditor.IEditor) => {
+    const source = editor.model.sharedModel.getSource();
+    const query = queryAt(notebook, source, editor.getOffsetAt(editor.getCursorPosition()));
+    return !!query && !!backend()?.completesAt?.(query);
+  };
+  /** Tab with no kernel: a server's answer needs none. */
+  const completeWithoutKernel = async (editor: CodeEditor.IEditor) => {
+    const settling = options.servers?.()?.settling();
+    if (!serverCompletes(editor) && settling) {
+      const unchanged = press(editor);
+      await Promise.race([settling, new Promise(r => setTimeout(r, SERVER_WAIT_MS))]);
+      if (!unchanged()) return;
+    }
+    if (!serverCompletes(editor)) return completeAfterStart();
+    // A press still waiting for a kernel opens no second list.
+    presses++;
+    complete();
   };
   commands.addCommand('completer:invoke', {
-    execute: () => (needsStart() ? completeAfterStart() : completion.invoke(id)),
+    execute: () => {
+      if (!needsStart()) return complete();
+      const editor = session.session?.kernel ? null : target();
+      return editor ? completeWithoutKernel(editor) : completeAfterStart();
+    },
   });
   commands.addCommand('completer:select', { execute: () => completion.select(id) });
 
