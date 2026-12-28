@@ -12,14 +12,15 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are, and TeX as math. HTML renders in place, in a shadow root when it has its own styles,
-// or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
+// are, and TeX as math. HTML renders in place, its own styles kept
+// to it, or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so. Only pages
 // whose notebook has a widget's state as of its own cell run theirs: the
 // cell API's (fetch-cell-api.mjs) and the app guides' (fetch-app-docs.mjs).
 //
 //   npm run fetch-examples
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +66,36 @@ export function canRun(html) {
     .replace(/&colon;/g, ":")
     .replace(/&(?:Tab|NewLine);|[\0-\x20]/g, "");
   return /<(script|link|iframe|object|embed|meta|base)\b|[\s"'/]on\w+\s*=/i.test(html) || /javascript:/i.test(links);
+}
+
+/**
+ * HTML on one line, so that no blank line ends the Markdown block. A newline
+ * in text becomes a character reference, which <pre> keeps.
+ */
+const oneLine = (html) => html.replace(/(<[^>]*>)|\n/g, (_, tag) => (tag ? tag.replace(/\n/g, " ") : "&#10;"));
+
+/**
+ * HTML that has its own styles, such as the probe package's cards, in place
+ * and with no script. Its rules are nested in a class of their own, which
+ * keeps them off the page; vp-raw keeps the page's rules off it
+ * (postcss.config.mjs). VitePress moves the <style> to the page's
+ * stylesheet, and onceEach drops the repeats.
+ */
+function styledHTML(html) {
+  const css = [];
+  const body = html.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, rules) => (css.push(rules.trim()), "")).trim();
+  const rules = css.join("\n");
+  // These can't be nested, so they would be dropped without a word.
+  const at = rules.match(/@(import|keyframes|font-face|charset|namespace|property)\b/i);
+  if (at) throw new Error(`an HTML output's styles use ${at[0]}, which can't be kept to the output`);
+  const name = `nb-css-${createHash("sha256").update(rules).digest("hex").slice(0, 8)}`;
+  return `<style>\n.${name} {\n${rules}\n}\n</style>\n\n<div class="nb-output nb-html vp-raw ${name}" v-pre>${oneLine(body)}</div>`;
+}
+
+/** `markdown` with each output stylesheet (styledHTML) kept once. */
+export function onceEach(markdown) {
+  const seen = new Set();
+  return markdown.replace(/^<style>\n\.(nb-css-\w+) \{\n[\s\S]*?\n<\/style>\n\n/gm, (style, name) => (seen.has(name) ? "" : (seen.add(name), style)));
 }
 
 /** "01 Start Here.ipynb" -> "01-start-here". */
@@ -175,14 +206,9 @@ export function output(o, slug, files, widgets = {}) {
     if (canRun(html)) {
       return `<iframe class="nb-output" title="Output of the cell above" sandbox="allow-scripts" loading="lazy" srcdoc="${attr(html)}"></iframe>`;
     }
-    // What has its own styles, or keeps its whitespace, goes in a shadow
-    // root (theme/html.ts), where its styles stay off the page and it is as
-    // tall as it needs. Its text shows until then.
-    if (/<(style|pre|textarea)\b/i.test(html)) {
-      const summary = escapeHtml(plain(text(data["text/plain"]))).trim();
-      return `<div class="nb-output nb-html" v-pre data-html="${attr(html)}">${summary && `<pre>${summary.replace(/\n/g, "&#10;")}</pre>`}</div>`;
-    }
-    // The rest is plain markup, shown in place.
+    if (/<style\b/i.test(html)) return styledHTML(html);
+    // The rest is plain markup, in the page's own styles.
+    if (/<(pre|textarea)\b/i.test(html)) return `<div class="nb-output" v-pre>${oneLine(html.trim())}</div>`;
     // A blank line would end the HTML block and turn the rest into Markdown.
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }
@@ -224,7 +250,7 @@ export function render(nb, file, intro = appIntro(file)) {
       }
     }
   }
-  return { markdown: `${parts.join("\n\n")}\n`, files };
+  return { markdown: onceEach(`${parts.join("\n\n")}\n`), files };
 }
 
 /** A notebook's title: its first heading, else its file name. */

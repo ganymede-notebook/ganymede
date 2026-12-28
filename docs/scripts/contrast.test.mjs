@@ -32,6 +32,18 @@ test("contrast matches WCAG's own endpoints", () => {
   assert.equal(contrast("#fbf9f5", "#fbf9f5"), 1);
 });
 
+// The probe package's green and red (its src/mod.ts), and what custom.css
+// uses for them in the dark theme.
+test("a card's green and red are at least 4.5:1 in both themes", () => {
+  const probe = readFileSync(new URL("../../apps/web/packages/probe/src/mod.ts", import.meta.url), "utf8");
+  for (const kind of ["ok", "bad"]) {
+    const light = probe.match(new RegExp(`\\.gm-probe \\.${kind}\\{color:(#[0-9a-f]{6})`))[1];
+    const dark = css.match(new RegExp(`html\\.dark :is\\(\\.gm-probe, \\.gm-probe-form\\) \\.${kind} \\{\\s*color: (#[0-9a-f]{6})`))[1];
+    assert.ok(contrast(light, palette(":root").bg) >= 4.5, `${kind}, light`);
+    assert.ok(contrast(dark, palette(".dark").bg) >= 4.5, `${kind}, dark`);
+  }
+});
+
 // text-3 is the code blocks' language label and line numbers, which sit on
 // bg-alt (#1210).
 for (const [theme, selector] of [["light", ":root"], ["dark", ".dark"]]) {

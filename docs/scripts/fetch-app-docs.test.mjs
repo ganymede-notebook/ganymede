@@ -12,7 +12,7 @@ test("the API guide shows what its cells gave", () => {
   const { markdown } = pageOf(source, "probe.md");
   assert.ok(cells > 10);
   assert.ok(!/^```ts cell|^<!-- notebook:/m.test(markdown));
-  assert.ok(markdown.match(/^<div class="nb-output nb-html"/gm).length >= 8, "the cards");
+  assert.ok(markdown.match(/^<div class="nb-output nb-html vp-raw nb-css-/gm).length >= 8, "the cards");
   assert.equal(markdown.match(/^<div class="nb-widget"/gm).length, 1, "the form");
   assert.match(markdown, /sent a press of Send from the view/);
 });
