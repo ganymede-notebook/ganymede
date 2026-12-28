@@ -210,6 +210,42 @@ only: no other platform has an app to answer it. In a browser, the
 notebook page answers a few methods that need no permission; see
 [In a browser](ganymede-ui/device.md#in-a-browser).
 
+#### Opening notebooks from Files and Mail
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+On the iPad and iPhone, tapping an `.ipynb` file in Files, or an
+attachment in Mail, can open it in Ganymede. To choose Ganymede for
+notebooks, hold a notebook in Files, tap **Get Info**, and pick it under
+**Always Open With**. What happens depends on where the file is:
+
+- **In the Ganymede folder or a folder in the sidebar:** it opens there.
+- **Handed over as a copy** (as some apps do) **or one that can't be
+  changed:** Ganymede moves or copies it to its own folder and opens that.
+  For a file that can't be changed, it says so.
+- **Anywhere else** (iCloud Drive, another app's folder, a server):
+  Ganymede opens a working copy and writes each save back to the
+  original. Opening the same file again uses the same copy.
+
+If the original changed somewhere else and the copy changed too, neither
+is lost: your edits are saved in the Ganymede folder as
+`<name> (edited in Ganymede).ipynb`, the opened notebook takes the
+original's version, and Ganymede tells you both places. If the original
+can't be reached or written, Ganymede keeps your edits, tells you, and
+tries again when the notebook is next saved or opened, or the app comes
+back to the front.
+
+Renaming the notebook in Ganymede renames only the working copy. The
+original keeps its name.
+
+Ganymede may use only the file you opened, so a cell can't read other
+files next to the original. To do that, add their folder with **Add
+Folder…** and open the notebook from there. A working copy you haven't
+opened for 30 days is removed once it matches its original, unless it is
+in your recents or would be reopened.
+
 ### Kernels on another machine
 
 All three apps can run kernels on another Jupyter or Ganymede server

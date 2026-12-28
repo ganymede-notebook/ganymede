@@ -655,6 +655,24 @@ targets:
         # there are edited in place.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Opens .ipynb files from Files and Mail, and can be chosen for
+        # them (#1409). Content types only: iOS takes no extensions here.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Jupyter Notebook
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Default
+            LSItemContentTypes:
+              - org.jupyter.ipynb
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.jupyter.ipynb
+            UTTypeDescription: Jupyter Notebook
+            UTTypeConformsTo:
+              - public.json
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ipynb
+              public.mime-type:
+                - application/x-ipynb+json
         # The device API's permissioned namespaces (#422): the system
         # shows these after the app's own prompt for the notebook.
         NSLocationWhenInUseUsageDescription: A notebook asked for your location.
@@ -845,6 +863,8 @@ targets:
       - path: Sources/Ganymede/JournalNotifications.swift
       - path: Sources/Ganymede/LinkFolders.swift
       - path: Sources/Ganymede/LinkOpener.swift
+      # Files opened from Files and Mail, written back (#1409).
+      - path: Sources/Ganymede/OpenedFiles.swift
       - path: Sources/Ganymede/AppMCP.swift
       - path: Sources/Ganymede/CommandLineTool.swift
       - path: Sources/Ganymede/NotebookIntents.swift
@@ -1040,6 +1060,8 @@ targets:
       - path: Sources/Ganymede/JournalNotifications.swift
       - path: Sources/Ganymede/LinkFolders.swift
       - path: Sources/Ganymede/LinkOpener.swift
+      # Files opened from Files and Mail, written back (#1409).
+      - path: Sources/Ganymede/OpenedFiles.swift
       - path: Sources/Ganymede/AppMCP.swift
       - path: Sources/Ganymede/NotebookIntents.swift
       - path: Sources/Ganymede/AppTailnet.swift

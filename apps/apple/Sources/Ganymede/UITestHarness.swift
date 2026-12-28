@@ -66,6 +66,9 @@ enum UITestHarness {
         /// is dismantled the iPhone's second park of its page runs, in place
         /// of 0.6 s, so a test reopens the notebook before it (#1274).
         var latePark: TimeInterval?
+        /// `--uitest-open-file <path>`: opens that file once at launch, as
+        /// if Files had handed it over (#1409).
+        var openFilePath: String? = nil
         let suiteName: String
 
         var configDirectory: URL {
@@ -140,6 +143,7 @@ enum UITestHarness {
             withholdsFocusedMenuValues: arguments.contains("--uitest-no-focused-menu-values"),
             dropsSceneTabs: arguments.contains("--uitest-drop-scene-tabs"),
             latePark: latePark,
+            openFilePath: value(after: "--uitest-open-file"),
             suiteName: "com.ganymede-server.Ganymede.uitesting.\(digest)"
         )
     }
@@ -287,6 +291,7 @@ enum UITestHarness {
         private let lock = NSLock()
         private var consumedInitialOpen = false
         private var consumedInitialWindowSize = false
+        private var consumedOpenFile = false
 
         init(config: Config) {
             self.config = config
@@ -319,6 +324,14 @@ enum UITestHarness {
             }
             consumedInitialOpen = true
             return openPath
+        }
+
+        func takeOpenFilePath() -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !consumedOpenFile, let path = config.openFilePath else { return nil }
+            consumedOpenFile = true
+            return path
         }
 
         func takeInitialWindowSize() -> CGSize? {
@@ -462,6 +475,10 @@ enum UITestHarness {
 
     static func takeInitialWindowSize() -> CGSize? {
         runtime?.takeInitialWindowSize()
+    }
+
+    static func takeOpenFileURL() -> URL? {
+        runtime?.takeOpenFilePath().map { URL(fileURLWithPath: $0, isDirectory: false) }
     }
 
     @MainActor
@@ -626,6 +643,7 @@ enum UITestHarness {
     static func takeInitialOpenURL() -> URL? { nil }
     static func takeInitialOpenRelativePath() -> String? { nil }
     static func takeInitialWindowSize() -> CGSize? { nil }
+    static func takeOpenFileURL() -> URL? { nil }
     @MainActor static func applyAppearance() {}
     static let hardwareKeyboard = false
     static let phoneAppCommands = false

@@ -62,6 +62,35 @@ it. The iPad and iPhone app is built from the same sources as the Mac's
   background; back in the foreground the app restarts the server if it
   stopped answering, on the same port.
 
+## Notebooks opened from Files and Mail
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+The iPad and iPhone app declares `org.jupyter.ipynb`, so `.ipynb` files
+can open in it: hold one in Files, tap **Get Info**, and pick Ganymede
+under **Always Open With**. There are three cases:
+
+- A file in the app's folder or a sidebar folder opens there.
+- A copy handed over in `Documents/Inbox` is moved, and a file that can't
+  be written is copied, to the app's folder.
+- Any other file opens as a working copy in `Application Support/Opened
+  Files`, a mount the server has and the sidebar doesn't list.
+  `OpenedFiles.swift` writes each save back to the original with a file
+  coordinator: when the copy's directory changes, after the background
+  save, when the app becomes active, and on open.
+
+When both sides changed, the copy's content is saved in the app's folder
+as `<name> (edited in Ganymede).ipynb` and the original's replaces the
+copy. Renaming in the app renames only the copy. A cell can't read files
+next to the original, since iOS grants only the one file; add its folder
+with **Add Folder…** for that. The [app's guide](../../docs/app.md#opening-notebooks-from-files-and-mail)
+has what a person sees.
+
+`-UITesting --uitest-open-file <path>` hands the app a file once at
+launch, as Files does.
+
 ## Crash reports
 
 Off until the user says yes ([docs/apps.md](../web/docs/apps.md#crash-reports)

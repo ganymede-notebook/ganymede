@@ -1319,6 +1319,7 @@ struct ContentView: View {
         .modifier(SwitchSaveAlert(coordinator: tabCloseGuard, isEnabled: rootAlertsEnabled))
         .onAppear {
             UITestHarness.applyAppearance()
+            openUITestFile()
             if isIPadTabbed {
                 if !didRestoreIPadTabs {
                     didRestoreIPadTabs = true
@@ -1344,6 +1345,7 @@ struct ContentView: View {
             Color.clear.modifier(
                 FolderErrorAlert(model: model, isEnabled: rootAlertsEnabled)
             )
+            Color.clear.modifier(OpenedFilesAlert(isEnabled: rootAlertsEnabled))
         }
     }
 
@@ -1390,28 +1392,8 @@ struct ContentView: View {
         }
         // A Shortcut a cell ran, calling back (ganymede-device#40), or a
         // link to open a notebook (#640) or Settings (#494).
-        .onOpenURL { url in
-            if LinkOpener.isShortcutsCallback(url) {
-                KernelHost.shortcuts.handle(url)
-            } else {
-                // Nothing closes for a link: it may be from any web page,
-                // and a shell, an SSH session or an edit would be lost.
-                links.handle(
-                    url,
-                    root: model.serverRootFolder,
-                    served: model.servedRoot,
-                    mounts: model.mountTable,
-                    openFiles: { OpenTextFiles.shared.all },
-                    openSettings: { tab in
-                        openSettingsSheet(tab: tab)
-                    },
-                    remotes: model.remotes,
-                    openMachine: showMachineNotebook,
-                    show: showNotebook
-                )
-                showThisDeviceForParkedLink()
-            }
-        }
+        // Or a notebook from Files, Mail or another app (#1409).
+        .onOpenURL { openIncoming($0) }
         // A notebook waiting for another folder's server (#640).
         // The page ready, checked against the folder its server was
         // started on. Only on the transition: a page from before the
@@ -1463,6 +1445,7 @@ struct ContentView: View {
         .modifier(LinkAlert(links: links, isEnabled: !coverShown, grant: startGrant, change: changeFolder))
         .modifier(SwitchSaveAlert(coordinator: placeSwitchGuard, isEnabled: !coverShown))
         .modifier(FolderErrorAlert(model: model, isEnabled: !coverShown))
+        .modifier(OpenedFilesAlert(isEnabled: !coverShown))
         .fileImporter(isPresented: $settingsPicking, allowedContentTypes: [.folder], onCompletion: linkFolderPicked)
     }
 
@@ -1480,6 +1463,7 @@ struct ContentView: View {
         .modifier(LinkAlert(links: links, grant: startGrant, change: changeFolder))
         .modifier(SwitchSaveAlert(coordinator: placeSwitchGuard))
         .modifier(FolderErrorAlert(model: model, isEnabled: true))
+        .modifier(OpenedFilesAlert(isEnabled: true))
         .fileImporter(isPresented: $coverPicking, allowedContentTypes: [.folder], onCompletion: linkFolderPicked)
     }
 
@@ -1493,6 +1477,7 @@ struct ContentView: View {
         .modifier(LinkAlert(links: links, isEnabled: terminal == nil, grant: startGrant, change: changeFolder))
         .modifier(SwitchSaveAlert(coordinator: placeSwitchGuard, isEnabled: terminal == nil))
         .modifier(FolderErrorAlert(model: model, isEnabled: terminal == nil))
+        .modifier(OpenedFilesAlert(isEnabled: terminal == nil))
         .fileImporter(isPresented: $coverPicking, allowedContentTypes: [.folder], onCompletion: linkFolderPicked)
     }
 
@@ -1579,6 +1564,7 @@ struct ContentView: View {
             }
             if phase == .active {
                 model.sceneBecameActive()
+                writeBackOpenedFiles()
                 if isIPadTabbed {
                     for tab in iPadTabStore.livePageTabs {
                         (tab.page.webView?.navigationDelegate as? WebViewCoordinator)?.reloadIfTerminated()
@@ -2472,6 +2458,16 @@ struct ContentView: View {
         return (root, MachineFileSource(id: id, server: server))
     }
 
+    /// The folders the sidebar lists in `place`: this device's, without
+    /// the one opened files' copies are in (#1409).
+    private func listedFolders(in place: Place) -> [FolderMount] {
+        place.isThisDevice ? MountedFolders.listed(model.mountedFolders) : []
+    }
+
+    private func hiddenFolderNames(in place: Place) -> [String] {
+        place.isThisDevice ? model.mountedFolders.filter(\.isHidden).map(\.name) : []
+    }
+
     /// The sidebar of both layouts; a progress view for a machine until the
     /// server listens, as the Mac's.
     @ViewBuilder
@@ -2485,7 +2481,8 @@ struct ContentView: View {
             IPadSidebar(
                 folder: scope.folder,
                 fileSource: scope.source,
-                mountedFolders: activePlace.isThisDevice ? model.mountedFolders : [],
+                mountedFolders: listedFolders(in: activePlace),
+                hiddenFolders: hiddenFolderNames(in: activePlace),
                 onAddFolder: activePlace.isThisDevice ? {
                     pickPurpose = .openFolder
                     picking = true
@@ -3801,6 +3798,52 @@ struct ContentView: View {
         }
     }
 
+    /// What another app asked the scene to open.
+    private func openIncoming(_ url: URL) {
+        if url.isFileURL {
+            openDocument(url)
+        } else if LinkOpener.isShortcutsCallback(url) {
+            KernelHost.shortcuts.handle(url)
+        } else {
+            openLink(url)
+        }
+    }
+
+    private func openLink(_ url: URL) {
+        // Nothing closes for a link: it may be from any web page, and a
+        // shell, an SSH session or an edit would be lost.
+        links.handle(
+            url,
+            root: model.serverRootFolder,
+            served: model.servedRoot,
+            mounts: model.mountTable,
+            openFiles: { OpenTextFiles.shared.all },
+            openSettings: { tab in
+                openSettingsSheet(tab: tab)
+            },
+            remotes: model.remotes,
+            openMachine: showMachineNotebook,
+            show: showNotebook
+        )
+        showThisDeviceForParkedLink()
+    }
+
+    /// A file from Files, Mail or another app (#1409): once it, or its
+    /// working copy, is in a served folder, it opens as a Shortcut's does.
+    private func openDocument(_ url: URL) {
+        Task { @MainActor in
+            switch await OpenedFiles.shared.open(url, mounts: model.mountTable) {
+            case .success(let file): openFromIntent(file)
+            case .failure(let error): links.failedToOpen(error)
+            }
+        }
+    }
+
+    /// `--uitest-open-file`, once a launch.
+    private func openUITestFile() {
+        if let file = UITestHarness.takeOpenFileURL() { openIncoming(file) }
+    }
+
     /// A link needs a folder granted: the picker, on the topmost thing
     /// presented, after the alert that asked has gone.
     private func startGrant(_ request: AppURL) {
@@ -3894,7 +3937,13 @@ struct ContentView: View {
         }
     }
 
-    /// Saves open notebook(s) before iOS suspends the scene (#808).
+    /// Writes opened files' copies back, and takes changed originals (#1409).
+    private func writeBackOpenedFiles() {
+        Task { @MainActor in await OpenedFiles.shared.syncAll() }
+    }
+
+    /// Saves open notebook(s) before iOS suspends the scene (#808), then
+    /// writes opened files back to their originals (#1409).
     private func saveNotebookOnBackground(after: @escaping @MainActor () -> Void = {}) {
         let pagesToSave: [PageModel]
         if isIPadTabbed {
@@ -3905,17 +3954,16 @@ struct ContentView: View {
             pagesToSave = []
         }
 
-        guard !pagesToSave.isEmpty else {
-            after()
-            return
-        }
         var taskID: UIBackgroundTaskIdentifier = .invalid
         var didComplete = false
-        let finish: @MainActor () -> Void = {
+        let complete: @MainActor () -> Void = {
             if !didComplete {
                 didComplete = true
                 after()
             }
+        }
+        let finish: @MainActor () -> Void = {
+            complete()
             if taskID != .invalid {
                 UIApplication.shared.endBackgroundTask(taskID)
                 taskID = .invalid
@@ -3924,6 +3972,9 @@ struct ContentView: View {
         taskID = UIApplication.shared.beginBackgroundTask(withName: "SaveNotebook") {
             Task { @MainActor in finish() }
         }
+        // With no page to save, the editor, an agent or a Shortcut may
+        // still have changed a copy.
+        if pagesToSave.isEmpty { complete() }
         Task { @MainActor in
             await withTaskGroup(of: Void.self) { group in
                 for page in pagesToSave {
@@ -3932,6 +3983,8 @@ struct ContentView: View {
                     }
                 }
             }
+            complete()
+            await OpenedFiles.shared.syncAll()
             finish()
         }
     }
@@ -4067,6 +4120,28 @@ private struct FolderErrorAlert: ViewModifier {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.folderError ?? "")
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+/// Presents `OpenedFiles.message` (#1409), as `FolderErrorAlert` does the
+/// folder errors.
+private struct OpenedFilesAlert: ViewModifier {
+    var isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Opened Files",
+            isPresented: Binding(
+                get: { isEnabled && OpenedFiles.shared.message != nil },
+                set: { if !$0 { OpenedFiles.shared.dismissMessage() } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(OpenedFiles.shared.message ?? "")
         }
     }
 }
