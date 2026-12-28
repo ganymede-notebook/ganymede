@@ -265,7 +265,8 @@ ganymede-ui, and prints how to update the ones you have.
 To update cdp-kernel, rerun step 2's `npm install -g`
 and `cdp-kernel install` lines. If npm stops with `EEXIST`, you have a
 version from before cdp-kernel's package changed its name (0.20.1 or
-earlier): run `npm uninstall -g @tlockney/cdp-kernel` first. A new Ganymede release can default to a
+earlier): run `npm uninstall -g @tlockney/cdp-kernel` first, and
+`cdp-kernel install` again for each runtime you use. A new Ganymede release can default to a
 newer JupyterLab; run `ganymede lab install` again to get it. Older
 versions stay until you remove them.
 

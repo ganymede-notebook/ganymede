@@ -114,12 +114,28 @@ verify() { # file.sha256, run in its directory
 	fi
 }
 
+# Through 0.20.1 the kernel's package was @tlockney/cdp-kernel. npm won't
+# replace its cdp-kernel command with the new package's (EEXIST), so the
+# old package has to be removed first.
+has_old_kernel() {
+	has npm && npm ls -g @tlockney/cdp-kernel >/dev/null 2>&1
+}
+
+# The commands that install cdp-kernel by hand, one per line.
+kernel_commands() { # runtime
+	if has_old_kernel; then
+		say "  npm uninstall -g @tlockney/cdp-kernel"
+	fi
+	say "  npm install -g @ganymede-notebook/cdp-kernel"
+	say "  cdp-kernel install --runtime $1"
+}
+
 install_kernel() { # runtime
 	if ! has node || ! has npm; then
 		say ""
 		say "Node.js not found, so cdp-kernel was not installed. For TypeScript"
 		say "notebooks, install Node 22.18 or later, then run:"
-		say "  npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install --runtime $1"
+		kernel_commands "$1"
 		return 0
 	fi
 	# cdp-kernel's own floor, the "engines" in its package.json: 22.18.
@@ -133,22 +149,31 @@ install_kernel() { # runtime
 		say ""
 		say "cdp-kernel needs Node 22.18 or later; found $(node --version). After"
 		say "upgrading Node, run:"
-		say "  npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install --runtime $1"
+		kernel_commands "$1"
 		return 0
 	fi
 	say "Installing cdp-kernel with npm"
-	# Through 0.20.1 the package was @tlockney/cdp-kernel. npm won't replace
-	# its cdp-kernel command with the new package's (EEXIST), so it goes
-	# first. If that fails, the install below fails and says why.
-	if npm ls -g @tlockney/cdp-kernel >/dev/null 2>&1; then
+	moved=
+	if has_old_kernel; then
+		# Install the new package in a scratch directory first: that shows
+		# npm can fetch it, and leaves it in npm's cache, before the old
+		# one goes.
+		if ! npm install -g --prefix "$tmp/npm" @ganymede-notebook/cdp-kernel >/dev/null; then
+			say ""
+			say "npm couldn't fetch @ganymede-notebook/cdp-kernel (see above), so the"
+			say "installed @tlockney/cdp-kernel was kept. To move to the new package later:"
+			kernel_commands "$1"
+			return 0
+		fi
 		say "Removing the old package, @tlockney/cdp-kernel"
-		npm uninstall -g @tlockney/cdp-kernel >/dev/null || :
+		if npm uninstall -g @tlockney/cdp-kernel >/dev/null; then moved=1; fi
 	fi
 	if ! npm install -g @ganymede-notebook/cdp-kernel >/dev/null; then
 		say ""
-		say "npm install -g @ganymede-notebook/cdp-kernel failed (see above). If npm's global"
-		say "directory needs root, fix npm's prefix or rerun that command with sudo,"
-		say "then: cdp-kernel install --runtime $1"
+		say "npm install -g @ganymede-notebook/cdp-kernel failed (see above). Fix the"
+		say "error, then run these. If npm's global directory needs root, fix npm's"
+		say "prefix or run the npm commands with sudo."
+		kernel_commands "$1"
 		return 0
 	fi
 	# ganymede is already in place, so a failure here is reported but
@@ -158,6 +183,9 @@ install_kernel() { # runtime
 		say "cdp-kernel install failed (see above). Ganymede itself is installed;"
 		say "fix the error, then run: cdp-kernel install --runtime $1"
 		return 0
+	fi
+	if [ -n "$moved" ]; then
+		say "For each other runtime you use, run cdp-kernel install --runtime NAME again."
 	fi
 	say "Installed cdp-kernel $(cdp-kernel version 2>/dev/null || echo '(version unknown)')"
 }

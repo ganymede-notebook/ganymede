@@ -1367,7 +1367,7 @@ html:not(.js) .pager { display: none; }
 <li>The last expression&#39;s value comes back as <code>execute_result</code>; the source map lets tracebacks and the debugger point at the cell&#39;s own lines.</li>
 </ol>
 <h3 id="ch10-inside-the-runtime-jupyter">Inside the runtime: <code>jupyter.*</code></h3>
-<p>The <a class="code-link" href="https://github.com/ganymede-notebook/cdp-kernel/tree/main/runtime" target="_blank" rel="noopener"><code>runtime/</code></a> modules are injected into the target and give cell code its API. On <code>main</code>, and not in 0.20.1, the <code>jupyter</code> object has a second name, <code>ganymede</code>:</p>
+<p>The <a class="code-link" href="https://github.com/ganymede-notebook/cdp-kernel/tree/main/runtime" target="_blank" rel="noopener"><code>runtime/</code></a> modules are injected into the target and give cell code its API. From 0.21.0, the <code>jupyter</code> object has a second name, <code>ganymede</code>:</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
