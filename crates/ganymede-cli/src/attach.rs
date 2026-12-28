@@ -32,7 +32,7 @@ const NO_MCP_TOKEN: &str = "no valid MCP token in server info";
 
 /// Why `ganymede ui` doesn't join a server (`probe_web_app`).
 const SHOWS_JUPYTERLAB: &str = "it shows JupyterLab, not the web app";
-const NO_WEB_APP: &str = "it serves no web app";
+const NO_WEB_APP: &str = "it shows no web app at that address";
 
 /// What kind of attachment the caller needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -838,22 +838,37 @@ fn probe_agent() -> ureq::Agent {
 
 /// Whether `GET {base}`, the page `ganymede ui` opens, is a web app, or why
 /// not. Unauthenticated: a server's app files and its redirect to `/lab`
-/// are public.
+/// are public. Under a base URL a server answers `/x/` with 404 and only
+/// `/x` with that redirect, so `/x` is asked too, for the reason alone:
+/// `ganymede ui` would open `/x/`.
 fn probe_web_app(agent: &ureq::Agent, base: &str) -> Result<(), &'static str> {
     let Ok(resp) = agent.get(base).call() else {
         return Err(NO_WEB_APP);
     };
-    let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
-    let status = resp.status();
-    if status.is_redirection() && header("location").is_some_and(|l| l.ends_with("/lab")) {
-        return Err(SHOWS_JUPYTERLAB);
+    let html = header_str(&resp, "content-type").is_some_and(|t| t.starts_with("text/html"));
+    if resp.status().as_u16() == 200 && html {
+        return Ok(());
     }
-    let html = header("content-type").is_some_and(|t| t.starts_with("text/html"));
-    if status.as_u16() == 200 && html {
-        Ok(())
+    let bare = base.trim_end_matches('/');
+    if redirects_to_lab(&resp)
+        || agent
+            .get(bare)
+            .call()
+            .is_ok_and(|resp| redirects_to_lab(&resp))
+    {
+        Err(SHOWS_JUPYTERLAB)
     } else {
         Err(NO_WEB_APP)
     }
+}
+
+fn header_str<'a>(resp: &'a ureq::http::Response<ureq::Body>, name: &str) -> Option<&'a str> {
+    resp.headers().get(name).and_then(|v| v.to_str().ok())
+}
+
+fn redirects_to_lab(resp: &ureq::http::Response<ureq::Body>) -> bool {
+    resp.status().is_redirection()
+        && header_str(resp, "location").is_some_and(|l| l.ends_with("/lab"))
 }
 
 /// Unauthenticated liveness probe against `GET {base}api`.
@@ -1687,10 +1702,6 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         for (i, (page, refused)) in [
             (LAB_PAGE, Some(SHOWS_JUPYTERLAB)),
-            (
-                (302, "text/plain\r\nLocation: /prefix/lab"),
-                Some(SHOWS_JUPYTERLAB),
-            ),
             (
                 (302, "text/plain\r\nLocation: /login?next=%2F"),
                 Some(NO_WEB_APP),

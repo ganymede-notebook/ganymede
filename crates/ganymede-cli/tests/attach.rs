@@ -443,11 +443,26 @@ fn ui_refuses_attach_on_version_mismatch() {
 
 #[test]
 fn ui_does_not_join_a_jupyterlab_server_that_serve_joins() {
+    ui_passes_over_lab(&[]);
+}
+
+/// A real server answers `/x/` with 404 and `/x` with the redirect.
+#[test]
+fn ui_names_a_jupyterlab_server_under_a_base_url() {
+    ui_passes_over_lab(&["--base-url", "/x/"]);
+}
+
+fn ui_passes_over_lab(server_args: &[&str]) {
     let root = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     write_fake_ui(state.path(), "0.17.0");
     let lab = fake_lab(state.path());
-    let (_server, base) = start_server(root.path(), state.path(), "tok", &["--static-dir", &lab]);
+    let (_server, base) = start_server(
+        root.path(),
+        state.path(),
+        "tok",
+        &[&["--static-dir", lab.as_str()], server_args].concat(),
+    );
 
     let stderr_path = state.path().join("ui.err");
     let mut cmd = ganymede(&[
