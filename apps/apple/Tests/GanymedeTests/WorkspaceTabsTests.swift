@@ -145,7 +145,8 @@ final class WorkspaceTabsTests: XCTestCase {
                     return true
                 },
                 selectNextTab: {},
-                selectPreviousTab: {}
+                selectPreviousTab: {},
+                openExamples: { false }
             )
         )
         let controller = WorkspaceTabController(target: .folder(folder), root: folder)
@@ -179,7 +180,8 @@ final class WorkspaceTabsTests: XCTestCase {
                 newNotebook: { serverFolder in
                     newNotebookFolders.append(serverFolder)
                     return true
-                }
+                },
+                openExamples: { false }
             )
         )
         let controller = WorkspaceTabController(target: .folder(folder), root: folder)
@@ -206,12 +208,13 @@ final class WorkspaceTabsTests: XCTestCase {
 
     /// #1286: ⌘N just after a window's tabs are restored still has the first
     /// page they replaced as the menu's page. The notebook opens in the window.
-    func testNewNotebookOnAReplacedPageGoesToTheWindow() throws {
+    func testACommandOnAReplacedPageGoesToTheWindow() throws {
         let host = window()
         let root = URL(fileURLWithPath: "/tmp/moons", isDirectory: true)
         let controller = WorkspaceTabController(target: .folder(root), root: root)
         controller.attach(to: host)
         var folders: [String?] = []
+        var examples = 0
         WorkspaceTabs.registerCustomTabHost(
             for: host,
             actions: WorkspaceTabs.CustomTabActions(
@@ -221,6 +224,10 @@ final class WorkspaceTabsTests: XCTestCase {
                 selectPreviousTab: {},
                 newNotebook: { folder in
                     folders.append(folder)
+                    return true
+                },
+                openExamples: {
+                    examples += 1
                     return true
                 }
             )
@@ -255,6 +262,14 @@ final class WorkspaceTabsTests: XCTestCase {
         XCTAssertEqual(restored.pendingCount, 1)
         newNotebook(on: nil)
         XCTAssertEqual(folders, [nil, "tmp/moons"])
+
+        // Open Example Notebooks does the same (#1358).
+        WorkspaceTabs.openExamples(on: first, folder: "tmp/moons")
+        XCTAssertEqual(first.pendingCount, 0)
+        XCTAssertEqual(examples, 1)
+        WorkspaceTabs.openExamples(on: restored, folder: "tmp/moons")
+        XCTAssertEqual(restored.pendingCount, 2)
+        XCTAssertEqual(examples, 1)
     }
 
     /// A tab's first web view, and one made again for a new `pagePlace`,
@@ -369,7 +384,8 @@ final class WorkspaceTabsTests: XCTestCase {
                 },
                 openNewTab: { _ in false },
                 selectNextTab: {},
-                selectPreviousTab: {}
+                selectPreviousTab: {},
+                openExamples: { false }
             )
         )
         defer {

@@ -89,6 +89,6 @@ enum Keychain {
 
 /// The app's secret store.
 struct KeychainStore: SecretStore {
-    func get(_ key: String) -> String? { Keychain.get(key) }
+    func read(_ key: String) throws -> String? { try Keychain.read(key) }
     func set(_ key: String, _ value: String) throws { try Keychain.set(key, value) }
 }

@@ -710,7 +710,7 @@ final class FileSecretStore: SecretStore, @unchecked Sendable {
         self.fileURL = fileURL
     }
 
-    func get(_ key: String) -> String? {
+    func read(_ key: String) throws -> String? {
         lock.lock()
         defer { lock.unlock() }
         return readMap()[key]

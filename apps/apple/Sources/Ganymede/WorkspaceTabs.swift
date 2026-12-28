@@ -40,6 +40,7 @@ enum WorkspaceTabs {
         var openEditor: @MainActor (EditorRequest) -> Bool
         var openTerminal: @MainActor (TerminalRequest) -> Bool
         var newNotebook: @MainActor (String?) -> Bool
+        var openExamples: @MainActor () -> Bool
 
         init(
             closeActiveTab: @escaping @MainActor () -> Bool,
@@ -49,7 +50,8 @@ enum WorkspaceTabs {
             openTab: (@MainActor (WindowTarget, Bool) -> Bool)? = nil,
             openEditor: @escaping @MainActor (EditorRequest) -> Bool = { _ in false },
             openTerminal: @escaping @MainActor (TerminalRequest) -> Bool = { _ in false },
-            newNotebook: @escaping @MainActor (String?) -> Bool = { _ in false }
+            newNotebook: @escaping @MainActor (String?) -> Bool = { _ in false },
+            openExamples: @escaping @MainActor () -> Bool
         ) {
             self.closeActiveTab = closeActiveTab
             self.openNewTab = openNewTab
@@ -59,6 +61,7 @@ enum WorkspaceTabs {
             self.openEditor = openEditor
             self.openTerminal = openTerminal
             self.newNotebook = newNotebook
+            self.openExamples = openExamples
         }
     }
 
@@ -456,6 +459,21 @@ enum WorkspaceTabs {
             return
         }
         newNotebook(in: page == nil ? hostFolder : nil, fallback: fallback)
+    }
+
+    /// Open Example Notebooks on `page`, the menu's focused page. When the
+    /// window has just replaced that page (as for `newNotebook(on:)`), the
+    /// window opens a tab of its own for them, in its own folder.
+    static func openExamples(on page: PageModel, folder: String) {
+        guard page.isRetired else {
+            page.run("open-examples", arg: folder)
+            return
+        }
+        if let host = frontCustomHostWindow(),
+           let box = customHosts.object(forKey: host),
+           box.actions.openExamples() {
+            host.makeKeyAndOrderFront(nil)
+        }
     }
 
     private static func frontCustomHostWindow() -> NSWindow? {

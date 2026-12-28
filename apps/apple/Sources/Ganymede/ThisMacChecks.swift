@@ -647,12 +647,7 @@ final class ThisMacChecks {
         if let current = answer.stale, current.process == stale.process, world.isBackgroundServerEnabled {
             return current
         }
-        // No check may come by itself.
-        if case .unknown = answer {
-            tryLater(stale.process)
-        } else {
-            notRestarted(stale, answer, writes: writes)
-        }
+        notRestarted(stale, answer, writes: writes)
         return nil
     }
 
@@ -677,9 +672,9 @@ final class ThisMacChecks {
     ) {
         switch answer {
         case .unknown:
-            // The next check tries this process again. None is asked for
-            // here, which could go round without end.
-            handledStale.remove(stale.process)
+            // No check may come by itself. The delay keeps this from going
+            // round without end.
+            tryLater(stale.process)
             return
         case .notStale(_, let hasKernelProvidersSocket, _):
             if hasKernelProvidersSocket { providerRestart.settle(ifWrites: writes) }
@@ -787,10 +782,7 @@ final class ThisMacChecks {
                 on: current, restartsInPlace: false,
                 wantsKernelProviders: wantsKernelProviders, writes: writes)
         case .skipped:
-            // No check may come by itself, unlike after a full restart's.
-            if case .unknown? = answered.answer {
-                tryLater(stale.process)
-            } else if let answer = answered.answer {
+            if let answer = answered.answer {
                 notRestarted(stale, answer, writes: writes)
             }
         case .covered:
@@ -835,8 +827,9 @@ final class ThisMacChecks {
 
     // MARK: Trying again
 
-    /// A busy server: the process is forgotten, so any check may try it
-    /// again, and one retry is made in `retryDelay`.
+    /// A busy server, or a check that couldn't tell: the process is
+    /// forgotten, so any check may try it again, and one retry is made in
+    /// `retryDelay`.
     private func tryLater(_ process: BackgroundServerProcess) {
         handledStale.remove(process)
         scheduleRetry(for: process)

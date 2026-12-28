@@ -314,6 +314,18 @@ describe('KeychainCredentialStore', () => {
     expect(items.get('anthropic')).toBe('sk-new');
   });
 
+  it('lists a key the Keychain refuses to read, and reports a refused delete (#1379)', async () => {
+    const { handler } = fakeKeychain('locked');
+    const keys = new KeychainCredentialStore({
+      postMessage: async body => {
+        if (body.op === 'get' && body.provider === 'openai') throw new Error('locked');
+        return handler.postMessage(body);
+      },
+    });
+    expect(await keys.list()).toEqual([{ providerId: 'openai', type: 'api_key' }]);
+    await expect(keys.delete('openai')).rejects.toThrow('locked');
+  });
+
   it("rejects when the app can't save the key", async () => {
     const { keys } = fakeKeychain('The user name or passphrase you entered is not correct.');
     await expect(keys.setKey('anthropic', 'sk', true)).rejects.toThrow(/passphrase/);

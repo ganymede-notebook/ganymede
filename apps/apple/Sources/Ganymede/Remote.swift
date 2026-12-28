@@ -437,9 +437,16 @@ struct KernelLocations: Equatable {
 
 /// Where tokens are kept: the keychain in the app, memory in tests.
 protocol SecretStore {
-    func get(_ key: String) -> String?
+    /// The item for `key`: nil when there is none, a throw when the store
+    /// refuses to say.
+    func read(_ key: String) throws -> String?
     /// Stores `value`, or deletes it when empty.
     func set(_ key: String, _ value: String) throws
+}
+
+extension SecretStore {
+    /// `read` where a refusal may count as no item.
+    func get(_ key: String) -> String? { (try? read(key)) ?? nil }
 }
 
 /// The list of remotes and which one runs kernels, kept in UserDefaults;

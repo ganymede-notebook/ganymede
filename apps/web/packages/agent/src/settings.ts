@@ -434,12 +434,19 @@ export class KeychainCredentialStore implements KeyStore {
     return this.get(providerId);
   }
 
-  /** The app stores keys only for the known providers, so asks about each. */
+  /**
+   * The app stores keys only for the known providers, so asks about each. One
+   * the Keychain refuses to read is listed too: it may be there, and whoever
+   * reads or deletes it then gets the app's error.
+   */
   async list(): Promise<readonly CredentialInfo[]> {
     const found: CredentialInfo[] = [];
     for (const { id } of PROVIDERS) {
-      if (await this.get(id).catch(() => undefined))
-        found.push({ providerId: id, type: 'api_key' });
+      const mayHaveKey = await this.get(id).then(
+        key => key !== undefined,
+        () => true,
+      );
+      if (mayHaveKey) found.push({ providerId: id, type: 'api_key' });
     }
     return found;
   }

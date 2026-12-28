@@ -1258,6 +1258,22 @@ final class WorkspaceTabStoreTests: XCTestCase {
         XCTAssertEqual(askedRoots, [.thisMac(bgID)])
     }
 
+    /// Open Example Notebooks on a page the window dropped (#1358): a new
+    /// tab in the active tab's folder runs it.
+    func testOpenNewNotebookTabRunsAnotherCommand() throws {
+        let root = URL(fileURLWithPath: "/tmp/moons", isDirectory: true)
+        let controller = WorkspaceTabController(target: .folder(root), root: root)
+        let id = controller.openNewNotebookTab(
+            requestedFolder: nil, defaultRoot: root,
+            placeResolver: { $0.place }, startFolder: { _ in nil }, routeLocal: { $0 },
+            machineName: { _ in nil }, thisMacRoot: { _ in nil },
+            command: "open-examples")
+        let tab = try XCTUnwrap(controller.sessions.first(where: { $0.id == id })?.pageTab)
+        XCTAssertEqual(
+            tab.page.pendingCommands,
+            [PageCommand.script("open-examples", arg: FolderEntry.serverPath(root))])
+    }
+
     func testResolveNewNotebookDestinationHandlesRoutingMismatchAndNilFolder() throws {
         let defaultRoot = URL(fileURLWithPath: "/Users/tester/Notebooks", isDirectory: true)
         let proj = defaultRoot.appendingPathComponent("proj", isDirectory: true)

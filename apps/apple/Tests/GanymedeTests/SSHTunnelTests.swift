@@ -174,7 +174,7 @@ final class SSHTunnelTests: XCTestCase {
 
     private final class MemorySecrets: SecretStore {
         var items: [String: String] = [:]
-        func get(_ key: String) -> String? { items[key] }
+        func read(_ key: String) throws -> String? { items[key] }
         func set(_ key: String, _ value: String) throws { items[key] = value.isEmpty ? nil : value }
     }
 

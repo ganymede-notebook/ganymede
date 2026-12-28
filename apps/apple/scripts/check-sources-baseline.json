@@ -1,7 +1,6 @@
 {
   "keychain-try": {
     "apps/apple/Sources/Ganymede/Remote.swift": 1,
-    "apps/apple/Sources/Ganymede/SettingsScreen.swift": 1,
     "apps/apple/Sources/Ganymede/UITestHarness.swift": 1
   },
   "test-sleep": {

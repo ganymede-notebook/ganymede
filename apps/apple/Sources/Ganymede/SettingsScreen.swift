@@ -206,7 +206,7 @@ struct AgentSettingsView: View {
     @State private var changed = false
     @State private var testRun: Task<Void, Never>?
     @State private var problem: String?
-    @State private var key = ""
+    @State private var key = AgentKeyField()
     @State private var models: [String] = []
     @State private var customModel = false
     /// True from when the app (not the person) takes Custom… away until the
@@ -217,6 +217,8 @@ struct AgentSettingsView: View {
     @State private var testing = false
     @State private var result: (ok: Bool, message: String)?
     @State private var savedKeys = false
+    /// Why Forget Saved Keys left some of them.
+    @State private var forgetProblem: String?
 
     var body: some View {
         Group {
@@ -255,7 +257,7 @@ struct AgentSettingsView: View {
             else { return }
             await save(panel)
         }
-        .task(id: key) {
+        .task(id: key.text) {
             guard (try? await Task.sleep(nanoseconds: 600_000_000)) != nil else { return }
             saveKey()
         }
@@ -280,9 +282,13 @@ struct AgentSettingsView: View {
             if panel.enabled {
                 modelSection(panel)
                 Section {
-                    SecureField(panel.current?.needsKey ?? true ? "API Key" : "API Key (optional)", text: $key)
+                    SecureField(panel.current?.needsKey ?? true ? "API Key" : "API Key (optional)", text: $key.text)
                         .plainTextInput()
                         .onSubmit(saveKey)
+                    if let problem = key.problem {
+                        Label(problem, systemImage: "xmark.octagon")
+                            .foregroundStyle(Color.red)
+                    }
                 } header: {
                     Text("API Key")
                 } footer: {
@@ -307,6 +313,10 @@ struct AgentSettingsView: View {
             } else if savedKeys {
                 Section {
                     Button("Forget Saved Keys", role: .destructive, action: forgetKeys)
+                    if let forgetProblem {
+                        Label(forgetProblem, systemImage: "xmark.octagon")
+                            .foregroundStyle(Color.red)
+                    }
                 } footer: {
                     Text("Turning the agent off keeps its keys until you forget them.")
                 }
@@ -314,6 +324,7 @@ struct AgentSettingsView: View {
         }
         .formStyle(.grouped)
         .task(id: panel.enabled ? panel.provider : nil) { await loadModels(panel) }
+        .onChange(of: panel.enabled) { forgetProblem = nil }
     }
 
     private func approvalsSection(_ panel: AgentPanel) -> some View {
@@ -501,7 +512,7 @@ struct AgentSettingsView: View {
                 problem = "The notebook page answered with something else."
                 return
             }
-            key = secrets.get(AgentKeys.account(loaded.provider)) ?? ""
+            key = AgentKeyField(loaded.provider, in: secrets)
             savedKeys = hasSavedKeys(loaded)
             panel = loaded
         } catch {
@@ -519,7 +530,7 @@ struct AgentSettingsView: View {
         customModelFocused = false
         modelFieldWritesHeld = true
         changed = true
-        key = secrets.get(AgentKeys.account(provider)) ?? ""
+        key = AgentKeyField(provider, in: secrets)
         stopTest()
     }
 
@@ -541,12 +552,8 @@ struct AgentSettingsView: View {
 
     private func saveKey() {
         guard let panel else { return }
-        let account = AgentKeys.account(panel.provider)
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Only when it changed: an empty field mustn't keep rewriting.
-        guard trimmed != (secrets.get(account) ?? "") else { return }
         do {
-            try secrets.set(account, trimmed)
+            guard try key.save(panel.provider, in: secrets) else { return }
             savedKeys = hasSavedKeys(panel)
         } catch {
             result = (false, "The key wasn’t saved: \(error.localizedDescription)")
@@ -554,16 +561,16 @@ struct AgentSettingsView: View {
     }
 
     private func hasSavedKeys(_ panel: AgentPanel) -> Bool {
-        panel.providers.contains { secrets.get(AgentKeys.account($0.id)) != nil }
+        panel.providers.contains { AgentKeys(secrets: secrets).mayHaveKey($0.id) }
     }
 
     private func forgetKeys() {
         guard let panel else { return }
-        for provider in panel.providers {
-            try? secrets.set(AgentKeys.account(provider.id), "")
-        }
-        key = ""
+        let forgotten = AgentKeys(secrets: secrets).forget(
+            panel.providers.map { (id: $0.id, name: $0.name) })
+        key.forgot(panel.provider, forgotten)
         savedKeys = hasSavedKeys(panel)
+        forgetProblem = forgotten.problem
     }
 
     private func loadModels(_ panel: AgentPanel) async {
@@ -584,7 +591,7 @@ struct AgentSettingsView: View {
         defer { if !Task.isCancelled { testing = false } }
         let answer: [String: Any]?
         do {
-            answer = try await page.call("test-agent", arg: panel.json(key: key)) as? [String: Any]
+            answer = try await page.call("test-agent", arg: panel.json(key: key.text)) as? [String: Any]
         } catch {
             if !Task.isCancelled { result = (false, error.localizedDescription) }
             return
