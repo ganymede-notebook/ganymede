@@ -381,6 +381,7 @@ if (page) await device.output({ text: `Summary of ${page}: ...` });
 
 | Property | Type | Description |
 | --- | --- | --- |
+| `available` | `boolean` | Whether an app, or a page standing in for one, answered when this object was made. When `false`, `has()` is `false` for every method and every call fails `unavailable`. |
 | `clipboard` | `Clipboard` | The system clipboard: see `Clipboard`. |
 | `haptics` | `Haptics` | Taptic feedback, on iPhone: see `Haptics`. |
 | `ui` | `UI` | Dialogs over the notebook: see `UI`. |

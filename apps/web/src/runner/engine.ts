@@ -9,6 +9,7 @@
 // JSON text: `{ ok: true, value? }` or `{ ok: false, error }`.
 
 import { transform } from 'sucrase';
+import { unavailableDevice } from '@ganymede-notebook/device';
 import { installHostDevice, type HostPost } from '@ganymede-notebook/device/host';
 import { installPolyfills } from './polyfills';
 
@@ -137,7 +138,9 @@ function describe(value: unknown): string | undefined {
 /** Runs `job`; never rejects. */
 export async function run(job: RunJob, post?: HostPost): Promise<RunResult> {
   try {
-    await installHostDevice(post);
+    const device = (await installHostDevice(post)) ?? unavailableDevice();
+    // A run has no kernel, so this is all its `ganymede` holds (#1426).
+    Object.assign(globalThis, { ganymede: { device: async () => device } });
     const body = program(job);
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
       code: string,

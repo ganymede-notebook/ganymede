@@ -61,6 +61,21 @@ describe('run', () => {
     expect(await run({ sources: ['return { a: [1] }'] })).toEqual({ ok: true, value: '{"a":[1]}' });
   });
 
+  it('has ganymede.device(), the same object as the device global (#1426)', async () => {
+    const reply = { result: { platform: 'ios', appVersion: '', capabilities: [] } };
+    expect(
+      await run(
+        { sources: ['const d = await ganymede.device()\nreturn [d.available, d === device]'] },
+        async () => JSON.stringify(reply),
+      ),
+    ).toEqual({ ok: true, value: '[true,true]' });
+    Reflect.deleteProperty(globalThis, 'device');
+    expect(await run({ sources: ['return (await ganymede.device()).available'] })).toEqual({
+      ok: true,
+      value: 'false',
+    });
+  });
+
   it('reports errors without rejecting', async () => {
     expect(await run({ sources: ["throw new RangeError('far')"] })).toEqual({
       ok: false,

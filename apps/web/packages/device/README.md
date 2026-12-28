@@ -64,12 +64,16 @@ Publishing the package separately is deferred (ganymede-ui#567).
 
 - `src/device.ts`: the `device` object over a `DeviceTransport`.
 - `src/preload.ts`: the Worker preload module that installs
-  `globalThis.device` when the host answers `hello`.
+  `globalThis.device` when the host answers `hello`, and sets
+  `ganymede.device()`.
 - `src/webkit.ts`: the page's `host` handler, forwarding to
   `webkit.messageHandlers.device`.
 - `src/comm.ts` (`/remote`): `connectDevice(jupyter.comm)`, the kernel
   side of the remote transport over Jupyter comms, for kernels that
   aren't in the app (docs/protocol.md, "Over a Jupyter comm").
+- `src/remote-preload.ts` (`/remote-preload`): the module such a kernel
+  loads with `cdp-kernel install --preload`, so `ganymede.device()` calls
+  `connectDevice`.
 - `src/frontend.ts` (`/frontend`): `answerDevice(kernel)`, the app's
   side of that transport, which the notebook page runs for each kernel
   connection and which forwards to the bridge's `deviceRemote` handler.

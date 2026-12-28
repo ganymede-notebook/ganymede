@@ -56,7 +56,29 @@ if (device?.has('clipboard.readText')) {
 }
 ```
 
-For editor types, add this line once to a cell or a project file:
+### With `ganymede.device()`
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+`await ganymede.device()` is the call Python cells use, and it needs no
+check for `undefined`: it always resolves to a device. `available` is
+`false` when no app answers, and then `has()` answers `false` and every
+call fails `unavailable`:
+
+```ts
+const device = await ganymede.device();
+if (device.available) await device.clipboard.writeText('hello from a cell');
+```
+
+- In the app's own TypeScript kernel, and in a run from the share sheet,
+  Shortcuts or a widget, it is the same object as the `device` global.
+- In a server kernel it needs a preload
+  ([below](#ganymededevice-in-a-server-kernel)). Without one, cdp-kernel
+  0.21.0 and earlier have no `ganymede.device`; use `connectDevice`.
+
+For editor types of the `device` global, add this line once to a cell or a project file:
 
 ```ts
 /// <reference types="@ganymede-notebook/device/globals" />
@@ -105,6 +127,24 @@ package, which isn't out yet
   calls fail `disconnected`. If it made several, the next cell's calls on
   an earlier `device` can fail too, for up to 10 s; call `connectDevice`
   again to reconnect at once.
+
+### `ganymede.device()` in a server kernel
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Install the kernel with the device package's preload, and
+`ganymede.device()` asks the page as `connectDevice` does. It takes
+`timeout`, in ms, for `connectDevice`'s `timeoutMs`:
+
+```sh
+cdp-kernel install --runtime deno \
+  --preload https://raw.githubusercontent.com/ganymede-notebook/ganymede/main/apps/web/packages/device/src/remote-preload.ts
+```
+
+It needs cdp-kernel 0.21.0 or later on Deno. Node has to wait for the
+published package, as above.
 
 ### From a connected machine
 
