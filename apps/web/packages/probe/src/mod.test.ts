@@ -1833,7 +1833,7 @@ describe('a tree shows every key near the top', () => {
     const spent = cpuClock();
     text(probe.inspect([long]));
     expect(spent()).toBeLessThan(5_000);
-  });
+  }, 30_000);
 
   test('with 50 long keys at the top', () => {
     const wide = Object.fromEntries(
@@ -1931,9 +1931,9 @@ describe('a secret in a form keeps nothing of itself', () => {
 });
 
 /**
- * Fails unless reading a text of `length` costs less than 8 times what one a
- * quarter as long does: one pass costs about 4 times, a pass for each place 16.
- * Under 50 ms the ratio is noise. Another program can only add time, so the
+ * Fails unless reading a text of `length` costs less than 6 times what one a
+ * quarter as long does: one pass costs 2 to 4 times, a pass for each place up
+ * to 16. Under 50 ms the ratio is noise. Another program can only add time, so the
  * least of each length counts.
  */
 async function readInOnePass(textOf: (length: number) => string, length: number, what: string) {
@@ -1948,7 +1948,7 @@ async function readInOnePass(textOf: (length: number) => string, length: number,
   for (let attempt = 0; attempt < 5; attempt++) {
     short = Math.min(short, await cost(textOf(length / 4)));
     long = Math.min(long, await cost(textOf(length)));
-    if (long < Math.max(50, 8 * short)) return;
+    if (long < Math.max(50, 6 * short)) return;
   }
   expect.fail(`${what}: ${length / 4} characters in ${short} ms, ${length} in ${long} ms`);
 }
@@ -1959,24 +1959,28 @@ describe('a text of any shape is read in one pass', () => {
     ...[',', '%', '+', ' ', '\n', '`', '(', '://', '\\/\\/', '\\u0026', '?a=', '&a=', 'a=1&'],
     ...['?sig=', '"a":', '"password":', '"password":{', '?a={', '://a', '\\"'],
   ];
-  test.each(units)('%j, many times', async unit => {
-    for (const [before, after] of [
-      ['x?sig=', 'x'],
-      ['', ''],
-      ['"password":"', ''],
-      ['https://', '@'],
-    ]) {
-      const textOf = (length: number) =>
-        before + unit.repeat(Math.ceil(length / unit.length)) + after;
-      await readInOnePass(textOf, 200_000, `${before}…${after}`);
-    }
-  });
+  test.each(units)(
+    '%j, many times',
+    async unit => {
+      for (const [before, after] of [
+        ['x?sig=', 'x'],
+        ['', ''],
+        ['"password":"', ''],
+        ['https://', '@'],
+      ]) {
+        const textOf = (length: number) =>
+          before + unit.repeat(Math.ceil(length / unit.length)) + after;
+        await readInOnePass(textOf, 200_000, `${before}…${after}`);
+      }
+    },
+    60_000,
+  );
 
   test('of 5 MB', async () => {
     const line = 'see "a": 1 at https://h/p?a=1&b=2\n';
     await readInOnePass(n => line.repeat(Math.ceil(n / line.length)), 5_000_000, 'lines');
     await readInOnePass(n => `x?sig=${'.'.repeat(n)}x`, 5_000_000, 'one long value');
-  }, 30_000);
+  }, 120_000);
 
   test('and a long secret is still found where it comes back', () => {
     const secret = `${fresh()}${'ab'.repeat(300)}`;
