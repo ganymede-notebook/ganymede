@@ -14,6 +14,8 @@ if h is not None:
     entries = await h.notebooks.list()  # its other notebooks
     if h.has("runs.list"):
         page = await h.runs.list()  # records of past runs
+        for record in page["runs"]:
+            same = await h.runs.get({"id": record["id"]})  # one, by its id
 
 device = await ganymede.device()  # the app that shows the notebook
 if device.has("ui.confirm"):

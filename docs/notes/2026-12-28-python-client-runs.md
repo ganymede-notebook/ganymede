@@ -4,5 +4,5 @@
   `h.notebooks`. There is no iterator: a cell pages with `next` and
   `cursor`.
 - There is no check of `methods` in the client. The server's
-  `unavailable` message already says whether it is too old or its run
-  record is off.
+  `unavailable` message already tells a server that is too old from one
+  whose run record is off or can't be used.

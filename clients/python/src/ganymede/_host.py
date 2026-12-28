@@ -365,7 +365,7 @@ class Notebooks:
 class Runs:
     """``h.runs``: records of past notebook runs, of the notebooks this
     notebook may read. Calls raise HostError ``unavailable`` on a server
-    without them or with its run record off."""
+    without them, or whose run record is off or can't be used."""
 
     def __init__(self, host: Host) -> None:
         self._host = host

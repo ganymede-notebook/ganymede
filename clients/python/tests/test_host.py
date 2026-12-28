@@ -298,14 +298,22 @@ def test_a_timeout_cancels_the_call(server):
     run(main())
 
 
-def test_a_timeout_on_runs_list_cancels_the_call(server):
+@pytest.mark.parametrize(
+    "call, method",
+    [
+        (lambda h: h.runs.list(timeout=0.01), "runs.list"),
+        (lambda h: h.runs.get({"id": "r"}, timeout=0.01), "runs.get"),
+    ],
+    ids=["list", "get"],
+)
+def test_a_timeout_on_runs_cancels_the_call(server, call, method):
     async def main():
         h = await ganymede.host()
         with pytest.raises(HostError) as raised:
-            await h.runs.list(timeout=0.01)
+            await call(h)
         assert raised.value.code == "timeout"
         sent = server.opened[0].sent
-        assert sent[0]["method"] == "runs.list"
+        assert sent[0]["method"] == method
         assert sent[1] == {"id": sent[0]["id"], "cancel": True}
 
     run(main())
