@@ -213,7 +213,7 @@
   },
   "crates/ganymede-nbformat/src/html.rs": {
     "indexing_slicing": 4,
-    "string_slice": 26
+    "string_slice": 25
   },
   "crates/ganymede-nbformat/src/multiline.rs": {
     "string_slice": 2

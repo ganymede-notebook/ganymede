@@ -1351,20 +1351,24 @@ fn standalone_svg(svg: &str) -> Cow<'_, str> {
 /// in a quoted value doesn't end the tag. `None` if the tag never ends.
 fn attribute_names(mut rest: &str) -> Option<Vec<&str>> {
     let ends_name = |c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>' | '=');
+    let ends_value = |c: char| c.is_ascii_whitespace() || c == '>';
     let mut names = Vec::new();
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
         if rest.starts_with('>') {
             return Some(names);
         }
-        let end = rest.find(ends_name)?;
-        names.push(&rest[..end]);
-        rest = rest[end..].trim_ascii_start();
+        let (name, after) = rest.split_at_checked(rest.find(ends_name)?)?;
+        names.push(name);
+        rest = after.trim_ascii_start();
         if let Some(value) = rest.strip_prefix('=') {
             let value = value.trim_ascii_start();
-            rest = match value.chars().next()? {
-                quote @ ('"' | '\'') => value[1..].split_once(quote)?.1,
-                _ => &value[value.find(|c: char| c.is_ascii_whitespace() || c == '>')?..],
+            rest = if let Some(quoted) = value.strip_prefix('"') {
+                quoted.split_once('"')?.1
+            } else if let Some(quoted) = value.strip_prefix('\'') {
+                quoted.split_once('\'')?.1
+            } else {
+                value.split_at_checked(value.find(ends_value)?)?.1
             };
         }
     }
@@ -2145,6 +2149,8 @@ mod tests {
             format!("<svg aria-label=\"a > b\"{NS}></svg>"),
             format!("<svg aria-label='a > b'{NS}></svg>"),
             format!("<svg aria-label='\"> é →'{NS}></svg>"),
+            format!("<svg aria-label = \"a > b\"{NS}></svg>"),
+            format!("<svg width=1{NS}></svg>"),
             "<svg xmlns = \"http://www.w3.org/2000/svg\"></svg>".into(),
             "<svg\nxmlns='http://www.w3.org/2000/svg'/>".into(),
             format!("<svg aria-label=\">\"{NS}{XLINK}><use xlink:href=\"#a\"/></svg>"),
@@ -2161,6 +2167,7 @@ mod tests {
             " aria-label=\"set xmlns=x\"></svg>",
             " aria-label=\"é > 日本\" width=1></svg>",
             " data-xmlns=\"x\"></svg>",
+            " hidden><g xmlns='x'/></svg>",
             "></svg>",
             "/>",
             " width=\"1\" />",
