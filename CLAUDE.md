@@ -21,10 +21,11 @@ It renders as a note on GitHub and on the site. Keep the words
 `**Unreleased.**` as they are: the release looks for them. The rest of
 the note may say what is unreleased, or what the release does instead.
 Put one note per section the feature adds, not one per paragraph. Inside
-a list item, leave out the `> [!NOTE]` line: GitHub doesn't render an
-alert there, and shows the marker as text. A change to a
-feature that is already released needs no note, and `site/install.sh`
-goes live on merge, so it must keep working with the latest release.
+a list item, write it as a plain quote (`> **Unreleased.** ...`), without
+the `> [!NOTE]` line: GitHub doesn't render an alert there, and shows the
+marker as text. A change to a feature that is already released needs no
+note, and `site/install.sh` goes live on merge, so it must keep working
+with the latest release.
 
 The apps (`apps/`) release with the rest of this repository, so their
 docs (`apps/web/README.md`, `apps/apple/README.md`, `apps/web/docs/*.md`

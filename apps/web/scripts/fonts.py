@@ -6,9 +6,9 @@ SHA-256 below, writes WOFF2 files, the fonts' licences, and
 `public/fonts/catalog.json`, which the page (src/lib/code-font.ts) and
 the Apple app (apps/apple/Sources/Ganymede/CodeFont.swift) both read.
 
-Needs fontTools and Brotli: `pip install fonttools brotli`. Run from the
-repository root: `python3 scripts/fonts.py`. The output is committed, so
-builds don't need the network or Python.
+Needs fontTools and Brotli: `pip install fonttools brotli`. Run
+`python3 apps/web/scripts/fonts.py`, from any folder. The output is
+committed, so builds don't need the network or Python.
 
 Every font here is under the SIL Open Font License 1.1, which allows
 bundling with software; its text ships beside the fonts.

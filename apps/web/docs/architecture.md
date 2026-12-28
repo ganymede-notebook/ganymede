@@ -843,8 +843,9 @@ key row gives Esc, Ctrl, Tab and arrows on the software keyboard.
 editor of its own: its sidebar enables files that aren't notebooks when
 the app has an `openFile` message handler and the page uses the app's own
 server or its mount of a connected machine (#855), and posts the file's
-path there. The app opens an
-`EditorWindow`: a tab on the Mac and iPad, a full-screen cover on iPhone. `EditorDocument` reads and saves the file with
+path there. The app opens an `EditorWindow`: a tab on the Mac and iPad (on
+the Mac, a window of its own when no workspace window is open), a
+full-screen cover on iPhone. `EditorDocument` reads and saves the file with
 `TextFileClient`, through `/api/contents` with `format=text`, and polls
 its `last_modified` every few seconds: a change on disk reloads the file,
 or, with unsaved edits, shows a bar to keep either version. A save sends
