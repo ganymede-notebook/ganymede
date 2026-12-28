@@ -265,6 +265,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: ${{ matrix.target }}
       # Release binaries can send crash reports, but only when the user
       # opts in (docs/privacy.md). Debug info is kept for the upload to
@@ -385,6 +386,7 @@ jobs:
           targets: aarch64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: xcframework
       - name: Build
         run: scripts/build-xcframework.sh

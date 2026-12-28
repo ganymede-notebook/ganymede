@@ -47,10 +47,17 @@ runs:
       with:
         toolchain: stable
         targets: ${{ inputs.target }}
+    # One cache for every job that builds this CLI, saved from main only: a
+    # pull request's copy would be read by no other, and fills the 10 GB
+    # GitHub keeps for the repository, so main's are evicted (#1397). With
+    # its own target folder, so in apple-setup neither this cache nor the
+    # XCFramework's holds the other's build.
     - if: ${{ inputs.caches == 'true' && steps.cli.outputs.cache-hit != 'true' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        key: cli-${{ inputs.target }}
+        workspaces: . -> .cli-cache/target
+        shared-key: cli-${{ inputs.target || 'host' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - if: ${{ steps.cli.outputs.cache-hit != 'true' }}
       shell: bash
       env:
@@ -62,13 +69,13 @@ runs:
         # tested, never shipped, so a quick one will do.
         if [[ "$FAST" == true ]]; then
           export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          export CARGO_TARGET_DIR=.cli-cache/target
         fi
         args=(--release --locked -p ganymede-cli)
         [[ -z "$FEATURES" ]] || args+=(--features "$FEATURES")
         [[ -z "$TARGET" ]] || args+=(--target "$TARGET")
         cargo build "${args[@]}"
-        built=target/release/ganymede
-        [[ -z "$TARGET" ]] || built=target/$TARGET/release/ganymede
+        built=${CARGO_TARGET_DIR:-target}${TARGET:+/$TARGET}/release/ganymede
         mkdir -p .cli-cache
         cp "$built" .cli-cache/ganymede
     - shell: bash

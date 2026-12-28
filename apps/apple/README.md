@@ -226,8 +226,10 @@ CI builds the XCFramework and the CLI from the tree in the same checkout
 as the apps (`.github/workflows/apps.yml`, `.github/actions/apple-setup`).
 Both are cached under a hash of `Cargo.lock`, `Cargo.toml`, `crates/` and
 the journal skill (the XCFramework's also includes
-`scripts/build-xcframework.sh`), so only a change to those builds them;
-later runs and pull requests restore them.
+`scripts/build-xcframework.sh`, and leaves out `ganymede-cli` and
+`ganymede-engine`, which it doesn't use), so only a change to those builds them;
+later runs and pull requests restore them. Each job builds and caches only
+the XCFramework slice it links (`GANYMEDE_FFI_TARGETS`, [#1397](https://github.com/ganymede-notebook/ganymede/issues/1397)).
 
 `bootstrap.sh` puts the XCFramework and `apps/web/`'s `dist/` into
 `apps/apple/build/` and generates the Xcode project from `project.yml`. Pick

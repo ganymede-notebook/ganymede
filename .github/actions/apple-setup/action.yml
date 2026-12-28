@@ -44,7 +44,10 @@ runs:
     # it is cached under a hash of everything ganymede-ffi compiles: the
     # workspace's Cargo files, crates/, the journal skill the server
     # embeds, and the build script. So only a change to those builds it
-    # (#486). Pull requests restore main's cache but can't write one main
+    # (#486). ganymede-cli and ganymede-engine are left out: ganymede-ffi
+    # doesn't use them (ci.yml's ffi job checks), and a merge that changes
+    # only those skips apple-ios, so main would have no entry for its slice
+    # (#1397). Pull requests restore main's cache but can't write one main
     # reads. Chosen slices are in the key, so a partial framework is never
     # restored as a full one.
     - id: ffi
@@ -52,16 +55,17 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ffi-cache/GanymedeFFI.xcframework
-        key: ganymede-xcframework-${{ runner.arch }}-${{ inputs.ffi-targets != '' && format('{0}-', inputs.ffi-targets) || '' }}${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', 'plugins/ganymede-journal/skills/**', 'scripts/build-xcframework.sh') }}
+        key: ganymede-xcframework-${{ runner.arch }}-${{ inputs.ffi-targets != '' && format('{0}-', inputs.ffi-targets) || '' }}${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**', '!crates/ganymede-cli/**', '!crates/ganymede-engine/**', 'plugins/ganymede-journal/skills/**', 'scripts/build-xcframework.sh') }}
     - if: ${{ steps.ffi.outputs.cache-hit != 'true' }}
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: stable
-        targets: aarch64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim
+        targets: ${{ inputs.ffi-targets || 'aarch64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim' }}
     - if: ${{ inputs.caches == 'true' && steps.ffi.outputs.cache-hit != 'true' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        key: xcframework
+        shared-key: xcframework-${{ inputs.ffi-targets || 'all' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     # The CLI the Mac app bundles (#686), built from this tree with the
     # features release.yml uses. The iOS app bundles none.
     - id: cli
@@ -80,9 +84,15 @@ runs:
       run: npm ci
       working-directory: apps/web
     # Swift package checkouts, by Package.resolved: resolving them takes
-    # about 2.5 minutes, which each app job would pay (#543).
-    - if: ${{ inputs.caches == 'true' }}
+    # about 2.5 minutes, which each app job would pay (#543). They are a
+    # 1.8 GB entry, the largest here, so only main saves it (#1397).
+    - if: ${{ inputs.caches == 'true' && github.ref == 'refs/heads/main' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: apps/apple/build/DerivedData/SourcePackages
+        key: swift-packages-${{ runner.os }}-${{ hashFiles('apps/apple/Package.resolved') }}
+    - if: ${{ inputs.caches == 'true' && github.ref != 'refs/heads/main' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: apps/apple/build/DerivedData/SourcePackages
         key: swift-packages-${{ runner.os }}-${{ hashFiles('apps/apple/Package.resolved') }}

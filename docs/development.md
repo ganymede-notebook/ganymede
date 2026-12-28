@@ -188,7 +188,12 @@ prompt on known diffs and scores what it catches (on each change to
   the journal skill runs the Apple and e2e jobs too, and a change to
   `ganymede-cli` or `ganymede-engine` runs e2e and `apple-macos` (which
   bundles and tests that CLI) but not `apple-ios`. The XCFramework and
-  CLI are cached by a hash of those inputs. Both scripts' outputs are
+  CLI are cached by a hash of those inputs, the XCFramework one slice per
+  platform (#1397). Rust's own caches (`Swatinem/rust-cache`) are saved
+  only on `main`: a pull request restores `main`'s, and its own copies
+  would only push them out of the 10 GB GitHub keeps for a repository, so
+  give a new `rust-cache` step the same `save-if`. (`v8-spike.yml` saves its
+  own, as it runs on pull requests, not on pushes to `main`.) Both scripts' outputs are
   checked by `scripts/test-ci-changes.sh`; a new platform folder adds its
   jobs and filter cases beside these.
 - **Scheduled and main-build workflows for the apps (#1191).** Not PR
