@@ -1,6 +1,6 @@
 import Foundation
 
-/// What may leave the app in a crash report (#318, tlockney/ganymede#384),
+/// What may leave the app in a crash report (#318, ganymede-notebook/ganymede#384),
 /// without Sentry, so the tests cover it.
 enum CrashScrub {
     /// Longest message sent: a long one is more likely to quote content.

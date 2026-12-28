@@ -1,7 +1,7 @@
 # Ganymede
 
-[![CI](https://github.com/tlockney/ganymede/actions/workflows/ci.yml/badge.svg)](https://github.com/tlockney/ganymede/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/tlockney/ganymede)](https://github.com/tlockney/ganymede/releases/latest)
+[![CI](https://github.com/ganymede-notebook/ganymede/actions/workflows/ci.yml/badge.svg)](https://github.com/ganymede-notebook/ganymede/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ganymede-notebook/ganymede)](https://github.com/ganymede-notebook/ganymede/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Jupyter, distilled.**
@@ -28,7 +28,7 @@ Named for Jupiter's largest moon, whose bright grooved terrain the mark
 draws as a page of cells, and for the cupbearer who served the gods on
 Olympus.
 
-**Documentation:** [ganymede-server.com](https://ganymede-server.com/)
+**Documentation:** [ganymede-notebook.com](https://ganymede-notebook.com/)
 (sources in [`docs/`](docs/)). Start with
 [the apps](docs/app.md), or [Install](docs/install.md) for the command
 line, step by step from a clean machine with no Python or Jupyter. Worked
@@ -46,7 +46,7 @@ notebooks are in [Examples](docs/examples.md), and
   background server on the Mac sharing `ganymede.toml` — with custom tabs,
   a glass sidebar with unified Find, a status bar, and touch-native iPad
   and iPhone chrome ([apps](docs/app.md)); the Mac app is
-  [released](https://github.com/tlockney/ganymede/releases/latest),
+  [released](https://github.com/ganymede-notebook/ganymede/releases/latest),
   the iPad and iPhone apps are on TestFlight.
 - Parameters and named results: `ganymede execute -p NAME=VALUE
   --results`, `POST /api/notebooks/run`, and a host API through which a
@@ -71,7 +71,7 @@ notebooks are in [Examples](docs/examples.md), and
 ## Quick start
 
 ```sh
-curl -fsSL https://ganymede-server.com/install.sh | sh   # ganymede, plus cdp-kernel if Node 22.18+ is there
+curl -fsSL https://ganymede-notebook.com/install.sh | sh   # ganymede, plus cdp-kernel if Node 22.18+ is there
 ganymede lab install                                     # JupyterLab's frontend, from PyPI, without Python
 ganymede lab                                             # opens JupyterLab in the browser
 ```
@@ -80,7 +80,7 @@ ganymede lab                                             # opens JupyterLab in t
 
 Prebuilt binaries for Linux (x86_64, aarch64), macOS (Apple silicon,
 Intel), and Windows (x86_64) are on the
-[releases page](https://github.com/tlockney/ganymede/releases). Linux
+[releases page](https://github.com/ganymede-notebook/ganymede/releases). Linux
 and macOS are tested end to end; the Windows build is untested and best
 effort ([Known gaps](docs/known-gaps.md#platforms)). The
 script above downloads the latest, checks its SHA-256, installs
@@ -135,7 +135,7 @@ The crates, and how they depend on each other, are on the
 
 ## Contributing
 
-Work is tracked in [GitHub issues](https://github.com/tlockney/ganymede/issues):
+Work is tracked in [GitHub issues](https://github.com/ganymede-notebook/ganymede/issues):
 each task and each bug found gets an issue before work starts, and every
 pull request links the issue it resolves (`Closes #N`), which CI checks,
 and adds what it learned to the [development log](docs/notes.md) as a new

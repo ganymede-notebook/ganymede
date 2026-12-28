@@ -56,7 +56,7 @@ its `files` map by file name; `skill_read(name, file)` returns one.
 ## The journal copy
 
 `skills/journal/` is adapted from Ganymede's plugin skill at
-`plugins/ganymede-journal/skills/journal/` (tlockney/ganymede). The
+`plugins/ganymede-journal/skills/journal/` (ganymede-notebook/ganymede). The
 plugin's version names MCP tools the built-in agent doesn't have, so the
 copy maps them onto this agent's tools: `notebook_edit`,
 `notebook_run_cells`, `notebook_run_all`, `notebook_publish`,

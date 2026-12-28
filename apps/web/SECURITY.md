@@ -14,7 +14,7 @@ latest release is supported.
 
 Please don't open a public issue for a vulnerability. Report it
 privately through GitHub:
-[Report a vulnerability](https://github.com/tlockney/ganymede/security/advisories/new)
+[Report a vulnerability](https://github.com/ganymede-notebook/ganymede/security/advisories/new)
 (the repository's **Security** tab, then **Report a vulnerability**).
 
 Include the version or commit, the browser, the server it was connected
@@ -24,4 +24,4 @@ We aim to reply within a week.
 In scope: handling of the server URL and token, rendering of untrusted
 notebook output, the service worker and its cache, and the release
 tooling. Problems in the Ganymede server belong to
-[tlockney/ganymede](https://github.com/tlockney/ganymede/security).
+[ganymede-notebook/ganymede](https://github.com/ganymede-notebook/ganymede/security).

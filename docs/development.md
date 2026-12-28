@@ -347,7 +347,7 @@ rendered from `apps/web/examples/` and `examples/journals/` by
 `npm run fetch-examples`.
 
 The pages under `/docs/cell-api/` are the reference pages that
-[cdp-kernel](https://github.com/tlockney/cdp-kernel)
+[cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel)
 (`docs/jupyter-reference.md`, `docs/widgets-reference.md`) and
 the device package
 ([`apps/web/packages/device/docs/reference.md`](../apps/web/packages/device/docs/reference.md))

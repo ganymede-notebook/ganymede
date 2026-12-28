@@ -3,9 +3,9 @@ import XCTest
 /// The Help menu and Settings link to pages the site publishes (#409).
 final class HelpLinkTests: XCTestCase {
     func testLinksPointAtTheSitesPages() {
-        XCTAssertEqual(HelpLink.website.url.absoluteString, "https://ganymede-server.com")
-        XCTAssertEqual(HelpLink.docs.url.absoluteString, "https://ganymede-server.com/docs/")
-        XCTAssertEqual(HelpLink.apps.url.absoluteString, "https://ganymede-server.com/docs/ganymede-ui/apps")
+        XCTAssertEqual(HelpLink.website.url.absoluteString, "https://ganymede-notebook.com")
+        XCTAssertEqual(HelpLink.docs.url.absoluteString, "https://ganymede-notebook.com/docs/")
+        XCTAssertEqual(HelpLink.apps.url.absoluteString, "https://ganymede-notebook.com/docs/ganymede-ui/apps")
     }
 
     /// The site publishes this repo's docs/<name>.md at /docs/ganymede-ui/<name>,
@@ -22,7 +22,7 @@ final class HelpLinkTests: XCTestCase {
     }
 
     func testPrivacyPageIsOnTheSite() {
-        XCTAssertEqual(HelpLink.privacy.absoluteString, "https://ganymede-server.com/docs/privacy")
+        XCTAssertEqual(HelpLink.privacy.absoluteString, "https://ganymede-notebook.com/docs/privacy")
     }
 
     func testEachLinkHasItsOwnTitle() {

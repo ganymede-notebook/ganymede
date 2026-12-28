@@ -1,4 +1,4 @@
-//! HTTP and startup tests for multi-root named mounts (`tlockney/ganymede#1010`, `#1011`, `#1012`, `#1013`).
+//! HTTP and startup tests for multi-root named mounts (`ganymede-notebook/ganymede#1010`, `#1011`, `#1012`, `#1013`).
 
 use async_trait::async_trait;
 use axum::body::Body;

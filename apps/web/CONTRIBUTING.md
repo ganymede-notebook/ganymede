@@ -1,6 +1,6 @@
 # Contributing
 
-Work is tracked in [GitHub issues](https://github.com/tlockney/ganymede/issues).
+Work is tracked in [GitHub issues](https://github.com/ganymede-notebook/ganymede/issues).
 Each change is a pull request that links the issue it resolves
 (`Closes #N`), passes CI, and adds a short dev-log entry under
 `docs/notes/`, as [docs/notes.md](docs/notes.md) describes.
@@ -123,7 +123,7 @@ rules, including those for `spike` PRs.
 
 [docs/architecture.md](docs/architecture.md) describes how the app is put
 together; the Ganymede site renders `docs/*.md` (all but `notes.md`) under
-[ganymede-server.com/docs/ganymede-ui](https://ganymede-server.com/docs/ganymede-ui/).
+[ganymede-notebook.com/docs/ganymede-ui](https://ganymede-notebook.com/docs/ganymede-ui/).
 
 The app is a client of Ganymede's REST and websocket API, which matches
 `jupyter_server`. Changes the app needs from the server are made in

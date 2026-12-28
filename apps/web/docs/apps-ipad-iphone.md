@@ -23,7 +23,7 @@ share (Settings, Shortcuts, links, files), and Tailscale SSH.
   other kernels, add a remote in Settings with the URL and token of
   another Jupyter or Ganymede server (for example
   `ganymede serve --ip 0.0.0.0` on your Mac; see its
-  [Security](https://ganymede-server.com/docs/security) page for reaching
+  [Security](https://ganymede-notebook.com/docs/security) page for reaching
   it safely). Either way, notebooks stay on the device.
 
 ## iPad
@@ -351,7 +351,7 @@ Terminals and text files cover the screen.
   screen from the main list: Settings closes first, the list's row pushes
   the index and Settings pushes the reference's first page, with the system
   back button returning. The other links
-  under Settings > Help and the iPad Help menu open ganymede-server.com, its
+  under Settings > Help and the iPad Help menu open ganymede-notebook.com, its
   docs and the apps guide in Safari.
 
   Help > Keyboard Shortcuts (⌥⌘/) in the iPad's menu bar opens the read-only

@@ -120,7 +120,7 @@ reviewer agent, and hooks that keep the record honest. Install it from
 this repository's marketplace:
 
 ```text
-/plugin marketplace add tlockney/ganymede
+/plugin marketplace add ganymede-notebook/ganymede
 /plugin install ganymede-journal@ganymede
 ```
 
@@ -637,7 +637,7 @@ don't zoom. Printing leaves the overlay out.
 ### The page's style
 
 The page's stylesheet is one file,
-[`crates/ganymede-nbformat/src/page.css`](https://github.com/tlockney/ganymede/blob/main/crates/ganymede-nbformat/src/page.css):
+[`crates/ganymede-nbformat/src/page.css`](https://github.com/ganymede-notebook/ganymede/blob/main/crates/ganymede-nbformat/src/page.css):
 the site's palette, serif prose, light and dark. The journal plugin's
 `page-style` skill carries a copy, with the page's structure and rules,
 so an agent writing another page (a report across journals, a summary)

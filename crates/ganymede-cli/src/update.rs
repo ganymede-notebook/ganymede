@@ -21,7 +21,7 @@ use std::process::{Command, ExitCode};
 
 /// Where releases are downloaded from, unless `GANYMEDE_DOWNLOAD_BASE`
 /// names a mirror laid out the same way (`<base>/<tag>/<file>`).
-const DEFAULT_RELEASES: &str = "https://github.com/tlockney/ganymede/releases/download";
+const DEFAULT_RELEASES: &str = "https://github.com/ganymede-notebook/ganymede/releases/download";
 /// The rolling prerelease release.yml updates on every push to main.
 const MAIN_TAG: &str = "main-build";
 /// The largest archive downloaded. 0.9.0's are about 20 MB.
@@ -252,7 +252,7 @@ fn managed(exe: &Path, profile: &str) -> Option<String> {
         .collect();
     let has = |a: &str, b: &str| names.windows(2).any(|w| w[0] == a && w[1] == b);
     let parent = names.iter().rev().nth(1).map(String::as_str);
-    let source = "update it from source: cargo install --git https://github.com/tlockney/ganymede ganymede-cli";
+    let source = "update it from source: cargo install --git https://github.com/ganymede-notebook/ganymede ganymede-cli";
     if profile != "release" {
         return Some(format!("this is a {profile} build; {source}"));
     }
@@ -294,7 +294,7 @@ fn asset_target(built: &str) -> Result<&'static str> {
     let Some(t) = TARGETS.iter().copied().find(|t| *t == built) else {
         bail!(
             "releases have no prebuilt binary for {built}; update from source: \
-             cargo install --git https://github.com/tlockney/ganymede ganymede-cli"
+             cargo install --git https://github.com/ganymede-notebook/ganymede ganymede-cli"
         );
     };
     if t == "x86_64-apple-darwin" && under_rosetta() {
@@ -556,18 +556,18 @@ mod tests {
     #[test]
     fn reads_the_latest_tag() {
         assert_eq!(
-            tag_version("https://github.com/tlockney/ganymede/releases/tag/v0.9.0"),
+            tag_version("https://github.com/ganymede-notebook/ganymede/releases/tag/v0.9.0"),
             Some("0.9.0")
         );
         assert_eq!(
-            tag_version("https://github.com/tlockney/ganymede/releases"),
+            tag_version("https://github.com/ganymede-notebook/ganymede/releases"),
             None
         );
     }
 
     #[test]
     fn follows_a_moved_repository_to_its_latest_release() {
-        const OLD: &str = "https://github.com/tlockney/ganymede/releases";
+        const OLD: &str = "https://github.com/ganymede-notebook/ganymede/releases";
         const NEW: &str = "https://github.com/new-owner/ganymede/releases";
         // Both ways of asking: `ganymede update`'s and the server's.
         let latest = |hops: &[(String, String)]| {

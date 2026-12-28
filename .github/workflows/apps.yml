@@ -98,7 +98,7 @@ jobs:
   # unit tests and build, then its preload in a real Worker under
   # cdp-kernel's browser target in headless Chromium. cdp-kernel is a
   # checkout pinned to the release the package targets (its preload and host
-  # options, tlockney/cdp-kernel#384); bump it with the package. The browser
+  # options, ganymede-notebook/cdp-kernel#384); bump it with the package. The browser
   # test fails, not skips, when CDPK_DIR is set but unusable.
   web-device:
     needs: changes
@@ -115,7 +115,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: tlockney/cdp-kernel
+          repository: ganymede-notebook/cdp-kernel
           ref: v0.9.0
           path: cdp-kernel
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

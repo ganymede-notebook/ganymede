@@ -55,7 +55,7 @@ covers problems with the install itself.
   callback, reach a cell only while it waits, and a cell run on a subshell
   queues behind the running one. A cell calls the host API with
   `ganymede.host()`
-  ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
+  ([Python](https://ganymede-notebook.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
 
   > **Unreleased.** `ganymede.host()` is available only from a build of
   > `main` (HEAD), not in the latest release.
@@ -68,7 +68,7 @@ covers problems with the install itself.
   only the methods that need no permission. Streams, handles, permissions
   and the other on-device namespaces (location, notifications, contacts
   and so on) are for TypeScript cells in the apps
-  ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
+  ([ganymede-notebook/ganymede#1325](https://github.com/ganymede-notebook/ganymede/issues/1325),
   on the parked list).
 
   > **Unreleased.** The device API for Python is available only from a build

@@ -28,7 +28,7 @@ jupyter.image('chart.png'); // PNG or JPEG from a file or bytes
 `jupyter.table`, `jupyter.chart` and `jupyter.sql` are in the kernel
 the in-app notebooks run; `typeof jupyter.chart` tells you if one is
 missing. cdp-kernel's
-[jupyter module reference](https://ganymede-server.com/docs/cell-api/jupyter)
+[jupyter module reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
 has every option.
 
 You read outputs as plain text only: Markdown, HTML and SVG outputs
@@ -185,5 +185,5 @@ Inside `esm`, a `${...}` is filled in by the kernel: write `\${...}` for
 one the view should see. You see only `text/plain` for a widget, and a
 published page shows only that text, so follow the widget with a static
 chart for the value the finding names. cdp-kernel's
-[widgets guide](https://github.com/tlockney/cdp-kernel/blob/main/docs/widgets.md)
+[widgets guide](https://github.com/ganymede-notebook/cdp-kernel/blob/main/docs/widgets.md)
 has more: progress bars, binary data, messages.

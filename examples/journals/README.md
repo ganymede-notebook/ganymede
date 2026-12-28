@@ -11,7 +11,7 @@ in TypeScript on cdp-kernel's Node kernel:
 Each folder has the notebook and the module it imports in `journal/`,
 `prompts.md` with what the person asked, and `fetch-data.sh`, which
 downloads the data the notebook reads into `data/` (not committed).
-Both predate [#863](https://github.com/tlockney/ganymede/issues/863):
+Both predate [#863](https://github.com/ganymede-notebook/ganymede/issues/863):
 the journal skill now keeps code one notebook uses in helper cells, so
 a new journal usually has no module of its own.
 
@@ -23,4 +23,4 @@ examples/journals/run.sh
 ```
 
 The site renders them, with their prompts, under
-[Examples](https://ganymede-server.com/docs/examples).
+[Examples](https://ganymede-notebook.com/docs/examples).

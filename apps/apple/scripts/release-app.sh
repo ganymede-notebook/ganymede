@@ -18,7 +18,7 @@
 #   SPARKLE_ED_PRIVATE_KEY      the key updates are signed with (#411): the
 #                               base64 seed from Sparkle's generate_keys -x
 #   GITHUB_REPOSITORY           where releases are published (default
-#                               tlockney/ganymede), for the update feeds
+#                               ganymede-notebook/ganymede), for the update feeds
 #   MAIN_BUILD                  1 for a build of main (apple-main-build.yml, #539,
 #                               #966): the zip is Ganymede-macOS.zip and the
 #                               signed appcast.xml targets the rolling
@@ -84,7 +84,7 @@ security find-identity -v -p codesigning | grep -q "$identity" || {
 # Updates (#411, #966): the app reads the release feed by default, or the
 # main-build feed when Settings › General › Updates is set to Bleeding edge,
 # and accepts only updates signed with this key.
-repo="${GITHUB_REPOSITORY:-tlockney/ganymede}"
+repo="${GITHUB_REPOSITORY:-ganymede-notebook/ganymede}"
 feed_url="https://github.com/$repo/releases/latest/download/appcast.xml"
 main_feed_url="https://github.com/$repo/releases/download/main-build/appcast.xml"
 sparkle_key() { xcrun swift "$apple/scripts/sparkle-key.swift" "$@"; }

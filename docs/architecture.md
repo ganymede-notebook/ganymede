@@ -115,7 +115,7 @@ bottom do no I/O, so they build for any target.
 | `ganymede-nbformat` | nbformat 4.5 reading and writing. |
 
 Outside the Rust core, Ganymede's own UI lives in
-[`apps/`](https://github.com/tlockney/ganymede/tree/main/apps): a web app in `apps/web/` that is a client of this
+[`apps/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps): a web app in `apps/web/` that is a client of this
 server's API, and the Mac, iPad and iPhone app around it in `apps/apple/`.
 How they are built is on the web app's
 [architecture](ganymede-ui/architecture.md) page.
@@ -294,7 +294,7 @@ up within a week.
 | VS Code Jupyter extension | Its remote-server requests, replayed with `@jupyterlab/services` 7.5 | VS Code itself is not run in CI. |
 
 A difference from these that isn't listed in [Known gaps](known-gaps.md)
-is a bug; please [report it](https://github.com/tlockney/ganymede/issues).
+is a bug; please [report it](https://github.com/ganymede-notebook/ganymede/issues).
 
 ## Further reading
 

@@ -17,7 +17,7 @@ design is on [The iPad use case](ipados.md).
 ![Three ways to embed Ganymede: a Rust app calling the engine in-process; an app whose web view talks HTTP to the server that ganymede-ffi runs on loopback; and a wasm or iOS build with zmq and subprocess off, where the kernel sits behind an in-process transport.](images/architecture/embedding.svg)
 
 The crates are not on crates.io, so depend on them from git:
-`ganymede-engine = { git = "https://github.com/tlockney/ganymede", tag = "v0.25.0" }`.
+`ganymede-engine = { git = "https://github.com/ganymede-notebook/ganymede", tag = "v0.25.0" }`.
 
 ## The engine in a Rust app
 
@@ -313,7 +313,7 @@ the framework, the zip holds `LICENSE` and `THIRD-PARTY-NOTICES` for
 the crates compiled into it:
 
 ```sh
-gh release download vX.Y.Z --repo tlockney/ganymede -p 'GanymedeFFI.xcframework.zip*'
+gh release download vX.Y.Z --repo ganymede-notebook/ganymede -p 'GanymedeFFI.xcframework.zip*'
 shasum -a 256 -c GanymedeFFI.xcframework.zip.sha256
 ```
 

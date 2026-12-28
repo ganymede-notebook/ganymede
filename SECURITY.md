@@ -3,7 +3,7 @@
 Ganymede is a server that runs code: anyone who can use its API can run
 anything the user running it can. Its defaults keep it on the local
 machine and behind a token. The
-[Security](https://ganymede-server.com/docs/security) page describes the
+[Security](https://ganymede-notebook.com/docs/security) page describes the
 defaults and what changes when you expose it.
 
 ## Supported versions
@@ -16,7 +16,7 @@ latest release; see [Install](docs/install.md).
 
 Please don't open a public issue for a vulnerability. Report it
 privately through GitHub:
-[Report a vulnerability](https://github.com/tlockney/ganymede/security/advisories/new)
+[Report a vulnerability](https://github.com/ganymede-notebook/ganymede/security/advisories/new)
 (the repository's **Security** tab, then **Report a vulnerability**).
 
 Include what you ran (version, `ganymede info`, the command line or

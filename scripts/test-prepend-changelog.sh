@@ -32,7 +32,7 @@ done
 if [[ -n "$range" ]]; then
   # The last release's pull requests, #3 merged after its branch was cut.
   [[ "$range $tag" == 'v0.1.0..v0.2.0 v0.2.0' ]] || exit 1
-  link=https://github.com/tlockney/ganymede/pull
+  link=https://github.com/ganymede-notebook/ganymede/pull
   printf '\n\n## [0.2.0] - 2025-02-01\n\n- Late \\n fix (#9) ([#3](%s/3))\n- Second change ([#31](%s/31))\n- Undo [#31](%s/31) ([#4](%s/4))\n\n' "$link" "$link" "$link" "$link"
   exit 0
 fi
@@ -63,7 +63,7 @@ commit one && git tag v0.1.0
 commit two && git tag v0.2.0
 commit three && git tag -f main-build > /dev/null
 
-link=https://github.com/tlockney/ganymede/pull
+link=https://github.com/ganymede-notebook/ganymede/pull
 printf '%s\n' '# Changelog' '' 'Generated.' '' \
   '## [0.3.0-rc.1] - 2025-03-01' '' '- Trial' '' \
   '## [0.2.0] - 2025-02-01' '' '- Pick up cdp-kernel 0.2.0' \

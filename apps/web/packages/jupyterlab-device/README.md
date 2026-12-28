@@ -17,7 +17,7 @@ says (from a URL on Deno; from a checkout's `packages/device/dist/remote.js`
 on Node until the package is published):
 
 ```ts
-import { connectDevice } from 'https://raw.githubusercontent.com/tlockney/ganymede/main/apps/web/packages/device/src/comm.ts';
+import { connectDevice } from 'https://raw.githubusercontent.com/ganymede-notebook/ganymede/main/apps/web/packages/device/src/comm.ts';
 const device = await connectDevice(jupyter.comm);
 await device.clipboard.writeText('from JupyterLab'); // JupyterLab asks: "Copy to clipboard"
 await device.ui.confirm('Go on?');
@@ -44,7 +44,7 @@ await device.ui.confirm('Go on?');
 It needs JupyterLab 4.6 or later and cdp-kernel 0.8.0 or later. It is
 tested with JupyterLab served by `ganymede serve`.
 
-Build it from a checkout of [Ganymede](https://github.com/tlockney/ganymede)
+Build it from a checkout of [Ganymede](https://github.com/ganymede-notebook/ganymede)
 (Node 22.18 or later; no Python):
 
 ```sh
