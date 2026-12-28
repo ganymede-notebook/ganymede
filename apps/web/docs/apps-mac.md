@@ -521,7 +521,7 @@ replacement characters where its text doesn't fit.
 no editor), and **New Notebook from File** writes a notebook beside the
 file, named for it, with a cell that loads it with `jupyter.sql.load` and
 one that shows its first rows, then opens it. **New Notebook from File** and
-`jupyter.sql` queries on files relative to the notebook's folder work on the
+SQL cells' queries on files relative to the notebook's folder work on the
 in-app and browser kernels too (up to the data view's memory caps: 8 MB for
 CSV and TSV, 16 MB for JSON, 64 MB for Parquet): the page reads the file
 over the contents API and registers its bytes with DuckDB in the kernel; a

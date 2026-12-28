@@ -94,7 +94,7 @@ weather;
 List its operations, or those that mention a word:
 
 ```ts no-run
-jupyter.table(weather.operations('alert'));
+ganymede.table(weather.operations('alert'));
 ```
 
 Show one operation's parameters, request body, answers and the fields of its
@@ -130,7 +130,7 @@ types, how often it has a value, and an example.
 probe.shape(res.data.features.map((f: any) => f.properties));
 ```
 
-The rows are in `.fields`, for `jupyter.table` or `jupyter.sql`.
+The rows are in `.fields`, for `ganymede.table` or `ganymede.sql`.
 `probe.shape(value, { depth: 5 })` goes deeper than the usual 3 levels.
 
 ## Find a value

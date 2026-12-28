@@ -207,7 +207,7 @@ reference. Its pages open in a main-view tab.
 
 CSV, TSV, JSON and Parquet files open read-only in a data view across Mac,
 iPad, iPhone and the browser, and **New Notebook from File** plus
-`jupyter.sql` / DuckDB console queries over local files relative to the
+SQL cells and DuckDB console queries over local files relative to the
 notebook's folder work on the in-app and browser kernels too (up to the
 data view's memory caps: 8 MB for CSV/TSV, 16 MB for JSON, 64 MB for
 Parquet; larger files need a server kernel).
@@ -305,7 +305,7 @@ TypeScript kernel, JupyterLite's JavaScript kernel, or JupyterLite's
 [Pyodide Python kernel](ganymede-ui/python.md). Nothing is sent
 anywhere. **Ganymede server** with **Run kernels in this page** keeps
 notebooks on the server and still runs kernels in the page (including
-local data-file loading in `jupyter.sql` up to the data view's memory
+local data-file loading in SQL cells up to the data view's memory
 caps). The apps don't use it: they run their kernels, TypeScript and
 Python, as kernels of their server. Unsaved edits are also snapshotted
 locally in IndexedDB so a tab or web-view reload can offer recovery if a

@@ -113,10 +113,10 @@ pull request with a GitHub issue, and records what it learned in the
   ([Changes by others](mcp.md#changes-by-others),
   [An agent that responds to your edits](live-agent-edits.md)).
 - **Tables, charts and SQL in TypeScript notebooks.** cdp-kernel's
-  `jupyter.table`, `jupyter.sql` over DuckDB and `jupyter.chart` show as
+  `ganymede.table`, `ganymede.sql` over DuckDB and `ganymede.chart` show as
   a table and one SVG in the apps, JupyterLab, published pages and
   snapshots; the apps sort and page the table, run charts and SQL
-  offline, and load local CSV/TSV/JSON/Parquet files in `jupyter.sql` on
+  offline, and load local CSV/TSV/JSON/Parquet files in `ganymede.sql` on
   in-app and browser kernels (cdp-kernel 0.11.0 to 0.12.1, ganymede-ui
   0.11.0 to 0.19.0)
   ([Tables and charts for TypeScript notebooks](data-output.md)).

@@ -153,17 +153,17 @@ folder gets a copy on first launch (or the first after updating), so they
 show without this step. They run on the TypeScript kernel and
 were saved with their outputs, marked trusted:
 
-| Notebook               | What it shows                                                        |
-| :--------------------- | :------------------------------------------------------------------- |
-| 01 Start Here          | Cells, state, and every kind of output                               |
-| 02 Web APIs            | `fetch` from public APIs, tables, progress that updates in place     |
-| 03 Charts and Diagrams | `jupyter.chart` with Vega-Lite and Observable Plot, d3, Graphviz     |
-| 04 DuckDB              | `jupyter.sql` over CSV and Parquet by URL, results as tables, charts |
-| 05 Generative Art      | Seeded randomness, `OffscreenCanvas` and SVG, animation              |
-| 06 Widgets             | `jupyter.widget` (anywidget): controls that talk to the kernel       |
-| 07 UI Frameworks       | React, Preact and Lit components as output                           |
-| 08 Device              | The `device` API, each call checked with `device.has`                |
-| 09 Document an API     | A guide to a public API, with `probe`: calls, checks and a form      |
+| Notebook               | What it shows                                                       |
+| :--------------------- | :------------------------------------------------------------------ |
+| 01 Start Here          | Cells, state, and every kind of output                              |
+| 02 Web APIs            | `fetch` from public APIs, tables, progress that updates in place    |
+| 03 Charts and Diagrams | `ganymede.chart` with Vega-Lite and Observable Plot, d3, Graphviz   |
+| 04 DuckDB              | `ganymede.sql` over CSV and Parquet by URL, shown as tables, charts |
+| 05 Generative Art      | Seeded randomness, `OffscreenCanvas` and SVG, animation             |
+| 06 Widgets             | `ganymede.widget` (anywidget): controls that talk to the kernel     |
+| 07 UI Frameworks       | React, Preact and Lit components as output                          |
+| 08 Device              | The `device` API, each call checked with `device.has`               |
+| 09 Document an API     | A guide to a public API, with `probe`: calls, checks and a form     |
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
@@ -364,7 +364,7 @@ storage); the Mac and iPad apps keep their own, in their Settings.
 
 ### Offline SQL
 
-`jupyter.sql` in the browser's kernels, the DuckDB console and Parquet
+`ganymede.sql` in the browser's kernels, the DuckDB console and Parquet
 files run on DuckDB, whose wasm and worker (36 MB) come from jsDelivr.
 The page fetches them the first time one of these is used, a cell that
 names `sql` included, and keeps them in the browser, so later kernels run
@@ -594,7 +594,7 @@ It is a prototype. What it doesn't do yet, or does roughly:
 
 - **Widgets run in the app's page.** Trusted HTML and JavaScript outputs
   render in sandboxed frames with no access to the app, and so do
-  anywidget views (cdp-kernel's `jupyter.widget`), but ipywidgets'
+  anywidget views (cdp-kernel's `ganymede.widget`), but ipywidgets'
   controls render in the page itself, where they could read the token
   from session storage while the tab is open. Relative
   links and images in trusted HTML outputs don't load, since the frame
@@ -640,7 +640,7 @@ picture, and the Ganymede site shows it at
   (⌘F), and the cell toolbar. Trust Notebook in the toolbar renders
   untrusted outputs and signs the file on Ganymede.
   ipywidgets run through JupyterLab's widget manager (`src/lib/widgets.ts`),
-  which also draws anywidget views, such as cdp-kernel's `jupyter.widget`,
+  which also draws anywidget views, such as cdp-kernel's `ganymede.widget`,
   each in a sandboxed frame (`src/lib/anywidget.ts`).
 
 - **Shell** (`src/components/`, `src/styles/app.css`). Unified toolbar,

@@ -455,9 +455,9 @@ Terminals and text files cover the screen.
 
 - **Notebook Access…** (Kernel menu on the Mac, the ⋯ menu on the iPad
   and iPhone, and the Command Palette) sets what a notebook's cells may
-  ask the server for through `jupyter.host()`, or `ganymede.host()` in
-  Python: the notebooks they may read, whether they may edit their own
-  cells, and the notebooks they may run.
+  ask the server for through `ganymede.host()` (`jupyter.host()` in
+  TypeScript before cdp-kernel 0.21.0): the notebooks they may read,
+  whether they may edit their own cells, and the notebooks they may run.
 
   > **Unreleased.** Python cells ask through `ganymede.host()` only in a
   > build of `main` (HEAD), not in the latest release.

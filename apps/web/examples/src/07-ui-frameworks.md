@@ -51,7 +51,7 @@ const markup = renderToStaticMarkup(
     {moons.map(m => <MoonCard key={m.name} moon={m} largest={largest} />)}
   </div>,
 );
-jupyter.html`${markup}`;
+ganymede.html`${markup}`;
 ```
 
 ## React, running in the output
@@ -61,7 +61,7 @@ script loads React from esm.sh in the output's frame. `JSON.stringify`
 passes the cell's data in.
 
 ```ts
-jupyter.html`<div id="root"></div>
+ganymede.html`<div id="root"></div>
 <script type="module">
   import React, { useState } from "https://esm.sh/react@19.3.1";
   import { createRoot } from "https://esm.sh/react-dom@19.3.1/client";
@@ -90,7 +90,7 @@ jupyter.html`<div id="root"></div>
 build step. A counter with hooks:
 
 ```ts
-jupyter.html`<div id="app"></div>
+ganymede.html`<div id="app"></div>
 <script type="module">
   import { h, render } from "https://esm.sh/preact@10.29.8";
   import { useState } from "https://esm.sh/preact@10.29.8/hooks";
@@ -115,7 +115,7 @@ jupyter.html`<div id="app"></div>
 without a framework.
 
 ```ts
-jupyter.html`<moon-phase days="7.155"></moon-phase>
+ganymede.html`<moon-phase days="7.155"></moon-phase>
 <script type="module">
   import { LitElement, html, css } from "https://esm.sh/lit@3.3.3";
   class MoonPhase extends LitElement {

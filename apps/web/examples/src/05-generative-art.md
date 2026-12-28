@@ -35,7 +35,7 @@ async function show(canvas: OffscreenCanvas, type: "image/png" | "image/jpeg" = 
   const bytes = offscreen
     ? new Uint8Array(await (await canvas.convertToBlob({ type, quality: 0.85 })).arrayBuffer())
     : await (canvas as any).encode(type === "image/png" ? "png" : "jpeg", 85);
-  return jupyter.image(bytes);
+  return ganymede.image(bytes);
 }
 
 const random = rng(42);
@@ -60,7 +60,7 @@ function truchet(seed: number, n = 16, size = 32) {
     }
   }
   const side = n * size;
-  return jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">
+  return ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">
     <rect width="${side}" height="${side}" fill="#1d2433"/>
     <path d="${paths.join(" ")}" fill="none" stroke="#e3974a" stroke-width="5" stroke-linecap="round"/>
   </svg>`;
@@ -121,7 +121,7 @@ function pack(seed: number, width = 720, height = 360, tries = 6000) {
     if (r > 2) circles.push({ x, y, r });
   }
   const palette = ["#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51"];
-  return jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+  return ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
     ${circles.map(c => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${c.r.toFixed(1)}" fill="${palette[Math.floor(random() * palette.length)]}"/>`).join("")}
   </svg>`;
 }
@@ -152,7 +152,7 @@ const point = (t: number) => {
     size / 2 + 180 * d * Math.sin(f2 * t + p2) * Math.cos(t / 40),
   ];
 };
-await jupyter.display(await show(canvas), { display_id: "harmonograph" });
+await ganymede.display(await show(canvas), { display_id: "harmonograph" });
 for (let frame = 0; frame < 40; frame++) {
   g.beginPath();
   g.moveTo(...(point(t) as [number, number]));
@@ -161,7 +161,7 @@ for (let frame = 0; frame < 40; frame++) {
     g.lineTo(...(point(t) as [number, number]));
   }
   g.stroke();
-  await jupyter.display(await show(canvas), { display_id: "harmonograph", update: true });
+  await ganymede.display(await show(canvas), { display_id: "harmonograph", update: true });
   await sleep(50);
 }
 ```

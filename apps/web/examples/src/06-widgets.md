@@ -2,7 +2,7 @@
 
 A widget is a control in a cell's output that stays connected to the
 kernel: move a slider and code in the kernel runs; change a value in the
-kernel and the control follows. `jupyter.widget` makes one in the
+kernel and the control follows. `ganymede.widget` makes one in the
 [anywidget](https://anywidget.dev) format: the view is a small JavaScript
 module, and the kernel and every view of it share a state object.
 
@@ -16,7 +16,7 @@ The view is a module whose `render({ model, el })` draws into `el`. A click
 changes the model and `save_changes()` sends it to the kernel.
 
 ```ts
-const counter = jupyter.widget({
+const counter = ganymede.widget({
   esm: `export default {
     render({ model, el }) {
       const button = document.createElement("button");
@@ -49,7 +49,7 @@ A slider sets a planet's orbit; a listener in the kernel works out its
 period with Kepler's third law and sends it back for the view to show.
 
 ```ts
-const orbit = jupyter.widget({
+const orbit = ganymede.widget({
   esm: `export default {
     render({ model, el }) {
       const slider = Object.assign(document.createElement("input"), { type: "range", min: "0.2", max: "40", step: "0.1" });
@@ -91,7 +91,7 @@ function walk(seed: number, steps = 400) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><polyline points="${points.join(" ")}" fill="none" stroke="#e3974a" stroke-width="1.5"/></svg>`;
 }
 
-const chart = jupyter.widget({
+const chart = ganymede.widget({
   esm: `export default {
     render({ model, el }) {
       const button = document.createElement("button");
@@ -131,7 +131,7 @@ async function swatch(hue: number) {
   return new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80">${stripes.join("")}</svg>`);
 }
 
-const palette = jupyter.widget({
+const palette = ganymede.widget({
   esm: `export default {
     render({ model, el }) {
       const img = document.createElement("img");

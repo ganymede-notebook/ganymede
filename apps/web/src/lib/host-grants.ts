@@ -4,7 +4,7 @@ import type { Backend } from './backends';
 
 /**
  * A notebook's host API grant (ganymede `/api/host/grants`): what its
- * cells may ask the server for through `jupyter.host()`. A key that is
+ * cells may ask the server for through `ganymede.host()`. A key that is
  * set replaces the server's `[host]` default for that notebook. Paths
  * are API paths; `""` is the whole root.
  */

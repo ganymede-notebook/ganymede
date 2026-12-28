@@ -1,9 +1,9 @@
 # Charts and Diagrams
 
 Cells run in a Web Worker, which has no DOM, so the charts here are drawn
-as SVG in the kernel. `jupyter.chart` does that for Vega-Lite and
+as SVG in the kernel. `ganymede.chart` does that for Vega-Lite and
 Observable Plot; d3's scales and shapes and Graphviz compiled to
-WebAssembly build SVG text that `jupyter.svg` shows.
+WebAssembly build SVG text that `ganymede.svg` shows.
 
 ## Data
 
@@ -42,7 +42,7 @@ const xTicks = x.ticks(utcMonth.every(2)!).map(t =>
 const yTicks = y.ticks(5).map(t =>
   `<g transform="translate(${M.left},${y(t)})"><line x2="${W - M.left - M.right}" stroke="#8884"/><text x="-6" dy="4" text-anchor="end">${t}°</text></g>`);
 
-jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="system-ui" font-size="11" style="color:#888">
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="system-ui" font-size="11" style="color:#888">
   ${yTicks.join("")}${xTicks.join("")}
   <path d="${band}" fill="#e3974a" fill-opacity="0.3"/>
   <path d="${highs}" fill="none" stroke="#e3974a" stroke-width="1.5"/>
@@ -53,11 +53,11 @@ jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" f
 ## Vega-Lite
 
 [Vega-Lite](https://vega.github.io/vega-lite/) describes a chart as JSON:
-data, a mark, and encodings. `jupyter.chart` renders it to one SVG, title
+data, a mark, and encodings. `ganymede.chart` renders it to one SVG, title
 and legend included, and loads Vega the first time a cell draws a chart.
 
 ```ts
-jupyter.chart({
+ganymede.chart({
   title: "Seattle: days by weather, per month",
   width: 520,
   height: 220,
@@ -79,7 +79,7 @@ Any Vega-Lite spec works. A scatter plot of wind against rain, one point
 per rainy day of 2015:
 
 ```ts
-jupyter.chart({
+ganymede.chart({
   width: 420,
   height: 260,
   data: { values: year.filter(d => d.precipitation > 0) },
@@ -95,7 +95,7 @@ jupyter.chart({
 ## Observable Plot
 
 [Observable Plot](https://observablehq.com/plot/) builds a chart from
-marks in code. Pass `jupyter.chart` the Plot module and the options you
+marks in code. Pass `ganymede.chart` the Plot module and the options you
 would give `Plot.plot`; it supplies the DOM Plot needs and draws the title
 and color legend into the SVG. Four years of daily highs, as a box per
 month:
@@ -103,7 +103,7 @@ month:
 ```ts
 import * as Plot from "npm:@observablehq/plot@0.6.17";
 
-jupyter.chart(Plot, {
+ganymede.chart(Plot, {
   title: "Seattle: daily high by month (°C)",
   width: 640,
   height: 280,
@@ -122,7 +122,7 @@ language. `@hpcc-js/wasm-graphviz` is Graphviz compiled to WebAssembly.
 // 1.32 needs a Canvas 2D context, which Deno lacks, so this stays on 1.30.
 import { Graphviz } from "npm:@hpcc-js/wasm-graphviz@1.30.0";
 const graphviz = await Graphviz.load();
-const dot = (source: string) => jupyter.svg`${graphviz.dot(source)}`;
+const dot = (source: string) => ganymede.svg`${graphviz.dot(source)}`;
 
 dot(`digraph {
   rankdir=LR; bgcolor="transparent";

@@ -11,29 +11,31 @@ A cell's last expression is its result, shown under the cell. A
 trailing semicolon doesn't hide it; a cell ending in a declaration has
 no result. `console.log` prints as the cell runs.
 
-The global `jupyter` (a port of `Deno.jupyter`) builds rich output:
+The global `ganymede` builds rich output. Older notebooks call it
+`jupyter`, and both names work. cdp-kernel 0.20.1 and earlier have only
+`jupyter`: write that when `typeof ganymede` is `"undefined"`.
 
 ```ts
-jupyter.md`## Results\n\nAverage: **${avg.toFixed(1)}**`; // Markdown
-jupyter.table(rows, { title: 'Weekly failures' }); // a table
-jupyter.chart(spec); // a chart, as SVG
-await jupyter.sql`select …`; // SQL, shown as a table
-jupyter.html`<b>${escapeHTML(text)}</b>`; // HTML, not escaped for you
-jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg">…</svg>`; // SVG; keep the xmlns
-await jupyter.display(value); // show now, mid-cell
-await jupyter.display(v, { display_id: 'p', update: true }); // update in place
-jupyter.image('chart.png'); // PNG or JPEG from a file or bytes
+ganymede.md`## Results\n\nAverage: **${avg.toFixed(1)}**`; // Markdown
+ganymede.table(rows, { title: 'Weekly failures' }); // a table
+ganymede.chart(spec); // a chart, as SVG
+await ganymede.sql`select …`; // SQL, shown as a table
+ganymede.html`<b>${escapeHTML(text)}</b>`; // HTML, not escaped for you
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg">…</svg>`; // SVG; keep the xmlns
+await ganymede.display(value); // show now, mid-cell
+await ganymede.display(v, { display_id: 'p', update: true }); // update in place
+ganymede.image('chart.png'); // PNG or JPEG from a file or bytes
 ```
 
-`jupyter.table`, `jupyter.chart` and `jupyter.sql` are in the kernel
-the in-app notebooks run; `typeof jupyter.chart` tells you if one is
+`ganymede.table`, `ganymede.chart` and `ganymede.sql` are in the kernel
+the in-app notebooks run; `typeof ganymede.chart` tells you if one is
 missing. cdp-kernel's
-[jupyter module reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
+[`ganymede` reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
 has every option.
 
 You read outputs as plain text only: Markdown, HTML and SVG outputs
 show to you as their type, such as `[text/markdown]`. Show numbers you
-want to read back with `jupyter.table`: its plain text lists the
+want to read back with `ganymede.table`: its plain text lists the
 columns, their ranges and the first and last rows.
 
 ## Libraries
@@ -48,12 +50,12 @@ probe.
 
 ## Tables
 
-`jupyter.table` takes an array of row objects, an Arrow table, a Polars
+`ganymede.table` takes an array of row objects, an Arrow table, a Polars
 DataFrame or a DuckDB result. People see an HTML table in JupyterLab,
 VS Code and the Ganymede apps, and can sort and page it there.
 
 ```ts
-jupyter.table(weekly.toRecords(), { title: 'Weekly failure rate' });
+ganymede.table(weekly.toRecords(), { title: 'Weekly failure rate' });
 ```
 
 A table keeps at most 1,000 rows by default (`limit`, up to 10,000).
@@ -62,14 +64,14 @@ finding.
 
 ## SQL
 
-`jupyter.sql` runs SQL on an in-memory DuckDB database. A `${value}` is
+`ganymede.sql` runs SQL on an in-memory DuckDB database. A `${value}` is
 a bound parameter, never part of the query. The result shows as a
 table, and has `rows` (plain objects) for code that goes on with it:
 
 ```ts
-await jupyter.sql.load('runs', 'https://example.com/runs.parquet'); // CSV, Parquet, JSON, or rows
+await ganymede.sql.load('runs', 'https://example.com/runs.parquet'); // CSV, Parquet, JSON, or rows
 const since = new Date('2026-10-01');
-const { rows } = await jupyter.sql`
+const { rows } = await ganymede.sql`
   select date_trunc('week', started) as week, count(*) as runs, count(*) filter (where failed) as failed
   from runs where started >= ${since}
   group by week order by week`;
@@ -90,7 +92,7 @@ const weekly = df
   .agg(pl.col('failed').count().alias('runs'), pl.col('failed').sum().alias('failed'))
   .sort('week');
 weekly; // shows as a table
-weekly.toRecords(); // plain objects, for a chart or jupyter.sql.load
+weekly.toRecords(); // plain objects, for a chart or ganymede.sql.load
 ```
 
 `df.head()`, `df.shape`, `df.columns` and `df.schema` are quick probes
@@ -98,13 +100,13 @@ for `kernel_execute`.
 
 ## Charts
 
-`jupyter.chart` draws the chart in the kernel as one SVG, with its title
+`ganymede.chart` draws the chart in the kernel as one SVG, with its title
 and legend inside, so the person sees the same picture in the apps,
 JupyterLab and a published page. Pass a
 [Vega-Lite](https://vega.github.io/vega-lite/) spec:
 
 ```ts
-jupyter.chart({
+ganymede.chart({
   title: 'Weekly failure rate',
   data: { values: weekly.toRecords() },
   mark: 'bar',
@@ -122,7 +124,7 @@ and the options you would give `Plot.plot`. No DOM is needed.
 ```ts
 import * as Plot from 'npm:@observablehq/plot@0.6.17';
 
-jupyter.chart(Plot, {
+ganymede.chart(Plot, {
   title: 'Failures by suite',
   color: { legend: true },
   y: { grid: true },
@@ -132,21 +134,21 @@ jupyter.chart(Plot, {
 
 A color legend is drawn into the SVG; legends of other scales are left
 out, so name those in the finding. A chart is stored with every point:
-aggregate or sample first (`jupyter.sql` is good at this).
+aggregate or sample first (`ganymede.sql` is good at this).
 
 ## Widgets
 
-`jupyter.widget` makes an [anywidget](https://anywidget.dev) model the
+`ganymede.widget` makes an [anywidget](https://anywidget.dev) model the
 person can drive from the notebook. The view is a small ES module that
 runs in their frontend; the kernel keeps the state and reacts to it. To
 let them move a threshold on a chart, keep the plotting in the kernel
 and send the view the SVG:
 
 ```ts
-const svgOf = async chart => (await chart[jupyter.$display]())['image/svg+xml'];
+const svgOf = async chart => (await chart[ganymede.$display]())['image/svg+xml'];
 const draw = (min: number) =>
   svgOf(
-    jupyter.chart({
+    ganymede.chart({
       data: { values: weekly.toRecords().filter(d => d.runs >= min) },
       mark: 'bar',
       encoding: {
@@ -156,7 +158,7 @@ const draw = (min: number) =>
     }),
   );
 
-const picker = jupyter.widget({
+const picker = ganymede.widget({
   esm: `export default {
     render({ model, el }) {
       const slider = Object.assign(document.createElement("input"), { type: "range", min: "0", max: "200" });

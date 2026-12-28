@@ -179,7 +179,7 @@ one, over the `ganymede.table.v1` comm
 runs notebooks, reads the records of past runs, and edits its own cells,
 as far as the notebook's grant reaches. [A host API for
 kernels](host-api.md) lists the methods, their parameters and the grants.
-The names are those of cdp-kernel's `jupyter.host()`, except that
+The names are those of cdp-kernel's `ganymede.host()`, except that
 cdp-kernel 0.21.0 and earlier have no `runs`. Parameters and results are
 the protocol's JSON, as dicts and lists.
 

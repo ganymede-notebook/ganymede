@@ -840,7 +840,7 @@ final class AppKernels: NSObject {
     }
 
     /// `env.GANYMEDE_PARAMS` in a start's launch JSON: the run's
-    /// parameters, as a JSON object's text, for `jupyter.params`
+    /// parameters, as a JSON object's text, for `ganymede.params`
     /// (ganymede#652). The server sets it for every run it starts with
     /// parameters; nil when absent or empty.
     nonisolated static func params(in launch: String) -> String? {

@@ -16,6 +16,9 @@ changed it.
 [Compared with Python](#compared-with-python) checks it against what
 Python notebooks do.
 
+Since cdp-kernel 0.21.0 the object is called `ganymede`. `jupyter`, the
+name in this note, is the same object and keeps working.
+
 ## The problem
 
 A Python notebook shows a DataFrame as a table and a chart as a picture

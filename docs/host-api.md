@@ -17,14 +17,16 @@ from the config file ([Reference](reference.md#the-host-api)), and
 off, and `notebooks.run` under the `[host] run` grant (none by
 default). A notebook's own grant, set with `ganymede grant`, replaces
 those defaults for it, and clients set it over HTTP with
-`/api/host/grants`. cdp-kernel's client is `jupyter.host()`, and the
-[Python client](python-client.md#the-host-api)'s is `ganymede.host()`. In the
-apps, Kernel > Notebook Access… (the ⋯ menu on the iPad and iPhone) shows
+`/api/host/grants`. cdp-kernel and the
+[Python client](python-client.md#the-host-api) both call it
+`ganymede.host()`; cdp-kernel 0.20.1 and earlier have it only as
+`jupyter.host()`. In the apps, Kernel > Notebook Access… (the ⋯ menu on the iPad and iPhone) shows
 what a notebook asks for and sets its grant.
 
 > [!NOTE]
-> **Unreleased.** `ganymede.host()` is available only from a build of
-> `main` (HEAD), not in the latest release.
+> **Unreleased.** `ganymede.host()` in Python cells, and in TypeScript
+> cells on the apps' own kernel, is available only from a build of `main`
+> (HEAD), not in the latest release.
 
 `ganymede execute` answers its kernels' calls as well, under `[host]`
 with `--grant read=PATH` or `run=PATH` in place of a key
@@ -86,12 +88,12 @@ it under a namespace, `host`, beside `device`. The app answers `device`;
 the server answers `host`. The kernel never holds a token, and what each
 kernel may ask is granted per notebook, on the server.
 
-![The parts of a host call. In the kernel, cell code calls jupyter.host, a thin client. It sends each call as a comm message on the host comm, which the server opened when the kernel started. In the Ganymede server, the responder takes the call, checks it against the notebook's grant, and calls the notebooks core, which reads files and rooms and runs notebooks. The MCP tools use the same core and render its answers as text for a model. The reply goes back to the kernel on the shell channel, on a kernel subshell, so a waiting cell gets it. The server keeps the host comm's messages out of what it forwards to other clients, such as JupyterLab or the apps.](images/host-api/overview.svg)
+![The parts of a host call. In the kernel, cell code calls ganymede.host, a thin client. It sends each call as a comm message on the host comm, which the server opened when the kernel started. In the Ganymede server, the responder takes the call, checks it against the notebook's grant, and calls the notebooks core, which reads files and rooms and runs notebooks. The MCP tools use the same core and render its answers as text for a model. The reply goes back to the kernel on the shell channel, on a kernel subshell, so a waiting cell gets it. The server keeps the host comm's messages out of what it forwards to other clients, such as JupyterLab or the apps.](images/host-api/overview.svg)
 
 In a cell, with cdp-kernel:
 
 ```ts
-const host = await jupyter.host();             // null when no server answers
+const host = await ganymede.host();            // null when no server answers
 host.notebook;                                 // "journal/2026-11-11-quakes.ipynb"
 host.has("notebooks.run");                     // false unless granted
 
@@ -103,7 +105,7 @@ results.weekday_drop;                          // -0.19
 
 const run = await host.notebooks.run(
   { path: "journal/2026-11-09-fremont-bridge.ipynb", params: { counter: "2nd Ave" } },
-  { signal: jupyter.signal },                  // an interrupt stops the run
+  { signal: ganymede.signal },                 // an interrupt stops the run
 );
 run.status; run.results;
 ```
@@ -267,7 +269,7 @@ HTTP endpoint, so it waits on that contract's first step.
   ([Run copies](reference.md#run-copies)), only when the calling
   notebook may read the notebook it runs as well as run it. Writing back into the
   notebook itself is not offered from a cell.
-- An abort (`{ signal: jupyter.signal }`, which an interrupt aborts)
+- An abort (`{ signal: ganymede.signal }`, which an interrupt aborts)
   sends `cancel`, and the server shuts the run's kernel down.
 - **A run never widens its caller's grant.** The run's kernel gets the intersection
   of the called notebook's grant and the caller's, so a notebook can't
@@ -488,10 +490,10 @@ the last two.
 The run contract's first step
 ([#650](https://github.com/ganymede-notebook/ganymede/issues/650)) passes
 parameters as a JSON object in `GANYMEDE_PARAMS`, which cdp-kernel
-exposes as `jupyter.params`. Named results are `display_data` outputs
+exposes as `ganymede.params`. Named results are `display_data` outputs
 with the MIME type `application/vnd.ganymede.result+json`, holding `{
 "name": "weekday_drop", "value": -0.19 }`, which cdp-kernel's
-`jupyter.result()` writes. Scrapbook's outputs (`application/scrapbook.scrap.json+json` and
+`ganymede.result()` writes. Scrapbook's outputs (`application/scrapbook.scrap.json+json` and
 `application/scrapbook.scrap.text+json`) are read too, so Python notebooks written with scrapbook's `glue`
 work as they are, and when a name appears more than once the last output
 wins. A language-free reader in `ganymede-nbformat` collects them, and
@@ -505,7 +507,7 @@ channel of its own for parameters or results.
   manager, the MCP tools moved onto the core, grants in the server and
   the config file, `ganymede grant`, and a page in the docs. The protocol
   page records the `ganymede.host.v1` target and its messages.
-- **cdp-kernel**: `jupyter.host()`, a client that registers
+- **cdp-kernel**: `ganymede.host()`, a client that registers
   `ganymede.host.v1` at start, waits for the open, and calls with `{
   signal }`. It shares the call and error code with `ganymede-device`'s
   comm transport.
@@ -516,7 +518,7 @@ channel of its own for parameters or results.
   server.
 
 The order: the comm and the read methods in Ganymede, then
-`jupyter.host()` in cdp-kernel, which is enough for "what do I already
+`ganymede.host()` in cdp-kernel, which is enough for "what do I already
 know". The `self.*` calls come next, which complete the journal index.
 `notebooks.run` follows the run contract's first step. Granting in the
 apps comes last.

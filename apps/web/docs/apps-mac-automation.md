@@ -46,7 +46,8 @@ kernel (TypeScript or Python), which the app registers with its server
 (kept alive via an offscreen host window on the Mac, or in the foreground
 on iPad and iPhone). Run Notebook with Parameters runs the notebook in a
 new kernel of its own, so a window shows nothing of it and nothing is
-saved, and its cells read the parameters as `jupyter.params`.
+saved, and its cells read the parameters as `ganymede.params`
+(`jupyter.params` before cdp-kernel 0.21.0).
 
 Run Notebook, Run Notebook with Parameters and Run Cell ask the first
 time they run a notebook, as [links](#links) do, with "Always allow"

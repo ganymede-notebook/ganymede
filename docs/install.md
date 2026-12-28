@@ -13,7 +13,7 @@ differ:
   desktop browser to open, and Playwright opens the printed URL instead.
 - Step 6: the script writes the cell to first.ipynb instead of typing it in
   JupyterLab, and runs it with `ganymede execute first.ipynb --inplace`
-  (step 7). Playwright separately runs jupyter.display cells in JupyterLab.
+  (step 7). Playwright separately runs ganymede.display cells in JupyterLab.
 - VS Code itself isn't run; validation/vscode.cjs replays the Jupyter
   extension's remote-server requests against `ganymede serve`.
 - `ganymede lab remove 4.7.0`: the script takes the version from
@@ -137,7 +137,7 @@ is set. The command prints the directory.
 It installs JupyterLab 4.7.0 by default; `--version X.Y.Z` picks another,
 and `--force` reinstalls. It also installs the frontend halves of
 `jupyterlab_widgets` and [`anywidget`](https://github.com/manzt/anywidget), so widgets (cdp-kernel's
-`jupyter.widget`) work; `--no-default-extensions` skips them, and
+`ganymede.widget`) work; `--no-default-extensions` skips them, and
 `ganymede lab extension install <package>` adds other prebuilt extensions
 from PyPI. [JupyterLab and VS Code](frontends.md#extensions) has the
 details.
@@ -176,13 +176,14 @@ node)**. Paste this into the first cell and press **Shift-Enter**:
 import { format } from "npm:date-fns@4";
 
 const day: string = format(new Date(2026, 0, 2), "EEEE, MMMM d");
-await jupyter.display(jupyter.md`**${day}** is ${day.length} characters long.`);
+await ganymede.display(ganymede.md`**${day}** is ${day.length} characters long.`);
 ```
 
 The output is "**Friday, January 2** is 17 characters long.", rendered as
 Markdown. The `npm:` import downloads `date-fns` from the npm registry on
-first use, with no `npm install`, and `jupyter.display` shows a value
-without ending the cell. Save the notebook as `first.ipynb` (**File › Save
+first use, with no `npm install`, and `ganymede.display` shows a value
+without ending the cell. (cdp-kernel 0.20.1 and earlier have
+`ganymede` only as `jupyter`.) Save the notebook as `first.ipynb` (**File › Save
 Notebook As…**). cdp-kernel's
 [Getting started](https://cdp-kernel.org/docs/getting-started) continues
 from here.

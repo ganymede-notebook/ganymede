@@ -192,7 +192,7 @@ Three kernels are registered:
   session id into replies, which `LiteKernelClient` routes on, and
   `CdpAwareKernelClient` sends interrupts as an `interrupt_request`, since
   JupyterLite's own interrupt only cancels its message queue.
-  The app serves the libraries `jupyter.chart` imports (vega, vega-lite
+  The app serves the libraries `ganymede.chart` imports (vega, vega-lite
   and linkedom) from `kernel-modules/`, built by
   [`scripts/kernel-modules.ts`](../scripts/kernel-modules.ts), and maps
   cdp-kernel's specifiers to them with the kernel's `modules` option, so
@@ -204,7 +204,7 @@ Three kernels are registered:
   published and its version does not change, so its bundle's name hashes its
   source too.
 
-  `jupyter.sql` works the same way for DuckDB's module, which is served
+  `ganymede.sql` works the same way for DuckDB's module, which is served
   from `kernel-modules/` too. DuckDB's wasm and worker are 36 MB, so
   they don't ship in the app. Instead,
   [`src/lib/duckdb-files.ts`](../src/lib/duckdb-files.ts) fetches them

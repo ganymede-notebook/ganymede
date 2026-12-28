@@ -40,7 +40,7 @@ function paths(own: string[] | undefined, fallback: string[]): Paths {
 
 /**
  * Notebook Access: what this notebook's cells may ask the server for
- * through `jupyter.host()` (ganymede docs/host-api.md). Each of read,
+ * through `ganymede.host()` (ganymede docs/host-api.md). Each of read,
  * run and editing its own cells either follows the server's `[host]`
  * default or is set for this notebook alone; Save stores the notebook's
  * grant, as `ganymede grant` does.
@@ -161,8 +161,8 @@ export function HostAccessSheet({ name, wants, load, save, onClose }: Props) {
       >
         <h2 id="host-access-title">Access for {name}</h2>
         <p className="hint">
-          What this notebook’s cells may ask the server for, through <code>jupyter.host()</code> or,
-          in Python, <code>ganymede.host()</code>. Its cells hold no token, so this is all they get.
+          What this notebook’s cells may ask the server for, through <code>ganymede.host()</code>.
+          Its cells hold no token, so this is all they get.
         </p>
         {asked.length > 0 && (
           <p className="host-wants" role="note">

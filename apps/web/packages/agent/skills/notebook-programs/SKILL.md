@@ -20,10 +20,10 @@ The first cell reads the parameters, with defaults so the notebook
 still runs on its own. In TypeScript on cdp-kernel:
 
 ```ts
-const { counter = 'Fremont', days = 30 } = jupyter.params as { counter?: string; days?: number };
+const { counter = 'Fremont', days = 30 } = ganymede.params as { counter?: string; days?: number };
 ```
 
-`jupyter.params` reads the `GANYMEDE_PARAMS` variable the run sets. It
+`ganymede.params` reads the `GANYMEDE_PARAMS` variable the run sets. It
 isn't specific to TypeScript: a Python notebook reads the variable and
 parses the same JSON. The server knows no language; it passes JSON in.
 
@@ -33,10 +33,10 @@ Publish a result by name instead of relying on the last expression:
 
 ```ts
 // ... the analysis ...
-jupyter.result('weekday_drop', -0.19);
+ganymede.result('weekday_drop', -0.19);
 ```
 
-`jupyter.result` writes an output with the MIME type
+`ganymede.result` writes an output with the MIME type
 `application/vnd.ganymede.result+json`, holding `{ "name":
 "weekday_drop", "value": -0.19 }`. A Python notebook writes the same
 MIME type, or uses scrapbook's `glue`, which Ganymede reads too. When a
@@ -98,12 +98,12 @@ A notebook can run another one through the server's host API, if it has
 been granted that notebook:
 
 ```ts
-const host = await jupyter.host();
+const host = await ganymede.host();
 const run = await host!.notebooks.run({ path: 'fremont.ipynb', params: { counter: '2nd Ave' } });
 run.results.weekday_drop;
 ```
 
-`jupyter.host()` is `null` when no server answers. `host.has(method)`
+`ganymede.host()` is `null` when no server answers. `host.has(method)`
 says whether a call is granted. `host.notebooks.results` reads the
 results a notebook saved without running it, and `list`, `read` and
 `search` find notebooks to run.
@@ -111,7 +111,7 @@ results a notebook saved without running it, and `list`, `read` and
 `notebooks.run` runs the notebook in a fresh kernel from its own
 kernelspec, with `params`, and returns `{ status, results, error?, path?,
 copy? }`. `save` is `false` by default: the run's outputs go nowhere but
-the result. Pass `{ signal: jupyter.signal }` to let an interrupt stop
+the result. Pass `{ signal: ganymede.signal }` to let an interrupt stop
 the run. A TypeScript notebook can run a Python one if the server has a
 Python kernel.
 
