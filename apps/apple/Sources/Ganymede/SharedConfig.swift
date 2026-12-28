@@ -390,16 +390,16 @@ enum SharedConfig {
 
     /// Reads `ganymede.toml` and merges the Mac app's launch-only keys
     /// (`root_dir`, `static_dir`, `quiet`, optional `cookie_secret_file`,
-    /// gateway remote, and in-memory keychain `mcp_token`) for
-    /// `ganymede_server_start`. Never writes to `ganymede.toml`.
+    /// `kernelRemote`'s gateway keys with its keychain `kernelSecret`, and
+    /// in-memory keychain `mcp_token`) for `ganymede_server_start`. Never
+    /// writes to `ganymede.toml`.
     static func launchConfig(
         store: any GanymedeConfigStore = SystemGanymedeConfigStore(),
         rootDir: String,
         staticDir: String,
         cookieSecretFile: String? = nil,
-        gatewayURL: String? = nil,
-        gatewayToken: String? = nil,
-        gatewayName: String? = nil,
+        kernelRemote: Remote?,
+        kernelSecret: String?,
         mcpMode: MCPMode,
         mcpImages: Bool,
         mcpToken: String?,
@@ -439,18 +439,12 @@ enum SharedConfig {
             config["cookie_secret_file"] = cookieSecretFile
         }
 
-        if let gatewayURL {
-            config["gateway_url"] = gatewayURL
-            if let gatewayToken {
-                config["gateway_token"] = gatewayToken
-            } else {
-                config.removeValue(forKey: "gateway_token")
-            }
-            if let trimmedName = gatewayName?.trimmingCharacters(in: .whitespaces), !trimmedName.isEmpty {
-                config["gateway_name"] = trimmedName
-            } else {
-                config.removeValue(forKey: "gateway_name")
-            }
+        if let kernelRemote {
+            // Only the chosen remote's credential: one left in
+            // `ganymede.toml` is for another server, and both refuse to start.
+            config.removeValue(forKey: "gateway_token")
+            config.removeValue(forKey: "gateway_password")
+            config.merge(Remote.gatewayServerConfig(for: kernelRemote, secret: kernelSecret)) { $1 }
         }
 
         if mcpMode != .off, let mcpToken, !mcpToken.isEmpty {

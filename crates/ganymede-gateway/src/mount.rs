@@ -17,15 +17,16 @@
 //! page's own credentials, the local token, cookie, `Origin` and so on,
 //! never leave: see [`sanitize_request`].
 
+use crate::login::{describe, Credential, LoginError, Session, SignIn};
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::Method;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -414,19 +415,16 @@ impl Machines {
         if password.is_empty() {
             return Err("the machine's password must not be empty".into());
         }
-        let credential = Credential::Password {
-            password: password.to_string(),
-            state: tokio::sync::Mutex::new(LoginState::default()),
-        };
+        let credential = Credential::Password(password.to_string());
         self.insert(Machine::new(id, url, credential)?, id)
     }
 
     fn insert(&self, mut machine: Machine, id: &str) -> Result<(), String> {
         if let Some(t) = self.response_timeout {
-            machine.response_timeout = t;
+            machine.sign_in.response_timeout = t;
         }
         if let Some(d) = self.login_retry_delay {
-            machine.login_retry_delay = d;
+            machine.sign_in.retry_delay = d;
         }
         let machine = Arc::new(machine);
         let old = self
@@ -477,77 +475,11 @@ impl Machines {
 /// One mounted machine.
 pub struct Machine {
     id: String,
-    /// Ends in `/`, so a path joins below any base path.
-    base: reqwest::Url,
-    credential: Credential,
-    http: reqwest::Client,
+    /// The URL, the client and the credential, with its session.
+    sign_in: SignIn,
     tls: Arc<rustls::ClientConfig>,
     /// True once removed or replaced.
     closed: watch::Sender<bool>,
-    /// How long the machine has to start its answer.
-    response_timeout: Duration,
-    /// How long after a refused login none is tried.
-    login_retry_delay: Duration,
-}
-
-/// What the mount sends to prove who it is. Not `Debug`: the password
-/// and the session's cookies are never printed.
-enum Credential {
-    /// Only the client header (a tailnet identity may let it in).
-    None,
-    /// `Authorization: token ...`.
-    Token(String),
-    /// Logs in at `login`; the session is below.
-    Password {
-        password: String,
-        state: tokio::sync::Mutex<LoginState>,
-    },
-}
-
-/// The session of a password machine, behind a lock a login holds, so
-/// requests that arrive during it wait for it and share its outcome.
-#[derive(Default)]
-struct LoginState {
-    session: Option<Arc<Session>>,
-    /// Of the last session made; the next is one more.
-    generation: u64,
-    /// When, and why, the last login was refused.
-    refused: Option<(Instant, String)>,
-    /// When the last login made because the machine turned a session down
-    /// (not the first one): the next is not made before `login_retry_delay`
-    /// has passed, whatever turns it down, so a path that answers 403 to
-    /// any session costs one login in that time and not one per request.
-    last_relogin: Option<Instant>,
-}
-
-/// What a login gave: the cookies and the XSRF token to send. Not `Debug`.
-struct Session {
-    generation: u64,
-    /// When the login that made it finished.
-    created: Instant,
-    /// `name=value; ...` of every cookie the machine set.
-    cookie: HeaderValue,
-    xsrf: HeaderValue,
-    /// Whether the machine has accepted it once, so an `401` or `403` is
-    /// an ended session and not a login that never worked. One that was
-    /// never accepted and is older than `login_retry_delay` counts as ended
-    /// too ([`Machine::may_relogin`]).
-    accepted: AtomicBool,
-}
-
-/// Why a login or its wait did not give a session.
-enum LoginError {
-    /// The machine was removed or replaced.
-    Removed,
-    /// The machine refused, or has no password login: not tried again for
-    /// [`LOGIN_RETRY_DELAY`].
-    Refused(String),
-    /// A session was turned down, but a login was made for that less than
-    /// `login_retry_delay` ago: none is made, and the page gets the
-    /// machine's own answer.
-    TooSoon,
-    Unreachable(String),
-    TimedOut(String),
 }
 
 impl Machine {
@@ -579,22 +511,21 @@ impl Machine {
             base.set_path(&format!("{}/", base.path()));
         }
         let tls = Arc::new(super::tls_config().map_err(|e| e.to_string())?);
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured((*tls).clone())
-            .connect_timeout(Duration::from_secs(10))
-            // A redirect is the page's to follow, below the mount.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| e.to_string())?;
+        // A redirect is the page's to follow, below the mount.
+        let sign_in = SignIn::new(
+            format!("machine {id}"),
+            CLIENT_HEADER.1,
+            base,
+            &tls,
+            false,
+            credential,
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Machine {
             id: id.to_string(),
-            base,
-            credential,
-            http,
+            sign_in,
             tls,
             closed: watch::channel(false).0,
-            response_timeout: RESPONSE_TIMEOUT,
-            login_retry_delay: LOGIN_RETRY_DELAY,
         })
     }
 
@@ -613,229 +544,44 @@ impl Machine {
     }
 
     fn url(&self, rest: &str, query: Option<&str>) -> Result<reqwest::Url, String> {
-        let mut url = self.base.join(rest).map_err(|e| e.to_string())?;
+        let mut url = self.sign_in.base.join(rest).map_err(|e| e.to_string())?;
         // `rest` was checked by `route`; it can only stay below the base.
-        if !url.path().starts_with(self.base.path()) {
+        if !url.path().starts_with(self.sign_in.base.path()) {
             return Err("path leaves the machine's base path".into());
         }
         url.set_query(sanitize_query(query).as_deref());
         Ok(url)
     }
 
-    /// The credentials this mount sends, and nothing of the page's: with a
-    /// session its cookies and XSRF token, which `jupyter_server` checks
-    /// on every change (and on `files` and `nbconvert`), never an
-    /// `Authorization` header.
-    fn credentials(
-        &self,
-        headers: &mut HeaderMap,
-        session: Option<&Session>,
-    ) -> Result<(), String> {
-        headers.insert(
-            HeaderName::from_static("ganymede-client"),
-            HeaderValue::from_static(CLIENT_HEADER.1),
-        );
-        if let Credential::Token(t) = &self.credential {
-            let mut v = HeaderValue::from_str(&format!("token {t}")).map_err(|e| e.to_string())?;
-            v.set_sensitive(true);
-            headers.insert(reqwest::header::AUTHORIZATION, v);
-        }
-        if let Some(s) = session {
-            headers.insert(reqwest::header::COOKIE, s.cookie.clone());
-            headers.insert(HeaderName::from_static("x-xsrftoken"), s.xsrf.clone());
-        }
-        Ok(())
-    }
-
-    /// The session to send, logging in when there is none: None for a
-    /// machine without a password. `expired` is the generation of a
-    /// session the machine just turned down; it is dropped if it is still
-    /// the current one, so a request that waited behind another's login
-    /// uses that login's session and does not log in again. One login at
-    /// a time; it ends when the machine is removed.
+    /// The session to send ([`SignIn::session`]), unless the machine is
+    /// removed or replaced while waiting for it.
     async fn session(
         &self,
         closed: &mut watch::Receiver<bool>,
         expired: Option<u64>,
     ) -> Result<Option<Arc<Session>>, LoginError> {
-        let Credential::Password { password, state } = &self.credential else {
+        if !self.sign_in.has_password() {
             return Ok(None);
-        };
-        let mut st = tokio::select! {
+        }
+        tokio::select! {
             biased;
-            () = wait_closed(closed) => return Err(LoginError::Removed),
-            st = state.lock() => st,
-        };
-        if let Some(g) = expired {
-            if st.session.as_ref().is_some_and(|s| s.generation == g) {
-                // At most one such login per `login_retry_delay`.
-                if st
-                    .last_relogin
-                    .is_some_and(|at| at.elapsed() < self.login_retry_delay)
-                {
-                    return Err(LoginError::TooSoon);
-                }
-                st.session = None;
-                st.last_relogin = Some(Instant::now());
-            }
-        }
-        if let Some(s) = &st.session {
-            return Ok(Some(s.clone()));
-        }
-        if let Some((at, why)) = &st.refused {
-            if at.elapsed() < self.login_retry_delay {
-                return Err(LoginError::Refused(why.clone()));
-            }
-        }
-        let logged_in = tokio::select! {
-            biased;
-            () = wait_closed(closed) => return Err(LoginError::Removed),
-            r = self.login(password) => r,
-        };
-        match logged_in {
-            Ok((cookie, xsrf)) => {
-                st.generation += 1;
-                let session = Arc::new(Session {
-                    generation: st.generation,
-                    created: Instant::now(),
-                    cookie,
-                    xsrf,
-                    accepted: AtomicBool::new(false),
-                });
-                st.session = Some(session.clone());
-                Ok(Some(session))
-            }
-            Err(e) => {
-                if let LoginError::Refused(why) = &e {
-                    st.refused = Some((Instant::now(), why.clone()));
-                }
-                Err(e)
-            }
-        }
-    }
-
-    /// Logs in as `jupyter_server` 2.x has it: `GET login` sets the
-    /// `_xsrf` cookie, and `POST login` with the password and that token
-    /// in the form answers a 302 with the login cookie. Neither response
-    /// reaches the page.
-    async fn login(&self, password: &str) -> Result<(HeaderValue, HeaderValue), LoginError> {
-        let url = self
-            .base
-            .join("login")
-            .map_err(|e| LoginError::Unreachable(e.to_string()))?;
-        let mut jar = Jar::default();
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            HeaderName::from_static("ganymede-client"),
-            HeaderValue::from_static(CLIENT_HEADER.1),
-        );
-        let page = self
-            .login_send(self.http.get(url.clone()).headers(headers.clone()))
-            .await?;
-        jar.absorb(page.headers());
-        let no_login = || {
-            LoginError::Refused(format!(
-                "machine {} does not offer a password login at {}",
-                self.id,
-                url.path()
-            ))
-        };
-        let xsrf = match jar.get("_xsrf") {
-            Some(x) if page.status() == reqwest::StatusCode::OK => x.to_string(),
-            _ => return Err(no_login()),
-        };
-        drop(page);
-        headers.insert(
-            reqwest::header::CONTENT_TYPE,
-            HeaderValue::from_static("application/x-www-form-urlencoded"),
-        );
-        headers.insert(
-            reqwest::header::COOKIE,
-            jar.header().map_err(|_| no_login())?,
-        );
-        let body = format!(
-            "password={}&_xsrf={}",
-            form_encode(password),
-            form_encode(&xsrf)
-        );
-        let done = self
-            .login_send(self.http.post(url.clone()).headers(headers).body(body))
-            .await?;
-        jar.absorb(done.headers());
-        // A 302 that sets a cookie besides `_xsrf` is the login; the
-        // form again (200), or 401 or 403, is the machine saying no.
-        let granted = done.status().is_redirection() && jar.0.keys().any(|n| n != "_xsrf");
-        drop(done);
-        if !granted {
-            return Err(LoginError::Refused(format!(
-                "machine {} refused the password",
-                self.id
-            )));
-        }
-        let cookie = jar.header().map_err(|_| no_login())?;
-        let mut xsrf =
-            HeaderValue::from_str(jar.get("_xsrf").unwrap_or(&xsrf)).map_err(|_| no_login())?;
-        xsrf.set_sensitive(true);
-        Ok((cookie, xsrf))
-    }
-
-    /// Sends a login request within the machine's response timeout.
-    async fn login_send(
-        &self,
-        req: reqwest::RequestBuilder,
-    ) -> Result<reqwest::Response, LoginError> {
-        match tokio::time::timeout(self.response_timeout, req.send()).await {
-            Err(_) => Err(LoginError::TimedOut(format!(
-                "machine {} did not answer within {} seconds",
-                self.id,
-                self.response_timeout.as_secs().max(1)
-            ))),
-            Ok(Err(e)) => Err(LoginError::Unreachable(format!(
-                "machine {} is unreachable: {}",
-                self.id,
-                describe(e)
-            ))),
-            Ok(Ok(r)) => Ok(r),
+            () = wait_closed(closed) => Err(LoginError::Removed),
+            session = self.sign_in.session(expired) => session,
         }
     }
 
     fn login_failed(&self, e: LoginError) -> ForwardError {
         match e {
             LoginError::Removed => self.removed(),
-            LoginError::Refused(m) | LoginError::Unreachable(m) => ForwardError::Unreachable(m),
+            LoginError::Refused(m) | LoginError::Denied(m) | LoginError::Unreachable(m) => {
+                ForwardError::Unreachable(m)
+            }
             LoginError::TooSoon => ForwardError::Unreachable(format!(
                 "machine {} turned the session down again",
                 self.id
             )),
             LoginError::TimedOut(m) => ForwardError::TimedOut(m),
         }
-    }
-
-    /// Whether a response says the session it was sent with is over: 401
-    /// or 403, or a redirect to this machine's `login`.
-    fn turned_down(&self, status: reqwest::StatusCode, headers: &HeaderMap) -> bool {
-        if matches!(status.as_u16(), 401 | 403) {
-            return true;
-        }
-        status.is_redirection()
-            && headers
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|l| self.base.join(l).ok())
-                .is_some_and(|l| {
-                    l.host_str() == self.base.host_str()
-                        && l.port_or_known_default() == self.base.port_or_known_default()
-                        && l.path() == format!("{}login", self.base.path())
-                })
-    }
-
-    /// Whether a session the machine turned down is over, so that another
-    /// login may help: one it accepted before, or one that never worked but
-    /// is older than the login retry delay. A fresh one that never worked is
-    /// not helped by another login (and a machine that denies every session
-    /// would be logged in to for every request).
-    fn may_relogin(&self, s: &Session) -> bool {
-        s.accepted.load(Ordering::Relaxed) || s.created.elapsed() >= self.login_retry_delay
     }
 
     /// Sends the page's request to the machine: `rest` is a path that
@@ -873,9 +619,14 @@ impl Machine {
                 .await
                 .map_err(|e| self.login_failed(e))?;
             let mut out = page.clone();
-            self.credentials(&mut out, session.as_deref())
+            self.sign_in
+                .credentials(&mut out, session.as_deref())
                 .map_err(ForwardError::Unreachable)?;
-            let mut req = self.http.request(method.clone(), url.clone()).headers(out);
+            let mut req = self
+                .sign_in
+                .http
+                .request(method.clone(), url.clone())
+                .headers(out);
             if !body.is_empty() {
                 req = req.body(body.clone());
             }
@@ -883,14 +634,14 @@ impl Machine {
             let sent = tokio::select! {
                 biased;
                 () = wait_closed(&mut closed) => return Err(self.removed()),
-                sent = tokio::time::timeout(self.response_timeout, req.send()) => sent,
+                sent = tokio::time::timeout(self.sign_in.response_timeout, req.send()) => sent,
             };
             let resp = sent
                 .map_err(|_| {
                     ForwardError::TimedOut(format!(
                         "machine {} did not answer within {} seconds",
                         self.id,
-                        self.response_timeout.as_secs().max(1)
+                        self.sign_in.response_timeout.as_secs().max(1)
                     ))
                 })?
                 .map_err(|e| {
@@ -901,12 +652,12 @@ impl Machine {
                     ))
                 })?;
             if let Some(s) = &session {
-                if !self.turned_down(resp.status(), resp.headers()) {
+                if !self.sign_in.turned_down(resp.status(), resp.headers()) {
                     s.accepted.store(true, Ordering::Relaxed);
                 // Only a session that has worked, or has had its time to, is
                 // over: a fresh one that never worked is not helped by
                 // another login.
-                } else if !again && self.may_relogin(s) {
+                } else if !again && self.sign_in.may_relogin(s) {
                     again = true;
                     expired = Some(s.generation);
                     match self.session(&mut closed, expired).await {
@@ -919,7 +670,7 @@ impl Machine {
             }
             return Ok(Forwarded {
                 status: resp.status(),
-                headers: sanitize_response(resp.headers(), self.base.path(), mount_prefix),
+                headers: sanitize_response(resp.headers(), self.sign_in.base.path(), mount_prefix),
                 upstream_page_csp: is_page_csp(resp.headers()),
                 body: resp,
                 id: self.id.clone(),
@@ -957,7 +708,7 @@ impl Machine {
                 .into_client_request()
                 .map_err(|e| e.to_string())?;
             let mut creds = HeaderMap::new();
-            self.credentials(&mut creds, session.as_deref())?;
+            self.sign_in.credentials(&mut creds, session.as_deref())?;
             for (name, value) in &creds {
                 req.headers_mut().insert(name.clone(), value.clone());
             }
@@ -980,7 +731,7 @@ impl Machine {
                         resp.status()
                     );
                     let Some(s) = session.as_ref().filter(|s| {
-                        matches!(resp.status().as_u16(), 401 | 403) && self.may_relogin(s)
+                        matches!(resp.status().as_u16(), 401 | 403) && self.sign_in.may_relogin(s)
                     }) else {
                         return Err(handshake);
                     };
@@ -1018,125 +769,6 @@ impl Machine {
     }
 }
 
-// ----- the login's cookies ------------------------------------------------------------
-
-/// The cookies a machine has set: name and value, nothing of their other
-/// attributes but expiry. Not `Debug`.
-#[derive(Default)]
-struct Jar(BTreeMap<String, String>);
-
-impl Jar {
-    fn get(&self, name: &str) -> Option<&str> {
-        self.0.get(name).map(String::as_str)
-    }
-
-    /// Takes every `Set-Cookie` of a response.
-    fn absorb(&mut self, headers: &HeaderMap) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        for v in headers.get_all(reqwest::header::SET_COOKIE) {
-            if let Ok(line) = v.to_str() {
-                self.set(line, now);
-            }
-        }
-    }
-
-    /// One `Set-Cookie` line: stored, or removed when it has expired
-    /// (`Max-Age` of 0 or less, or else an `Expires` that has passed).
-    fn set(&mut self, line: &str, now: i64) {
-        let mut parts = line.split(';');
-        let Some((name, value)) = parts.next().and_then(|p| p.split_once('=')) else {
-            return;
-        };
-        let (name, value) = (name.trim(), value.trim());
-        if name.is_empty() {
-            return;
-        }
-        let (mut max_age, mut expires) = (None, None);
-        for attr in parts {
-            let (k, v) = attr.split_once('=').unwrap_or((attr, ""));
-            match k.trim().to_ascii_lowercase().as_str() {
-                "max-age" => max_age = v.trim().parse::<i64>().ok(),
-                "expires" => expires = http_date(v.trim()),
-                _ => {}
-            }
-        }
-        let gone = match max_age {
-            Some(m) => m <= 0,
-            None => expires.is_some_and(|e| e <= now),
-        };
-        if gone {
-            self.0.remove(name);
-        } else {
-            self.0.insert(name.to_string(), value.to_string());
-        }
-    }
-
-    /// The `Cookie` header value, `name=value; ...`.
-    fn header(&self) -> Result<HeaderValue, ()> {
-        let line = self
-            .0
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("; ");
-        let mut v = HeaderValue::from_str(&line).map_err(|_| ())?;
-        v.set_sensitive(true);
-        Ok(v)
-    }
-}
-
-/// Seconds since the epoch of an HTTP date such as
-/// `Thu, 01 Jan 1970 00:00:00 GMT` (or with dashes), in UTC.
-fn http_date(s: &str) -> Option<i64> {
-    let t: Vec<&str> = s
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .collect();
-    let (day, month, year, h, m, sec) = match t.as_slice() {
-        [_, d, mon, y, h, m, s, ..] => (d, mon, y, h, m, s),
-        _ => return None,
-    };
-    let day: i64 = day.parse().ok()?;
-    let month = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ]
-    .iter()
-    .position(|n| month.to_ascii_lowercase().starts_with(n))? as i64
-        + 1;
-    let mut year: i64 = year.parse().ok()?;
-    if year < 70 {
-        year += 2000;
-    } else if year < 100 {
-        year += 1900;
-    }
-    let (h, m, sec): (i64, i64, i64) = (h.parse().ok()?, m.parse().ok()?, sec.parse().ok()?);
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + h * 3600 + m * 60 + sec)
-}
-
-/// `s` as an `application/x-www-form-urlencoded` value.
-fn form_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'*' | b'-' | b'.' | b'_' => {
-                out.push(b as char)
-            }
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 fn removed_message(id: &str) -> String {
     format!("machine {id} was removed")
 }
@@ -1145,17 +777,6 @@ fn removed_message(id: &str) -> String {
 /// already was.
 async fn wait_closed(closed: &mut watch::Receiver<bool>) {
     let _ = closed.wait_for(|c| *c).await;
-}
-
-/// A transport failure in words, without the URL (the page has it).
-fn describe(e: reqwest::Error) -> String {
-    if e.is_timeout() {
-        "timed out".into()
-    } else if e.is_connect() {
-        "connection failed".into()
-    } else {
-        e.without_url().to_string()
-    }
 }
 
 /// Why a request did not get an answer from the machine.
@@ -1307,6 +928,7 @@ impl Removal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::header::HeaderName;
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
@@ -1662,7 +1284,7 @@ mod tests {
         assert!(m.remove("mini"));
         assert!(!m.remove("mini"));
         assert!(m.get("mini").is_none());
-        assert_eq!(m.get("a_b-9").unwrap().base.path(), "/ganymede/");
+        assert_eq!(m.get("a_b-9").unwrap().sign_in.base.path(), "/ganymede/");
     }
 
     #[test]
@@ -1683,54 +1305,10 @@ mod tests {
         assert!(e.contains("password"), "{e}");
         assert!(m.ids().is_empty());
         m.add("b", "http://h/", Some("")).unwrap();
-        assert!(matches!(m.get("b").unwrap().credential, Credential::None));
+        assert!(m.get("b").unwrap().sign_in.token().is_none());
+        assert!(!m.get("b").unwrap().sign_in.has_password());
         m.add_with_password("c", "http://h/", "pw").unwrap();
         assert!(m.add_with_password("a/b", "http://h/", "pw").is_err());
         assert_eq!(m.ids(), ["b", "c"]);
-    }
-
-    #[test]
-    fn the_jar_keeps_cookies_and_honors_expiry() {
-        let mut jar = Jar::default();
-        let now = http_date("Mon, 07 Dec 2026 12:00:00 GMT").unwrap();
-        jar.set("_xsrf=2|a|b|1; Path=/user/alice/; HttpOnly", now);
-        jar.set("username-h-1=\"2|1:0|x\"; Path=/; Max-Age=100", now);
-        jar.set("other=1; Expires=Tue, 08 Dec 2026 12:00:00 GMT", now);
-        jar.set("junk", now);
-        jar.set("=nameless", now);
-        assert_eq!(jar.get("_xsrf"), Some("2|a|b|1"));
-        assert_eq!(
-            jar.header().unwrap().to_str().unwrap(),
-            "_xsrf=2|a|b|1; other=1; username-h-1=\"2|1:0|x\""
-        );
-        // Deleted by Max-Age of 0, by a past Expires, and Max-Age wins.
-        jar.set("other=; Max-Age=0", now);
-        assert_eq!(jar.get("other"), None);
-        jar.set("_xsrf=; Expires=Thu, 01 Jan 1970 00:00:00 GMT", now);
-        assert_eq!(jar.get("_xsrf"), None);
-        jar.set(
-            "a=1; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
-            now,
-        );
-        assert_eq!(jar.get("a"), Some("1"));
-        jar.set("a=1; Max-Age=-1", now);
-        assert_eq!(jar.get("a"), None);
-    }
-
-    #[test]
-    fn http_dates_parse() {
-        assert_eq!(http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
-        assert_eq!(
-            http_date("Sun, 06 Nov 1994 08:49:37 GMT"),
-            Some(784_111_777)
-        );
-        assert_eq!(http_date("Sun, 06-Nov-94 08:49:37 GMT"), Some(784_111_777));
-        assert_eq!(http_date("tomorrow"), None);
-    }
-
-    #[test]
-    fn form_values_are_encoded() {
-        assert_eq!(form_encode("pw"), "pw");
-        assert_eq!(form_encode("a b&c=d+é%"), "a+b%26c%3Dd%2B%C3%A9%25");
     }
 }

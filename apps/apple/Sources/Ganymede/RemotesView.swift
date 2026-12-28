@@ -437,10 +437,13 @@ struct RemoteEditor: View {
                                 .font(.caption)
                                 .foregroundStyle(.red)
                         }
-                        // A password isn't a gateway token: kernels run on a
-                        // remote that takes a token (#706).
-                        if hasDirectURL && !passwordSelected {
-                            Toggle("Run kernels on this remote", isOn: $runsKernels)
+                        if hasDirectURL {
+                            if edited.canRunKernels {
+                                Toggle("Run kernels on this remote", isOn: $runsKernels)
+                            } else if edited.serverURLHasUser {
+                                Text("To run kernels here, take the user name out of the URL.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         Toggle("Show my name in this machine's notebooks", isOn: $sharesName)
                         Toggle("Let this machine's notebooks use this device", isOn: $usesDevice)

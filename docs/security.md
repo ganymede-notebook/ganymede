@@ -431,6 +431,17 @@ password is not tried again for 10 seconds, so a wrong one does not hammer
 the machine, and a session the machine turns down is replaced at most once
 per 10 seconds.
 
+A gateway given a password ([`gateway_password`](reference.md#a-server-that-signs-in-by-password))
+signs in the same way: the session stays in the server process, its
+requests carry the cookies and no `Authorization` header, no redirect is
+followed. Of an error the other server answers, only a JSON body's
+`message` is repeated, with the password and cookies taken out of it. A
+password it refuses is not sent again while the server runs.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 The machine's token is held by the server and is never given to the page.
 A page the machine serves can run only in the sandbox; it can't act as the
 app's UI. A machine you mount is trusted with what the mount sends it: the

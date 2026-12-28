@@ -411,9 +411,9 @@ fn last_lines(text: &str) -> String {
     tail
 }
 
-/// Take tokens out of what the check printed: the ones this server knows,
-/// the ones in its arguments, and any line that sets one, such as a config
-/// file's line quoted by a parse error.
+/// Take tokens and passwords out of what the check printed: the ones this
+/// server knows, the tokens in its arguments, and any line that sets one,
+/// such as a config file's line quoted by a parse error.
 fn redact(text: &str, secrets: &[String], args: &[OsString]) -> String {
     let mut secrets: Vec<String> = secrets.to_vec();
     let mut args = args.iter().map(|a| a.to_string_lossy());
@@ -431,7 +431,7 @@ fn redact(text: &str, secrets: &[String], args: &[OsString]) -> String {
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     text.lines()
         .map(|line| {
-            if quotes_source(line) || sets_token(line) {
+            if quotes_source(line) || sets_secret(line) {
                 return "[line withheld]".to_string();
             }
             secrets
@@ -450,13 +450,16 @@ fn quotes_source(line: &str) -> bool {
         .starts_with('|')
 }
 
-/// Whether `line` gives a value to something named `…token`.
-fn sets_token(line: &str) -> bool {
+/// Whether `line` gives a value to something named `…token` or
+/// `…password`.
+fn sets_secret(line: &str) -> bool {
     let line = line.to_ascii_lowercase();
-    line.match_indices("token").any(|(at, word)| {
-        line[at + word.len()..]
-            .trim_start_matches(['"', '\'', ' '])
-            .starts_with(['=', ':'])
+    ["token", "password"].iter().any(|name| {
+        line.match_indices(name).any(|(at, word)| {
+            line[at + word.len()..]
+                .trim_start_matches(['"', '\'', ' '])
+                .starts_with(['=', ':'])
+        })
     })
 }
 
@@ -578,6 +581,8 @@ mod tests {
                     error: unexpected argument '--token' found\n\
                     3 | token = \"toml-one\"\n\
                     bad mcp_token = 'toml-two'\n\
+                    gateway_password = 'toml-three'\n\
+                    \"gateway_password\": \"json-password\"\n\
                     http://h/?token=query-secret\n\
                     \"gateway_token\": \"json-secret\"";
         let out = redact(said, &secrets, &args);

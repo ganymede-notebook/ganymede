@@ -15,7 +15,10 @@ mod common;
 use async_trait::async_trait;
 use common::temp_data_dir;
 use futures::{SinkExt, StreamExt};
+use ganymede_engine::Engine;
 use ganymede_gateway::mount::Machines;
+use ganymede_gateway::Gateway;
+use ganymede_kernel_host::protocol::content::ReplyStatus;
 use ganymede_kernel_host::testing::{FakeKernel, ReplyOrder};
 use ganymede_kernel_host::{
     in_process, in_process_pair, KernelTransport, Kernelspec, KernelspecSource, LaunchOptions,
@@ -177,6 +180,11 @@ fn start_jupyter(jupyter: &Path, auth: Auth, base_url: &str) -> Jupyter {
 }
 
 fn try_start(jupyter: &Path, auth: Auth, base_url: &str) -> Result<Jupyter, String> {
+    try_start_on(jupyter, auth, base_url, 0)
+}
+
+/// [`try_start`] on `port`; 0 picks one.
+fn try_start_on(jupyter: &Path, auth: Auth, base_url: &str, port: u16) -> Result<Jupyter, String> {
     let root = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     // nbformat writes the signing key there but does not create the dir.
@@ -191,10 +199,10 @@ fn try_start(jupyter: &Path, auth: Auth, base_url: &str) -> Result<Jupyter, Stri
         "server",
         "--no-browser",
         "--allow-root",
-        "--ServerApp.port=0",
         "--ServerApp.port_retries=0",
         "--FileContentsManager.delete_to_trash=False",
     ])
+    .arg(format!("--ServerApp.port={port}"))
     .arg(format!("--IdentityProvider.token={token}"))
     .arg(format!("--ServerApp.base_url={base_url}"))
     // Canonical: on macOS the temp dir is under `/var`, a link to
@@ -636,4 +644,104 @@ async fn a_stock_server_that_refuses_the_password() {
         "{text}"
     );
     assert!(!text.contains("not the password"), "{text}");
+}
+
+// ----- a gateway (#1276) ------------------------------------------------------------
+
+/// The server's kernelspecs through `gateway`, and whether there is a
+/// `python3` to run.
+async fn gateway_has_python(gateway: &Gateway) -> bool {
+    gateway.refresh().await.unwrap();
+    let found = gateway.list().unwrap().iter().any(|s| s.name == "python3");
+    if !found {
+        assert!(
+            !std::env::var("GANYMEDE_E2E_KERNELS")
+                .unwrap_or_default()
+                .split(',')
+                .any(|k| k.trim() == "python3"),
+            "GANYMEDE_E2E_KERNELS wants python3 but the server has no such kernelspec"
+        );
+        eprintln!("skipping: the kernel part, the server has no python3 kernelspec");
+    }
+    found
+}
+
+/// Starts a kernel on the server, runs a cell over its websocket and
+/// shuts it down.
+async fn run_on_the_gateway(gateway: &Arc<Gateway>) {
+    let engine = Engine::builder()
+        .kernelspecs(gateway.clone())
+        .provisioner(gateway.clone())
+        .transports(gateway.clone())
+        .build();
+    let kernel = tokio::time::timeout(WAIT, engine.start("python3"))
+        .await
+        .expect("no kernel in time")
+        .unwrap();
+    for (code, status) in [
+        ("assert 1 + 1 == 2", ReplyStatus::Ok),
+        ("assert 1 + 1 == 3", ReplyStatus::Error),
+    ] {
+        let reply = tokio::time::timeout(WAIT, kernel.execute(code))
+            .await
+            .expect("no reply in time")
+            .unwrap();
+        assert_eq!(reply.status, status, "{code}");
+    }
+    kernel.interrupt().await.unwrap();
+    kernel.shutdown().await.unwrap();
+    assert_eq!(gateway.remote_kernels().await.unwrap().len(), 0);
+}
+
+async fn gateway_scenario(jupyter_bin: &Path, base_url: &str) {
+    let server = start_jupyter(jupyter_bin, Auth::Password, base_url);
+    let gateway = Arc::new(Gateway::with_password(&server.url, PASSWORD).unwrap());
+    let python = gateway_has_python(&gateway).await;
+    if python {
+        run_on_the_gateway(&gateway).await;
+    }
+
+    // The same server again on the same port, with a new cookie secret, so
+    // the session it gave is no longer one.
+    let url = server.url.clone();
+    let port: u16 = url
+        .split(':')
+        .nth(2)
+        .and_then(|p| p.split('/').next())
+        .and_then(|p| p.parse().ok())
+        .expect("a port in the URL");
+    drop(server);
+    let _again = try_start_on(jupyter_bin, Auth::Password, base_url, port)
+        .unwrap_or_else(|log| panic!("the port was taken:\n{log}"));
+    gateway.refresh().await.unwrap();
+    assert!(gateway.status().reachable);
+    if python {
+        run_on_the_gateway(&gateway).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stock_server_as_a_gateway_by_password() {
+    let Some(j) = jupyter() else { return };
+    gateway_scenario(&j, "/").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stock_server_under_a_base_url_as_a_gateway_by_password() {
+    let Some(j) = jupyter() else { return };
+    gateway_scenario(&j, "/user/alice/").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stock_server_that_refuses_a_gateways_password() {
+    let Some(j) = jupyter() else { return };
+    let server = start_jupyter(&j, Auth::Password, "/");
+    let gateway = Gateway::with_password(&server.url, "not the password").unwrap();
+    for _ in 0..2 {
+        gateway.refresh().await.unwrap_err();
+        assert_eq!(
+            gateway.status().error.as_deref(),
+            Some("gateway refused the password")
+        );
+    }
 }

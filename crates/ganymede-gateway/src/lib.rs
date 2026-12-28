@@ -12,7 +12,11 @@
 //! - [`TransportFactory`]: `/api/kernels/{id}/channels` over a websocket,
 //!   speaking `v1.kernel.websocket.jupyter.org` when the remote offers it
 //!   and the legacy JSON framing otherwise.
+//!
+//! The remote server is given a token ([`Gateway::new`]), or logged in to
+//! with a password ([`Gateway::with_password`]).
 
+mod login;
 pub mod mount;
 
 use async_trait::async_trait;
@@ -23,14 +27,17 @@ use ganymede_kernel_host::{
 };
 use ganymede_protocol::ws::{legacy, v1};
 use ganymede_protocol::{Channel, Message};
+use login::{Credential, LoginError, Session, SignIn};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::{self, handshake::client::Response as Handshake};
 
 const V1_PROTOCOL: &str = "v1.kernel.websocket.jupyter.org";
 
@@ -78,16 +85,32 @@ fn brief(body: &str) -> String {
     }
 }
 
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A login's failure, in kernel-host's error type: the messages of a
+/// gateway's sign-in start with `gateway` already.
+fn login_error(e: LoginError) -> Error {
+    let message = match e {
+        LoginError::Refused(m)
+        | LoginError::Denied(m)
+        | LoginError::Unreachable(m)
+        | LoginError::TimedOut(m) => m,
+        // Neither is met where this is called.
+        LoginError::Removed | LoginError::TooSoon => "gateway: not logged in".into(),
+    };
+    Error::Io(std::io::Error::other(message))
+}
+
 /// A remote Jupyter server's kernels.
 pub struct Gateway {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    /// Ends in `/`, so `api/...` joins below any base path.
-    base: reqwest::Url,
-    token: Option<String>,
-    http: reqwest::Client,
+    /// The URL (ending in `/`, so `api/...` joins below any base path), the
+    /// client and the credential, with its session.
+    sign_in: Arc<SignIn>,
     tls: Arc<rustls::ClientConfig>,
     specs: RwLock<Vec<Kernelspec>>,
     /// The last [`Gateway::refresh`]'s outcome.
@@ -121,6 +144,39 @@ impl Gateway {
     /// server on the tailnet may let it in by tailnet identity. No request
     /// is made yet.
     pub fn new(url: &str, token: Option<String>) -> Result<Gateway> {
+        let credential = match token.filter(|t| !t.is_empty()) {
+            Some(t) => Credential::Token(t),
+            None => Credential::None,
+        };
+        Gateway::build(url, credential)
+    }
+
+    /// [`Gateway::new`] for a server that logs in with a password, as a
+    /// stock `jupyter_server` does. It logs in at the server's `login` page
+    /// on the first request, keeps the session cookies in memory only, and
+    /// logs in again, once, when the server says the session has ended. A
+    /// password the server says no to is not sent again by this gateway.
+    /// No redirect is followed. An empty password is an error, and so is
+    /// a URL with a user name in it. No request is made yet.
+    pub fn with_password(url: &str, password: &str) -> Result<Gateway> {
+        if password.is_empty() {
+            return Err(remote("the password must not be empty"));
+        }
+        Gateway::build(url, Credential::Password(password.to_string()))
+    }
+
+    /// The least time between two logins made because the server turned a
+    /// session down, and after a login that gave none, instead of
+    /// [`mount::LOGIN_RETRY_DELAY`]. Set it before the gateway is used.
+    pub fn with_login_retry_delay(mut self, delay: Duration) -> Gateway {
+        let inner = Arc::get_mut(&mut self.inner);
+        if let Some(sign_in) = inner.and_then(|i| Arc::get_mut(&mut i.sign_in)) {
+            sign_in.retry_delay = delay;
+        }
+        self
+    }
+
+    fn build(url: &str, credential: Credential) -> Result<Gateway> {
         let mut base = reqwest::Url::parse(url).map_err(|e| remote(format!("{url}: {e}")))?;
         if !matches!(base.scheme(), "http" | "https") {
             return Err(remote(format!("{url}: not an http or https URL")));
@@ -128,17 +184,28 @@ impl Gateway {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
+        let password = matches!(credential, Credential::Password(_));
+        // reqwest would send it as `Authorization`, which a session never
+        // goes with. The URL is left out: it holds the other password.
+        if password && (!base.username().is_empty() || base.password().is_some()) {
+            return Err(remote("give the URL without a user name or password"));
+        }
         let tls = Arc::new(tls_config()?);
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured((*tls).clone())
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(remote)?;
+        // With a password nothing may follow a redirect: it would take the
+        // cookies and the `_xsrf` header to wherever it points.
+        let mut sign_in = SignIn::new(
+            "gateway".into(),
+            CLIENT_HEADER.1,
+            base,
+            &tls,
+            !password,
+            credential,
+        )
+        .map_err(remote)?;
+        sign_in.refusal_is_final = password;
         Ok(Gateway {
             inner: Arc::new(Inner {
-                base,
-                token: token.filter(|t| !t.is_empty()),
-                http,
+                sign_in: Arc::new(sign_in),
                 tls,
                 specs: RwLock::new(Vec::new()),
                 status: RwLock::new(Status::default()),
@@ -164,7 +231,11 @@ impl Gateway {
             }
             Err(e) => Status {
                 reachable: false,
-                error: Some(self.inner.scrub(&e.to_string())),
+                // Without the `io: ` an `Error::Io` starts with.
+                error: Some(self.inner.scrub(&match e {
+                    Error::Io(e) => e.to_string(),
+                    e => e.to_string(),
+                })),
                 at: Some(std::time::SystemTime::now()),
             },
         };
@@ -181,7 +252,7 @@ impl Gateway {
     /// The gateway's host, for naming it in the API: never the URL's path,
     /// query or token.
     pub fn host(&self) -> &str {
-        self.inner.base.host_str().unwrap_or_default()
+        self.inner.sign_in.base.host_str().unwrap_or_default()
     }
 
     /// The ids of the kernels running on the remote server, whoever
@@ -246,38 +317,147 @@ fn tls_config() -> Result<rustls::ClientConfig> {
 
 impl Inner {
     fn url(&self, path: &str) -> Result<reqwest::Url> {
-        self.base.join(path).map_err(remote)
+        self.sign_in.base.join(path).map_err(remote)
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder> {
-        let mut req = self
-            .http
-            .request(method, self.url(path)?)
-            .header(CLIENT_HEADER.0, CLIENT_HEADER.1);
-        if let Some(t) = &self.token {
-            req = req.header("Authorization", format!("token {t}"));
+    /// The session to send. The only way here to one, so that no login is
+    /// dropped with the request it was for.
+    async fn session(
+        &self,
+        expired: Option<u64>,
+    ) -> std::result::Result<Option<Arc<Session>>, LoginError> {
+        self.sign_in.session_to_the_end(expired).await
+    }
+
+    /// Sends a request with the credentials, logging in first with a
+    /// password. When the server turns the session down and another login
+    /// may help ([`SignIn::may_relogin`]), logs in and sends it once more.
+    /// Anything but a success is an error.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<reqwest::Response> {
+        let url = self.url(path)?;
+        let mut expired = None;
+        loop {
+            let session = self
+                .sign_in
+                .session_to_the_end(expired)
+                .await
+                .map_err(login_error)?;
+            let mut headers = reqwest::header::HeaderMap::new();
+            self.sign_in
+                .credentials(&mut headers, session.as_deref())
+                .map_err(remote)?;
+            let mut req = self
+                .sign_in
+                .http
+                .request(method.clone(), url.clone())
+                .headers(headers);
+            if let Some(body) = body {
+                req = req.json(body);
+            }
+            let resp = req.send().await.map_err(|e| remote(causes(&e)))?;
+            if let Some(s) = &session {
+                if !self.sign_in.turned_down(resp.status(), resp.headers()) {
+                    s.accepted.store(true, Ordering::Relaxed);
+                } else if expired.is_none() && self.sign_in.may_relogin(s) {
+                    expired = Some(s.generation);
+                    match self.session(expired).await {
+                        Ok(_) => continue,
+                        // The server's own answer, as it would have been.
+                        Err(LoginError::TooSoon) => {}
+                        Err(e) => return Err(login_error(e)),
+                    }
+                }
+            }
+            return self.successful(resp).await;
         }
-        Ok(req)
     }
 
-    async fn send(&self, req: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let resp = req.send().await.map_err(|e| remote(causes(&e)))?;
+    /// `resp`, or the error it is. With a password only a JSON body's
+    /// `message` is repeated: any other body may hold the session in a form
+    /// [`SignIn::scrub`] doesn't know.
+    async fn successful(&self, resp: reqwest::Response) -> Result<reqwest::Response> {
         let status = resp.status();
         if status.is_success() {
             return Ok(resp);
         }
         let url = resp.url().path().to_string();
+        if self.sign_in.has_password() && self.sign_in.sent_to_login(status, resp.headers()) {
+            return Err(remote(format!(
+                "{url}: {status}, redirected to the login page"
+            )));
+        }
         let body = resp.text().await.unwrap_or_default();
-        let reason = serde_json::from_str::<Value>(&body)
+        let message = serde_json::from_str::<Value>(&body)
             .ok()
-            .and_then(|v| v.get("message").and_then(Value::as_str).map(String::from))
-            .unwrap_or(body);
-        Err(remote(format!("{url}: {status} {}", brief(&reason))))
+            .and_then(|v| v.get("message").and_then(Value::as_str).map(String::from));
+        if !self.sign_in.has_password() {
+            let reason = message.unwrap_or(body);
+            return Err(remote(format!("{url}: {status} {}", brief(&reason))));
+        }
+        // Before it is cut, so no secret is cut in two and then missed.
+        let reason = brief(&self.sign_in.scrub(&message.unwrap_or_default()));
+        let space = if reason.is_empty() { "" } else { " " };
+        Err(remote(format!("{url}: {status}{space}{reason}")))
     }
 
     async fn get(&self, path: &str) -> Result<Value> {
-        let resp = self.send(self.request(reqwest::Method::GET, path)?).await?;
+        let resp = self.send(reqwest::Method::GET, path, None).await?;
         resp.json().await.map_err(remote)
+    }
+
+    /// The websocket handshake at `url`, with the credentials; a session it
+    /// turns down is replaced once, as in [`Inner::send`].
+    async fn open_socket(&self, url: &reqwest::Url) -> Result<(Socket, Handshake)> {
+        let sign_in = &self.sign_in;
+        let mut expired = None;
+        loop {
+            let session = sign_in
+                .session_to_the_end(expired)
+                .await
+                .map_err(login_error)?;
+            let mut req = url.as_str().into_client_request().map_err(remote)?;
+            let mut headers = reqwest::header::HeaderMap::new();
+            sign_in
+                .credentials(&mut headers, session.as_deref())
+                .map_err(remote)?;
+            headers.insert(
+                "Sec-WebSocket-Protocol",
+                HeaderValue::from_static(V1_PROTOCOL),
+            );
+            req.headers_mut().extend(headers);
+            let connector = tokio_tungstenite::Connector::Rustls(self.tls.clone());
+            let opened =
+                tokio_tungstenite::connect_async_tls_with_config(req, None, true, Some(connector))
+                    .await;
+            match (opened, &session) {
+                (Ok(open), session) => {
+                    if let Some(s) = session {
+                        s.accepted.store(true, Ordering::Relaxed);
+                    }
+                    return Ok(open);
+                }
+                (Err(tungstenite::Error::Http(resp)), Some(s))
+                    if expired.is_none()
+                        && sign_in.turned_down(resp.status(), resp.headers())
+                        && sign_in.may_relogin(s) =>
+                {
+                    expired = Some(s.generation);
+                    match self.session(expired).await {
+                        Ok(_) => {}
+                        Err(LoginError::TooSoon) => {
+                            return Err(remote(tungstenite::Error::Http(resp)))
+                        }
+                        Err(e) => return Err(login_error(e)),
+                    }
+                }
+                (Err(e), _) => return Err(remote(e)),
+            }
+        }
     }
 
     /// The remote kernelspecs, each marked as the gateway's.
@@ -305,14 +485,17 @@ impl Inner {
     }
 
     /// `text` with the gateway's URL and token taken out: the API reports a
-    /// failed refresh's error, and neither belongs in it.
+    /// failed refresh's error, and neither belongs in it. A password and
+    /// its cookies are taken out of what the server says, where it is read
+    /// ([`SignIn::scrub`]).
     fn scrub(&self, text: &str) -> String {
         let mut out = text.to_string();
-        let mut secrets = vec![self.base.as_str().trim_end_matches('/')];
-        if self.base.path() != "/" {
-            secrets.push(self.base.path().trim_end_matches('/'));
+        let base = &self.sign_in.base;
+        let mut secrets = vec![base.as_str().trim_end_matches('/')];
+        if base.path() != "/" {
+            secrets.push(base.path().trim_end_matches('/'));
         }
-        if let Some(t) = &self.token {
+        if let Some(t) = self.sign_in.token() {
             secrets.push(t);
         }
         for secret in secrets {
@@ -329,11 +512,12 @@ impl Provisioner for Gateway {
     async fn launch(&self, spec: &Kernelspec, _opts: LaunchOptions) -> Result<LaunchedKernel> {
         // The remote server has its own root and environment, so the
         // local cwd and env don't apply there.
-        let req = self
+        let body = serde_json::json!({ "name": spec.name });
+        let resp = self
             .inner
-            .request(reqwest::Method::POST, "api/kernels")?
-            .json(&serde_json::json!({ "name": spec.name }));
-        let model: Value = self.inner.send(req).await?.json().await.map_err(remote)?;
+            .send(reqwest::Method::POST, "api/kernels", Some(&body))
+            .await?;
+        let model: Value = resp.json().await.map_err(remote)?;
         let id = model
             .get("id")
             .and_then(Value::as_str)
@@ -393,21 +577,20 @@ impl KernelProcess for RemoteKernel {
     }
 
     async fn interrupt(&self) -> Result<()> {
-        let req = self
-            .inner
-            .request(reqwest::Method::POST, &self.path("/interrupt"))?;
-        self.inner.send(req).await.map(drop)
+        self.inner
+            .send(reqwest::Method::POST, &self.path("/interrupt"), None)
+            .await
+            .map(drop)
     }
 
     async fn kill(&self) -> Result<()> {
         if !*self.alive.borrow() {
             return Ok(());
         }
-        let req = self
-            .inner
-            .request(reqwest::Method::DELETE, &self.path(""))?;
         // Still alive on failure, so dropping the handle tries again.
-        self.inner.send(req).await?;
+        self.inner
+            .send(reqwest::Method::DELETE, &self.path(""), None)
+            .await?;
         let _ = self.alive_tx.send(false);
         Ok(())
     }
@@ -433,12 +616,10 @@ impl KernelProcess for RemoteKernel {
             return;
         };
         let _ = self.alive_tx.send(false);
-        if let Ok(req) = self.inner.request(reqwest::Method::DELETE, &self.path("")) {
-            let inner = self.inner.clone();
-            handle.spawn(async move {
-                let _ = inner.send(req).await;
-            });
-        }
+        let (inner, path) = (self.inner.clone(), self.path(""));
+        handle.spawn(async move {
+            let _ = inner.send(reqwest::Method::DELETE, &path, None).await;
+        });
     }
 }
 
@@ -474,22 +655,7 @@ impl TransportFactory for Gateway {
             .map_err(|_| remote("cannot make a websocket URL"))?;
         url.query_pairs_mut()
             .append_pair("session_id", &uuid::Uuid::new_v4().to_string());
-        let mut req = url.as_str().into_client_request().map_err(remote)?;
-        let headers = req.headers_mut();
-        headers.insert(
-            "Sec-WebSocket-Protocol",
-            HeaderValue::from_static(V1_PROTOCOL),
-        );
-        headers.insert(CLIENT_HEADER.0, HeaderValue::from_static(CLIENT_HEADER.1));
-        if let Some(t) = &self.inner.token {
-            let value = HeaderValue::from_str(&format!("token {t}")).map_err(remote)?;
-            headers.insert("Authorization", value);
-        }
-        let connector = tokio_tungstenite::Connector::Rustls(self.inner.tls.clone());
-        let (ws, resp) =
-            tokio_tungstenite::connect_async_tls_with_config(req, None, true, Some(connector))
-                .await
-                .map_err(remote)?;
+        let (ws, resp) = self.inner.open_socket(&url).await?;
         let v1 = resp
             .headers()
             .get("Sec-WebSocket-Protocol")

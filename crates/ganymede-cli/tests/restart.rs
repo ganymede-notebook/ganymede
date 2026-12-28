@@ -1263,27 +1263,29 @@ fn a_restart_attaches_to_no_other_server() {
     }
 }
 
-/// A refusal repeats neither the MCP token nor the gateway's, whatever the
-/// new program prints.
+/// A refusal repeats neither the MCP token nor the gateway's token or
+/// password, whatever the new program prints.
 #[test]
 fn a_refusal_repeats_no_configured_token() {
     let rt = runtime();
     let (mcp, gateway) = ("mcp-5ecret-value", "gw-5ecret-value");
-    let (_config_dir, config) = config_file(&format!(
-        "mcp_token = \"{mcp}\"\ngateway_token = \"{gateway}\"\n"
-    ));
-    let (_dir, program) = installed_copy();
-    let s = Server::start(Some(&program), &["--config", config.to_str().unwrap()]);
-    rt.block_on(async {
-        replace_with(
-            &program,
-            &format!("#!/bin/sh\necho \"boom {mcp} {gateway}\" >&2\nexit 1\n"),
-        );
-        let (status, refused) = s.post("api/server/restart", json!({})).await;
-        assert_eq!(status, 422, "{refused}");
-        let message = refused["message"].as_str().unwrap();
-        assert!(message.contains("boom [token] [token]"), "{message}");
-    });
+    // A server takes only one of the gateway's two.
+    for key in ["gateway_token", "gateway_password"] {
+        let (_config_dir, config) =
+            config_file(&format!("mcp_token = \"{mcp}\"\n{key} = \"{gateway}\"\n"));
+        let (_dir, program) = installed_copy();
+        let s = Server::start(Some(&program), &["--config", config.to_str().unwrap()]);
+        rt.block_on(async {
+            replace_with(
+                &program,
+                &format!("#!/bin/sh\necho \"boom {mcp} {gateway}\" >&2\nexit 1\n"),
+            );
+            let (status, refused) = s.post("api/server/restart", json!({})).await;
+            assert_eq!(status, 422, "{key}: {refused}");
+            let message = refused["message"].as_str().unwrap();
+            assert!(message.contains("boom [token] [token]"), "{key}: {message}");
+        });
+    }
 }
 
 /// A new server that exits on its arguments ends the kernels handed to it.

@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{Map, Value as JsonValue};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::config::Config;
+use crate::config::{Config, ParseError};
 use crate::serve::{find_default_config, ganymede_config_dir, DEFAULT_CONFIG_FILE};
 
 /// The config file [`read`] and [`set`] use: [`DEFAULT_CONFIG_FILE`] in
@@ -104,6 +104,7 @@ fn read_in(path: &Path, legacy_dir: Option<&Path>) -> Result<Map<String, JsonVal
         Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
     };
     let table = toml::from_str::<toml::Table>(&text)
+        .map_err(|e| ParseError::new(&text, e.message(), e.span()))
         .with_context(|| format!("reading {}", file.display()))?;
     Ok(table.into_iter().map(|(k, v)| (k, to_json(&v))).collect())
 }
@@ -156,6 +157,7 @@ fn apply_to(text: &str, patch: &JsonValue, what: &str) -> Result<String> {
     };
     let mut doc: DocumentMut = text
         .parse()
+        .map_err(|e: toml_edit::TomlError| ParseError::new(text, e.message(), e.span()))
         .with_context(|| format!("reading {what} as TOML"))?;
     let had_root_values = !doc.as_table().get_values().is_empty();
     let had_leading_blank = text.starts_with('\n') || text.starts_with("\r\n");
@@ -729,6 +731,27 @@ edit_self = false
                 .starts_with("the change would make the config invalid: TOML parse error"),
             "{err:#}"
         );
+    }
+
+    /// Reading the settings, and changing them, say where a mistake is
+    /// without the line, which may set a password.
+    #[test]
+    fn an_error_quotes_no_password() {
+        let line = "gateway_password = hunter2-sekrit\n";
+        let (dir, _) = temp_file(line);
+        let errors = [
+            read(Some(dir.path())).unwrap_err(),
+            set(Some(dir.path()), &json!({"port": 1})).unwrap_err(),
+            apply("", &json!({"gateway_password": 1234})).unwrap_err(),
+        ];
+        for err in errors {
+            for shown in [format!("{err:#}"), format!("{err:?}")] {
+                assert!(shown.contains("TOML parse error at line 1"), "{shown}");
+                for value in ["hunter2", "sekrit", "1234"] {
+                    assert!(!shown.contains(value), "{shown}");
+                }
+            }
+        }
     }
 
     #[test]

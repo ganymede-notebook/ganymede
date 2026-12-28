@@ -777,3 +777,11 @@ the remote kernel ids. Start, interrupt and shutdown go over the remote
 REST API, a restart is a new remote kernel, and channels use its
 websocket. TLS is rustls with the platform's trust store. The server
 does the same for `gateway_url`; see [Gateway](reference.md#gateway).
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+`Gateway::with_password(url, password)` is the same for a server that logs
+in with a password, as a stock `jupyter_server` does; see [A server that
+signs in by password](reference.md#a-server-that-signs-in-by-password).

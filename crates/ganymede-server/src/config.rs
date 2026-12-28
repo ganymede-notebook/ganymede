@@ -8,6 +8,78 @@ use std::path::PathBuf;
 
 pub use ganymede_contents::MountSpec;
 
+/// A password from the config, which `Debug` doesn't print.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Password(String);
+
+impl Password {
+    /// The password itself, to send.
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for Password {
+    fn from(password: &str) -> Password {
+        Password(password.to_string())
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(..)")
+    }
+}
+
+/// Why a config file doesn't parse: where, and what is wrong. It quotes
+/// neither the line nor a value of the wrong type, unlike the TOML crates'
+/// own errors, since either may be a password or a token. A name that is
+/// refused, such as a mount's, is still said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError(String);
+
+impl ParseError {
+    pub(crate) fn new(
+        text: &str,
+        message: &str,
+        span: Option<std::ops::Range<usize>>,
+    ) -> ParseError {
+        let message = without_value(message);
+        let before = span.and_then(|s| text.get(..s.start));
+        ParseError(match before {
+            Some(before) => {
+                let line = before.matches('\n').count() + 1;
+                let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+                format!("TOML parse error at line {line}, column {column}: {message}")
+            }
+            None => format!("TOML parse error: {message}"),
+        })
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// serde's "invalid type: integer `1234`, expected a string" without the
+/// value.
+fn without_value(message: &str) -> String {
+    let found = ["invalid type: ", "invalid value: "]
+        .iter()
+        .any(|p| message.starts_with(p));
+    match (message.find(['`', '"']), message.rfind(", expected ")) {
+        (Some(value), Some(expected)) if found && value < expected => {
+            format!("{}{}", message[..value].trim_end(), &message[expected..])
+        }
+        _ => message.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RawConfig")]
 pub struct Config {
@@ -90,6 +162,11 @@ pub struct Config {
     pub gateway_url: Option<String>,
     /// The gateway server's token (`GatewayClient.auth_token`).
     pub gateway_token: Option<String>,
+    /// The gateway server's password, for one that logs in with a password
+    /// (a stock `jupyter_server`) and not a token. Not with
+    /// `gateway_token`. Only from the config file or an embedding app's
+    /// JSON: there is no flag or environment variable for it.
+    pub gateway_password: Option<Password>,
     /// What to call the gateway in `/api/kernelspecs`, such as the
     /// machine's name. Defaults to the host in `gateway_url`; the URL's
     /// path, query and token are never reported.
@@ -341,6 +418,7 @@ struct RawConfig {
     kernel_restart_limit: u32,
     gateway_url: Option<String>,
     gateway_token: Option<String>,
+    gateway_password: Option<Password>,
     gateway_name: Option<String>,
     startup_timeout_secs: u64,
     quiet: bool,
@@ -391,6 +469,7 @@ impl Default for RawConfig {
             kernel_restart_limit: 5,
             gateway_url: None,
             gateway_token: None,
+            gateway_password: None,
             gateway_name: None,
             startup_timeout_secs: 60,
             quiet: false,
@@ -458,6 +537,7 @@ impl TryFrom<RawConfig> for Config {
             kernel_restart_limit: raw.kernel_restart_limit,
             gateway_url: raw.gateway_url,
             gateway_token: raw.gateway_token,
+            gateway_password: raw.gateway_password,
             gateway_name: raw.gateway_name,
             startup_timeout_secs: raw.startup_timeout_secs,
             quiet: raw.quiet,
@@ -516,6 +596,7 @@ impl Default for Config {
             kernel_restart_limit: 5,
             gateway_url: None,
             gateway_token: None,
+            gateway_password: None,
             gateway_name: None,
             startup_timeout_secs: 60,
             quiet: false,
@@ -547,8 +628,8 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(text)
+    pub fn from_toml(text: &str) -> Result<Self, ParseError> {
+        toml::from_str(text).map_err(|e| ParseError::new(text, e.message(), e.span()))
     }
 
     /// Sets the server's role (`--role`), and with it the background
@@ -591,6 +672,20 @@ impl Config {
 mod tests {
     use super::{no_usable_home_error, root_is_set, usable_home, usable_home_path, Config};
     use std::path::PathBuf;
+
+    #[test]
+    fn a_gateway_password_is_read_and_not_printed() {
+        let cfg = Config::from_toml("gateway_password = \"pw-sekrit\"\n").unwrap();
+        let json: Config = serde_json::from_str(r#"{"gateway_password": "pw-sekrit"}"#).unwrap();
+        for cfg in [cfg, json] {
+            assert_eq!(
+                cfg.gateway_password.as_ref().map(|p| p.reveal()),
+                Some("pw-sekrit")
+            );
+            assert!(!format!("{cfg:?}").contains("sekrit"));
+        }
+        assert!(Config::from_toml("").unwrap().gateway_password.is_none());
+    }
 
     /// `/mcp` is on for `--role background` when the config file doesn't
     /// decide, off when it says `mcp_enabled = false`, and off for another
@@ -899,6 +994,41 @@ Cross-Origin-Embedder-Policy = "require-corp"
         let err = Config::from_toml("port = 0\ntokn = \"x\"\n").unwrap_err();
         assert!(err.to_string().contains("tokn"), "{err}");
         assert!(Config::from_toml("cull_idle_sec = 30").is_err());
+    }
+
+    #[test]
+    fn a_parse_error_says_where_and_quotes_no_value() {
+        let error = |line: &str| {
+            Config::from_toml(&format!("port = 0\n{line}\n"))
+                .unwrap_err()
+                .to_string()
+        };
+        for (line, says) in [
+            ("gateway_password = hunter2-sekrit", "line 2, column 20: "),
+            (
+                "gateway_password = 12345678",
+                "line 2, column 20: invalid type: integer, expected a string",
+            ),
+            ("gateway_password = \"hunter2-sekrit", "line 2, column "),
+            ("gateway_token = 1234.5678", "invalid type: floating point"),
+            ("port = \"hunter2-sekrit\"", "line 2, column "),
+            ("port = [\"hunter2-sekrit\"", "line "),
+            (
+                "gateway_pasword = \"hunter2-sekrit\"",
+                "unknown field `gateway_pasword`",
+            ),
+            (
+                "startup_timeout_secs = \"hunter2 `a`, expected b\"",
+                "invalid type: string, expected u64",
+            ),
+        ] {
+            let e = error(line);
+            assert!(e.starts_with("TOML parse error at line "), "{e}");
+            assert!(e.contains(says), "{e}");
+            for value in ["hunter2", "sekrit", "1234", "5678"] {
+                assert!(!e.contains(value), "{line}: {e}");
+            }
+        }
     }
 
     #[test]
