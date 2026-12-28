@@ -9,7 +9,9 @@ in a narrow inspector with a long mode label.
 
 - Native panel: `AgentFonts` turns a text style into a font, scaled by the
   size over the style's standard callout size. Button titles grow up to 15
-  points, so the longest fits a card in the Mac's narrowest inspector. Their font is on the
+  points on the Mac, so the longest fits a card in the narrowest inspector. On
+  iPad and iPhone, where they start at 15, they grow to 24, or to the size the
+  system text setting gives if that is larger, and wrap when they must. Their font is on the
   label's text: AppKit ignores one set on the button, but grows the bezel to
   fit its label.
 - Native top bar: one row where it fits, otherwise the model's name over the

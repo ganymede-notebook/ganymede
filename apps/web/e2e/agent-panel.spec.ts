@@ -569,6 +569,15 @@ test('fits a large agent text in the inspector (#1445)', async ({ page }) => {
   expect(list.room + list.padding).toBeGreaterThanOrEqual(list.marker);
 });
 
+test("shortens a long model name, so the meta bar's buttons stay in (#1445)", async ({ page }) => {
+  await fillPanel(page);
+  await panel(page)
+    .locator('.agent-model-label')
+    .evaluate(label => (label.textContent = 'Local server · ' + 'a-long-model-name-'.repeat(6)));
+  expect(await metaRows(page)).toBeLessThanOrEqual(2);
+  expect(await misfitButtons(panel(page))).toEqual([]);
+});
+
 test('keeps the meta bar to two rows with a session badge (#1445)', async ({ page }) => {
   await fillPanel(page);
   await finishFilling(page);
@@ -593,6 +602,19 @@ test.describe('the agent views outside the panel (#1445)', () => {
     await expect(button).toBeVisible();
     expect(await fontSize(button)).toBe('33.28px');
     expect(await misfitButtons(off)).toEqual([]);
+    // Taller than its place, it scrolls from the title down.
+    await page.setViewportSize({ width: 1280, height: 420 });
+    const reach = await off.evaluate(view => {
+      view.scrollTop = 0;
+      const title = view.querySelector('.agent-disabled-title')!.getBoundingClientRect();
+      return {
+        over: view.scrollHeight - view.clientHeight,
+        top: title.top - view.getBoundingClientRect().top,
+      };
+    });
+    expect(reach.over).toBeGreaterThan(0);
+    expect(reach.top).toBeGreaterThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     let release = () => {};
     const held = new Promise<void>(resolve => (release = resolve));

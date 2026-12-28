@@ -475,16 +475,19 @@ struct CodeFontSettings: View {
     }
 
     private var agentSizeBinding: Binding<Double> {
-        Binding(
-            get: {
-                #if os(macOS)
-                setting.agentSize ?? AgentFonts.startingSize
-                #else
-                setting.agentSize ?? AgentFonts.startingSize()
-                #endif
-            },
-            set: { setting.agentSize = $0 }
-        )
+        #if os(macOS)
+        $setting.agentSize.starting(at: AgentFonts.startingSize)
+        #else
+        $setting.agentSize.starting(at: AgentFonts.startingSize())
+        #endif
+    }
+}
+
+extension Binding where Value == Double? {
+    /// A stepper's value for a size that may be unset: the first step counts
+    /// from `size` and sets it.
+    func starting(at size: Double) -> Binding<Double> {
+        Binding<Double>(get: { wrappedValue ?? size }, set: { wrappedValue = $0 })
     }
 }
 

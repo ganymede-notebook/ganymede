@@ -364,7 +364,14 @@ The page fetches only the font you pick.
 Settings > Markdown font sets the font of text cells: System, Serif (the
 font of pages from `ganymede nb publish`), or Monospace (the code font).
 
-Both choices stay in this browser (`ganymede-ui:code-font` in local
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Settings > Agent text sets the size of the text in the agent panel. Clear
+the field to go back to the default.
+
+These choices stay in this browser (`ganymede-ui:code-font` in local
 storage); the Mac and iPad apps keep their own, in their Settings.
 
 ### Offline SQL

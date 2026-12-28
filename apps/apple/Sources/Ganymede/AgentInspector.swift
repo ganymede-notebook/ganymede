@@ -827,9 +827,9 @@ struct AgentInspectorView: View {
                         allowSessionButton(approval, title: sessionTitle)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        allowOnceButton(approval)
-                        allowSessionButton(approval, title: sessionTitle)
-                        declineButton(approval)
+                        allowOnceButton(approval, wraps: true)
+                        allowSessionButton(approval, title: sessionTitle, wraps: true)
+                        declineButton(approval, wraps: true)
                     }
                 }
             } else {
@@ -839,8 +839,8 @@ struct AgentInspectorView: View {
                         declineButton(approval)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        allowOnceButton(approval)
-                        declineButton(approval)
+                        allowOnceButton(approval, wraps: true)
+                        declineButton(approval, wraps: true)
                     }
                 }
             }
@@ -857,7 +857,9 @@ struct AgentInspectorView: View {
         )
     }
 
-    private func allowOnceButton(_ approval: AgentPendingApproval) -> some View {
+    /// `wraps` is for the last arrangement `ViewThatFits` has: a title too
+    /// long even for its own row takes two lines instead of overflowing.
+    private func allowOnceButton(_ approval: AgentPendingApproval, wraps: Bool = false) -> some View {
         Button {
             send(.approve(id: approval.id, decision: .allowOnce))
         } label: {
@@ -865,11 +867,13 @@ struct AgentInspectorView: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(fonts.controlSize(.small))
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .lineLimit(wraps ? nil : 1)
+        .fixedSize(horizontal: !wraps, vertical: wraps)
     }
 
-    private func allowSessionButton(_ approval: AgentPendingApproval, title: String) -> some View {
+    private func allowSessionButton(
+        _ approval: AgentPendingApproval, title: String, wraps: Bool = false
+    ) -> some View {
         Button {
             send(.approve(id: approval.id, decision: .allowSession))
         } label: {
@@ -877,11 +881,11 @@ struct AgentInspectorView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.small))
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .lineLimit(wraps ? nil : 1)
+        .fixedSize(horizontal: !wraps, vertical: wraps)
     }
 
-    private func declineButton(_ approval: AgentPendingApproval) -> some View {
+    private func declineButton(_ approval: AgentPendingApproval, wraps: Bool = false) -> some View {
         Button {
             send(.approve(id: approval.id, decision: .deny))
         } label: {
@@ -889,8 +893,8 @@ struct AgentInspectorView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.small))
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .lineLimit(wraps ? nil : 1)
+        .fixedSize(horizontal: !wraps, vertical: wraps)
     }
 
     private func editCard(_ edit: AgentPendingEdit) -> some View {

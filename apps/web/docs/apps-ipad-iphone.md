@@ -337,7 +337,7 @@ Terminals and text files cover the screen.
   zoom the page.
 - **Agent text**: Settings > Appearance sets the size of the reply text in
   the agent panel, and the rest of the panel's text scales with it, the text of most
-  buttons up to 15 points. With no size set, the panel follows the system text
+  buttons up to 24 points, or the system's size if that is larger. With no size set, the panel follows the system text
   size. Once a size is set, it is fixed until you tap Use Default Size.
 
   > **Unreleased.** Available only from a build of `main` (HEAD), not in

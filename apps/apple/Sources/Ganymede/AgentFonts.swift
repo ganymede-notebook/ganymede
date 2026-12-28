@@ -65,37 +65,58 @@ struct AgentFonts: Equatable {
     }
 
     /// A button label's size; nil when no size is set, for the control's own.
-    func buttonPoints(_ style: Font.TextStyle = .subheadline) -> Double? {
-        size == nil ? nil : min(points(style), Self.maxButtonPoints)
+    /// `current` is the style's size with none set; the limit is never below
+    /// it, so a person with large system text doesn't get smaller buttons.
+    func buttonPoints(_ style: Font.TextStyle = .subheadline, current: Double? = nil) -> Double? {
+        guard size != nil else { return nil }
+        return min(points(style), max(Self.maxButtonPoints, current ?? Self.currentPoints(style)))
     }
 
-    /// The largest button text, in points: the longest title still fits a
-    /// card in the Mac's narrowest inspector (`InspectorController.minWidth`).
+    /// The largest button text, in points, from a subheadline of 11 on the
+    /// Mac and 15 on iPad and iPhone. On the Mac the longest title still fits
+    /// a card in the narrowest inspector (`InspectorController.minWidth`);
+    /// on iPad and iPhone a title that doesn't fit wraps.
+    #if os(macOS)
     static let maxButtonPoints = 15.0
+    #else
+    static let maxButtonPoints = 24.0
+    #endif
+
+    /// The style's point size at the person's text size, which only iPad and
+    /// iPhone have.
+    private static func currentPoints(_ style: Font.TextStyle) -> Double {
+        #if os(macOS)
+        standardPoints(style)
+        #else
+        Double(UIFont.preferredFont(forTextStyle: platformStyle(style)).pointSize)
+        #endif
+    }
 
     /// The style's point size at the platform's standard text size.
     private static func standardPoints(_ style: Font.TextStyle) -> Double {
-        let platformStyle: PlatformFont.TextStyle
-        switch style {
-        case .largeTitle: platformStyle = .largeTitle
-        case .title: platformStyle = .title1
-        case .title2: platformStyle = .title2
-        case .title3: platformStyle = .title3
-        case .headline: platformStyle = .headline
-        case .subheadline: platformStyle = .subheadline
-        case .callout: platformStyle = .callout
-        case .footnote: platformStyle = .footnote
-        case .caption: platformStyle = .caption1
-        case .caption2: platformStyle = .caption2
-        default: platformStyle = .body
-        }
         #if os(macOS)
-        return Double(NSFont.preferredFont(forTextStyle: platformStyle).pointSize)
+        return Double(NSFont.preferredFont(forTextStyle: platformStyle(style)).pointSize)
         #else
         // `.large` is the standard Dynamic Type size.
         let standard = UITraitCollection(preferredContentSizeCategory: .large)
-        return Double(UIFont.preferredFont(forTextStyle: platformStyle, compatibleWith: standard).pointSize)
+        return Double(UIFont.preferredFont(forTextStyle: platformStyle(style), compatibleWith: standard).pointSize)
         #endif
+    }
+
+    private static func platformStyle(_ style: Font.TextStyle) -> PlatformFont.TextStyle {
+        switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
     }
 }
 

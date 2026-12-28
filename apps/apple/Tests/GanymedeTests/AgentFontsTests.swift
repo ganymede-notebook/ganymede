@@ -70,8 +70,25 @@ final class AgentFontsTests: XCTestCase {
         XCTAssertNil(AgentFonts().buttonPoints())
         let slightly = AgentFonts(size: AgentFonts.defaultSize + 1)
         XCTAssertEqual(slightly.buttonPoints(.caption2), slightly.points(.caption2))
-        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(), 15)
+        let unset = AgentFonts().points(.subheadline)
+        XCTAssertGreaterThan(AgentFonts(size: AgentFonts.defaultSize * 1.25).buttonPoints() ?? 0, unset * 1.2)
+        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(current: unset), AgentFonts.maxButtonPoints)
+        // Large system text: the first step up doesn't shrink the buttons.
+        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(current: 28), min(28, AgentFonts(size: 32).points(.subheadline)))
         XCTAssertLessThan(AgentFonts(size: 8).buttonPoints() ?? 0, AgentFonts().points(.subheadline))
+    }
+
+    func testStepperCountsFromItsStart() {
+        @MainActor final class Setting { var size: Double? }
+        let setting = Setting()
+        let stepper = Binding(get: { setting.size }, set: { setting.size = $0 }).starting(at: 12)
+        XCTAssertEqual(stepper.wrappedValue, 12)
+        XCTAssertNil(setting.size)
+        stepper.wrappedValue += 1
+        XCTAssertEqual(setting.size, 13)
+        XCTAssertEqual(stepper.wrappedValue, 13)
+        setting.size = nil
+        XCTAssertEqual(stepper.wrappedValue, 12)
     }
 
     #if os(macOS)
