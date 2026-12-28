@@ -24,6 +24,7 @@ const { Widget } = await import('@lumino/widgets');
 const { NotebookDocument } = await import('./notebook-document');
 const { maskPython, python } = await import('./python');
 const { COMPLETION_TIMEOUT_MS, toCompletions, toRenameEdits } = await import('./features');
+const { LATE_MS, RESOLVE_WAIT_MS, ServerCompleterModel } = await import('../server-completion');
 const { attachCellProblems } = await import('./cell-problems');
 
 const URI = 'file:///root/.virtual_documents/a.ipynb';
@@ -92,6 +93,29 @@ describe('toCompletions', () => {
     const item = { label: 'sqrt', textEditText: 'math.sqrt' };
     expect(replaces(one(item, about(), defaults))).toEqual([0, 7, 'math.sqrt', 'sqrt']);
     expect(replaces(one({ label: 'sqrt' }, about(), defaults))).toEqual([0, 7, 'sqrt', 'sqrt']);
+  });
+
+  it.each([
+    ['the label', 'data.fr', { label: 'data.frame' }, [0, 7, 'data.frame', 'frame']],
+    ['insertText', 'x = a.b.c', { label: 'c', insertText: 'a.b.cd' }, [4, 9, 'a.b.cd', 'cd']],
+    ['text on its own line only', 'a\nfr', { label: 'a\nfrom' }, [2, 4, 'a\nfrom', 'a\nfrom']],
+    [
+      'text no further than what the server read',
+      '%time data.fr',
+      { label: '%time data.frame' },
+      [11, 13, '%time data.frame', '%time data.frame'],
+    ],
+  ])('starts before the word where %s repeats it', (_, source, item, expected) => {
+    expect(replaces(one(item, ask(`${source}|`)))).toEqual(expected);
+  });
+
+  it('reads a null editRange as none', () => {
+    expect(replaces(one({ label: 'sqrt' }, about(), { editRange: null }))).toEqual([
+      5,
+      7,
+      'sqrt',
+      'sqrt',
+    ]);
   });
 
   it('keeps the server’s order, by sortText and then as sent', () => {
@@ -293,6 +317,8 @@ interface Setup {
   language?: string;
   /** The notebook has no server: the backend is the browser's. */
   none?: boolean;
+  /** Starts no kernel by default. */
+  ensureKernel?: () => Promise<boolean>;
 }
 
 async function setup({
@@ -302,6 +328,7 @@ async function setup({
   ruff = { textDocumentSync: 1 },
   language = 'python',
   none,
+  ensureKernel: start = async () => false,
 }: Setup = {}) {
   const rendermime = createRendermime('', {} as Contents.IManager);
   notebook = createNotebook(rendermime);
@@ -326,10 +353,12 @@ async function setup({
     kernelChanged: new Signal(owner),
   } as unknown as ISessionContext;
   // No kernel could be started: the press completes without one.
-  const ensureKernel = vi.fn(async () => false);
+  const ensureKernel = vi.fn(start);
+  const notify = vi.fn<(message: string) => void>();
   const commands = createCommands(notebook, session);
   const editing = attachEditing(notebook, session, rendermime, commands, {
     ensureKernel,
+    notify,
     servers: () => problems && { backend: () => problems.backend, settling },
   });
   const settling = () => problems!.backend.connecting!();
@@ -369,9 +398,15 @@ async function setup({
     });
     await flush();
   };
+  const cursorAt = (anchor: number, i = last) => view(i).dispatch({ selection: { anchor } });
   return {
     commands,
     ensureKernel,
+    notify,
+    session,
+    model,
+    problems: problems!,
+    cursorAt,
     view,
     tab,
     type,
@@ -389,10 +424,18 @@ const names = () => rows().map(row => row.getAttribute('data-value'));
 const panel = () =>
   completer()?.querySelector<HTMLElement>('.jp-Completer-docpanel:not([style*="none"])')
     ?.textContent ?? null;
-async function choose(name: string) {
+function pick(name: string) {
   const row = rows().find(r => r.getAttribute('data-value') === name)!;
   row.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-  await flush();
+}
+/** Choose it, and give up on a resolve the fake server leaves unanswered. */
+async function choose(name: string) {
+  pick(name);
+  await vi.advanceTimersByTimeAsync(RESOLVE_WAIT_MS);
+}
+function press(key: string) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true });
+  notebook.activeCell!.editor!.host.dispatchEvent(event);
 }
 
 // The completer renders one "page" of items, which has no size without a
@@ -765,20 +808,129 @@ describe('choosing a server’s item', () => {
     expect(text()).toBe('dequ');
   });
 
-  it('inserts nothing if another cell changed since it was asked', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { tab, pyright, text } = await setup({ cells: ['import os', 'x = 1', 'deq'] });
-    await tab();
-    pyright.answer(METHOD, [DEQUE]);
+  const WITHOUT = 'Inserted deque without its import: ';
+
+  it.each([
+    ['another cell changed', () => notebook.widgets[1]!.model.sharedModel.setSource('x = 2')],
+    ['a cell was removed', () => notebook.model!.sharedModel.deleteCell(3)],
+    [
+      'a cell was replaced by one with the same text',
+      () => {
+        notebook.model!.sharedModel.deleteCell(3);
+        notebook.model!.sharedModel.insertCell(3, code('other', 'y = 2'));
+      },
+    ],
+  ])('inserts the name alone, and says so, when %s', async (_, change) => {
+    const cells = ['import os', 'x = 1', 'deq', 'y = 2'];
+    const { tab, pyright, text, notify, cursorAt } = await setup({ cells });
+    notebook.activeCellIndex = 2;
     await flush();
-    notebook.widgets[1]!.model.sharedModel.setSource('x = 2');
+    cursorAt(3, 2);
+    await tab();
+    pyright.answer(METHOD, [{ ...DEQUE, textEdit: { range: range(4, 0, 3), newText: 'deque' } }]);
+    await flush();
+    change();
     await flush();
     await choose('deque');
-    expect([text(0), text(2)]).toEqual(['import os', 'deq']);
-    expect(warn.mock.calls.filter(c => String(c[0]).includes('nothing was inserted'))).toHaveLength(
-      1,
-    );
-    warn.mockRestore();
+    expect([text(0), text(2)]).toEqual(['import os', 'deque']);
+    expect(notify.mock.calls).toEqual([
+      [`${WITHOUT}the notebook changed while the list was open.`],
+    ]);
+  });
+
+  it('inserts nothing, and says so, when its own cell changed', async () => {
+    const { tab, pyright, text, notify } = await setup({ cells: ['import os', 'a = 1\ndeq'] });
+    await tab();
+    pyright.answer(METHOD, [
+      {
+        label: 'deque',
+        additionalTextEdits: [{ range: range(0, 9), newText: '\nfrom collections import deque' }],
+      },
+    ]);
+    await flush();
+    notebook.widgets[1]!.model.sharedModel.updateSource(4, 5, '2');
+    await flush();
+    await choose('deque');
+    expect([text(0), text(1)]).toEqual(['import os', 'a = 2\ndeq']);
+    expect(notify.mock.calls).toEqual([
+      ['Nothing was inserted: the cell changed while the list was open.'],
+    ]);
+  });
+
+  it('moves an edit after the cursor along with what was typed', async () => {
+    const { tab, type, pyright, text, cursorAt } = await setup({ cells: ['deq\nx = 1'] });
+    cursorAt(3);
+    await tab();
+    pyright.answer(METHOD, [
+      { label: 'deque', additionalTextEdits: [{ range: range(1, 4, 5), newText: '2' }] },
+    ]);
+    await flush();
+    await type('u');
+    await choose('deque');
+    expect(text()).toBe('deque\nx = 2');
+  });
+
+  /** An item whose import comes only on resolve, chosen at once. */
+  async function late(cells = ['import os', 'deq'], cursor?: number) {
+    const the = await setup({ cells });
+    if (cursor !== undefined) the.cursorAt(cursor);
+    await the.tab();
+    the.pyright.answer(METHOD, [{ label: 'deque' }]);
+    await flush();
+    expect(the.pyright.of('completionItem/resolve')).toHaveLength(1);
+    pick('deque');
+    await flush();
+    const resolve = async (line: number, character: number) => {
+      the.pyright.answer('completionItem/resolve', {
+        label: 'deque',
+        additionalTextEdits: [{ range: range(line, character), newText: '\nimport b' }],
+      });
+      await flush();
+    };
+    return { ...the, resolve };
+  }
+
+  it('waits for the resolve under way, and takes its import', async () => {
+    const { text, resolve, view, notify } = await late();
+    expect(text()).toBe('deq');
+    await resolve(0, 9);
+    expect([text(0), text(1)]).toEqual(['import os\nimport b', 'deque']);
+    expect(view().state.selection.main.head).toBe(5);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('waits no longer than that, then inserts what there is', async () => {
+    const { text, notify } = await late();
+    await vi.advanceTimersByTimeAsync(RESOLVE_WAIT_MS - 40);
+    expect(text()).toBe('deq');
+    await vi.advanceTimersByTimeAsync(40);
+    expect([text(0), text(1)]).toEqual(['import os', 'deque']);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('leaves the cursor where it went during the wait', async () => {
+    const { text, resolve, view, cursorAt } = await late();
+    cursorAt(0);
+    await resolve(0, 9);
+    expect(text()).toBe('deque');
+    expect(view().state.selection.main.head).toBe(0);
+  });
+
+  it('inserts nothing, and says so, when the cell changed during the wait', async () => {
+    const { text, resolve, type, notify } = await late();
+    await type('x');
+    notebook.widgets[1]!.model.sharedModel.updateSource(0, 1, 'D');
+    await resolve(0, 9);
+    expect([text(0), text(1)]).toEqual(['import os', 'Deqx']);
+    expect(notify.mock.calls[0]![0]).toContain('Nothing was inserted');
+  });
+
+  it('inserts the name alone, and says so, when the import can’t be made', async () => {
+    const { text, resolve, notify } = await late(['deq\nx = 1'], 3);
+    // Below the cursor's word.
+    await resolve(1, 5);
+    expect(text()).toBe('deque\nx = 1');
+    expect(notify.mock.calls).toEqual([[`${WITHOUT}the edit it needs can’t be made.`]]);
   });
 
   it('completes a common prefix without choosing an item', async () => {
@@ -813,6 +965,296 @@ describe('choosing a server’s item', () => {
     // Text, whatever it holds.
     expect(panel()).toBe('<img src=x>');
     expect(completer()!.querySelector('img')).toBeNull();
+  });
+});
+
+describe('the list', () => {
+  const PATHS = ['PurePath', 'PurePosixPath', 'PureWindowsPath'];
+  async function pathlib() {
+    const the = await setup({ cells: ['import pathlib', 'PureP'] });
+    await the.tab();
+    the.pyright.answer(
+      METHOD,
+      PATHS.map(label => ({ label, insertText: `pathlib.${label}` })),
+    );
+    await flush();
+    return the;
+  }
+
+  it('opens when the texts share a prefix that no name has', async () => {
+    const { type, text } = await pathlib();
+    expect(names()).toEqual(PATHS.map(name => `pathlib.${name}`));
+    // What is typed still narrows it.
+    await type('o');
+    expect(names()).toEqual(['pathlib.PurePosixPath']);
+    await choose('pathlib.PurePosixPath');
+    expect(text()).toBe('pathlib.PurePosixPath');
+  });
+
+  it('doesn’t fill in such a prefix on a second Tab', async () => {
+    const { text } = await pathlib();
+    press('Tab');
+    await flush();
+    expect(text()).toBe('PureP');
+    expect(names()).toHaveLength(3);
+  });
+
+  it('escapes the labels it narrows', async () => {
+    const { tab, type, pyright } = await setup({ cells: ['import math', 'math.'] });
+    await tab();
+    pyright.answer(METHOD, [{ label: 's<img src=x>' }, { label: '<img src=y>', filterText: 'sb' }]);
+    await flush();
+    await type('s');
+    expect(completer()!.querySelector('img')).toBeNull();
+    const shown = rows().map(row => row.querySelector('.jp-Completer-match')!.textContent);
+    expect(shown.sort()).toEqual(['<img src=y>', 's<img src=x>']);
+  });
+
+  it('counts characters as the completer does, past an emoji', async () => {
+    const { tab, type, pyright, text } = await setup({ cells: ['import math', '"😀"; math.sq'] });
+    await tab();
+    expect(pyright.of(METHOD)[0].position.character).toBe('"😀"; math.sq'.length);
+    pyright.answer(METHOD, [{ label: 'sqrt' }]);
+    await flush();
+    await type('r');
+    expect(rows()[0]!.querySelector('mark')!.textContent).toBe('sqr');
+    await choose('sqrt');
+    expect(text()).toBe('"😀"; math.sqrt');
+  });
+
+  it('replaces what a text without a range repeats', async () => {
+    const { tab, pyright, text } = await setup({ cells: ['data.fr'] });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'data.frame' }]);
+    await flush();
+    await choose('frame');
+    expect(text()).toBe('data.frame');
+  });
+});
+
+describe('a slow side', () => {
+  /** A kernel and a server that answer when told to; renders are counted. */
+  async function held(matches = ['sq_live']) {
+    const kernel = kernelFor(matches, 5, 7);
+    const reply = await kernel.requestComplete();
+    let answerKernel!: () => void;
+    kernel.requestComplete.mockImplementation(
+      () => new Promise(resolve => (answerKernel = () => resolve(reply))),
+    );
+    const renders = vi.spyOn(ServerCompleterModel.prototype, 'setCompletionItems');
+    const the = await setup({ kernel, cells: ['import math', 'sq_word = 1\nmath.sq'] });
+    await the.tab();
+    const server = async (items: object[] = [{ label: 'isqrt' }]) => {
+      the.pyright.answer(METHOD, items);
+      await flush();
+    };
+    const live = async () => {
+      answerKernel();
+      await flush();
+    };
+    const after = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    return { ...the, server, live, after, renders };
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is waited for while both are quick: one list, rendered once', async () => {
+    const { server, live, after, renders } = await held();
+    await live();
+    await after(LATE_MS - 60);
+    expect(names()).toEqual([]);
+    await server();
+    await after(1000);
+    expect(names()).toEqual(['sq_live', 'isqrt', 'sq_word']);
+    expect(renders).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['server', 'live', ['sq_live', 'sq_word']],
+    ['kernel', 'server', ['isqrt', 'sq_word']],
+  ] as const)('leaves the list without the %s, slow or silent', async (_, first, expected) => {
+    const the = await held();
+    await the[first]();
+    // `first` answered 20ms ago.
+    await the.after(LATE_MS - 40);
+    expect(names()).toEqual([]);
+    await the.after(40);
+    expect(names()).toEqual(expected);
+    // The other's answer, later, changes nothing.
+    await (first === 'live' ? the.server() : the.live());
+    await the.after(1000);
+    expect(names()).toEqual(expected);
+    expect(the.renders).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a dropped answer out of the documentation too', async () => {
+    const { live, server, after } = await held(['sqrt']);
+    await live();
+    await after(LATE_MS);
+    await server([{ label: 'sqrt', documentation: 'late' }]);
+    await after(1000);
+    expect(panel()).toBeNull();
+  });
+
+  it('gets its full time when the other has nothing', async () => {
+    const { live, server, after } = await held([]);
+    await live();
+    await after(500);
+    await server();
+    expect(names()).toEqual(['isqrt', 'sq_word']);
+  });
+
+  it('gets its full time though the cell’s words are there at once', async () => {
+    const { live, server, after } = await held();
+    await after(500);
+    expect(names()).toEqual([]);
+    await server([]);
+    await live();
+    expect(names()).toEqual(['sq_live', 'sq_word']);
+  });
+});
+
+describe('documentation', () => {
+  const press2 = async () => {
+    press('ArrowDown');
+    await flush();
+  };
+
+  it('stays as listed when resolve has none', async () => {
+    const { tab, pyright } = await setup();
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt', documentation: 'as listed' }]);
+    await flush();
+    pyright.answer('completionItem/resolve', { label: 'sqrt' });
+    await flush();
+    expect(panel()).toBe('as listed');
+  });
+
+  it('is the server’s listed one for a kernel’s item when resolve has none', async () => {
+    const kernel = kernelFor(['sqrt'], 5, 7);
+    const { tab, pyright } = await setup({ kernel });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt', documentation: 'as listed' }]);
+    await flush();
+    pyright.answer('completionItem/resolve', { label: 'sqrt' });
+    await flush();
+    expect(panel()).toBe('as listed');
+  });
+
+  it('that comes for an item no longer highlighted isn’t shown', async () => {
+    const kernel = kernelFor(['sqa', 'sqb'], 5, 7);
+    const { tab, pyright } = await setup({ kernel });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqa' }, { label: 'sqb' }]);
+    await flush();
+    await press2();
+    const [first, second] = pyright.asked('completionItem/resolve');
+    pyright.receive({ id: second!.id, result: { label: 'sqb', documentation: 'of b' } });
+    await flush();
+    pyright.receive({ id: first!.id, result: { label: 'sqa', documentation: 'of a' } });
+    await flush();
+    expect(panel()).toBe('of b');
+  });
+
+  it('of an earlier list is forgotten when no server completes', async () => {
+    const kernel = kernelFor(['sqrt'], 5, 7);
+    const { tab, pyright } = await setup({ kernel });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt', documentation: 'earlier' }]);
+    await flush();
+    press('Escape');
+    await flush();
+    pyright.close();
+    await flush();
+    // The panel is off with no server, so ask the model what it found.
+    const resolve = vi.spyOn(ServerCompleterModel.prototype, 'resolveItem');
+    await tab();
+    expect(names()).toEqual(['sqrt']);
+    const found = await resolve.mock.results[0]!.value;
+    expect(found).toBeTruthy();
+    expect(found.documentation).toBeFalsy();
+    resolve.mockRestore();
+  });
+});
+
+describe('the presses and the connection', () => {
+  const held = () => {
+    let release!: () => void;
+    const started = new Promise<boolean>(resolve => (release = () => resolve(false)));
+    return { ensureKernel: () => started, release: () => release() };
+  };
+
+  it('opens no second list for a press that waited for the kernel', async () => {
+    const { ensureKernel, release } = held();
+    const { tab, pyright } = await setup({ pyright: null, ruff: null, ensureKernel });
+    await tab();
+    await vi.advanceTimersByTimeAsync(SERVER_WAIT_MS);
+    pyright.start({ result: { capabilities: COMPLETES } });
+    await flush();
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt' }]);
+    await flush();
+    press('Escape');
+    await flush();
+    release();
+    await flush();
+    expect(pyright.of(METHOD)).toHaveLength(1);
+    expect(names()).toEqual([]);
+  });
+
+  it('waits for a kernel that is starting before asking the server', async () => {
+    const { ensureKernel } = held();
+    const the = await setup({ ensureKernel });
+    the.commands.execute('tooltip:launch').catch(() => {});
+    await flush();
+    Object.assign(the.session, { session: { kernel: kernelFor([], 5, 7) } });
+    await the.tab();
+    expect(the.pyright.of(METHOD)).toEqual([]);
+    expect(the.ensureKernel).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops waiting when the connections close', async () => {
+    const { tab, pyright, ruff, ensureKernel } = await setup({ pyright: null, ruff: null });
+    await tab();
+    pyright.close();
+    ruff.close();
+    await flush();
+    expect(ensureKernel).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles what waits for a connection when it is disposed of', async () => {
+    const { problems } = await setup({ pyright: null, ruff: null });
+    let settled = false;
+    const done = () => (settled = true);
+    problems.backend.connecting!()!.then(done, done);
+    problems.dispose();
+    await flush();
+    expect(settled).toBe(true);
+  });
+
+  it('resolves with a server that couldn’t say what it can do', async () => {
+    const { tab, pyright } = await setup({ pyright: null });
+    pyright.start({ error: { code: -32600, message: 'initialized already' } });
+    await flush();
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt' }]);
+    await flush();
+    expect(pyright.of('completionItem/resolve')).toHaveLength(1);
+  });
+
+  it('asks no server at the first character of IPython syntax', async () => {
+    const { tab, pyright, ensureKernel, cursorAt } = await setup({ cells: ['x = !ls'] });
+    cursorAt(4);
+    await tab();
+    expect(pyright.of(METHOD)).toEqual([]);
+    expect(ensureKernel).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a request the next press overtakes', async () => {
+    const { tab, pyright } = await setup();
+    await tab();
+    await tab();
+    expect(pyright.of(METHOD)).toHaveLength(2);
+    expect(pyright.of('$/cancelRequest')).toHaveLength(1);
   });
 });
 

@@ -110,6 +110,12 @@ if it has none of its own. Every server is asked, and one that fails or
 has not answered within 0.9 seconds is left out; a kernel that has not
 answered within a second is left out too.
 
+Neither side holds the other back for long: once the kernel or the servers
+have answered with names, the other has 150 ms more, and then the list
+opens without it. Its answer, when it comes, is dropped, because adding to
+an open list would move the highlight back to the top; close the list and
+press Tab to ask again.
+
 A server's item shows its type, and replaces what the server says it
 replaces. The documentation of the highlighted item shows beside the list,
 as plain text; it does so only in notebooks where a server completes.
@@ -119,9 +125,14 @@ back cell by cell. pyright puts an import after the imports already there,
 or else at the top of the notebook: above a `%magic` line, but in the next
 cell when the first one is a `%%` magic it doesn't read. An item is not
 offered when its edits would cross the end of a cell or change IPython
-syntax, and nothing is inserted if another cell changed while the list was
-open. pyright offers automatic imports only for modules it has already
-read, such as ones something in the notebook imports.
+syntax. If the notebook changed elsewhere while the list was open, or the
+edit turns out not to be possible, the name is inserted alone and a notice
+says the import was not added. If the cell you are in changed other than by
+your typing, nothing is inserted, and the notice says why. A server that
+sends the import only when asked about the highlighted item is given up to
+0.3 seconds after you choose it. pyright offers automatic imports only for
+modules it has already read, such as ones something in the notebook
+imports.
 
 The list opens on Tab only, and typing narrows it without asking again, so
 a list a server calls incomplete stays as it was; close it and press Tab

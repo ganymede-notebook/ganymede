@@ -637,12 +637,18 @@ picture, and the Ganymede site shows it at
   file's kernel. The pane tracks status, and loads and saves nbformat
   through the contents API. `src/lib/jupyterlab.ts` builds what
   JupyterLab's plugins would: editor, renderers, executor, shortcuts,
-  and Tab completion and Shift+Tab tooltips from the kernel, find
+  Tab completion from the kernel and the language servers (a server is
+  asked first where one completes, so Tab there starts no kernel:
+  [Completion from language servers](docs/apps-code.md#completion-from-language-servers)),
+  Shift+Tab tooltips from the kernel, find
   (⌘F), and the cell toolbar. Trust Notebook in the toolbar renders
   untrusted outputs and signs the file on Ganymede.
   ipywidgets run through JupyterLab's widget manager (`src/lib/widgets.ts`),
   which also draws anywidget views, such as cdp-kernel's `ganymede.widget`,
   each in a sandboxed frame (`src/lib/anywidget.ts`).
+
+  > **Unreleased.** Completion from language servers is available only from
+  > a build of `main` (HEAD), not in the latest release.
 
 - **Shell** (`src/components/`, `src/styles/app.css`). Unified toolbar,
   translucent source-list sidebar, sheets, segmented controls, system fonts

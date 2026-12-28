@@ -71,6 +71,9 @@ function completions({ line, character }, text) {
       additionalTextEdits: [{ range: top, newText: 'from lsplib import lspmax\n' }],
     },
     { label: 'lspsum', kind: 3 },
+    // Its import comes only on resolve, and below the cursor, where it
+    // can't be made.
+    { label: 'lsqlate', kind: 3 },
   ].filter(item => typed && item.label.startsWith(typed));
 }
 
@@ -134,7 +137,16 @@ function receive({ id, method, params }) {
     documents.set(params.textDocument.uri, params.contentChanges.at(-1).text);
     check(params.textDocument, params.contentChanges.at(-1).text);
   } else if (method === 'completionItem/resolve') {
-    send({ id, result: { ...params, documentation: `${params.label} of the fake server.` } });
+    const end = { line: 999, character: 0 };
+    const late = { range: { start: end, end }, newText: 'import late\n' };
+    send({
+      id,
+      result: {
+        ...params,
+        documentation: `${params.label} of the fake server.`,
+        ...(params.label === 'lsqlate' ? { additionalTextEdits: [late] } : {}),
+      },
+    });
   } else if (id !== undefined && method) {
     const uri = params?.textDocument?.uri;
     send({ id, result: uri ? language(method, uri, params) : null });

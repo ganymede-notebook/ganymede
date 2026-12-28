@@ -24,6 +24,7 @@ import {
   EditorExtensionRegistry,
 } from '@jupyterlab/codemirror';
 import {
+  type CompletionHandler,
   CompletionProviderManager,
   CONTEXT_PROVIDER_ID,
   ContextCompleterProvider,
@@ -76,6 +77,7 @@ import { installVegaOutput } from './vega-output';
 import { bindShortcuts, SHOW_SHORTCUTS_EVENT } from './shortcuts';
 import type { LanguageServers } from './lsp/load';
 import {
+  beside,
   queryAt,
   SERVER_PROVIDER_ID,
   ServerCompleterModel,
@@ -409,6 +411,11 @@ const completion = new CompletionProviderManager();
 /** The first provider's model is the completer's. */
 class KernelProvider extends KernelCompleterProvider {
   modelFactory = async (context: ICompletionContext) => new ServerCompleterModel(context);
+
+  fetch(request: CompletionHandler.IRequest, context: ICompletionContext) {
+    const none = { start: request.offset, end: request.offset, items: [] };
+    return beside(request, 0, super.fetch(request, context), none);
+  }
 }
 completion.registerProvider(new KernelProvider());
 completion.registerProvider(new ServerCompleterProvider());
@@ -500,6 +507,8 @@ export type EditingOptions = {
   ensureKernel?(): Promise<boolean>;
   /** The notebook's language servers (`lsp/load.ts`), which complete too. */
   servers?(): Pick<LanguageServers, 'backend' | 'settling'> | undefined;
+  /** A message for the person: why a chosen completion wasn't inserted as listed. */
+  notify?(message: string): void;
 };
 
 /**
@@ -565,7 +574,8 @@ function panelOf(notebook: Notebook): NotebookPanel {
  * extensions add to a notebook, wired by hand onto its command registry:
  *
  * - Tab in edit mode completes from the kernel (`complete_request`) and the
- *   notebook's language servers; Enter picks the highlighted item. At a
+ *   notebook's language servers (`server-completion.ts`); Enter picks the
+ *   highlighted item. At a
  *   line's start Tab indents instead. With no kernel and a server that can
  *   complete there, Tab asks it and starts no kernel.
  * - Shift+Tab shows the kernel's inspection of the name at the cursor
@@ -670,7 +680,7 @@ export function attachEditing(
     if (started.unchanged()) complete();
   };
   const backend = () => options.servers?.()?.backend();
-  setServerBackend(notebook, backend);
+  setServerBackend(notebook, { backend, notify: message => options.notify?.(message) });
   const complete = () => {
     // The panel beside the list, where a server's items have something for it.
     completion.setShowDocumentationPanel(!!backend()?.offers?.('completion'));

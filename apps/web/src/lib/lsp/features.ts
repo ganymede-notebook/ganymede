@@ -331,6 +331,24 @@ function fromWord(source: string, start: number, from: number, text: string): st
   return text.startsWith(before) ? text.slice(before.length) : text;
 }
 
+/**
+ * Where a text that came without a range starts replacing: before the word
+ * at the cursor, when it begins with what is there (`data.frame` after
+ * `data.fr`), at the longest such text on the line that the server read.
+ */
+function repeated(
+  { source, masked }: DocumentCell,
+  cursor: number,
+  start: number,
+  text: string,
+): number {
+  const line = source.lastIndexOf('\n', cursor - 1) + 1;
+  for (let from = line; from < start; from++) {
+    if (text.startsWith(source.slice(from, cursor)) && !masked?.masks(from, cursor)) return from;
+  }
+  return start;
+}
+
 /** Whether `cursor` of the cell is in, or right after, text the server didn't read. */
 const unread = ({ masked }: DocumentCell, cursor: number) =>
   !!masked && (masked.masks(cursor, cursor) || (cursor > 0 && masked.masks(cursor - 1, cursor)));
@@ -417,7 +435,8 @@ export function toCompletions(
   const entries = sorted.flatMap(({ item, label }): CompletionEntry[] => {
     if ((item.insertTextFormat ?? defaults.insertTextFormat) === 2) return [];
     const edit = isObject(item.textEdit) ? item.textEdit : undefined;
-    const editRange = edit ? (edit.range ? edit.range : edit) : defaults.editRange;
+    // A null range is no range.
+    const editRange = edit ? (edit.range ? edit.range : edit) : (defaults.editRange ?? undefined);
     let replaced = { from: start, to: cursor };
     let text = typeof item.insertText === 'string' ? item.insertText : label;
     if (editRange !== undefined) {
@@ -427,6 +446,8 @@ export function toCompletions(
       const newText = edit ? edit.newText : (item.textEditText ?? label);
       if (typeof newText !== 'string') return [];
       text = newText;
+    } else {
+      replaced.from = repeated(cell, cursor, start, text);
     }
     const main = { from: replaced.from, to: replaced.to };
     let edits = additional(asked, item.additionalTextEdits, main);

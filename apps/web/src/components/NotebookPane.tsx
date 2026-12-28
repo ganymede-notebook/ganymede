@@ -1121,6 +1121,7 @@ export function NotebookPane({
       const lsp: { servers?: ReturnType<typeof attachLanguageServers> } = {};
       const editing = attachEditing(notebook, session, rendermime, commands, {
         servers: () => lsp.servers,
+        notify: message => setNotice({ kind: 'failed', message, actions: [] }),
         // The toolbar's ⋯ opens the same cell menu the touch controls do (#852).
         onCellMenu: (cell, anchor) => setMenu({ cell, anchor }),
         canEdit: () => !cantEditNow(),

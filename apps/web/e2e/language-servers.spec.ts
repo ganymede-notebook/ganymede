@@ -264,6 +264,18 @@ test('Tab completes from the server, with no kernel', async ({ page }) => {
   await cells.nth(0).locator('.cm-content').click();
   await page.keyboard.press('ControlOrMeta+z');
   await expect(lines(0)).toHaveText(['x = 1']);
+
+  // One whose import can't be made: the name alone, and the pane says so.
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' + lsq');
+  await page.keyboard.press('Tab');
+  await expect(completer.locator('.jp-Completer-docpanel')).toHaveText(
+    'lsqlate of the fake server.',
+  );
+  await page.keyboard.press('Enter');
+  await expect(lines(1)).toHaveText(['y = lspsum + lspmax + lsqlate']);
+  await expect(page.getByText('Inserted lsqlate without its import')).toBeVisible();
 });
 
 test('the switch hides the marks only', async ({ page }) => {

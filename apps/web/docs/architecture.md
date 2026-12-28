@@ -319,7 +319,9 @@ its `NotebookModel`, and a `SessionContext`, which rejoins the kernel
 already running for the file but starts none on open: reading a notebook
 shouldn't start a kernel. The first run (toolbar, Shift+Enter, any run
 command), or the first Tab or Shift+Tab in a code cell, starts the kernel
-the file names, or the default when it names none; until then the status
+the file names, or the default when it names none (Tab asks a language
+server first where one completes, and then starts none:
+[Completion from language servers](apps-code.md#completion-from-language-servers)); until then the status
 line under the title shows no kernel state, and picking another kernel only
 changes which one that is. A kernel the file names that isn't installed here
 (a Python notebook with no Python) is not swapped for another: the status
@@ -328,6 +330,10 @@ loads and saves nbformat
 through the backend's contents API and gives the toolbar a
 `NotebookController` (run, interrupt, restart, restart and run all,
 change kernel, save, download, trust). A failed action shows its error in the pane.
+
+> [!NOTE]
+> **Unreleased.** Tab completing from a language server is available only
+> from a build of `main` (HEAD), not in the latest release.
 
 `problems.ts` turns failures into what the pane's notice says: what
 happened, and the next step as a button (Restart for a dead kernel,
@@ -431,10 +437,12 @@ Inside JupyterLab, the editor, renderers and commands come from plugins.
 CodeMirror registries, a rendermime registry with JupyterLab's default
 MIME extensions (Markdown, MathJax, JSON, JavaScript), the notebook
 commands with JupyterLab's default shortcuts, and `attachEditing`, which
-adds kernel completion (Tab), inspection tooltips (Shift+Tab), find and
-the cell toolbar. With no kernel, Tab and Shift+Tab in a code cell start
-one and wait for it to answer; plain Tab at a line's start is left to the
-editor, which indents. Every binding is listed once in `shortcuts.ts`,
+adds completion (Tab) from the kernel and the language servers, inspection
+tooltips (Shift+Tab), find and the cell toolbar. With no kernel, Tab and
+Shift+Tab in a code cell start one and wait for it to answer, except that
+where a language server completes, Tab asks it and starts none
+([Completion from language servers](apps-code.md#completion-from-language-servers));
+plain Tab at a line's start is left to the editor, which indents. Every binding is listed once in `shortcuts.ts`,
 which also drives the shortcuts sheet and stores custom keys in
 `localStorage`.
 

@@ -20,6 +20,16 @@ one.
   model restores names afterwards.
 - A server gets 0.9 seconds, under the manager's second, so a slow one
   doesn't take the others' items with it.
+- Kernel and servers race: once one answers with items the other has 150 ms
+  (`beside`). A later answer is dropped, not merged: the completer resets
+  its selection on any new list and the model has no way to set it.
+- The completer itself sets the query to the prefix the inserted texts
+  share. A server's item narrows only by what was typed, and a second Tab
+  doesn't fill in a prefix that would leave nothing listed.
+- A text that comes without a range replaces back over what it repeats
+  (`data.frame` after `data.fr`).
+- A chosen item waits up to 0.3 seconds for a resolve under way. A choice
+  that can't be made as listed now says so in the pane's notice.
 - The client declares `additionalTextEdits` as not resolvable, so pyright
   sends them with the list. A server another editor initialized may send
   them only on resolve; they are used if they are above the cursor.

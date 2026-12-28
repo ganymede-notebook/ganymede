@@ -11,15 +11,21 @@
  * - narrows by an item's `filterText`, and keeps the server's order among
  *   items that match equally well;
  * - replaces what the chosen item says it replaces, and makes its edits
- *   elsewhere (an automatic import), all of them or nothing;
+ *   elsewhere (an automatic import), all of them or none, saying so when
+ *   the name goes in without them;
  * - gives a kernel's item without documentation the server's.
+ *
+ * With both a kernel and a server to ask, neither holds the other's list
+ * back for long (`beside`).
  */
 import {
+  type Completer,
   CompleterModel,
   type CompletionHandler,
   type ICompletionContext,
   type ICompletionProvider,
 } from '@jupyterlab/completer';
+import type { CodeMirrorEditor } from '@jupyterlab/codemirror';
 import { Text } from '@jupyterlab/coreutils';
 import type { Notebook } from '@jupyterlab/notebook';
 import { StringExt } from '@lumino/algorithm';
@@ -33,21 +39,69 @@ import {
 } from './language-service';
 
 export const SERVER_PROVIDER_ID = 'CompletionProvider:language-servers';
+/** How long the kernel or the server has to answer once the other has with items. */
+export const LATE_MS = 150;
+/** How long choosing an item waits for a resolve under way, which may add its import. */
+export const RESOLVE_WAIT_MS = 300;
 
-/** A server's item in the completer, and the cells it was asked about. */
+/** A server's item in the completer, and what it was asked about. */
 type ServerItem = CompletionHandler.ICompletionItem & {
-  server?: CompletionEntry['server'] & Pick<Query, 'cells' | 'cell'>;
+  server?: CompletionEntry['server'] &
+    Pick<Query, 'cells' | 'cell' | 'cursor'> & {
+      /** The resolve under way. */
+      pending?: Promise<void>;
+    };
 };
+type Server = NonNullable<ServerItem['server']>;
 
-/** By notebook: its servers, and the server items of its last answer by name. */
-const backends = new WeakMap<Widget, () => LanguageBackend | undefined>();
+/** What a notebook gives the completer: its servers, and its notice. */
+type Host = {
+  backend(): LanguageBackend | undefined;
+  notify(message: string): void;
+};
+const hosts = new WeakMap<Widget, Host>();
+/** By notebook: the server items of its last answer by name. */
 const answered = new WeakMap<Widget, Map<string, ServerItem>>();
 
-export function setServerBackend(
-  notebook: Notebook,
-  backend: () => LanguageBackend | undefined,
-): void {
-  backends.set(notebook, backend);
+export function setServerBackend(notebook: Notebook, host: Host): void {
+  hosts.set(notebook, host);
+}
+
+/** Per request, for the kernel (0) and the servers (1): that it has waited long enough. */
+const races = new WeakMap<CompletionHandler.IRequest, ReturnType<typeof deadline>[]>();
+
+function deadline() {
+  let pass!: () => void;
+  const passed = new Promise<void>(resolve => (pass = resolve));
+  return { passed, pass };
+}
+
+/**
+ * `answer`, or `none` when the other of the two answered `request` with
+ * items `LATE_MS` ago. The completer's model can't add to a list and keep
+ * its selection, so an answer that comes later is dropped.
+ */
+export function beside<T extends CompletionHandler.ICompletionItemsReply>(
+  request: CompletionHandler.IRequest,
+  side: 0 | 1,
+  answer: Promise<T>,
+  none: T,
+): Promise<T> {
+  let race = races.get(request);
+  if (!race) {
+    race = [deadline(), deadline()];
+    races.set(request, race);
+  }
+  const other = race[1 - side]!;
+  void answer.then(
+    reply => {
+      if (reply.items.length) setTimeout(other.pass, LATE_MS);
+    },
+    () => {
+      // The completer hears of it from the race below.
+    },
+  );
+  return Promise.race([answer, race[side]!.passed.then(() => none)]);
 }
 
 const codeCells = (notebook: Notebook) => notebook.widgets.filter(w => w.model.type === 'code');
@@ -72,17 +126,31 @@ export class ServerCompleterProvider implements ICompletionProvider<ServerItem> 
   readonly renderer = null;
 
   async isApplicable({ widget }: ICompletionContext): Promise<boolean> {
-    return !!backends.get(widget)?.()?.offers?.('completion');
+    const applies = !!hosts.get(widget)?.backend()?.offers?.('completion');
+    // An earlier list's documentation isn't this one's.
+    if (!applies) answered.delete(widget);
+    return applies;
   }
 
   async fetch(
+    request: CompletionHandler.IRequest,
+    context: ICompletionContext,
+  ): Promise<CompletionHandler.ICompletionItemsReply<ServerItem>> {
+    const none = { start: request.offset, end: request.offset, items: [] };
+    answered.delete(context.widget);
+    const reply = await beside(request, 1, this.ask(request, context), none);
+    const names = reply.items.map(item => [item.insertText!.trim(), item] as const);
+    answered.set(context.widget, new Map(names));
+    return reply;
+  }
+
+  private async ask(
     request: CompletionHandler.IRequest,
     { widget, editor }: ICompletionContext,
   ): Promise<CompletionHandler.ICompletionItemsReply<ServerItem>> {
     const notebook = widget as Notebook;
     const none = { start: request.offset, end: request.offset, items: [] };
-    answered.delete(widget);
-    const backend = backends.get(widget)?.();
+    const backend = hosts.get(widget)?.backend();
     if (!backend?.completion || !editor || notebook.activeCell?.editor !== editor) return none;
     const cursor = Text.charIndexToJsIndex(request.offset, request.text);
     const query = queryAt(notebook, request.text, cursor);
@@ -90,9 +158,8 @@ export class ServerCompleterProvider implements ICompletionProvider<ServerItem> 
     if (!found) return none;
     const items = found.items.map((item): ServerItem => ({
       ...item,
-      server: { ...item.server, cells: query.cells, cell: query.cell },
+      server: { ...item.server, ...query },
     }));
-    answered.set(widget, new Map(items.map(item => [item.insertText!.trim(), item])));
     return {
       start: Text.jsIndexToCharIndex(found.start, request.text),
       end: request.offset,
@@ -101,7 +168,15 @@ export class ServerCompleterProvider implements ICompletionProvider<ServerItem> 
   }
 
   async resolve(item: ServerItem): Promise<ServerItem> {
-    const resolved = await item.server?.resolve?.();
+    const { server } = item;
+    const resolving = server?.resolve?.();
+    if (server && resolving) {
+      const over = () => {
+        server.pending = undefined;
+      };
+      server.pending = resolving.then(over, over);
+    }
+    const resolved = await resolving;
     return resolved?.documentation ? { ...item, documentation: resolved.documentation } : item;
   }
 }
@@ -114,8 +189,97 @@ const escaped = (text: string) => {
 
 const mark = (text: string) => `<mark>${text}</mark>`;
 
+/** What typing narrows an item by. */
+const filterText = (item: ServerItem) => item.server?.filterText ?? item.label.split('(')[0]!;
+
+/**
+ * The patch that inserts a server's item, for the completer to make; none
+ * when it is made here (edits elsewhere, the lot as one change per cell)
+ * or can't be. `waited` says the completer is no longer there to make it,
+ * and `keep` that the cursor has moved on.
+ */
+function insert(
+  notebook: Notebook,
+  server: Server,
+  { waited = false, keep = false } = {},
+): Completer.IPatch | undefined {
+  const notify = (message: string) => hosts.get(notebook)?.notify(message);
+  const cells = codeCells(notebook);
+  const at = cells.findIndex(c => c.model.id === server.cells[server.cell]!.id);
+  const before = server.cells[server.cell]!.source;
+  const now = cells[at]?.model.sharedModel.getSource() ?? '';
+  // What was typed since it was asked, at the cursor.
+  const typed = now.length - before.length;
+  const patch = { start: server.from, end: server.to + typed, value: server.text };
+  const edits = server.edits();
+  if (edits && !edits.length && !waited) return patch;
+  const own =
+    typed >= 0 &&
+    now.slice(0, server.cursor) === before.slice(0, server.cursor) &&
+    now.slice(server.cursor + typed) === before.slice(server.cursor);
+  if (!own) {
+    notify(`Nothing was inserted: the cell changed while the list was open.`);
+    return undefined;
+  }
+  const main: CellEdit = { cell: at, from: patch.start, to: patch.end, text: patch.value };
+  const unchanged =
+    cells.length === server.cells.length &&
+    cells.every(
+      (c, i) =>
+        c.model.id === server.cells[i]!.id &&
+        (i === server.cell || c.model.sharedModel.getSource() === server.cells[i]!.source),
+    );
+  let others: CellEdit[] = [];
+  if (edits?.length === 0) {
+    // Nothing elsewhere to make.
+  } else if (edits && unchanged) {
+    others = edits.map(e =>
+      e.cell === server.cell && e.from >= server.to
+        ? { ...e, from: e.from + typed, to: e.to + typed }
+        : e,
+    );
+  } else {
+    notify(
+      `Inserted ${server.text} without its import: ` +
+        (edits
+          ? 'the notebook changed while the list was open.'
+          : 'the edit it needs can’t be made.'),
+    );
+    if (!waited) return patch;
+  }
+  const cursor = others
+    .filter(e => e.cell === at && e.to <= server.from)
+    .reduce((to, e) => to + e.text.length - (e.to - e.from), server.from + server.text.length);
+  applyEdits(
+    cells,
+    [...others, main].sort((a, b) => a.cell - b.cell || a.from - b.from || a.to - b.to),
+    {
+      userEvent: 'input.complete',
+      ...(keep ? {} : { cursor: { cell: at, from: cursor, to: cursor } }),
+    },
+  );
+  return undefined;
+}
+
+/** `insert` once the resolve under way is over, or has taken too long. */
+async function insertResolved(notebook: Notebook, server: Server): Promise<void> {
+  const head = () =>
+    (notebook.activeCell?.editor as CodeMirrorEditor | null | undefined)?.editor.state.selection
+      .main.head;
+  const cell = notebook.activeCell;
+  const at = head();
+  await Promise.race([server.pending, new Promise(r => setTimeout(r, RESOLVE_WAIT_MS))]);
+  if (notebook.isDisposed) return;
+  insert(notebook, server, { waited: true, keep: notebook.activeCell !== cell || head() !== at });
+}
+
 export class ServerCompleterModel extends CompleterModel {
   private items: ServerItem[] = [];
+  /**
+   * The query as typing last set it. The completer also sets one itself,
+   * the prefix the inserted texts share, which needn't be part of any name.
+   */
+  private typed = '';
   /** The listed copies of `items`, while a query narrows them. */
   private originals = new WeakMap<ServerItem, ServerItem>();
   private resolving = false;
@@ -123,6 +287,9 @@ export class ServerCompleterModel extends CompleterModel {
 
   constructor(private readonly context: ICompletionContext) {
     super();
+    this.queryChanged.connect((_, { newValue, origin }) => {
+      if (origin !== 'setter') this.typed = newValue;
+    });
   }
 
   setCompletionItems(items: CompletionHandler.ICompletionItems): void {
@@ -139,16 +306,17 @@ export class ServerCompleterModel extends CompleterModel {
     if (!this.processedItemsCache) {
       this.originals = new WeakMap();
       const found = this.items.flatMap((item, index) => {
-        const name = item.label.split('(')[0]!;
-        const by = item.server?.filterText ?? name;
-        const match = StringExt.matchSumOfSquares(escaped(by), query);
-        if (!match) return [];
-        const label = item.label.startsWith(by)
-          ? StringExt.highlight(escaped(item.label), match.indices, mark).join('')
-          : escaped(item.label);
+        const by = filterText(item);
+        const typed = this.typed ? StringExt.matchSumOfSquares(escaped(by), this.typed) : null;
+        if (this.typed && !typed) return [];
+        const match = StringExt.matchSumOfSquares(escaped(by), query) ?? typed;
+        const label =
+          match && item.label.startsWith(by)
+            ? StringExt.highlight(escaped(item.label), match.indices, mark).join('')
+            : escaped(item.label);
         const copy = { ...item, label, insertText: item.insertText ?? item.label };
         this.originals.set(copy, item);
-        return [{ copy, score: match.score, index }];
+        return [{ copy, score: match?.score ?? Number.MAX_SAFE_INTEGER, index }];
       });
       // As JupyterLab orders them, by match and then by name; then the
       // places a server's items took among equal matches go to them in the
@@ -197,60 +365,30 @@ export class ServerCompleterModel extends CompleterModel {
   }
 
   createPatch(value: string) {
+    // A shared prefix that isn't part of the names would leave none listed.
+    if (this.subsetMatch && this.items.some(item => item.server)) {
+      const fits = this.completionItems().every(item =>
+        StringExt.matchSumOfSquares(escaped(filterText(this.originals.get(item) ?? item)), value),
+      );
+      if (!fits) return undefined;
+    }
     // Resolving and a common prefix ask for a patch too; neither chooses.
     if (!this.resolving && !this.subsetMatch) {
       const chosen: ServerItem | undefined = this.completionItems().find(
         item => (item.insertText || item.label) === value,
       );
-      if (chosen?.server) return this.choose(chosen.server);
+      const server = chosen?.server;
+      if (server) {
+        const notebook = this.context.widget as Notebook;
+        if (server.pending && server.edits()?.length === 0) {
+          insertResolved(notebook, server).catch((e: unknown) =>
+            console.warn(`Couldn’t insert ${server.text}:`, e),
+          );
+          return undefined;
+        }
+        return insert(notebook, server);
+      }
     }
     return super.createPatch(value);
-  }
-
-  /**
-   * The patch for a server's item. One with edits elsewhere is applied
-   * here, the lot as one change per cell, and leaves nothing to patch.
-   */
-  private choose(server: NonNullable<ServerItem['server']>) {
-    const { original, current } = this;
-    if (!original || !current) return undefined;
-    // What was typed since it was asked, at the cursor.
-    const typed = current.text.length - original.text.length;
-    const patch = { start: server.from, end: server.to + typed, value: server.text };
-    const edits = server.edits();
-    if (edits && !edits.length) return patch;
-    const notebook = this.context.widget as Notebook;
-    const cells = codeCells(notebook);
-    const unchanged =
-      cells.length === server.cells.length &&
-      cells.every(
-        (c, i) =>
-          c.model.id === server.cells[i]!.id &&
-          (i === server.cell || c.model.sharedModel.getSource() === server.cells[i]!.source),
-      );
-    if (!edits || !unchanged) {
-      console.warn(`Couldn’t make the edits that go with ${server.text}: nothing was inserted.`);
-      return undefined;
-    }
-    const main: CellEdit = {
-      cell: server.cell,
-      from: patch.start,
-      to: patch.end,
-      text: patch.value,
-    };
-    const moved = edits.map(e =>
-      e.cell === server.cell && e.from >= server.to
-        ? { ...e, from: e.from + typed, to: e.to + typed }
-        : e,
-    );
-    const cursor = moved
-      .filter(e => e.cell === server.cell && e.to <= server.from)
-      .reduce((at, e) => at + e.text.length - (e.to - e.from), server.from + server.text.length);
-    applyEdits(
-      cells,
-      [...moved, main].sort((a, b) => a.cell - b.cell || a.from - b.from || a.to - b.to),
-      { userEvent: 'input.complete', cursor: { cell: server.cell, from: cursor, to: cursor } },
-    );
-    return undefined;
   }
 }
