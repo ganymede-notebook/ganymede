@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import Observation
 import Security
 import XCTest
 
@@ -434,12 +435,16 @@ final class KernelProviderClientTests: XCTestCase {
         try writeJSONLine(["op": "welcome"], to: s2)
         _ = try readJSONLine(from: s2) // register
         try writeJSONLine(
-            ["op": "registered", "name": "cdp-browser", "error": "reserved for another program"],
+            [
+                "op": "registered", "name": "cdp-browser",
+                "error": "kernelspec cdp-browser is reserved for another program",
+            ],
             to: s2)
         await eventually("register failure") {
             if case .failed(let msg) = client2.state { return msg.contains("reserved") }
             return false
         }
+        XCTAssertEqual(client2.registerRefusal, .reserved)
     }
 
     func testOversizedAndMalformedServerFramesCloseConnection() async throws {
@@ -670,7 +675,11 @@ final class KernelProviderClientTests: XCTestCase {
         try writeJSONLine(["op": "welcome"], to: peer)
         _ = try readJSONLine(from: peer) // register
         try writeJSONLine(
-            ["op": "registered", "name": "cdp-browser", "error": "reserved for another program"], to: peer)
+            [
+                "op": "registered", "name": "cdp-browser",
+                "error": "kernelspec cdp-browser is reserved for another program",
+            ],
+            to: peer)
         await eventually("refused") { manager.activeKeys.isEmpty }
         manager.sync(servers: [server])
         XCTAssertEqual(connectCount, 1)
@@ -734,6 +743,197 @@ final class KernelProviderClientTests: XCTestCase {
         Darwin.close(peerAgain)
         await eventually("the next try", timeout: 5) { connectCount == 3 }
         manager.disconnectAll(synchronous: true)
+    }
+
+    // MARK: - Names `reserve` keeps for another program (ganymede#1305)
+
+    func testOnlyTheServersReservationWordingIsAReservedRefusal() {
+        let cases: [(String, KernelProviderClient.RegisterRefusal)] = [
+            ("kernelspec python is reserved for another program", .reserved),
+            ("kernelspec cdp-browser is reserved for another program", .reserved),
+            ("a kernelspec named python is already registered", .transientConflict),
+            ("a kernelspec named reserved is already registered", .transientConflict),
+            ("a kernelspec named python is installed already, so a provider cannot register it",
+             .permanent),
+            ("a kernelspec named reserved is installed already, so a provider cannot register it",
+             .permanent),
+            ("reserved", .permanent),
+        ]
+        for (message, expected) in cases {
+            XCTAssertEqual(KernelProviderClient.classifyRegisterError(message), expected, message)
+        }
+    }
+
+    private static func reservedError(_ name: String) -> String {
+        "kernelspec \(name) is reserved for another program"
+    }
+
+    private static func installedError(_ name: String) -> String {
+        "a kernelspec named \(name) is installed already, so a provider cannot register it"
+    }
+
+    private func providerServer(
+        _ listener: TempUnixListener, role: String? = "background", token: String = "tok"
+    ) -> ThisMacServer {
+        ThisMacServer(
+            pid: 8008, url: URL(string: "http://127.0.0.1:8888/")!, token: token,
+            root: URL(fileURLWithPath: "/Users/me", isDirectory: true), version: "0.21.0",
+            kernelProvidersSocket: listener.path, role: role)
+    }
+
+    /// A manager for both in-app specs that counts its connections.
+    @MainActor
+    private func countingManager(_ connects: ConnectCount) -> KernelProviderManager {
+        KernelProviderManager(
+            retryDelays: [.milliseconds(40)],
+            onKernelEvent: { _, _, _ in },
+            onDetach: { _ in },
+            makeClient: { server, socketPath, spec, onEvent, onStateChange in
+                connects.count += 1
+                return try KernelProviderClient(
+                    socketPath: socketPath, token: server.token,
+                    spec: spec, onEvent: onEvent, onStateChange: onStateChange)
+            })
+    }
+
+    /// Answers each in-app spec's `register` on `listener`: `error` gives the
+    /// refusal for a name, or nil to register it. Returns the server's ends.
+    @MainActor
+    private func answerRegisters(
+        _ listener: TempUnixListener, error: (String) -> String?
+    ) async throws -> [Int32] {
+        var peers: [Int32] = []
+        for _ in AppKernels.providerSpecs {
+            let accepted = await listener.acceptAsync()
+            let peer = try XCTUnwrap(accepted)
+            peers.append(peer)
+            _ = try readJSONLine(from: peer) // hello
+            try writeJSONLine(["op": "welcome"], to: peer)
+            let reg = try readJSONLine(from: peer)
+            let name = try XCTUnwrap((reg["spec"] as? [String: Any])?["name"] as? String)
+            var reply = ["op": "registered", "name": name]
+            reply["error"] = error(name)
+            try writeJSONLine(reply, to: peer)
+        }
+        return peers
+    }
+
+    @MainActor
+    func testReservedRefusalsFromTheBackgroundServerAreNamedSortedAndNotRetried() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        let connects = ConnectCount()
+        let manager = countingManager(connects)
+        let server = providerServer(listener)
+
+        manager.sync(servers: [server])
+        XCTAssertEqual(manager.reservedKernelNames, [])
+        let changed = ObservedRefusal()
+        withObservationTracking { _ = manager.reservedKernelNames } onChange: { changed.fired = true }
+        let peers = try await answerRegisters(listener, error: Self.reservedError)
+        defer { for fd in peers { Darwin.close(fd) } }
+
+        await eventually("both refused") {
+            manager.activeKeys.isEmpty && manager.reservedKernelNames == ["cdp-browser", "python"]
+        }
+        XCTAssertTrue(changed.fired, "Settings is told")
+
+        // Past the retry delay, and after another check.
+        try await Task.sleep(for: .milliseconds(120))
+        manager.sync(servers: [server])
+        XCTAssertEqual(connects.count, 2)
+        XCTAssertTrue(manager.activeKeys.isEmpty)
+        XCTAssertEqual(manager.reservedKernelNames, ["cdp-browser", "python"])
+        manager.disconnectAll(synchronous: true)
+    }
+
+    @MainActor
+    func testOnlyTheReservedOneOfTheTwoSpecsIsNamed() async throws {
+        let listener = try TempUnixListener()
+        defer { listener.close() }
+        let manager = countingManager(ConnectCount())
+
+        manager.sync(servers: [providerServer(listener)])
+        let peers = try await answerRegisters(listener) { name in
+            name == AppKernels.inAppKernelName ? Self.reservedError(name) : nil
+        }
+        defer { for fd in peers { Darwin.close(fd) } }
+        let pyKey = KernelProviderManager.ConnectionKey(
+            pid: 8008, socketPath: listener.path, specName: AppKernels.pyodideKernelName)
+
+        await eventually("one refused, one registered") {
+            manager.activeKeys == [pyKey] && manager.state(for: pyKey) == .registered(name: "python")
+        }
+        XCTAssertEqual(manager.reservedKernelNames, [AppKernels.inAppKernelName])
+        manager.disconnectAll(synchronous: true)
+    }
+
+    @MainActor
+    func testAnotherRefusalOrAnotherServersIsNotNamed() async throws {
+        let cases: [(role: String?, error: (String) -> String)] = [
+            ("background", Self.installedError),
+            (nil, Self.reservedError),
+            ("other", Self.reservedError),
+        ]
+        for (role, error) in cases {
+            let listener = try TempUnixListener()
+            defer { listener.close() }
+            let connects = ConnectCount()
+            let manager = countingManager(connects)
+            let server = providerServer(listener, role: role)
+
+            manager.sync(servers: [server])
+            let peers = try await answerRegisters(listener, error: error)
+            defer { for fd in peers { Darwin.close(fd) } }
+
+            await eventually("both refused") { manager.activeKeys.isEmpty }
+            manager.sync(servers: [server])
+            XCTAssertEqual(connects.count, 2, "refused for good")
+            XCTAssertEqual(manager.reservedKernelNames, [], role ?? "no role")
+            manager.disconnectAll(synchronous: true)
+        }
+    }
+
+    @MainActor
+    func testReservedNamesAreClearedWithTheirRefusals() async throws {
+        let cases: [(String, @MainActor (KernelProviderManager, TempUnixListener) -> Void)] = [
+            ("restarted in place", { manager, _ in manager.serverRestarted(pid: 8008) }),
+            ("server gone", { manager, _ in manager.sync(servers: []) }),
+            ("rotated token", { manager, listener in
+                manager.sync(servers: [self.providerServer(listener, token: "rotated")])
+            }),
+            ("disconnect all", { manager, _ in manager.disconnectAll() }),
+        ]
+        for (what, clear) in cases {
+            let listener = try TempUnixListener()
+            defer { listener.close() }
+            let manager = countingManager(ConnectCount())
+
+            manager.sync(servers: [providerServer(listener)])
+            let peers = try await answerRegisters(listener, error: Self.reservedError)
+            defer { for fd in peers { Darwin.close(fd) } }
+            await eventually("both refused") { manager.reservedKernelNames.count == 2 }
+
+            let changed = ObservedRefusal()
+            withObservationTracking { _ = manager.reservedKernelNames } onChange: { changed.fired = true }
+            clear(manager, listener)
+            XCTAssertEqual(manager.reservedKernelNames, [], what)
+            XCTAssertTrue(changed.fired, what)
+            manager.disconnectAll(synchronous: true)
+        }
+    }
+
+    func testTheRefusedMessageNamesOneKernelOrTwo() {
+        XCTAssertEqual(
+            KernelProviderReservation.refusedMessage(["python"]),
+            "The background server refused the in-app kernel python, since reserve under "
+                + "[kernel_providers] in ganymede.toml keeps the name for another program. "
+                + "Remove the entry and restart the server (Restart Server in the menu bar).")
+        XCTAssertEqual(
+            KernelProviderReservation.refusedMessage(["cdp-browser", "python"]),
+            "The background server refused the in-app kernels cdp-browser and python, since reserve "
+                + "under [kernel_providers] in ganymede.toml keeps the names for another program. "
+                + "Remove the entries and restart the server (Restart Server in the menu bar).")
     }
 
     // MARK: - ThisMacVerifier & ThisMacChecks Discovery Tests
@@ -1228,5 +1428,13 @@ final class KernelProviderClientTests: XCTestCase {
         XCTAssertEqual(kpOff["enabled"] as? Bool, false)
         XCTAssertNil(kpOff["reserve"])
     }
+}
+
+private final class ConnectCount {
+    var count = 0
+}
+
+private final class ObservedRefusal: @unchecked Sendable {
+    var fired = false
 }
 #endif

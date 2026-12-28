@@ -360,6 +360,17 @@ refuse a `ganymede.toml` with `[kernel_providers]`, so update a
 separately installed copy. If the file can't be read or written, Settings
 says so under **Background Server**.
 
+When the background server refuses an in-app kernel because `reserve`
+under `[kernel_providers]` keeps its name for another program (an entry
+written by a build signed by another team, or by hand), **Background
+Server** names the kernel. Remove the entry and restart the server
+(**Restart Server** in the menu bar); a signed app writes its own entry
+where there is none.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, where the app only logs the refusal.
+
 When the background server is enabled and verified as a This Mac server,
 local folders and notebooks under its root open through the background
 server as a This Mac place — keeping full local capabilities (permission

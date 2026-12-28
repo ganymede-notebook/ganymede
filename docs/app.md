@@ -128,6 +128,14 @@ hand-run `ganymede serve` reads the same file and opens the socket too.
 `ganymede` 0.18.0 and earlier refuse a `ganymede.toml` with
 `[kernel_providers]`, so update a separately installed copy.
 
+Settings › General › **Background Server** names any in-app kernel that
+the server refuses because `reserve` keeps its name for another program.
+Remove that entry and restart the server.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, where the app only logs the refusal.
+
 After an app update the app restarts an out-of-date server. With no kernel
 or terminal on it, it restarts fully. Otherwise, a server that can [restart
 in place](kernels.md#restart-the-server-and-keep-kernels) does, keeping its

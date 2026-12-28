@@ -150,6 +150,10 @@ final class AppModel {
     /// Why that setting couldn't be read or written, shown in Settings ›
     /// General under Background Server.
     var kernelProviderError: String? { kernelProviderSettings.error }
+    /// The in-app kernels the background server refused because
+    /// `[kernel_providers] reserve` keeps their names for another program,
+    /// shown in Settings › General under Background Server (ganymede#1305).
+    var reservedKernelNames: [String] { kernelProviders.reservedKernelNames }
     /// Error saving `[tailscale] allow` to `ganymede.toml`, shown in Settings › Tailnet.
     private(set) var tailnetConfigError: String?
     /// What agents outside the app may do through the server's `/mcp`
