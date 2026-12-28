@@ -657,10 +657,12 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         # Opens .ipynb files from Files and Mail, and can be chosen for
         # them (#1409). Content types only: iOS takes no extensions here.
+        # Owner, or a tap in Files shows a text preview, even with Ganymede
+        # picked under Always Open With.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Jupyter Notebook
             CFBundleTypeRole: Editor
-            LSHandlerRank: Default
+            LSHandlerRank: Owner
             LSItemContentTypes:
               - org.jupyter.ipynb
         UTImportedTypeDeclarations:

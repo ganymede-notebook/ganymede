@@ -120,6 +120,26 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
             "The original never got the new cell")
     }
 
+    /// The crash report question, left unanswered at an earlier launch, is up
+    /// while the file opens: the notebook is there once it is answered.
+    func testAFileOpensUnderTheCrashReportQuestion() throws {
+        let elsewhere = temporaryDirectory("asked")
+        let original = try writeNotebook(
+            relativePath: "asked.ipynb", in: elsewhere, cells: [codeCell("console.log('asked-cell');")])
+        let question = app.alerts["Send crash reports to help fix Ganymede?"]
+        launchApp(extraArguments: ["--uitest-ask-crash-reports"])
+        waitFor(question, timeout: 35)
+        app.terminate()
+
+        launchApp(keepState: true, extraArguments: ["--uitest-ask-crash-reports", "--uitest-open-file", original.path])
+        waitFor(question, timeout: 35)
+        // Long enough for the file to open behind the question.
+        XCTAssertFalse(waitUntil(timeout: 8) { !question.exists })
+        question.buttons["Don't Send"].tap()
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("asked-cell", timeout: 25)
+    }
+
     /// Only the app's start at launch says this.
     func testAnUnreadableListIsSaidAtLaunch() throws {
         let state = temporaryDirectory("state")

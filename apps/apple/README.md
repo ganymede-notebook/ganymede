@@ -68,9 +68,10 @@ it. The iPad and iPhone app is built from the same sources as the Mac's
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
 > the latest release.
 
-The iPad and iPhone app declares `org.jupyter.ipynb`, so `.ipynb` files
-can open in it: hold one in Files, tap **Get Info**, and pick Ganymede
-under **Always Open With**. There are three cases:
+The iPad and iPhone app declares `org.jupyter.ipynb` as its owner, so a
+tap on an `.ipynb` file in Files opens it. To take notebooks over from
+another app, hold one in Files, tap **Get Info**, and pick Ganymede under
+**Always Open With**. There are three cases:
 
 - A file in the app's folder or a sidebar folder opens there.
 - A copy handed over in `Documents/Inbox` is moved, and a file that can't
@@ -107,7 +108,8 @@ has what a person sees.
 
 `-UITesting --uitest-open-file <path>` hands the app a file once at
 launch, as Files does, and `--uitest-open-file-on-return <path>` when it
-comes back from the background.
+comes back from the background. `--uitest-ask-crash-reports` leaves the
+crash report question unanswered, so the app asks it.
 
 ## Crash reports
 

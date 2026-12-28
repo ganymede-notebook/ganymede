@@ -72,6 +72,9 @@ enum UITestHarness {
         /// `--uitest-open-file-on-return <path>`: opens that file once, when
         /// the app comes back from the background (#1409).
         var openFileOnReturnPath: String? = nil
+        /// `--uitest-ask-crash-reports`: leaves "Send crash reports?"
+        /// unanswered, so the app asks it (#1409).
+        var asksCrashReports = false
         let suiteName: String
 
         var configDirectory: URL {
@@ -148,12 +151,16 @@ enum UITestHarness {
             latePark: latePark,
             openFilePath: value(after: "--uitest-open-file"),
             openFileOnReturnPath: value(after: "--uitest-open-file-on-return"),
+            asksCrashReports: arguments.contains("--uitest-ask-crash-reports"),
             suiteName: "com.ganymede-server.Ganymede.uitesting.\(digest)"
         )
     }
 
     /// Whether the iPad scene withholds its focused menu values (#1348).
     static var withholdsFocusedMenuValues: Bool { active?.withholdsFocusedMenuValues == true }
+
+    /// Whether the app asks "Send crash reports?" in this test (#1409).
+    static var asksCrashReports: Bool { active?.asksCrashReports == true }
 
     /// Whether the iPad scene ignores its own saved tabs (#1225).
     static var dropsSceneTabs: Bool { active?.dropsSceneTabs == true }
@@ -611,7 +618,9 @@ enum UITestHarness {
         )
         // Skip first-launch crash reporting modal and automatic Examples copy
         // unless explicitly kept or requested.
-        if defaults.object(forKey: "crashReports") == nil {
+        if config.asksCrashReports {
+            defaults.removeObject(forKey: "crashReports")
+        } else if defaults.object(forKey: "crashReports") == nil {
             defaults.set(false, forKey: "crashReports")
         }
         if !config.includeExamples {

@@ -53,6 +53,8 @@ if [[ ! -d "$app/Contents" && -f "$app/Info.plist" ]]; then
     fail "UTImportedTypeDeclarations doesn't declare org.jupyter.ipynb"
   [[ "$(plist "$app/Info.plist" CFBundleDocumentTypes:0:LSItemContentTypes:0)" == org.jupyter.ipynb ]] ||
     fail "CFBundleDocumentTypes doesn't open org.jupyter.ipynb"
+  [[ "$(plist "$app/Info.plist" CFBundleDocumentTypes:0:LSHandlerRank)" == Owner ]] ||
+    fail "org.jupyter.ipynb isn't ranked Owner, so a tap in Files shows a text preview"
   # Share extension (#449) and notebook widget extension (#436).
   plugins=$app/PlugIns
   for ext in GanymedeShare:com.apple.share-services GanymedeWidgets:com.apple.widgetkit-extension; do

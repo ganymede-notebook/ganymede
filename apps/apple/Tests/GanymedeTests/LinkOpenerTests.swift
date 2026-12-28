@@ -784,7 +784,7 @@ final class LinkOpenerTests: XCTestCase {
             .appendingPathComponent("Sources/Ganymede", isDirectory: true)
         let source = try String(
             contentsOf: sources.appendingPathComponent("ContentView.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("remotes: model.remotes,\n                    openMachine: showMachineNotebook,"))
+        XCTAssertTrue(source.contains("remotes: model.remotes,\n            openMachine: showMachineNotebook,"))
         XCTAssertTrue(source.contains("func showMachineNotebook("))
     }
 }

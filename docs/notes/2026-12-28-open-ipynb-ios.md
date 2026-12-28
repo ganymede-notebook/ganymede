@@ -3,6 +3,10 @@
 The iOS app now declares `org.jupyter.ipynb`, and a file from outside the
 served folders opens in a working copy that is written back to it.
 
+The type's handler rank is `Owner`. With `Default`, a tap in Files showed
+a text preview with a Ganymede button, even with Ganymede picked under
+Always Open With.
+
 Why a copy: iOS grants the app that one file, not its folder, and the
 server saves with a temporary file and a rename, which the grant doesn't
 allow. A one-file mount in the server would have needed changes to rooms,

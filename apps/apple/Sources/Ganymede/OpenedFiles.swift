@@ -674,7 +674,16 @@ final class OpenedFileStore: @unchecked Sendable {
     private func freeFolder(for url: URL) -> String {
         let used = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             + records.map { ($0.copy as NSString).deletingLastPathComponent }
-        return MountedFolders.uniqueName(from: url.deletingLastPathComponent().lastPathComponent, existing: used)
+        return MountedFolders.uniqueName(from: Self.folderName(for: url), existing: used)
+    }
+
+    /// The name of the folder `url` is in, as Files says it: recents show it.
+    static func folderName(for url: URL) -> String {
+        switch url.deletingLastPathComponent().lastPathComponent {
+        case "File Provider Storage": "Files"
+        case "com~apple~CloudDocs": "iCloud Drive"
+        case let name: name
+        }
     }
 
     /// Makes the copy of `id`, or syncs the one there is. Nil if the record

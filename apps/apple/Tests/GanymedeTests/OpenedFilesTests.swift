@@ -1298,6 +1298,14 @@ final class OpenedFilesTests: XCTestCase {
         XCTAssertEqual(OpenedFiles.references(recents: [], lastOpen: lastOpen), ["Opened Files/a/pad.ipynb"])
     }
 
+    /// Recents show the folder's name.
+    func testACopysFolderIsNamedAsFilesSaysIt() {
+        func name(_ path: String) -> String { OpenedFileStore.folderName(for: URL(fileURLWithPath: path)) }
+        XCTAssertEqual(name("/g/File Provider Storage/a.ipynb"), "Files")
+        XCTAssertEqual(name("/m/Mobile Documents/com~apple~CloudDocs/a.ipynb"), "iCloud Drive")
+        XCTAssertEqual(name("/m/com~apple~CloudDocs/Work/a.ipynb"), "Work")
+    }
+
     // MARK: Pruning's references, and the UI test hook
 
     func testReferencesAreTheRecentsAndWhatWouldReopen() throws {
@@ -1319,6 +1327,10 @@ final class OpenedFilesTests: XCTestCase {
             UITestHarness.parse(arguments: ["app", "-UITesting", "--uitest-open-file-on-return", "/tmp/y.ipynb"])?
                 .openFileOnReturnPath,
             "/tmp/y.ipynb")
+        XCTAssertFalse(config.asksCrashReports)
+        XCTAssertEqual(
+            UITestHarness.parse(arguments: ["app", "-UITesting", "--uitest-ask-crash-reports"])?.asksCrashReports,
+            true)
         let places = OpenedFileStore.locations(harness: config, support: support)
         XCTAssertEqual(places.directory.path, config.stateDirectory.appendingPathComponent("Opened Files").path)
         XCTAssertEqual(places.index.lastPathComponent, "Opened Files.json")

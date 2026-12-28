@@ -260,7 +260,7 @@ private struct CrashReportsPromptModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(
             CrashReportsPrompt.title,
-            isPresented: Binding(get: { !UITestHarness.isActive && reports.choice == nil }, set: { _ in })
+            isPresented: Binding(get: { (!UITestHarness.isActive || UITestHarness.asksCrashReports) && reports.choice == nil }, set: { _ in })
         ) {
             Button("Don't Send", role: .cancel) { reports.set(false) }
             Button("Send Crash Reports") { reports.set(true) }

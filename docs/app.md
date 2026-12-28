@@ -216,10 +216,11 @@ notebook page answers a few methods that need no permission; see
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
 > the latest release.
 
-On the iPad and iPhone, tapping an `.ipynb` file in Files, or an
-attachment in Mail, can open it in Ganymede. To choose Ganymede for
-notebooks, hold a notebook in Files, tap **Get Info**, and pick it under
-**Always Open With**. What happens depends on where the file is:
+On the iPad and iPhone, tapping an `.ipynb` file in Files opens it in
+Ganymede, and an attachment in Mail can be opened there. If another app
+opens your notebooks, hold one in Files, tap **Get Info**, and pick
+Ganymede under **Always Open With**. What happens depends on where the
+file is:
 
 - **In the Ganymede folder or a folder in the sidebar:** it opens there.
 - **Handed over as a copy** (as some apps do) **or one that can't be
