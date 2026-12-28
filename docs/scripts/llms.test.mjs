@@ -90,6 +90,16 @@ test("writeLlms writes the Markdown copy of a nested page", () => {
   fs.rmSync(tmp, { recursive: true });
 });
 
+test("the Markdown copy shows the outputs the page shows", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "llms-"));
+  const docs = path.resolve(import.meta.dirname, "..");
+  writeLlms(tmp, docs, [{ text: "A", level: "guide", items: [{ text: "Python", link: "/python-client" }] }], "https://example.com/docs/", "D.");
+  const copy = fs.readFileSync(path.join(tmp, "python-client.md"), "utf8");
+  assert.match(copy, /<caption>Crossings<\/caption>/);
+  assert.ok(!/python cell|<!-- notebook:/.test(copy));
+  fs.rmSync(tmp, { recursive: true });
+});
+
 test("the copies' links and images are rewritten as the HTML's are", () => {
   const md = "See [install.sh](../site/install.sh), [Install](install.md#a) and ![x](images/a.svg).\n<img src=\"images/b.svg\">";
   const out = rewriteLinks(md, (href) => (href.endsWith(".md") || href.startsWith("install.md") ? undefined : `https://gh/${href}`));

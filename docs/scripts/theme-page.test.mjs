@@ -5,15 +5,10 @@ import fs from "node:fs";
 import { attachPage, pageSteps } from "../.vitepress/theme/page.ts";
 import { drawPlotly } from "../.vitepress/theme/plotly.ts";
 import { runWidgets } from "../.vitepress/theme/widgets.ts";
-import { showHtml } from "../.vitepress/theme/html.ts";
 import { attachZoom } from "../.vitepress/theme/zoom.ts";
 
 test("every page draws Plotly charts", () => {
   assert.ok(pageSteps.includes(drawPlotly));
-});
-
-test("every page shows HTML outputs that have their own styles", () => {
-  assert.ok(pageSteps.includes(showHtml));
 });
 
 test("every page runs the widgets", () => {
