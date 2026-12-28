@@ -13,11 +13,6 @@ it.
 
 ## Install
 
-> [!NOTE]
-> **Unreleased.** The apps' Python has the client only in a build of `main`
-> (HEAD), and the latest release attaches no wheel. Until the next release,
-> install it from a checkout.
-
 The Ganymede apps' own Python needs no install: `import ganymede` works
 there, offline, at the app's version.
 
@@ -172,10 +167,6 @@ one, over the `ganymede.table.v1` comm
 
 ## The host API
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `await ganymede.host()` is the Ganymede server that runs the kernel, or
 `None` when none answers. Through it a cell lists, reads, searches and
 runs notebooks, reads the records of past runs, and edits its own cells,
@@ -268,10 +259,6 @@ run record can't be used.
 A kernel has one host comm, so don't open one yourself as well.
 
 ## The device API
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 `await ganymede.device()` is the device that shows the notebook: its
 clipboard, dialogs, pickers, sounds and so on, through the Ganymede app.

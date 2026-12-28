@@ -48,11 +48,6 @@ on iPad and iPhone). Run Notebook with Parameters runs the notebook in a
 new kernel of its own, so a window shows nothing of it and nothing is
 saved, and its cells read the parameters as `ganymede.params`.
 
-> [!NOTE]
-> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
-> own kernel is available only from a build of `main` (HEAD). In the
-> latest release, write `jupyter`: `jupyter.params`.
-
 Run Notebook, Run Notebook with Parameters and Run Cell ask the first
 time they run a notebook, as [links](#links) do, with "Always allow"
 kept per notebook and listed under Settings › General › Links on the
@@ -311,12 +306,6 @@ Update Ready**, with **Restart to Update (v0.20.0 → v0.21.0)** (or just
 asks for the usual confirmation when kernels are running. It no longer appears
 under **Other Servers**.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the app always restarts the server fully: at
-> once when no kernels run on it, without asking about open terminals, else
-> after asking.
-
 When a verified background
 server advertises `kernel_providers_socket` in its `jpserver-<pid>.json`
 (`[kernel_providers] enabled = true` in `ganymede.toml`), the Mac app
@@ -373,10 +362,6 @@ Server** names the kernel. Remove the entry and restart the server
 writes its own entry where there is none. The app asks the server again,
 and drops the message once `reserve` no longer refuses the kernel, when you
 open Settings or come back to the app.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the app only logs the refusal.
 
 When the background server is enabled and verified as a This Mac server,
 local folders and notebooks under its root open through the background

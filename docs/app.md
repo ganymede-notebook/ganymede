@@ -133,10 +133,6 @@ the server refuses because `reserve` keeps its name for another program.
 Remove that entry and restart the server. The app asks the server again
 when you open Settings or come back to the app.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the app only logs the refusal.
-
 After an app update the app restarts an out-of-date server. With no kernel
 or terminal on it, it restarts fully. Otherwise, a server that can [restart
 in place](kernels.md#restart-the-server-and-keep-kernels) does, keeping its
@@ -144,12 +140,6 @@ kernels: it waits while one is busy, and asks first when terminals would end
 or a kernel can't be kept. A server from a release before restart in place
 that has a kernel or terminal gets a question naming them, then a full
 restart.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where the app always restarts the server fully,
-> after an update or to pick up the setting above, and doesn't ask about
-> terminals.
 
 The menu bar item is a persistent standalone helper (`GanymedeMenuBar.app`,
 `com.ganymede-server.Ganymede.menubar` LaunchAgent), on by default and
@@ -220,10 +210,6 @@ notebook page answers a few methods that need no permission; see
 [In a browser](ganymede-ui/device.md#in-a-browser).
 
 #### Opening notebooks from Files and Mail
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 On the iPad and iPhone, tapping an `.ipynb` file in Files opens it in
 Ganymede, and an attachment in Mail can be opened there. If another app

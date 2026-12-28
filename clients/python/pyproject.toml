@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "ganymede-client"
 # The workspace version (Cargo.toml). cargo-release moves it with the
 # others (crates/ganymede-cli/Cargo.toml), and a test checks they match.
-version = "0.25.0"
+version = "0.26.0"
 description = "Ganymede's kernel protocols for Python: run parameters, named results, paged tables, and the host and device APIs."
 readme = "README.md"
 license = "MIT"

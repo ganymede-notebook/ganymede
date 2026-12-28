@@ -804,10 +804,6 @@ reader that wants the instant needs no change (`new Date(string)`). Older
 apps answered `Z` in every zone, so read a `Z` in your own zone. `value`,
 `min` and `max` are instants, and `min` and `max` are compared as such.
 
-> [!NOTE]
-> **Unreleased.** The offset in `ui.pickDate`'s answer is only in a build
-> of `main` (HEAD). The latest release answers `Z`.
-
 - One dialog at a time per bridge. A second call waits for the first to
   close, in the order the calls came, rather than failing: a cell that
   asks twice in a row gets both.
@@ -853,10 +849,6 @@ to the bridge's remote handler (below). Python has its own kernel end,
 `ganymede.device()` in
 [`clients/python`](../../../../../clients/python/), which follows this
 section.
-
-> [!NOTE]
-> **Unreleased.** The Python kernel end is available only from a build of
-> `main` (HEAD), not in the latest release.
 
 A kernel that isn't in the app, such as cdp-kernel on Node behind
 Ganymede, reaches the app through the notebook page that shows it:

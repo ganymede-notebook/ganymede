@@ -329,12 +329,6 @@ through the backend's contents API and gives the toolbar a
 `NotebookController` (run, interrupt, restart, restart and run all,
 change kernel, save, download, trust). A failed action shows its error in the pane.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, where only a run starts a kernel (Tab and Shift+Tab
-> ask one that is already running) and Tab at a line's start doesn't
-> indent.
-
 `problems.ts` turns failures into what the pane's notice says: what
 happened, and the next step as a button (Restart for a dead kernel,
 Retry for an unreachable server, a lost kernel connection or a failed

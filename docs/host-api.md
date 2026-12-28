@@ -23,11 +23,6 @@ those defaults for it, and clients set it over HTTP with
 `jupyter.host()`. In the apps, Kernel > Notebook Access… (the ⋯ menu on
 the iPad and iPhone) shows what a notebook asks for and sets its grant.
 
-> [!NOTE]
-> **Unreleased.** `ganymede.host()` in Python cells, and in TypeScript
-> cells on the apps' own kernel, is available only from a build of `main`
-> (HEAD), not in the latest release.
-
 `ganymede execute` answers its kernels' calls as well, under `[host]`
 with `--grant read=PATH` or `run=PATH` in place of a key
 ([Reference](reference.md#under-ganymede-execute)).
@@ -39,10 +34,6 @@ which keeps the executed notebook under `runs/`
 `runs.list` and `runs.get` read the [run ledger](reference.md#run-ledger):
 the records of the notebooks a notebook may read
 ([below](#runs-list-and-runs-get)).
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 The rest of this page is the design.
 
@@ -172,10 +163,6 @@ cell first calls `ganymede.host()`, and from then on also takes a comm the
 server opens. When its own is turned away as `taken`, it tries again
 until its wait ends.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 #### Which server answers
 
 The server that launched the kernel answers. In the apps that is the
@@ -208,10 +195,6 @@ version has these:
 | `self.add` | `{ cell_type, source, after? }` | `{ id }` of the new cell in the calling notebook | Yes |
 | `self.edit` | `{ id, source, source_hash }` | `{}`, or `failed` with `source_mismatch` when the cell changed since it was read | Yes |
 | `self.delete` | `{ id, source_hash }` | `{}`, with the same check | Yes |
-
-> [!NOTE]
-> **Unreleased.** `runs.list` and `runs.get` are only in a build of
-> `main` (HEAD), not in the latest release.
 
 `has(method)` is answered in the kernel from `hello`'s `methods`, so a
 cell can check before it calls.
@@ -251,10 +234,6 @@ A run is recorded in the [run ledger](reference.md#run-ledger) under the
 calling notebook, and answers with its `run_id`, unless the call says
 `record: false`.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Runs another notebook in a fresh kernel, with parameters, and returns
 its status and named results. It is one front door to
 [the run contract](#the-run-contract), beside `ganymede execute -p` and an
@@ -288,10 +267,6 @@ HTTP endpoint, so it waits on that contract's first step.
   `checks.passed` ([Expected results](reference.md#expected-results)).
 
 #### `runs.list` and `runs.get`
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 These read the [run ledger](reference.md#run-ledger). The Python client
 has `h.runs.list` and `h.runs.get`. cdp-kernel 0.21.0 and earlier have no

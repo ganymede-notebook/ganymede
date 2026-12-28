@@ -642,10 +642,6 @@ has `timeout`, `save` and every status.
 
 ## List past runs
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Ganymede's own routes: the record of notebook runs, the [run
 ledger](reference.md#run-ledger). A recorded run's answer holds
 `"run_id"`:
@@ -838,10 +834,6 @@ What `ganymede serve` answers, beyond the examples above:
   `jupyter-server-documents`' `/api/kernels/{id}/execute`, with Ganymede's
   `wait`, room-source and `by` (who runs the cells) extensions
   ([Live editing and document rooms](rooms.md)); `jupyter-resource-usage`'s `/api/metrics/v1`.
-
-  > **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`
-  > are available only from a build of `main` (HEAD), not in the latest
-  > release.
 
 - Ganymede's own: `/api/mounts` ([List mounts](#list-mounts)),
   `/api/kernels/{id}/log`, `/api/kernels/{id}/executions`
