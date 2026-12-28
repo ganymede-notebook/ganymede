@@ -16,8 +16,9 @@ prerelease several times a day.
   run, and `scripts/release-plan.sh` (the CLI) and
   `scripts/apps-ci-changes.sh` (the app) compare `main` with it. A failed
   night isn't counted, so the next one makes up for it. If GitHub can't
-  answer, it builds. It also builds after a manual run at another commit:
-  that replaced the prerelease, and may since have been reverted.
+  answer, it builds. It also builds after a failed or manual run at
+  another commit: that may have replaced the prerelease, and the commit may
+  since have been reverted.
 - **The schedule never publishes a release.** A nightly run could find a
   release commit whose own run is still building or has failed; it makes
   a main build of it instead.

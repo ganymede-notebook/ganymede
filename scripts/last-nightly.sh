@@ -2,17 +2,19 @@
 # Prints the commit that a workflow's last successful scheduled run on main
 # was at, so a nightly run can build only what changed since (#1402). A run
 # that found nothing to build counts: what came before it was built or
-# didn't matter. A failed one doesn't, so the next night makes up for it.
+# didn't matter.
 #
 #   scripts/last-nightly.sh WORKFLOW_FILE
 #
-# Prints nothing when there is no such run, when a manual run on main since
-# then was at another commit, or when GitHub can't be asked: the caller then
-# builds. A manual run replaces `main-build` too, so comparing with the
-# nightly alone would leave a commit there that was built by hand and then
-# reverted. Such a run counts however it ended: it may have uploaded first.
+# Prints nothing when there is no such run, when a later nightly or manual run
+# on main was at another commit, or when GitHub can't be asked: the caller
+# then builds. Such a run may have replaced `main-build`, also when it failed
+# after its upload, so comparing with the last successful night alone would
+# leave a commit there that was built since and then reverted. Pushes don't
+# count: they never touch `main-build`.
 #
-# Needs GH_TOKEN (actions: read) and GITHUB_REPOSITORY.
+# Needs GH_TOKEN (actions: read), GITHUB_REPOSITORY and GITHUB_RUN_ID (the
+# current run, which doesn't count either).
 set -euo pipefail
 workflow=${1:?usage: scripts/last-nightly.sh WORKFLOW_FILE}
 
@@ -30,12 +32,14 @@ last=$(runs 'event=schedule&status=success&per_page=1' \
   '.workflow_runs[0] // empty | "\(.head_sha) \(.created_at)"') || unknown
 [[ -n "$last" ]] || exit 0
 read -r sha since <<< "$last"
-manual=$(runs "event=workflow_dispatch&created=%3E$since&per_page=100" \
-  '.workflow_runs[].head_sha') || unknown
-while read -r other; do
-  if [[ -n "$other" && "$other" != "$sha" ]]; then
-    echo "A manual run built ${other::12} since the last nightly run; building everything" >&2
-    exit 0
-  fi
-done <<< "$manual"
+for event in schedule workflow_dispatch; do
+  later=$(runs "event=$event&created=%3E$since&per_page=100" \
+    ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .head_sha") || unknown
+  while read -r other; do
+    if [[ -n "$other" && "$other" != "$sha" ]]; then
+      echo "A later run ($event) was at ${other::12}; building everything" >&2
+      exit 0
+    fi
+  done <<< "$later"
+done
 echo "$sha"

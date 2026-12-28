@@ -66,7 +66,7 @@ check() {
   git -C "$work/checkout" remote add origin "$work/origin"
   git -C "$work/checkout" fetch -q --depth=2 origin "$sha"
   git -C "$work/checkout" checkout -q FETCH_HEAD
-  if out=$(cd "$work/checkout" && env PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r \
+  if out=$(cd "$work/checkout" && env PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 \
     GITHUB_REF=refs/heads/main GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main GITHUB_SHA="$sha" \
     GITHUB_EVENT_NAME="$event" GITHUB_RUN_ATTEMPT=1 BEFORE='' LAST='' "$@" \
     "$here/release-plan.sh" 2> "$work/err"); then
