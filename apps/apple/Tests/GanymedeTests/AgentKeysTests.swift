@@ -5,8 +5,14 @@ final class AgentKeysTests: XCTestCase {
     private final class Secrets: SecretStore {
         var items: [String: String] = [:]
         var failing = false
-        func get(_ key: String) -> String? { items[key] }
+        /// Accounts that can be neither read nor deleted.
+        var locked: Set<String> = []
+        func read(_ key: String) throws -> String? {
+            if locked.contains(key) { throw CocoaError(.fileReadNoPermission) }
+            return items[key]
+        }
         func set(_ key: String, _ value: String) throws {
+            if locked.contains(key) { throw CocoaError(.fileWriteNoPermission) }
             if failing && !value.isEmpty { throw CocoaError(.fileWriteUnknown) }
             items[key] = value.isEmpty ? nil : value
         }
@@ -48,6 +54,101 @@ final class AgentKeysTests: XCTestCase {
         XCTAssertThrowsError(
             try AgentKeys(secrets: secrets).handle(["op": "set", "provider": "openai", "key": "sk"])
         )
+    }
+
+    private let providers = [
+        (id: "anthropic", name: "Anthropic"), (id: "openai", name: "OpenAI"),
+        (id: "google", name: "Google"),
+    ]
+
+    /// #1379: a refused delete is reported, and the other keys still go.
+    func testForgettingTriesEveryKeyAndSaysWhichStayed() {
+        let secrets = Secrets()
+        secrets.items = [
+            "agent-key.anthropic": "sk-ant", "agent-key.openai": "sk-o", "agent-key.google": "g",
+            "ssh.default": "private key",
+        ]
+        secrets.locked = ["agent-key.openai"]
+        let keys = AgentKeys(secrets: secrets)
+
+        let refused = keys.forget(providers)
+        XCTAssertEqual(refused.kept, ["openai"])
+        let why = CocoaError(.fileWriteNoPermission).localizedDescription
+        XCTAssertEqual(
+            refused.problem,
+            "Couldn’t forget any saved key for OpenAI: \(why). Any other saved keys were forgotten.")
+        XCTAssertEqual(secrets.items, ["agent-key.openai": "sk-o", "ssh.default": "private key"])
+
+        secrets.locked = []
+        XCTAssertEqual(keys.forget(providers), AgentKeys.Forgotten())
+        XCTAssertEqual(secrets.items, ["ssh.default": "private key"])
+    }
+
+    /// The field of a key that stayed isn't cleared: saving it empty would
+    /// delete the key later.
+    func testForgettingClearsTheFieldOnlyOfAKeyThatWent() throws {
+        let secrets = Secrets()
+        secrets.items = ["agent-key.anthropic": "sk-ant", "agent-key.openai": "sk-o"]
+        var anthropic = AgentKeyField("anthropic", in: secrets)
+        var openai = AgentKeyField("openai", in: secrets)
+        secrets.locked = ["agent-key.openai"]
+        let forgotten = AgentKeys(secrets: secrets).forget(providers)
+        anthropic.forgot("anthropic", forgotten)
+        openai.forgot("openai", forgotten)
+        XCTAssertEqual(anthropic.text, "")
+        XCTAssertEqual(openai.text, "sk-o")
+
+        secrets.locked = []
+        XCTAssertFalse(try anthropic.save("anthropic", in: secrets))
+        XCTAssertFalse(try openai.save("openai", in: secrets))
+        XCTAssertEqual(secrets.items, ["agent-key.openai": "sk-o"])
+    }
+
+    /// A key the Keychain wouldn't show isn't deleted by the empty field left
+    /// in its place, once the Keychain is unlocked.
+    func testAFieldThatNeverGotItsKeyDeletesNothing() throws {
+        let secrets = Secrets()
+        secrets.items = ["agent-key.openai": "sk-o"]
+        secrets.locked = ["agent-key.openai"]
+        var field = AgentKeyField("openai", in: secrets)
+        XCTAssertEqual(field.text, "")
+        XCTAssertNotNil(field.problem)
+
+        secrets.locked = []
+        XCTAssertFalse(try field.save("openai", in: secrets))
+        XCTAssertEqual(secrets.items, ["agent-key.openai": "sk-o"])
+
+        // One typed over it is saved.
+        field.text = " sk-new "
+        XCTAssertTrue(try field.save("openai", in: secrets))
+        XCTAssertEqual(secrets.items, ["agent-key.openai": "sk-new"])
+        XCTAssertNil(field.problem)
+    }
+
+    func testTheKeyFieldSavesOnlyAChange() throws {
+        let secrets = Secrets()
+        secrets.items = ["agent-key.openai": "sk-o"]
+        var field = AgentKeyField("openai", in: secrets)
+        XCTAssertNil(field.problem)
+        XCTAssertFalse(try field.save("openai", in: secrets))
+        field.text = ""
+        XCTAssertTrue(try field.save("openai", in: secrets))
+        XCTAssertEqual(secrets.items, [:])
+        XCTAssertFalse(try field.save("openai", in: secrets))
+        XCTAssertNil(AgentKeyField("google", in: secrets).problem)
+    }
+
+    /// #1379: a key the Keychain won't read isn't taken for a missing one.
+    func testAKeyThatCannotBeReadMayBeThere() {
+        let secrets = Secrets()
+        secrets.items = ["agent-key.anthropic": "sk-ant"]
+        secrets.locked = ["agent-key.openai"]
+        let keys = AgentKeys(secrets: secrets)
+        XCTAssertTrue(keys.mayHaveKey("anthropic"))
+        XCTAssertTrue(keys.mayHaveKey("openai"))
+        XCTAssertFalse(keys.mayHaveKey("google"))
+        XCTAssertThrowsError(try keys.handle(["op": "get", "provider": "openai"]))
+        XCTAssertNil(try keys.handle(["op": "get", "provider": "google"]))
     }
 
     func testTrustsOnlyThePagesMainFrame() {

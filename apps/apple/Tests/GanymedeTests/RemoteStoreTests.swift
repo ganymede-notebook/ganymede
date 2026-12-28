@@ -6,7 +6,7 @@ final class RemoteStoreTests: XCTestCase {
     private final class Secrets: SecretStore {
         var items: [String: String] = [:]
         var failing = false
-        func get(_ key: String) -> String? { items[key] }
+        func read(_ key: String) throws -> String? { items[key] }
         func set(_ key: String, _ value: String) throws {
             if failing && !value.isEmpty { throw CocoaError(.fileWriteUnknown) }
             items[key] = value.isEmpty ? nil : value

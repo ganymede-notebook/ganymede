@@ -140,6 +140,9 @@ struct WorkspaceTabHost: View {
                 },
                 newNotebook: { serverFolder in
                     openNewNotebookInWindow(serverFolder: serverFolder)
+                },
+                openExamples: {
+                    openNewNotebookInWindow(serverFolder: nil, command: "open-examples")
                 }
             )
         )
@@ -187,7 +190,9 @@ struct WorkspaceTabHost: View {
         return true
     }
 
-    private func openNewNotebookInWindow(serverFolder: String?) -> Bool {
+    private func openNewNotebookInWindow(
+        serverFolder: String?, command: String = "new-notebook"
+    ) -> Bool {
         let model = AppModel.shared
         controller.openNewNotebookTab(
             requestedFolder: serverFolder,
@@ -196,7 +201,8 @@ struct WorkspaceTabHost: View {
             startFolder: { model.startFolder(for: $0) },
             routeLocal: { model.routeLocalTarget($0) },
             machineName: { $0.machineID.flatMap(model.machineName(_:)) },
-            thisMacRoot: { model.thisMacRoot(for: $0)?.path }
+            thisMacRoot: { model.thisMacRoot(for: $0)?.path },
+            command: command
         )
         return true
     }

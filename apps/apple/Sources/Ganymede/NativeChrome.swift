@@ -1399,7 +1399,11 @@ struct NewCommands: View {
         // A copy of the example notebooks in a new folder, with the first
         // open (#414).
         Button("Open Example Notebooks") {
-            page?.run("open-examples", arg: scope?.serverFolder ?? FolderEntry.serverPath(folder ?? model.root))
+            if let page {
+                WorkspaceTabs.openExamples(
+                    on: page,
+                    folder: scope?.serverFolder ?? FolderEntry.serverPath(folder ?? model.root))
+            }
         }
         .disabled(page == nil)
         // Always a new window, even when one already shows the folder.

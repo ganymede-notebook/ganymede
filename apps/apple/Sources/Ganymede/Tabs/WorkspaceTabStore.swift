@@ -741,8 +741,9 @@ final class WorkspaceTabController {
     }
 
     /// Opens a new page tab at `resolveNewNotebookDestination`'s target and
-    /// runs `new-notebook` in its folder: shared by ⌘N without a focused
-    /// page and the sidebar's New Notebook / New Notebook Here (#1115).
+    /// runs `command` in its folder: shared by ⌘N without a focused page, the
+    /// sidebar's New Notebook / New Notebook Here (#1115), and, with
+    /// `open-examples`, Open Example Notebooks (#1358).
     @discardableResult
     func openNewNotebookTab(
         requestedFolder: String?,
@@ -751,7 +752,8 @@ final class WorkspaceTabController {
         startFolder: (Place) -> String?,
         routeLocal: (WindowTarget) -> WindowTarget,
         machineName: (Place) -> String?,
-        thisMacRoot: (Place) -> String?
+        thisMacRoot: (Place) -> String?,
+        command: String = "new-notebook"
     ) -> UUID {
         let destination = resolveNewNotebookDestination(
             requestedFolder: requestedFolder,
@@ -769,7 +771,7 @@ final class WorkspaceTabController {
             reuseExisting: false
         )
         if let page = sessions.first(where: { $0.id == id })?.pageTab?.page {
-            page.run("new-notebook", arg: destination.serverFolder)
+            page.run(command, arg: destination.serverFolder)
         }
         return id
     }

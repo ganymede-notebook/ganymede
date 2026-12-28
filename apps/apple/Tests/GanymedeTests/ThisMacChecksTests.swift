@@ -1053,6 +1053,33 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertFalse(checks.providerRestart.isOwed)
     }
 
+    /// #1366: with no other check coming, the restart was dropped.
+    @MainActor
+    func testAFullRestartWhoseRecheckCouldntTellIsTriedAgain() async {
+        let world = FakeWorld()
+        world.isBackgroundServerEnabled = true
+        world.stale = .stale(staleServer())
+        let log = StaleLog()
+        log.kernels = 1
+        log.answer = true
+        let checks = staleChecks(world, log)
+        checks.retryDelay = .milliseconds(100)
+        let turn = checks.restartBackgroundServer
+        var first = true
+        checks.restartBackgroundServer = { stillNeeded in
+            if first { world.stale = .unknown }
+            first = false
+            return await turn?(stillNeeded) ?? false
+        }
+
+        await check(checks)
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertEqual(checks.retriesStarted, 1)
+        world.stale = .stale(staleServer())
+        await eventually("the restart") { log.restarts == 1 }
+        await checks.waitForChecks()
+    }
+
     @MainActor
     func testARestartAlreadyQueuedCoversTheOwedOne() async {
         let world = providerlessWorld()

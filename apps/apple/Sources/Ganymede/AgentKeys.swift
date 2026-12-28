@@ -56,7 +56,7 @@ struct AgentKeys {
         else { throw Failure.badMessage }
         switch op {
         case "get":
-            return secrets.get(Self.account(provider))
+            return try secrets.read(Self.account(provider))
         case "set":
             guard let key = fields["key"] as? String else { throw Failure.badMessage }
             try secrets.set(Self.account(provider), key)
@@ -64,6 +64,86 @@ struct AgentKeys {
         default:
             throw Failure.badMessage
         }
+    }
+
+    /// Whether `provider` has a key, or may have one: the Keychain refused to
+    /// say.
+    func mayHaveKey(_ provider: String) -> Bool {
+        do {
+            return try secrets.read(Self.account(provider)) != nil
+        } catch {
+            return true
+        }
+    }
+
+    /// Deletes the providers' keys, each one tried whatever happens to the
+    /// others.
+    func forget(_ providers: [(id: String, name: String)]) -> Forgotten {
+        var forgotten = Forgotten()
+        var names: [String] = []
+        var why = ""
+        for provider in providers {
+            do {
+                try secrets.set(Self.account(provider.id), "")
+            } catch {
+                forgotten.kept.append(provider.id)
+                names.append(provider.name)
+                if why.isEmpty { why = error.localizedDescription }
+            }
+        }
+        if !names.isEmpty {
+            forgotten.problem = "Couldn’t forget any saved key for \(names.joined(separator: ", ")): \(why). "
+                + "Any other saved keys were forgotten."
+        }
+        return forgotten
+    }
+
+    /// What `forget` left.
+    struct Forgotten: Equatable {
+        /// The providers whose key may still be there.
+        var kept: [String] = []
+        /// Which they are and why, to show.
+        var problem: String?
+    }
+}
+
+/// The API key field of the agent's settings, with what is saved.
+struct AgentKeyField: Equatable {
+    var text = ""
+    /// The saved key, empty for none; nil when the Keychain refused to say.
+    private var saved: String? = ""
+    /// Why the saved key couldn't be read, to show.
+    private(set) var problem: String?
+
+    init() {}
+
+    /// The field for `provider`, showing its saved key.
+    init(_ provider: String, in secrets: SecretStore) {
+        do {
+            text = try secrets.read(AgentKeys.account(provider)) ?? ""
+            saved = text
+        } catch {
+            saved = nil
+            problem = "The saved key couldn’t be read: \(error.localizedDescription)"
+        }
+    }
+
+    /// Saves a changed key; an empty one deletes the saved key. A field that
+    /// never got the saved key and was left empty changes nothing. Returns
+    /// whether it wrote.
+    mutating func save(_ provider: String, in secrets: SecretStore) throws -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != (saved ?? "") else { return false }
+        try secrets.set(AgentKeys.account(provider), trimmed)
+        saved = trimmed
+        problem = nil
+        return true
+    }
+
+    /// Follows Forget Saved Keys: a key that stayed keeps its field, which
+    /// would otherwise delete it later without a word.
+    mutating func forgot(_ provider: String, _ forgotten: AgentKeys.Forgotten) {
+        if !forgotten.kept.contains(provider) { self = AgentKeyField() }
     }
 }
 
