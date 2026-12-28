@@ -55,7 +55,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         waitFor(element("reference-pages"), timeout: 15)
 
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
             .firstMatch
         waitFor(entry, timeout: 20)
         add(screenshot("ipad-reference-index.png"))
@@ -81,7 +81,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         // `reference-index.json` gives `jupyter.display(obj, options?)`.
         let view = element("api-reference-view")
         XCTAssertTrue(
-            waitUntil(timeout: 15) { (view.value as? String)?.contains("jupyter-display") == true },
+            waitUntil(timeout: 15) { self.location(of: view, isEntry: "display") },
             "the reference tab shows jupyter.display's heading, not \(String(describing: view.value))")
         // Each tab nests buttons that repeat its label, so compare the count
         // rather than assert one; a second tab would double it.
@@ -90,21 +90,21 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         // Another entry retargets that tab rather than stacking a second one,
         // and the index stays in the sidebar while the page shows.
         let other = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.md'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.md' OR label CONTAINS 'ganymede.md'"))
             .firstMatch
         waitFor(other, timeout: 10).tap()
 
         // The retarget took effect (#1187): the tab's location, which the
         // reference view exposes as its value, moved from the first entry's
         // heading to the second's. Both entries are on the `jupyter` page,
-        // so only the anchor tells them apart (`jupyter-md` is
-        // `jupyter.md`'s id in `reference-index.json`). The tab count is read
+        // so only the anchor tells them apart (`jupyter-md` or
+        // `ganymede-md` is its id in `reference-index.json`). The tab count is read
         // once it has, so a second tab opened late would show.
         XCTAssertTrue(
-            waitUntil(timeout: 25) { (view.value as? String)?.contains("jupyter-md") == true },
+            waitUntil(timeout: 25) { self.location(of: view, isEntry: "md") },
             "the reference tab retargeted to jupyter.md, not \(String(describing: view.value))")
         XCTAssertFalse(
-            (view.value as? String)?.contains("jupyter-display") == true,
+            self.location(of: view, isEntry: "display"),
             "the first entry's heading is no longer the location")
         let settled = waitUntil(timeout: 10) {
             self.tabStripButtons(containing: "API Reference").count == stripMatches
@@ -151,7 +151,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         // The reference opens in its own tab.
         waitFor(element("sidebar-tab-reference"), timeout: 15).tap()
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
             .firstMatch
         waitFor(entry, timeout: 20).tap()
         waitFor(element("api-reference-view"), timeout: 25)
@@ -302,7 +302,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         waitFor(element("sidebar-tab-reference"), timeout: 15).tap()
         waitFor(element("reference-pages"), timeout: 15)
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
             .firstMatch
         waitFor(entry, timeout: 20).tap()
         waitFor(element("api-reference-view"), timeout: 25)
@@ -348,7 +348,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         filter.typeText("table")
 
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.table'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.table' OR label CONTAINS 'ganymede.table'"))
             .firstMatch
         waitFor(entry, timeout: 20).tap()
 
@@ -458,7 +458,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         // reference covering the list, and the parked page behind it, while
         // each screen showed.
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
             .firstMatch
         waitFor(entry, timeout: 20).tap()
         waitFor(element("api-reference-view"), timeout: 30)
@@ -509,7 +509,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         referenceRow.tap()
         waitFor(element("reference-pages"), timeout: 25)
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
             .firstMatch
         waitFor(entry, timeout: 20).tap()
         waitFor(element("api-reference-view"), timeout: 30)
@@ -548,7 +548,7 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         // The page opens at its top: its contents table's jupyter.display
         // link goes to that member and its example.
         let link = app.webViews.links
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.displa'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.displa' OR label CONTAINS 'ganymede.displa'"))
             .firstMatch
         waitFor(link, timeout: 20).tap()
 
@@ -564,6 +564,14 @@ final class IOSReferenceTabUITests: GanymedeUITestCase {
         XCTAssertTrue(
             waitUntil(timeout: 20) { self.phoneHasExampleCode(besides: "probe-ready") },
             "the new cell holds the example's code")
+    }
+
+    /// Whether the reference `view`'s location is the heading of `member`, a
+    /// member of the kernel's object: `jupyter` in the reference of
+    /// cdp-kernel 0.21.0 and earlier, `ganymede` after it (#1369).
+    private func location(of view: XCUIElement, isEntry member: String) -> Bool {
+        guard let location = view.value as? String else { return false }
+        return location.contains("jupyter-\(member)") || location.contains("ganymede-\(member)")
     }
 
     /// The reference page's first enabled, tappable Insert into notebook

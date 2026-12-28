@@ -437,6 +437,9 @@ function realJupyterDoc(): URL {
   return existsSync(renamed) ? renamed : realDoc('jupyter-reference.md');
 }
 
+/** What the installed page calls the kernel's object: `ganymede` after cdp-kernel 0.21.0 (#1369). */
+const realObject = existsSync(realDoc('ganymede-reference.md')) ? 'ganymede' : 'jupyter';
+
 describe('reference_read across pages', () => {
   const A = (...lines: string[]) => page('a', lines);
   const B = (...lines: string[]) => page('b', lines);
@@ -523,7 +526,7 @@ describe('reference_read across pages', () => {
     const pages = [jupyter, widgets, device];
 
     for (const [entry, heading] of [
-      ['host', '### `jupyter.host('],
+      ['host', `### \`${realObject}.host(`],
       ['prompt', '### `prompt('],
     ] as const) {
       const { text, error } = await read({ entry }, pages);
@@ -537,7 +540,7 @@ describe('reference_read across pages', () => {
     expect(error).toBe(true);
     expect(text).toBe(
       '"widget" matches entries on several pages. Pass page and entry: ' +
-        'jupyter: jupyter.widget(options); device: device.widget.',
+        `jupyter: ${realObject}.widget(options); device: device.widget.`,
     );
   });
 });
@@ -715,11 +718,13 @@ describe('the real bundled jupyter reference', () => {
   it('parses the package’s page into entries', () => {
     const parsed: ParsedReferencePage = parseReferencePage(page.markdown);
 
-    expect(parsed.intro).toContain('Every member of the `jupyter` global');
+    expect(parsed.intro).toContain(`Every member of the \`${realObject}\` global`);
     expect(parsed.intro.startsWith('<!--')).toBe(false);
     expect(parsed.entries.length).toBeGreaterThan(30);
-    expect(parsed.entries.map(entry => entry.name)).toContain('jupyter.table(value, options?)');
-    expect(parsed.entries.map(entry => entry.name)).not.toContain('jupyter.table');
+    expect(parsed.entries.map(entry => entry.name)).toContain(
+      `${realObject}.table(value, options?)`,
+    );
+    expect(parsed.entries.map(entry => entry.name)).not.toContain(`${realObject}.table`);
   });
 
   it('reads a ## section without the sections after it', async () => {
@@ -739,11 +744,11 @@ describe('the real bundled jupyter reference', () => {
     for (const entry of parsed.entries) expect(text).toContain(entry.name);
   });
 
-  it('reads jupyter.table by its short name', async () => {
+  it('reads the table entry by its short name', async () => {
     const { text, error } = await read({ page: 'jupyter', entry: 'table' }, [page]);
 
     expect(error).toBe(false);
-    expect(text).toContain('jupyter.table(value, options?)');
+    expect(text).toContain(`${realObject}.table(value, options?)`);
     expect(text).toContain('Show rows and columns as a table.');
   });
 });

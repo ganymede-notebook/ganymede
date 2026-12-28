@@ -27,9 +27,17 @@ test('open the reference from the sidebar, filter, open an entry, and Insert int
   await expect(pages).toBeVisible();
   await expect(pages.getByRole('button', { name: /^jupyter/ }).first()).toBeVisible();
 
+  // The object's name in the reference is `jupyter` through cdp-kernel
+  // 0.21.0 and `ganymede` after it (#1369).
+  const entry = pages.getByRole('button', {
+    name: /^(jupyter|ganymede)\.display\(obj, options\?\)$/,
+  });
+  await expect(entry).toBeVisible();
+  const object = (await entry.innerText()).trim().split('.')[0]!;
   // The filter ignores case, spaces and dots.
-  await page.getByRole('searchbox', { name: 'Filter API reference index' }).fill('Jupyter Display');
-  const entry = pages.getByRole('button', { name: 'jupyter.display(obj, options?)' });
+  await page
+    .getByRole('searchbox', { name: 'Filter API reference index' })
+    .fill(`${object.toUpperCase()} Display`);
   await expect(entry).toBeVisible();
   await expect(pages.getByRole('button', { name: /^device\.info/ })).toHaveCount(0);
 
@@ -39,7 +47,9 @@ test('open the reference from the sidebar, filter, open an entry, and Insert int
   await expect(frameElement).toHaveCount(1);
   await expect(frameElement).toHaveAttribute(
     'src',
-    /^reference\.html\?page=jupyter&theme=(light|dark)#jupyter-display-obj-options$/,
+    new RegExp(
+      `^reference\\.html\\?page=jupyter&theme=(light|dark)#${object}-display-obj-options$`,
+    ),
   );
   await expect(page.getByRole('region', { name: 'API Reference', exact: true })).toBeVisible();
   await expect(page.locator('main > .content')).toHaveClass(/reference-open/);
@@ -57,7 +67,7 @@ test('open the reference from the sidebar, filter, open an entry, and Insert int
   }
 
   const frame = page.frameLocator('iframe[title="API Reference"]');
-  const heading = frame.locator('#jupyter-display-obj-options');
+  const heading = frame.locator(`#${object}-display-obj-options`);
   await expect(heading).toBeVisible({ timeout: 60_000 });
 
   // The notebook is TypeScript, so Insert is enabled. The first example's

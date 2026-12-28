@@ -200,7 +200,7 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         // hides while a notebook shows.
         waitFor(element("sidebar-tab-reference"), timeout: 15).tap()
         let entry = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+            .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
             .firstMatch
         waitFor(entry, timeout: 20).tap()
         waitFor(element("api-reference-view"), timeout: 25)
@@ -523,7 +523,7 @@ final class IOSNavigationUITests: GanymedeUITestCase {
             // caret blinks in the strip.
             if name == "reference" {
                 let entry = app.buttons
-                    .containing(NSPredicate(format: "label CONTAINS 'jupyter.display'"))
+                    .containing(NSPredicate(format: "label CONTAINS 'jupyter.display' OR label CONTAINS 'ganymede.display'"))
                     .firstMatch
                 waitFor(entry, timeout: 20)
                 let above = CGRect(x: 0, y: top, width: pane.frame.maxX, height: pane.frame.minY - top)
