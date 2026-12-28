@@ -5069,7 +5069,7 @@ describe('the names a description adds, and where a call may go', () => {
     const operation = { get: { responses: {} } };
     const api = await probe.openApi({ ...named('X-Key', 'appid'), paths: { [path]: operation } });
     const start = performance.now();
-    api.form(`GET ${path}`);
+    shownForm(api, `GET ${path}`);
     await api.call(`GET ${path}`).catch(() => {});
     expect(performance.now() - start).toBeLessThan(1000);
   });
