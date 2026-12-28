@@ -27,7 +27,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { output, text, widgetsOf } from "./fetch-examples.mjs";
+import { onceEach, output, text, widgetsOf } from "./fetch-examples.mjs";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "cell-api");
@@ -179,7 +179,7 @@ export function withOutputs(markdown, nb, slug, files) {
     if ((cell.outputs ?? []).length && lines[j + 1]?.trim()) out.push("");
     i = j;
   }
-  return out.join("\n");
+  return onceEach(out.join("\n"));
 }
 
 // Run as a script, not imported by the test. Not `import.meta.main`, which

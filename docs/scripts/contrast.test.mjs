@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import postcss from "postcss";
 
 const css = readFileSync(new URL("../.vitepress/theme/custom.css", import.meta.url), "utf8");
 
@@ -30,6 +31,42 @@ function contrast(a, b) {
 test("contrast matches WCAG's own endpoints", () => {
   assert.equal(contrast("#000000", "#ffffff"), 21);
   assert.equal(contrast("#fbf9f5", "#fbf9f5"), 1);
+});
+
+// The probe package's green and red (its src/mod.ts), and what custom.css
+// uses for them in the dark theme.
+test("a card's green and red are at least 4.5:1 in both themes", () => {
+  const probe = readFileSync(new URL("../../apps/web/packages/probe/src/mod.ts", import.meta.url), "utf8");
+  for (const kind of ["ok", "bad"]) {
+    const light = probe.match(new RegExp(`\\.gm-probe \\.${kind}\\{color:(#[0-9a-f]{6})`))[1];
+    const dark = css.match(new RegExp(`html\\.dark :is\\(\\.gm-probe, \\.gm-probe-form\\) \\.${kind} \\{\\s*color: (#[0-9a-f]{6})`))[1];
+    assert.ok(contrast(light, palette(":root").bg) >= 4.5, `${kind}, light`);
+    assert.ok(contrast(dark, palette(".dark").bg) >= 4.5, `${kind}, dark`);
+  }
+});
+
+// A light panel behind an output that takes the page's colours, or VitePress's
+// dark rows in it, makes its text unreadable in one of the themes (#1457).
+test("outputs drawn in the page's colours have no panel of their own", () => {
+  const root = postcss.parse(css);
+  // The declarations of the rule with exactly this selector.
+  const rule = (selector, within = root) => {
+    const found = within.nodes.filter((n) => n.type === "rule" && n.selector === selector);
+    assert.equal(found.length, 1, `one rule for ${selector}`);
+    return Object.fromEntries(found[0].nodes.filter((n) => n.type === "decl").map((d) => [d.prop, d.value]));
+  };
+  const light = [];
+  root.walkDecls("background", (d) => {
+    if (d.value === "#fff" && d.parent.selector.includes(".nb-")) light.push(d.parent.selector);
+  });
+  assert.deepEqual(light, [".vp-doc :is(p, iframe).nb-output", ".vp-doc .nb-widget", ".vp-doc .nb-plotly"]);
+  assert.equal(rule(".vp-doc .nb-output:not(.nb-html) tr").background, "none");
+  assert.equal(rule(".vp-doc .nb-output:not(.nb-html) th").background, "none");
+  const form = rule(".vp-doc .nb-widget:has(.gm-probe-form)");
+  assert.deepEqual(form, { background: "none", color: "inherit", "color-scheme": "inherit" });
+  const phone = root.nodes.find((n) => n.type === "atrule" && n.params === "(max-width: 640px)" && n.toString().includes(".nb-output"));
+  assert.ok(phone, "a rule for phones");
+  assert.equal(rule(".vp-doc .nb-output:not(.nb-html) table", phone).width, "max-content");
 });
 
 // text-3 is the code blocks' language label and line numbers, which sit on

@@ -48,8 +48,7 @@ test("outputs", () => {
   assert.match(markdown, /<div class="nb-output" v-pre>\n<b>1<\/b>\n<i>2<\/i>\n<\/div>/);
   assert.match(markdown, /sandbox="allow-scripts"[^>]*srcdoc="&lt;div&gt;&lt;\/div&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
   assert.equal(markdown.match(/<iframe /g).length, 2);
-  assert.match(markdown, /<div class="nb-output nb-html" v-pre data-html="&lt;pre&gt;a&#10;&#10;b&lt;\/pre&gt;"><\/div>/);
-  assert.match(markdown, /data-html="&lt;style&gt;p\{\}&lt;\/style&gt;"/);
+  assert.match(markdown, /<div class="nb-output" v-pre><pre>a&#10;&#10;b<\/pre><\/div>/);
   assert.match(markdown, /::: info Widget/);
   assert.match(markdown, /````text\n```\n````/);
 });
@@ -61,7 +60,27 @@ test("only HTML that can't run anything leaves the frame", () => {
     '<a href="java&#115;cript:x()">a</a>', '<a href="java&#x73;cript:x()">a</a>', '<a href="java&Tab;script:x()">a</a>', '<a href="java\nscript&colon;x()">a</a>']) {
     assert.match(show(html), /^<iframe [^>]*sandbox="allow-scripts"/, html);
   }
-  assert.match(show("<b>x</b>"), /<pre>a &lt;b&gt;&#10;&#10;c<\/pre><\/div>$/);
+  assert.match(show("<b>x</b>"), /v-pre><b>x<\/b><\/div>$/);
+});
+
+test("HTML with its own styles is in the page, with no script, and its styles stay with it", () => {
+  const show = (html) => output({ output_type: "display_data", data: { "text/html": html } }, "p", new Map());
+  const card = show('<style>\nb{color:red}\n\ni{}</style><div\n title="t"><pre>1\n\n2</pre></div>');
+  // The class is the same on both, or the rules would reach nothing.
+  assert.match(card, /^<style>\n\.(nb-css-[0-9a-f]{8}) \{\nb\{color:red\}\n\ni\{\}\n\}\n<\/style>\n\n<div class="nb-output nb-html vp-raw \1" v-pre>/);
+  assert.ok(card.endsWith('<div  title="t"><pre>1&#10;&#10;2</pre></div></div>'));
+  // These can't be nested in the class.
+  for (const at of ["import", "keyframes", "font-face", "charset", "namespace", "property"]) {
+    assert.throws(() => show(`<style>@${at} x{}</style><b>x</b>`), new RegExp(`styles use @${at},`));
+  }
+  assert.throws(() => show("<style>b{}</style><style>i{}<b>x</b>"), /isn't closed/);
+});
+
+test("a page has each output stylesheet once", () => {
+  const card = (css, body) => ({ output_type: "display_data", data: { "text/html": `<style>${css}</style>${body}` } });
+  const { markdown } = render(nb([{ cell_type: "code", source: "x", outputs: [card("b{}", "<b>1</b>"), card("i{}", "<i>2</i>"), card("b{}", "<b>3</b>")] }]), "x.ipynb");
+  assert.equal(markdown.match(/^<style>$/gm).length, 2);
+  assert.equal(markdown.match(/ nb-html /g).length, 3);
 });
 
 test("a TeX output renders as MathML, on one line", () => {
@@ -141,6 +160,6 @@ test("a widget with no snapshot shows its bundle's HTML, when it has one", async
   });
   const files = new Map();
   assert.match(output(widget({ "text/html": "<table><tr><td>kind</td></tr></table>" }), "p", files), /^<div class="nb-output" v-pre>\n<table>/);
-  assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /^<div class="nb-output nb-html"/);
+  assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /<div class="nb-output nb-html vp-raw /);
   assert.match(output(widget({}), "p", files), /^::: info Widget\n/);
 });
