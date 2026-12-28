@@ -109,6 +109,11 @@ the result. Pass `{ signal: jupyter.signal }` to let an interrupt stop
 the run. A TypeScript notebook can run a Python one if the server has a
 Python kernel.
 
+A notebook can also read past runs of the notebooks it may read, with
+their parameters and results, where `host.has('runs.list')` is true:
+`const { runs } = await host!.call('runs.list', { path: 'fremont.ipynb' })`,
+newest first.
+
 ## Grants
 
 A grant says what a notebook's kernel may ask the server for. The

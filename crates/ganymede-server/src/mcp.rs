@@ -3987,8 +3987,19 @@ pub(crate) async fn notebook_paths(
 /// is open, so unsaved edits count, else from disk. `None` when it
 /// can't be read.
 pub(crate) async fn notebook_for_search(state: &AppState, path: &str) -> Option<Notebook> {
-    if let Some(nb) = state.collab.open_notebook(path).await {
-        return Some(nb);
+    Some(notebook_with_led(state, path).await?.0)
+}
+
+/// [`notebook_for_search`], with where the path of the room it came from
+/// led ([`Collab::open_notebook_with_led`]); `None` for one read from disk.
+///
+/// [`Collab::open_notebook_with_led`]: crate::collab::Collab::open_notebook_with_led
+pub(crate) async fn notebook_with_led(
+    state: &AppState,
+    path: &str,
+) -> Option<(Notebook, Option<Option<String>>)> {
+    if let Some((nb, led)) = state.collab.open_notebook_with_led(path).await {
+        return Some((nb, Some(led)));
     }
     let model = state
         .contents
@@ -4002,7 +4013,7 @@ pub(crate) async fn notebook_for_search(state: &AppState, path: &str) -> Option<
         )
         .await
         .ok()?;
-    Notebook::from_value(model.content?).ok()
+    Some((Notebook::from_value(model.content?).ok()?, None))
 }
 
 /// What [`search_notebooks`] found.

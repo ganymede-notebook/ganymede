@@ -97,9 +97,20 @@ fn records(data: &Path) -> Vec<(String, Option<String>)> {
         return Vec::new();
     }
     let db = rusqlite::Connection::open(db).unwrap();
-    let mut rows = db.prepare("SELECT status, error FROM runs").unwrap();
+    // The file is there before its tables are.
+    let mut rows = match db.prepare("SELECT status, error FROM runs") {
+        Err(e) if e.to_string().contains("no such table") => return Vec::new(),
+        rows => rows.unwrap(),
+    };
     let rows = rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     rows.map(Result::unwrap).collect()
+}
+
+#[test]
+fn a_database_with_no_table_yet_has_no_records() {
+    let data = tempfile::tempdir().unwrap();
+    std::fs::write(data.path().join("ganymede_runs.db"), "").unwrap();
+    assert_eq!(records(data.path()), []);
 }
 
 /// `run_with` on `root`, with in-app kernels reached through `transports`:

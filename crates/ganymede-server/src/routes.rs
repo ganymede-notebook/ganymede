@@ -1140,16 +1140,16 @@ async fn list_executions(
     Json(s.kernels.executions(limit))
 }
 
-/// The query of `GET /api/runs`, taken as text so a bad value gets this
-/// server's JSON error.
-#[derive(Deserialize, Default)]
-struct RunsQuery {
-    path: Option<String>,
-    status: Option<String>,
-    caller: Option<String>,
-    since: Option<String>,
-    limit: Option<String>,
-    cursor: Option<String>,
+/// What a query of the run records asks for, as text: `GET /api/runs`'
+/// query, and the host API's `runs.list`.
+#[derive(Default, Deserialize)]
+pub(crate) struct RunsQuery {
+    pub path: Option<String>,
+    pub status: Option<String>,
+    pub caller: Option<String>,
+    pub since: Option<String>,
+    pub limit: Option<String>,
+    pub cursor: Option<String>,
 }
 
 /// Records a page holds, unless `limit` says.
@@ -1158,12 +1158,11 @@ const DEFAULT_RUNS_LIMIT: usize = 50;
 const MAX_RUNS_LIMIT: usize = 500;
 
 /// `value`, if it is one of `known`.
-fn one_of(name: &str, value: Option<String>, known: &[&str]) -> HttpResult<Option<String>> {
+fn one_of(name: &str, value: Option<String>, known: &[&str]) -> Result<Option<String>, String> {
     match value {
-        Some(v) if !known.contains(&v.as_str()) => Err(HttpError(
-            400,
-            format!("{name} must be one of {}", known.join(", ")),
-        )),
+        Some(v) if !known.contains(&v.as_str()) => {
+            Err(format!("{name} must be one of {}", known.join(", ")))
+        }
         v => Ok(v),
     }
 }
@@ -1198,17 +1197,17 @@ async fn with_ledger<T: Send + 'static>(
         })
 }
 
-/// A Ganymede extension: the run records, newest first (`docs/api.md`).
-async fn list_runs(
-    State(s): State<AppState>,
-    Query(q): Query<RunsQuery>,
-) -> HttpResult<Json<Value>> {
-    let bad = |msg: &str| HttpError(400, msg.into());
+/// The filter `q` asks for, or why it can't be one. `None` when its `path`
+/// is in no mount (or is the virtual root), which has no runs.
+pub(crate) fn runs_filter(
+    collab: &crate::collab::Collab,
+    q: RunsQuery,
+) -> Result<Option<crate::ledger::Filter>, String> {
     let limit = match q.limit {
         None => DEFAULT_RUNS_LIMIT,
         Some(l) => l
             .parse::<usize>()
-            .map_err(|_| bad("limit must be a whole number"))?
+            .map_err(|_| "limit must be a whole number")?
             .clamp(1, MAX_RUNS_LIMIT),
     };
     let mut filter = crate::ledger::Filter {
@@ -1220,26 +1219,33 @@ async fn list_runs(
         caller: one_of("caller", q.caller, &["http", "notebook", "cli"])?,
         since_ms: q
             .since
-            .map(|t| parse_since(&t).ok_or_else(|| bad("since must be an RFC 3339 time or a date")))
+            .map(|t| parse_since(&t).ok_or("since must be an RFC 3339 time or a date"))
             .transpose()?,
         before: q
             .cursor
-            .map(|c| c.parse::<i64>().map_err(|_| bad("unknown cursor")))
+            .map(|c| c.parse::<i64>().map_err(|_| "unknown cursor"))
             .transpose()?,
         limit,
         ..Default::default()
     };
     if let Some(path) = q.path {
-        // An unknown mount, or the virtual root, has no runs.
-        match s.collab.resolve_mount(&path) {
+        match collab.resolve_mount(&path) {
             Some((mount, rel)) => filter.path = Some((mount.root_key(), rel)),
-            None => return Ok(Json(json!({"runs": [], "next": null}))),
+            None => return Ok(None),
         }
     }
-    let page = with_ledger(&s, move |ledger, roots| {
-        ledger.list(roots, &filter, &mut |_, _| true)
-    })
-    .await?;
+    Ok(Some(filter))
+}
+
+/// A Ganymede extension: the run records, newest first (`docs/api.md`).
+async fn list_runs(
+    State(s): State<AppState>,
+    Query(q): Query<RunsQuery>,
+) -> HttpResult<Json<Value>> {
+    let Some(filter) = runs_filter(&s.collab, q).map_err(|m| HttpError(400, m))? else {
+        return Ok(Json(json!({"runs": [], "next": null})));
+    };
+    let page = with_ledger(&s, move |ledger, roots| ledger.list(roots, &filter, None)).await?;
     Ok(Json(json!({"runs": page.runs, "next": page.next})))
 }
 

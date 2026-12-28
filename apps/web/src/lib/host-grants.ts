@@ -136,7 +136,14 @@ export function describePaths(paths: string[]): string {
   return paths.join(', ');
 }
 
-const READS = ['notebooks.list', 'notebooks.read', 'notebooks.search', 'notebooks.results'];
+const READS = [
+  'notebooks.list',
+  'notebooks.read',
+  'notebooks.search',
+  'notebooks.results',
+  'runs.list',
+  'runs.get',
+];
 const SELF_EDITS = ['self.add', 'self.edit', 'self.delete'];
 
 /**

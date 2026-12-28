@@ -364,6 +364,15 @@ a login cookie or an allowed tailnet identity) can read and delete the
 records of its roots through `/api/runs`. Parameters and
 results are not written to the log.
 
+A notebook's code can read records too, through the
+[host API](host-api.md#runs-list-and-runs-get)'s `runs.list` and `runs.get`:
+those of the notebooks its `read` grant covers, parameters, results, checks
+and error text included. With the default grant that is every notebook's.
+Narrow `[host] read`, or the notebook's own grant, to keep them from it. A
+notebook always reads its own runs, whatever the grant (a run that went
+through a symlink, only if the grant covers where it led).
+[Who sees what](host-api.md#runs-list-and-runs-get) has the rest.
+
 For a run with a secret in its parameters or results, send `"record":
 false`. `DELETE /api/runs/{id}` removes a record that was made, and the
 database overwrites the space it held. A `runs/` copy and the notebook

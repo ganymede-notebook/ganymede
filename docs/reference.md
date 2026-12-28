@@ -495,12 +495,17 @@ shared settings — `mcp_enabled`, `mcp_read_only`, `mcp_no_execute`,
 
 `[host] read` lists the API paths that cell code may read through the
 [host API](host-api.md): `notebooks.list`, `notebooks.read`,
-`notebooks.search` and `notebooks.results`. A path covers itself and everything under it, by
-whole segments, so `"journal"` covers `journal/a.ipynb` but not
-`journal-private/`. The default, `[""]`, is the whole root; `[]` leaves
-each notebook only itself. A path is matched where it leads once
-symlinks are resolved, so a symlink in a granted folder doesn't reach
-another.
+`notebooks.search` and `notebooks.results`, and whose run records it may
+read ([`runs.list` and `runs.get`](host-api.md#runs-list-and-runs-get)).
+A path covers itself and everything under it, by whole segments, so
+`"journal"` covers `journal/a.ipynb` but not `journal-private/`. The
+default, `[""]`, is the whole root; `[]` leaves each notebook only
+itself. A path is matched where it leads once symlinks are resolved, so
+a symlink in a granted folder doesn't reach another.
+
+> [!NOTE]
+> **Unreleased.** `runs.list` and `runs.get` are only in a build of
+> `main` (HEAD), not in the latest release.
 
 `[host] edit_self`, on by default, lets a notebook add, edit and delete
 its own cells (`self.add`, `self.edit`, `self.delete`), through its
@@ -1087,7 +1092,8 @@ API's `notebooks.run` in `ganymede_runs.db`, a SQLite database in the
 Jupyter data dir, shared by every server of yours. `ganymede execute`
 records no run of its own; the `notebooks.run` calls of the notebooks it
 executes are recorded. [`GET /api/runs`](api.md#list-past-runs) reads the
-records.
+records, and so does a notebook's code, through the host API
+([`runs.list` and `runs.get`](host-api.md#runs-list-and-runs-get)).
 
 A record holds the run's id, the request's `id`, the notebook's path, a
 hash of its source before the run, the kernel, the caller, the

@@ -27,6 +27,8 @@ const WANT_LABELS: Record<string, string> = {
   'notebooks.search': 'search notebooks',
   'notebooks.results': 'read other notebooks’ results',
   'notebooks.run': 'run other notebooks',
+  'runs.list': 'list past runs',
+  'runs.get': 'read past runs',
   'self.add': 'add cells to itself',
   'self.edit': 'edit its own cells',
   'self.delete': 'delete its own cells',
@@ -173,7 +175,7 @@ export function HostAccessSheet({ name, wants, load, save, onClose }: Props) {
           'Read',
           read,
           setRead,
-          'Folders and notebooks it may list, read, search and take results from. / is every notebook; with none, only itself.',
+          'Folders and notebooks it may list, read, search and take results from, and whose past runs it may read, parameters included. / is every notebook; with none, only itself.',
         )}
         {defaults && (
           <section>

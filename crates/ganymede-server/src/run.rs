@@ -37,7 +37,7 @@
 //! [`crate::ledger`]) and the answer holds its `run_id`, unless the request
 //! says `"record": false`.
 
-use crate::ledger::{NewRun, Outcome, RunRecord, Status, SERVER_STOPPED};
+use crate::ledger::{NewRun, Outcome, RunRecord, Status, OUTSIDE_ROOT, SERVER_STOPPED};
 use crate::routes::{HttpError, LenientJson};
 use crate::AppState;
 use axum::extract::State;
@@ -349,7 +349,9 @@ pub(crate) async fn run_notebook_as(
         status: 404,
         message: format!("cannot read {path} as a notebook"),
     };
-    let mut nb = crate::mcp::notebook_for_search(state, path)
+    // Where the path leads before the notebook is read, to compare below.
+    let before = state.collab.leads_to(path);
+    let (mut nb, room_led) = crate::mcp::notebook_with_led(state, path)
         .await
         .ok_or_else(not_found)?;
     // In multi-root mode, fail fast before starting a kernel when `save: "copy"`
@@ -385,6 +387,15 @@ pub(crate) async fn run_notebook_as(
                 message: e.to_string(),
             },
         })?;
+    // Where what was read came from: for a room, where its path led when it
+    // last read or wrote its file. A link on the way may have been changed
+    // since: then what was read may not be what the path leads to now, and
+    // only a grant of everything covers the record.
+    let led = room_led.unwrap_or(before);
+    let leads_to = match state.collab.leads_to(path) {
+        now if now == led => now,
+        _ => Some(OUTSIDE_ROOT.to_string()),
+    };
     env.insert(0, (PARAMS_ENV.to_string(), params));
     env.insert(1, (NOTEBOOK_ENV.to_string(), id.clone()));
     let kernel_name = nb
@@ -399,7 +410,7 @@ pub(crate) async fn run_notebook_as(
             message: format!("{path} has no metadata.kernelspec.name"),
         })?;
 
-    let record = begin_record(state, request, &caller, &nb, id, &kernel_name).await;
+    let record = begin_record(state, request, &caller, &nb, id, leads_to, &kernel_name).await;
     // The login, for the kernel's execution history.
     let run_by = match caller {
         Caller::Http { login } => login,
@@ -638,15 +649,23 @@ async fn begin_record(
     caller: &Caller,
     nb: &ganymede_nbformat::Notebook,
     file_id: String,
+    leads_to: Option<String>,
     kernel: &str,
 ) -> Option<RunRecord> {
     if !request.record || !state.runs.is_on() {
         return None;
     }
     let (mount, rel) = state.collab.resolve_mount(&request.path)?;
-    let (caller, caller_name) = match caller {
-        Caller::Http { login } => ("http", login.clone()),
-        Caller::Notebook { path } => ("notebook", path.clone()),
+    let (caller, caller_name, caller_root) = match caller {
+        Caller::Http { login } => ("http", login.clone(), None),
+        Caller::Notebook { path } => {
+            // Kept as its root and the path under it: another server with
+            // other mounts has another API path for it.
+            match path.as_deref().and_then(|p| state.collab.resolve_mount(p)) {
+                Some((mount, rel)) => ("notebook", Some(rel), Some(mount.root_key())),
+                None => ("notebook", None, None),
+            }
+        }
     };
     state
         .runs
@@ -654,11 +673,13 @@ async fn begin_record(
             root: mount.root_key(),
             file_id,
             path: rel,
+            leads_to,
             request_id: request.id.clone(),
             source_hash: ganymede_documents::schema::source_fingerprint(nb),
             kernel: kernel.to_string(),
             caller,
             caller_name,
+            caller_root,
             params: request.params.clone(),
         })
         .await
