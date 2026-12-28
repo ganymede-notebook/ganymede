@@ -2212,6 +2212,17 @@ export interface Device {
    */
   has(method: string): boolean;
   /**
+   * Whether an app, or a page standing in for one, answered when this
+   * object was made. When `false`, `has()` is `false` for every method and
+   * every call fails `unavailable`.
+   *
+   * @example
+   * ```ts
+   * if (!device.available) console.log("no app shows this notebook");
+   * ```
+   */
+  readonly available: boolean;
+  /**
    * Calls `handler` each time the device changes in the way `event`
    * names, until it is removed: by calling the function `on` answers, by
    * aborting `options.signal`, or by a kernel restart. Unlike other calls,
@@ -2370,6 +2381,8 @@ export interface CreateDeviceOptions {
   cellSignal?: () => AbortSignal | undefined;
   /** What the run was given (`input`), for `device.input`. */
   input?: RunInput | null;
+  /** `device.available`; `true` by default. */
+  available?: boolean;
 }
 
 export function createDevice(transport: DeviceTransport, info: DeviceInfo, deviceOptions: CreateDeviceOptions = {}): Device {
@@ -2692,6 +2705,7 @@ export function createDevice(transport: DeviceTransport, info: DeviceInfo, devic
     },
     // `on` reads the `events.watch` stream.
     has: (method) => capabilities.has(method === "on" ? "events.watch" : method),
+    available: deviceOptions.available ?? true,
     on: hostEvents.on,
     clipboard: {
       async readText(options) {
@@ -3857,7 +3871,7 @@ function iso(date: Date | undefined): string | undefined {
 /** A Device whose every call rejects `unavailable`: what `import` gives on a kernel with no host. */
 export function unavailableDevice(): Device {
   const transport: DeviceTransport = { call: () => Promise.reject(new DeviceError("unavailable", "this kernel has no device host")) };
-  return createDevice(transport, { platform: "none", appVersion: "", capabilities: [] });
+  return createDevice(transport, { platform: "none", appVersion: "", capabilities: [] }, { available: false });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

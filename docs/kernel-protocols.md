@@ -342,13 +342,14 @@ The methods, the error codes and the announce handshake are in
 [the device protocol](https://github.com/ganymede-notebook/ganymede/blob/main/apps/web/packages/device/docs/protocol.md#over-a-jupyter-comm-remote-kernels).
 
 A kernel's client is `@ganymede-notebook/device/remote` in TypeScript, and
-[`ganymede.device()`](python-client.md#the-device-api) in Python. Both
-offer only the methods that need no permission, in a server's kernel and
+[`ganymede.device()`](python-client.md#the-device-api) in Python. With a
+[preload](ganymede-ui/device.md#the-same-call-in-a-server-kernel), TypeScript
+has `ganymede.device()` too. Both clients offer only the methods that need no permission, in a server's kernel and
 in the apps' Python.
 
 > [!NOTE]
-> **Unreleased.** The Python device client is available only from a build
-> of `main` (HEAD), not in the latest release.
+> **Unreleased.** The Python device client and the TypeScript preload are
+> available only from a build of `main` (HEAD), not in the latest release.
 
 ## Implementing a kernel
 

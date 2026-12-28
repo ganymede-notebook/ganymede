@@ -2,7 +2,8 @@
 // ganymede-notebook/cdp-kernel#384). The Worker imports it before the first cell and
 // after each restart; it asks the page's host who it is and installs
 // `globalThis.device`. With no host, or one that doesn't answer `hello`,
-// nothing is installed and cells see no `device`. An `unavailable` failure
+// that global isn't installed. `ganymede.device()` is set either way (#1426):
+// it resolves to the same object, or to one that isn't `available`. An `unavailable` failure
 // stays quiet: that is what a page outside the app gives (no WebKit
 // handler), though a bridge that doesn't answer `hello` gives it too, and
 // the Worker can't tell the two apart. Any other failure, such as a
@@ -11,7 +12,7 @@
 //
 //   startBrowserKernel({ createWorker, preload: [preloadUrl], host: webkitHost() });
 
-import { createDevice, type DeviceTransport, hello } from "./device.ts";
+import { createDevice, type Device, type DeviceTransport, hello, unavailableDevice } from "./device.ts";
 import { DeviceError } from "./errors.ts";
 
 /** The `host` cdp-kernel's Worker passes to a preload module. */
@@ -25,15 +26,26 @@ export interface WorkerJupyter {
   readonly signal?: AbortSignal;
 }
 
-export default async function install({ host, jupyter }: { host: WorkerHost; jupyter?: WorkerJupyter }): Promise<void> {
+/** cdp-kernel's `ganymede` object, 0.21.0 or later: the preload sets its `device`. */
+export interface WorkerGanymede {
+  device?: () => Promise<Device>;
+}
+
+export default async function install({ host, ganymede, jupyter }: { host: WorkerHost; ganymede?: WorkerGanymede; jupyter?: WorkerJupyter }): Promise<void> {
   const transport: DeviceTransport = { call: (method, params, options) => host.request(method, params, options) };
+  const answer = (device: Device) => {
+    if (ganymede) ganymede.device = async () => device;
+  };
   let info;
   try {
     info = await hello(transport);
   } catch (err) {
     const error = DeviceError.from(err);
     if (error.code !== "unavailable") console.error(`device: no device API, hello failed (${error.code}): ${error.message}`);
+    answer(unavailableDevice());
     return;
   }
-  Object.defineProperty(globalThis, "device", { value: createDevice(transport, info, { cellSignal: () => jupyter?.signal }), configurable: true, writable: false });
+  const device = createDevice(transport, info, { cellSignal: () => jupyter?.signal });
+  Object.defineProperty(globalThis, "device", { value: device, configurable: true, writable: false });
+  answer(device);
 }

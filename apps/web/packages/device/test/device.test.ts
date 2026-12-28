@@ -5,7 +5,7 @@
 // host-function transport (an embedded engine's) over the same fake bridge.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import install, { type WorkerHost } from "../src/preload.ts";
+import install, { type WorkerGanymede, type WorkerHost } from "../src/preload.ts";
 import { webkitHost } from "../src/webkit.ts";
 import { installHostDevice } from "../src/host.ts";
 import { createDevice, type Device, DeviceError, type DeviceTransport, MAX_BINARY_BYTES, SUPPORT, supportTable, unavailableDevice } from "../src/mod.ts";
@@ -92,6 +92,23 @@ test("the preload installs device from the host's hello, and calls reach Swift",
 test("no WebKit handler: no device is installed", async () => {
   globalThis.webkit = undefined;
   assert.equal(await installed(), undefined);
+});
+
+test("ganymede.device() is the installed device, or one that isn't available (#1426)", { skip: viaHostFunction }, async () => {
+  fakeBridge({ hello: () => HELLO });
+  delete (globalThis as { device?: unknown }).device;
+  const ganymede: WorkerGanymede = {};
+  await install({ host: workerHost(), ganymede });
+  assert.equal(await ganymede.device!(), globalThis.device);
+  assert.equal(globalThis.device!.available, true);
+
+  // As in a page outside the app, and over cdp-kernel's own stand-in.
+  globalThis.webkit = undefined;
+  await install({ host: workerHost(), ganymede });
+  const device = await ganymede.device!();
+  assert.equal(device.available, false);
+  assert.equal(device.has("clipboard.readText"), false);
+  await assert.rejects(device.clipboard.readText(), (err) => err instanceof DeviceError && err.code === "unavailable");
 });
 
 test("Swift's error codes arrive as DeviceErrors", async () => {

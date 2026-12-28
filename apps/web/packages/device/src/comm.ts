@@ -422,7 +422,14 @@ function send(comm: CommLike, data: Record<string, unknown>): boolean {
   }
 }
 
-const links = new WeakMap<CommApiLike, CommLink>();
+/**
+ * The link of each `jupyter.comm`, on `globalThis`: a kernel can load this
+ * module twice (the built `/remote` and `/remote-preload` each hold a copy),
+ * and a second link would take the calls target from the first.
+ */
+const LINKS = Symbol.for("ganymede.device.links");
+const shared = globalThis as { [LINKS]?: WeakMap<CommApiLike, CommLink> };
+const links = (shared[LINKS] ??= new WeakMap<CommApiLike, CommLink>());
 
 /**
  * The `device` API from a kernel that isn't in the app. Announces itself

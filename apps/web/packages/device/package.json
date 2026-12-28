@@ -32,6 +32,10 @@
       "types": "./dist/comm.d.ts",
       "default": "./dist/remote.js"
     },
+    "./remote-preload": {
+      "types": "./dist/remote-preload.d.ts",
+      "default": "./dist/remote-preload.js"
+    },
     "./frontend": {
       "types": "./dist/frontend.d.ts",
       "default": "./dist/frontend.js"

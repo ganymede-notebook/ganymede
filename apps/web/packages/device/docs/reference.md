@@ -25,6 +25,13 @@ checks for it first (`device?.clipboard.readText()`, or
 [`Peripheral`](#peripheral) examples a `peripheral` from
 [`device.bluetooth.connect`](#device-bluetooth-connect-id-options).
 
+`await ganymede.device()` gives the same object, where a kernel has that
+call: its `available` is `false` when no app answers.
+
+> [!NOTE]
+> **Unreleased.** `ganymede.device()` and `available` are available only
+> from a build of `main` (HEAD), not in the latest release.
+
 For editor types, add this line once to a cell or a project file:
 
 ```ts
@@ -381,6 +388,7 @@ if (page) await device.output({ text: `Summary of ${page}: ...` });
 
 | Property | Type | Description |
 | --- | --- | --- |
+| `available` | `boolean` | Whether an app, or a page standing in for one, answered when this object was made. When `false`, `has()` is `false` for every method and every call fails `unavailable`. |
 | `clipboard` | `Clipboard` | The system clipboard: see `Clipboard`. |
 | `haptics` | `Haptics` | Taptic feedback, on iPhone: see `Haptics`. |
 | `ui` | `UI` | Dialogs over the notebook: see `UI`. |
