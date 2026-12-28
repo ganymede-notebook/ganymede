@@ -23,7 +23,7 @@ use std::process::{Command, ExitCode};
 /// Where releases are downloaded from, unless `GANYMEDE_DOWNLOAD_BASE`
 /// names a mirror laid out the same way (`<base>/<tag>/<file>`).
 const DEFAULT_RELEASES: &str = "https://github.com/ganymede-notebook/ganymede/releases/download";
-/// The rolling prerelease release.yml updates on every push to main.
+/// The rolling prerelease release.yml updates nightly, when main has changed.
 const MAIN_TAG: &str = "main-build";
 /// The largest archive downloaded. 0.9.0's are about 20 MB.
 const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
@@ -234,7 +234,7 @@ pub fn run(args: UpdateArgs) -> Result<ExitCode> {
     if want == Want::Main && compare_versions(new_base, base_version(current)) == Ordering::Less {
         eprintln!(
             "this main build is from before release {}: a release isn't followed by a \
-             main build until the next push to main",
+             main build until the next nightly one",
             base_version(current)
         );
     }

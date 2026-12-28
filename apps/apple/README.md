@@ -318,8 +318,8 @@ The latest build of `main` is always at
 [`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build):
 [Ganymede-macOS.zip](https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip),
 signed and notarized like a release. `apple-main-build.yml` replaces it and its
-signed `appcast.xml` on each push to `main` that changes the app (#539,
-#966, #1191). It is the same app as the release, with the same bundle ID, settings
+signed `appcast.xml` nightly when `main` has changed the app (#539,
+#966, #1191, #1402). It is the same app as the release, with the same bundle ID, settings
 and data, so it replaces an installed release when moved to Applications. By
 default it waits for the next release; setting **Release channel** to
 **Bleeding edge** in Settings › General › Updates tracks newer main builds

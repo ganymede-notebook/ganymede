@@ -420,8 +420,8 @@ install the latest build of `main` with `--main`:
 curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
 ```
 
-Every push to `main` that changes code, other than a release commit,
-builds the release targets and replaces the files of the
+Each night that `main` has changed, a build of the release targets
+replaces the files of the
 [`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build)
 prerelease. Its `ganymede --version` names the commit, such as
 `ganymede 0.5.0+main.0123456789ab`. The archives are named
@@ -431,8 +431,9 @@ It installs only `ganymede` (and cdp-kernel's latest release, as
 usual), not the apps. Run the plain install command to go back to the
 latest release.
 
-A main build is untested beyond CI. If the download fails or fails its
-checksum while a new build is uploading, run the command again.
+A change can take a day to get there after it merges, and a main build is
+untested beyond CI. If the download fails or fails its checksum while a new
+build is uploading, run the command again.
 
 ### By hand
 

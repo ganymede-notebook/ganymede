@@ -31,8 +31,10 @@
 # On a pull request, actions/checkout checks out the merge commit, so
 # HEAD^1 is the base and `git diff HEAD^1 HEAD` is what the PR changes. A
 # push to main diffs against the commit main was at before it (BASE_SHA,
-# github.event.before; HEAD^1 without it) with the same rules. Any other
-# event, and a push whose base can't be found or diffed, runs everything.
+# github.event.before; HEAD^1 without it) with the same rules. A scheduled
+# run (apple-main-build.yml's, #1402) diffs against BASE_SHA, the last
+# nightly's commit, and runs everything without it. Any other event, and a
+# push or scheduled run whose base can't be found or diffed, runs everything.
 # When in doubt inside apps/web or apps/apple a job runs: an unlisted path
 # counts as code.
 set -eu
@@ -50,8 +52,9 @@ everything() {
 
 case ${GITHUB_EVENT_NAME:-} in
   pull_request) base=HEAD^1 ;;
-  push)
+  push | schedule)
     base=${BASE_SHA:-HEAD^1}
+    if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -z "${BASE_SHA:-}" ]; then everything; fi
     case $base in *[!0]*) ;; *) everything ;; esac
     if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
       git fetch -q --no-tags --depth=1 origin "$base" 2> /dev/null || everything

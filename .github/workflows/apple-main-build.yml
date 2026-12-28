@@ -6,9 +6,11 @@ name: Apple main build
 # has the latest build (#539, #966):
 # https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip
 #
-# It runs on each push to main that changes what the app bundles
-# (scripts/apps-ci-changes.sh: `macos`, or `macos_cli` for the CLI and
-# engine crates, which the app bundles), and by hand on main. It is not a
+# It runs nightly, when what the app bundles changed since the last
+# successful nightly run (scripts/last-nightly.sh, scripts/apps-ci-changes.sh:
+# `macos`, or `macos_cli` for the CLI and engine crates, which the app
+# bundles), and by hand on main. Not on each push: the macOS runners are the
+# scarce ones, and pull requests waited behind it (#1402). It is not a
 # release: no version tag, and the prerelease is never "latest", so the
 # release update feed (/releases/latest/download/appcast.xml) never offers
 # it. Installs with Settings › General › Updates set to Bleeding edge read
@@ -31,8 +33,8 @@ name: Apple main build
 # (scripts/apple-build-number.sh).
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '37 10 * * *'
   workflow_dispatch:
 
 permissions:
@@ -43,6 +45,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # scripts/last-nightly.sh reads this workflow's runs.
+      actions: read
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
       macos_cli: ${{ steps.changes.outputs.macos_cli }}
@@ -54,9 +60,8 @@ jobs:
       # A re-run of an older run would cancel the newest build in the
       # build job's group (when it queues, before its steps), then publish
       # would skip it as stale: stop it here. Only a re-run: a first
-      # attempt may start after main moved on with a push that builds
-      # nothing. "Re-run failed jobs" doesn't re-run this job; docs say
-      # to start a manual run instead.
+      # attempt may start after main moved on. "Re-run failed jobs"
+      # doesn't re-run this job; docs say to start a manual run instead.
       - name: Stop a re-run of an older commit
         if: github.run_attempt != '1'
         env:
@@ -67,18 +72,22 @@ jobs:
             echo "::error::main is at ${head::12}, not ${GITHUB_SHA::12}: start a manual run on main instead"
             exit 1
           fi
-      # A push diffs against what main was before it (BASE_SHA, which the
-      # script fetches; a new branch's null base counts as everything); a
-      # manual run counts as a change.
+      # A nightly run diffs against the last successful one's commit
+      # (BASE_SHA, which the script fetches; without one, everything
+      # changed); a manual run counts as a change.
       - id: changes
-        run: scripts/apps-ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            BASE_SHA=$(scripts/last-nightly.sh apple-main-build.yml)
+            export BASE_SHA
+          fi
+          scripts/apps-ci-changes.sh | tee -a "$GITHUB_OUTPUT"
         env:
-          BASE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
 
   # A newer build cancels an older one. An upload in progress is never
   # cancelled (the publish job's group); a queued one gives way to a
-  # newer one. Only pushes that build join this group, so a
-  # docs push doesn't cancel the app push before it.
+  # newer one. Only runs that build join this group.
   apple-macos-main-build:
     needs: changes
     # `macos`: the XCFramework, the web app and the Swift sources. `macos_cli`:
@@ -175,8 +184,8 @@ jobs:
           [[ -n "$BUILD_NUMBER" ]] || { echo "::error::BUILD_NUMBER output is empty"; exit 1; }
           cp Ganymede-macOS.zip "Ganymede-macOS-$BUILD_NUMBER.zip"
       # A re-run of an older run must not replace a newer build. The tag
-      # can't say which is newer (the CLI job moves it on every push to
-      # main, whether or not the app changed), so compare with the build
+      # can't say which is newer (release.yml moves it on its own nightly
+      # run, whether or not the app changed), so compare with the build
       # number in the published feed: its numbers rise with the run number.
       - name: Skip if a newer build is published
         id: newer
@@ -211,7 +220,7 @@ jobs:
           gh release upload "$TAG" dist/SHA256SUMS-macOS --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload "$TAG" dist/appcast.xml --repo "$GITHUB_REPOSITORY" --clobber
           # Keep the current per-build zip plus up to 4 earlier ones so an open
-          # update dialog across pushes still downloads a zip matching its feed
+          # update dialog across builds still downloads a zip matching its feed
           # signature, while preventing unbounded asset growth. Only this
           # workflow's per-build zips match the pattern.
           stale=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |

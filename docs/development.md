@@ -199,7 +199,7 @@ prompt on known diffs and scores what it catches (on each change to
 - **Scheduled and main-build workflows for the apps (#1191).** Not PR
   checks, and named by platform like the `apps.yml` jobs, so another
   platform adds its own beside them: `apple-main-build.yml` builds the
-  signed Mac app on a push to `main` that changes what it bundles
+  signed Mac app nightly when `main` changed what it bundles
   (`macos` or `macos_cli` from `scripts/apps-ci-changes.sh`) and puts it
   on the `main-build` prerelease ([Mac main builds](releasing.md#mac-main-builds));
   `apple-ui-tests.yml` runs the XCUITests nightly and by hand;
@@ -223,7 +223,7 @@ prompt on known diffs and scores what it catches (on each change to
   `ganymede-cli`, `ganymede-engine`, the test and tooling directories,
   and other scripts and workflows), and both `ffi` cells build without
   LTO except on the weekly schedule. The release profile build is also
-  `release.yml`'s, on every push to `main` and every tag.
+  `release.yml`'s, nightly and on every release commit and tag.
 - **The macOS e2e and workstation cells.** `e2e (macos-latest)` and
   `workstation (macos-latest)` don't run on pull requests, which waited
   15 to 40 minutes for a macOS runner (#1117): the `changes` job's
