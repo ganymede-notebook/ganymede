@@ -29,7 +29,8 @@ struct PlaceMenu: View {
             }
         } label: {
             HStack(spacing: fonts.length(6)) {
-                Text(currentTitle).fontWeight(.semibold).lineLimit(1)
+                // On the text: a borderless menu ignores a font from outside.
+                Text(currentTitle).interfaceText(weight: .semibold).fontWeight(.semibold).lineLimit(1)
                 if current.isThisMac && current.machineID != ThisMacServers.backgroundMountID {
                     ThisMacBadge()
                 }

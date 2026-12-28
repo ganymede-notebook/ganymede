@@ -683,6 +683,7 @@ struct ProjectLine: View {
         } label: {
             HStack(spacing: fonts.length(6)) {
                 Image(systemName: "folder")
+                    .interfaceText()
                     .foregroundStyle(SidebarCaption())
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: fonts.length(1)) {

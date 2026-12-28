@@ -86,19 +86,28 @@ extension EnvironmentValues {
 }
 
 /// A `Label` whose symbol takes the interface's size too, on one line while a
-/// size is set.
+/// size is set. A sidebar's own `Label` keeps a fixed column for its symbol,
+/// which runs into the title from about 24 points, so a size draws the two in
+/// a plain row.
 struct InterfaceLabel: View {
     let title: String
     let systemImage: String
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
-        Label {
-            Text(title)
-        } icon: {
-            Image(systemName: systemImage)
-                .interfaceText()
+        if fonts.size == nil {
+            Label(title, systemImage: systemImage)
+        } else {
+            HStack(spacing: fonts.length(5)) {
+                Image(systemName: systemImage)
+                    .interfaceText()
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .interfaceRow()
+            }
+            .accessibilityElement(children: .combine)
         }
-        .interfaceRow()
     }
 }
 

@@ -665,7 +665,8 @@ Sidebar, also in Settings > Appearance, sets the size of the text and symbols
 in the window's sidebar, from 8 to 32 points of body text (13 is standard).
 Open windows change at once. Rows, section headers, the name at the top, the
 folder line at the foot, the place menu and the Find and Filter fields follow
-it. The tab strip's symbols and name stop growing at 15 points, and a name
+it. The tab strip's symbols and name stop growing at 15 points, the system
+draws folder arrows and the Contents checkbox at their own size, and a name
 that doesn't fit its row is cut short. A size also picks the sidebar's row
 size (small below 12 points, large from 15). Use Default Size goes back to the
 sidebar's own fonts, and Sidebar icon size in System Settings > Appearance
