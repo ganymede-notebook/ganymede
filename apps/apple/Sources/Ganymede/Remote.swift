@@ -55,9 +55,8 @@ struct Remote: Codable, Identifiable, Hashable {
 
     /// The kernel move saving `saved` makes. `runsKernels` is the editor's
     /// toggle and `current` whether kernels run on this remote now. A remote
-    /// that can't run kernels (no server, or a password) is never wanted, so
-    /// saving the one kernels ran on as a password remote moves them to this
-    /// device (#706).
+    /// that can't run kernels is never wanted, so removing the URL of the
+    /// one kernels ran on moves them to this device (#706).
     static func kernelMove(saved: Remote, runsKernels: Bool, current: Bool) -> KernelMove {
         let wanted = runsKernels && saved.canRunKernels
         if current && !wanted { return .toDevice }
@@ -76,10 +75,17 @@ struct Remote: Codable, Identifiable, Hashable {
     /// a URL remote has one: an SSH tunnel's token is read over SSH.
     var usesPassword: Bool { signIn == .password && hasServer && !usesSSHTunnel }
 
-    /// Whether kernels can run on this remote: it has a server, and doesn't
-    /// sign in by password, which only the app's own server does while the
-    /// kernel gateway signs in by token (#706).
-    var canRunKernels: Bool { hasServer && !usesPassword }
+    /// Whether kernels can run on this remote: it has a server, and a
+    /// password remote's URL has no user name or password, which the kernel
+    /// gateway refuses, so that the app's server would not start (#1276).
+    var canRunKernels: Bool {
+        guard hasServer else { return false }
+        guard usesPassword else { return true }
+        guard let url = URLComponents(string: serverURL.trimmingCharacters(in: .whitespaces)) else {
+            return false
+        }
+        return url.user == nil && url.password == nil
+    }
 
     /// A machine's connection failure (`AppModel.machineFailure(for:)`) as
     /// a sentence, so the terminal window can put a hint after it and the
@@ -281,21 +287,44 @@ struct Remote: Codable, Identifiable, Hashable {
     /// direct server URL or over an SSH tunnel (#707).
     var hasMachine: Bool { hasServer || usesSSHTunnel }
 
-    /// Server config keys (`gateway_url`, `gateway_token`, `gateway_name`)
-    /// for proxying kernels to `remote`, or empty when `remote` is nil or has
-    /// no server (#851). `gateway_name` is `remote.title` so `/api/kernelspecs`
-    /// labels remote kernels with the remote's title rather than falling back
-    /// to the URL's host.
-    static func gatewayServerConfig(for remote: Remote?, token: String?) -> [String: any Sendable] {
+    /// Server config keys (`gateway_url`, `gateway_name`, and
+    /// `gateway_token` or `gateway_password`) for proxying kernels to
+    /// `remote`, or empty when `remote` is nil or has no server (#851).
+    /// `gateway_name` is `remote.title` so `/api/kernelspecs` labels remote
+    /// kernels with the remote's title rather than falling back to the
+    /// URL's host.
+    static func gatewayServerConfig(for remote: Remote?, secret: String?) -> [String: any Sendable] {
         guard let remote, remote.hasServer else { return [:] }
         var config: [String: any Sendable] = [
             "gateway_url": remote.serverURL,
             "gateway_name": remote.title,
         ]
-        if let token {
+        let credential = gatewayCredential(for: remote, secret: secret)
+        if let token = credential.token {
             config["gateway_token"] = token
         }
+        if let password = credential.password {
+            config["gateway_password"] = password
+        }
         return config
+    }
+
+    /// How the kernel gateway is given `remote`'s keychain `secret`: as its
+    /// password when the remote signs in with one (an empty one is not
+    /// sent), else as its token. Never both (#1276).
+    static func gatewayCredential(for remote: Remote?, secret: String?) -> (token: String?, password: String?) {
+        guard let secret else { return (nil, nil) }
+        if remote?.usesPassword == true { return (nil, secret.isEmpty ? nil : secret) }
+        return (secret, nil)
+    }
+
+    /// Whether saving `new` over `old`, the remote kernels run on, changes
+    /// what the server was started with, so it must restart: the URL, the
+    /// secret or the way it signs in, or it can't run kernels any more.
+    static func changesKernelServer(from old: Remote, secret oldSecret: String,
+                                    to new: Remote, secret newSecret: String) -> Bool {
+        !new.canRunKernels || old.serverURL != new.serverURL || oldSecret != newSecret
+            || old.usesPassword != new.usesPassword
     }
 
     /// The line Settings shows while the remote kernels run on isn't
@@ -303,8 +332,14 @@ struct Remote: Codable, Identifiable, Hashable {
     /// server isn't the chosen remote's (#854), and whenever
     /// `specs.notAnswering` is.
     static func notAnswering(in specs: KernelSpecs, chosen: Remote?, served: ServedKernels) -> String? {
-        guard let remote = served.describing(chosen) else { return nil }
-        return specs.notAnswering(name: remote.title)
+        guard let remote = served.describing(chosen),
+              let line = specs.notAnswering(name: remote.title)
+        else { return nil }
+        // The server's words for a password the remote said no to.
+        if remote.usesPassword && line.hasSuffix("refused the password") {
+            return line + ". To change the password, edit the remote."
+        }
+        return line
     }
 
     /// The name Settings › Installed gives the remote a server's kernels
@@ -359,7 +394,7 @@ enum SecretRefill {
 }
 
 /// Where kernels can run, for the controls that switch it (#473): this
-/// device, then each remote with a server.
+/// device, then each remote that can run them.
 struct KernelLocations: Equatable {
     struct Choice: Identifiable, Equatable {
         /// The remote's id; nil for this device.
@@ -375,12 +410,11 @@ struct KernelLocations: Equatable {
 
     var choices: [Choice]
     /// The chosen remote; nil for this device, also when the chosen id
-    /// isn't a remote with a server.
+    /// isn't a remote that can run kernels.
     var selected: UUID?
 
     init(remotes: [Remote], selected: UUID?) {
         choices = [Choice(id: nil, title: Self.thisDevice)]
-            // A password remote can't run kernels: the gateway signs in by token only.
             + remotes.filter(\.canRunKernels).map { Choice(id: $0.id, title: $0.title) }
         self.selected = choices.contains { $0.id == selected } ? selected : nil
     }
@@ -509,7 +543,7 @@ struct RemoteStore {
 /// chosen by then.
 struct ServedKernels: Equatable {
     /// What a start runs kernels on: the remote's id, its server URL then,
-    /// and `edits` then, since editing the remote's URL or token restarts
+    /// and `edits` then, since editing the remote's URL or sign-in restarts
     /// the server too.
     struct Ticket: Equatable {
         var id: UUID
@@ -520,8 +554,8 @@ struct ServedKernels: Equatable {
     /// The running server's, or nil while none is up or kernels run on
     /// this device.
     private(set) var current: Ticket?
-    /// Counts edits to the chosen remote that restart the server (its URL
-    /// or token): a ticket taken before one is the old server's.
+    /// Counts edits to the chosen remote that restart the server (its URL,
+    /// secret or sign-in kind): a ticket taken before one is the old server's.
     private(set) var edits = 0
 
     /// The ticket a start takes when it is asked for.
@@ -529,7 +563,7 @@ struct ServedKernels: Equatable {
         remote.map { Ticket(id: $0.id, serverURL: $0.serverURL, edits: edits) }
     }
 
-    /// The chosen remote's URL or token was edited, and a restart asked for.
+    /// The chosen remote's URL or sign-in was edited, and a restart asked for.
     mutating func edited() { edits += 1 }
 
     /// The start that took `ticket` has its server listening.

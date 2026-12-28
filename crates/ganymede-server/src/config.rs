@@ -8,6 +8,30 @@ use std::path::PathBuf;
 
 pub use ganymede_contents::MountSpec;
 
+/// A password from the config, which `Debug` doesn't print.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Password(String);
+
+impl Password {
+    /// The password itself, to send.
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for Password {
+    fn from(password: &str) -> Password {
+        Password(password.to_string())
+    }
+}
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(..)")
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RawConfig")]
 pub struct Config {
@@ -90,6 +114,11 @@ pub struct Config {
     pub gateway_url: Option<String>,
     /// The gateway server's token (`GatewayClient.auth_token`).
     pub gateway_token: Option<String>,
+    /// The gateway server's password, for one that logs in with a password
+    /// (a stock `jupyter_server`) and not a token. Not with
+    /// `gateway_token`. Only from the config file or an embedding app's
+    /// JSON: there is no flag or environment variable for it.
+    pub gateway_password: Option<Password>,
     /// What to call the gateway in `/api/kernelspecs`, such as the
     /// machine's name. Defaults to the host in `gateway_url`; the URL's
     /// path, query and token are never reported.
@@ -341,6 +370,7 @@ struct RawConfig {
     kernel_restart_limit: u32,
     gateway_url: Option<String>,
     gateway_token: Option<String>,
+    gateway_password: Option<Password>,
     gateway_name: Option<String>,
     startup_timeout_secs: u64,
     quiet: bool,
@@ -391,6 +421,7 @@ impl Default for RawConfig {
             kernel_restart_limit: 5,
             gateway_url: None,
             gateway_token: None,
+            gateway_password: None,
             gateway_name: None,
             startup_timeout_secs: 60,
             quiet: false,
@@ -458,6 +489,7 @@ impl TryFrom<RawConfig> for Config {
             kernel_restart_limit: raw.kernel_restart_limit,
             gateway_url: raw.gateway_url,
             gateway_token: raw.gateway_token,
+            gateway_password: raw.gateway_password,
             gateway_name: raw.gateway_name,
             startup_timeout_secs: raw.startup_timeout_secs,
             quiet: raw.quiet,
@@ -516,6 +548,7 @@ impl Default for Config {
             kernel_restart_limit: 5,
             gateway_url: None,
             gateway_token: None,
+            gateway_password: None,
             gateway_name: None,
             startup_timeout_secs: 60,
             quiet: false,
@@ -591,6 +624,20 @@ impl Config {
 mod tests {
     use super::{no_usable_home_error, root_is_set, usable_home, usable_home_path, Config};
     use std::path::PathBuf;
+
+    #[test]
+    fn a_gateway_password_is_read_and_not_printed() {
+        let cfg = Config::from_toml("gateway_password = \"pw-sekrit\"\n").unwrap();
+        let json: Config = serde_json::from_str(r#"{"gateway_password": "pw-sekrit"}"#).unwrap();
+        for cfg in [cfg, json] {
+            assert_eq!(
+                cfg.gateway_password.as_ref().map(|p| p.reveal()),
+                Some("pw-sekrit")
+            );
+            assert!(!format!("{cfg:?}").contains("sekrit"));
+        }
+        assert!(Config::from_toml("").unwrap().gateway_password.is_none());
+    }
 
     /// `/mcp` is on for `--role background` when the config file doesn't
     /// decide, off when it says `mcp_enabled = false`, and off for another

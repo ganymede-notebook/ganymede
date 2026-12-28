@@ -180,6 +180,17 @@ final class KernelSpecsTests: XCTestCase {
         XCTAssertEqual(Remote.notAnswering(in: fromOld, chosen: remote, served: served), "Studio isn’t answering: 403")
     }
 
+    /// A refused password says where to change it (#1276).
+    func testARefusedPasswordSaysToEditTheRemote() throws {
+        let body = #"{"kernelspecs": {}, "gateway": {"name": "lab", "reachable": false, "error": "gateway refused the password"}}"#
+        let specs = try XCTUnwrap(KernelSpecs(json: Data(body.utf8)))
+        let remote = Remote(name: "Lab", serverURL: "https://lab:8888", signIn: .password)
+        var served = ServedKernels()
+        served.listening(served.ticket(for: remote))
+        XCTAssertEqual(Remote.notAnswering(in: specs, chosen: remote, served: served),
+                       "Lab isn’t answering: gateway refused the password. To change the password, edit the remote.")
+    }
+
     func testShellCommandQuotesWhatNeedsIt() {
         XCTAssertEqual(KernelSpecs.shellCommand(["python3", "-m", "k", "-f", "{connection_file}"]),
                        "python3 -m k -f {connection_file}")

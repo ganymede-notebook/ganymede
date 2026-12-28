@@ -14,7 +14,7 @@ use ganymede_kernel_host::{
     LaunchedKernel, Provisioner, TransportFactory, TransportSink,
 };
 use ganymede_server::config::Config;
-use ganymede_server::serve::{run_with, Startup};
+use ganymede_server::serve::{check_startup, run_with, Startup};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -605,4 +605,82 @@ async fn an_unreachable_gateway_still_lists_local_kernels_and_says_why() {
     assert!(!body.contains("secret-base"), "{body}");
 
     stop_local.send(()).await.unwrap();
+}
+
+/// A server that offers a password login and says no to every password; its
+/// address and how many logins were posted.
+async fn refusing_login() -> (String, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let posts = Arc::new(AtomicUsize::new(0));
+    let count = posts.clone();
+    let page = || async { ([("set-cookie", "_xsrf=abc; Path=/")], "<form>login</form>") };
+    let app = axum::Router::new().route(
+        "/login",
+        axum::routing::get(page).post(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            async { "<form>invalid password</form>" }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (addr, posts)
+}
+
+/// `gateway_password` logs in at the gateway, and `/api/kernelspecs` says
+/// when it is refused (#1276).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_gateway_password_is_reported() {
+    let root = tempfile::tempdir().unwrap();
+    let (remote, posts) = refusing_login().await;
+    let mut cfg = config(root.path(), "local", "t");
+    cfg.gateway_url = Some(format!("http://{remote}/"));
+    cfg.gateway_password = Some("not-it-sekrit".into());
+    // An empty token is none, not a second credential.
+    cfg.gateway_token = Some(String::new());
+    assert!(!format!("{cfg:?}").contains("not-it-sekrit"));
+    check_startup(&cfg).unwrap();
+    let app = Arc::new(App);
+    let (local, stop) = serve(cfg, Some(app)).await;
+
+    let mut specs = Value::Null;
+    for _ in 0..100 {
+        specs = call(&local, "t", "GET", "/api/kernelspecs", None).await.1;
+        if specs["gateway"]["error"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        specs["gateway"]["error"], "gateway refused the password",
+        "{specs}"
+    );
+    assert!(!specs.to_string().contains("sekrit"), "{specs}");
+    assert_eq!(posts.load(Ordering::SeqCst), 1);
+    stop.send(()).await.unwrap();
+}
+
+/// A token and a password for the gateway stop the server from starting,
+/// without either value being said.
+#[tokio::test]
+async fn a_gateway_token_and_password_together_are_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = config(root.path(), "local", "t");
+    cfg.gateway_url = Some("http://127.0.0.1:1/".into());
+    cfg.gateway_token = Some("tok-sekrit".into());
+    cfg.gateway_password = Some("pw-sekrit".into());
+    temp_data_dir();
+    let started = tokio::time::timeout(
+        Duration::from_secs(10),
+        ganymede_server::serve::run_with(cfg.clone(), Startup::default()),
+    )
+    .await
+    .expect("the server started");
+    for error in [check_startup(&cfg).unwrap_err(), started.unwrap_err()] {
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("gateway_token") && error.contains("gateway_password"),
+            "{error}"
+        );
+        assert!(!error.contains("sekrit"), "{error}");
+    }
 }

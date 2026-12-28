@@ -57,8 +57,21 @@ password:
   token uses, and the app's own server signs in at the machine's login
   page and keeps the session in memory, so the notebook pages never see the
   password. A refused password shows as a connection error for that
-  machine; change it in **Edit** to try again. A password remote doesn't
-  run kernels (**Run kernels on this remote** is for tokens). Its terminal
+  machine; change it in **Edit** to try again. **Run kernels on this
+  remote** works for a password remote as for a token one: the app's server
+  signs in there too, and a refused password shows under **Where Kernels
+  Run**. A password remote whose URL has a user name
+  (`https://me@lab:8888`) can't run kernels. Changing the password, the URL or **Sign in with** on that remote
+  restarts the server. A refused password isn't tried again for kernels
+  until then, so if you changed it on the machine instead, choose **This
+  Mac** or **This Device** under **Where Kernels Run** and then the remote
+  again.
+
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release. The latest release doesn't run kernels on a
+  > password remote.
+
+  Its terminal
   windows go through the app's own connection to the machine, so they work
   once it is connected, and end if the app's server restarts. **Check
   Server** works as saved: the check goes through the app's own

@@ -473,6 +473,8 @@ final class SharedConfigTests: XCTestCase {
             rootDir: dir.path,
             staticDir: web.path,
             cookieSecretFile: dir.appendingPathComponent("cookie_secret").path,
+            kernelRemote: nil,
+            kernelSecret: nil,
             mcpMode: .readOnly,
             mcpImages: true,
             mcpToken: "keychain-mcp-secret",
@@ -520,6 +522,8 @@ final class SharedConfigTests: XCTestCase {
             store: store,
             rootDir: "/",
             staticDir: "/web",
+            kernelRemote: nil,
+            kernelSecret: nil,
             mcpMode: .off,
             mcpImages: false,
             mcpToken: nil,
@@ -576,6 +580,8 @@ final class SharedConfigTests: XCTestCase {
             rootDir: dir.path,
             staticDir: web.path,
             cookieSecretFile: dir.appendingPathComponent("cookie_secret").path,
+            kernelRemote: nil,
+            kernelSecret: nil,
             mcpMode: .off,
             mcpImages: false,
             mcpToken: nil,
@@ -621,9 +627,8 @@ final class SharedConfigTests: XCTestCase {
             store: store,
             rootDir: "/",
             staticDir: "/web",
-            gatewayURL: "https://workmbp.tail.ts.net:8888",
-            gatewayToken: "secret",
-            gatewayName: " workmbp ",
+            kernelRemote: Remote(name: " workmbp ", serverURL: "https://workmbp.tail.ts.net:8888"),
+            kernelSecret: "secret",
             mcpMode: .off,
             mcpImages: false,
             mcpToken: nil,
@@ -644,9 +649,8 @@ final class SharedConfigTests: XCTestCase {
             store: store,
             rootDir: "/",
             staticDir: "/web",
-            gatewayURL: nil,
-            gatewayToken: "ignored",
-            gatewayName: "ignored",
+            kernelRemote: nil,
+            kernelSecret: "ignored",
             mcpMode: .off,
             mcpImages: false,
             mcpToken: nil,
@@ -657,8 +661,9 @@ final class SharedConfigTests: XCTestCase {
         XCTAssertNil(withoutGateway.config["gateway_token"])
         XCTAssertNil(withoutGateway.config["gateway_name"])
 
-        // When ganymede.toml has stale gateway_name/gateway_token, a new gatewayURL
-        // with empty/nil name/token clears them so the server falls back to the URL host.
+        // When ganymede.toml has stale gateway_name/gateway_token, an unnamed
+        // remote without a secret replaces the name with its host and clears
+        // the token.
         try """
         gateway_url = "https://stale.example:8888"
         gateway_name = "stale"
@@ -669,9 +674,8 @@ final class SharedConfigTests: XCTestCase {
             store: store,
             rootDir: "/",
             staticDir: "/web",
-            gatewayURL: "https://fresh.example:8888",
-            gatewayToken: nil,
-            gatewayName: "   ",
+            kernelRemote: Remote(name: "   ", serverURL: "https://fresh.example:8888"),
+            kernelSecret: nil,
             mcpMode: .off,
             mcpImages: false,
             mcpToken: nil,
@@ -680,7 +684,40 @@ final class SharedConfigTests: XCTestCase {
         XCTAssertNil(cleared.error)
         XCTAssertEqual(cleared.config["gateway_url"] as? String, "https://fresh.example:8888")
         XCTAssertNil(cleared.config["gateway_token"])
-        XCTAssertNil(cleared.config["gateway_name"])
+        XCTAssertEqual(cleared.config["gateway_name"] as? String, "fresh.example")
+
+        // A password remote: the password, and no token from the file.
+        let password = SharedConfig.launchConfig(
+            store: store,
+            rootDir: "/",
+            staticDir: "/web",
+            kernelRemote: Remote(serverURL: "https://fresh.example:8888", signIn: .password),
+            kernelSecret: "pw",
+            mcpMode: .off,
+            mcpImages: false,
+            mcpToken: nil,
+            fallbackHostFolders: []
+        )
+        XCTAssertEqual(password.config["gateway_password"] as? String, "pw")
+        XCTAssertNil(password.config["gateway_token"])
+
+        // And a token remote gets no password from the file.
+        try """
+        gateway_password = "old-password"
+        """.write(to: configDir.appendingPathComponent("ganymede.toml"), atomically: true, encoding: .utf8)
+        let token = SharedConfig.launchConfig(
+            store: store,
+            rootDir: "/",
+            staticDir: "/web",
+            kernelRemote: Remote(serverURL: "https://fresh.example:8888"),
+            kernelSecret: "t",
+            mcpMode: .off,
+            mcpImages: false,
+            mcpToken: nil,
+            fallbackHostFolders: []
+        )
+        XCTAssertEqual(token.config["gateway_token"] as? String, "t")
+        XCTAssertNil(token.config["gateway_password"])
     }
 
     func testMergeStaticHeadersPreservesUserEntriesAndOverridesCaseInsensitively() throws {

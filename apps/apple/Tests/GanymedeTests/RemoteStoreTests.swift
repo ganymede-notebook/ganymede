@@ -298,22 +298,22 @@ final class RemoteStoreTests: XCTestCase {
 
     func testGatewayServerConfigIncludesTitleAsGatewayName() {
         let named = Remote(name: " workmbp ", serverURL: "https://workmbp.tail.ts.net:8888")
-        let config = Remote.gatewayServerConfig(for: named, token: "secret")
+        let config = Remote.gatewayServerConfig(for: named, secret: "secret")
         XCTAssertEqual(config["gateway_url"] as? String, "https://workmbp.tail.ts.net:8888")
         XCTAssertEqual(config["gateway_token"] as? String, "secret")
         XCTAssertEqual(config["gateway_name"] as? String, "workmbp")
 
         let unnamed = Remote(name: "   ", serverURL: "https://gpu.example:8888")
-        let unnamedConfig = Remote.gatewayServerConfig(for: unnamed, token: nil)
+        let unnamedConfig = Remote.gatewayServerConfig(for: unnamed, secret: nil)
         XCTAssertEqual(unnamedConfig["gateway_url"] as? String, "https://gpu.example:8888")
         XCTAssertNil(unnamedConfig["gateway_token"])
         XCTAssertEqual(unnamedConfig["gateway_name"] as? String, "gpu.example")
     }
 
     func testGatewayServerConfigIsEmptyWhenNoKernelRemoteOrNoServer() {
-        XCTAssertTrue(Remote.gatewayServerConfig(for: nil, token: "secret").isEmpty)
+        XCTAssertTrue(Remote.gatewayServerConfig(for: nil, secret: "secret").isEmpty)
         let sshOnly = Remote(name: "box", ssh: .init(host: "box"))
-        XCTAssertTrue(Remote.gatewayServerConfig(for: sshOnly, token: "secret").isEmpty)
+        XCTAssertTrue(Remote.gatewayServerConfig(for: sshOnly, secret: "secret").isEmpty)
     }
 
     // MARK: - Sign-in kind (#706)
@@ -383,31 +383,79 @@ final class RemoteStoreTests: XCTestCase {
         )
     }
 
-    func testAPasswordRemoteIsNotOfferedToRunKernels() {
+    func testAPasswordRemoteIsOfferedToRunKernels() {
         let lab = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
         let mini = Remote(name: "mini", serverURL: "http://mini:8888")
         let locations = KernelLocations(remotes: [lab, mini], selected: lab.id)
-        XCTAssertEqual(locations.choices.map(\.id), [nil, mini.id])
-        XCTAssertNil(locations.selected)
+        XCTAssertEqual(locations.choices.map(\.id), [nil, lab.id, mini.id])
+        XCTAssertEqual(locations.selected, lab.id)
     }
 
-    func testOnlyARemoteThatSignsInByTokenCanRunKernels() {
-        let token = Remote(name: "mini", serverURL: "http://mini:8888")
-        let password = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
-        var tunneled = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
-        tunneled.ssh = .init(host: "lab")
-        tunneled.sshTunnel = Remote.SSHTunnel()
-        XCTAssertTrue(token.canRunKernels)
-        XCTAssertFalse(password.canRunKernels)
-        // A tunnel's token is read over SSH, so its stale password setting is no password.
-        XCTAssertTrue(tunneled.canRunKernels)
-        XCTAssertFalse(Remote(name: "ssh", ssh: .init(host: "x")).canRunKernels)
-    }
-
-    func testAPasswordRemoteIsNotKeptAsTheKernelRemoteWhenLoaded() throws {
+    func testAPasswordRemoteIsKeptAsTheKernelRemoteWhenLoaded() throws {
         let password = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
         try store.save([password], kernels: password.id)
-        XCTAssertNil(store.load().kernels)
+        XCTAssertEqual(store.load().kernels, password.id)
+    }
+
+    /// The kernel gateway refuses such a URL with a password, so the app's
+    /// server would not start (#1276).
+    func testAPasswordRemoteWithAUserInItsURLCantRunKernels() throws {
+        let plain = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
+        XCTAssertTrue(plain.canRunKernels)
+        XCTAssertFalse(Remote(name: "ssh", ssh: .init(host: "x")).canRunKernels)
+        for url in ["https://me@lab:8888", "https://:pw@lab:8888", "https://me:pw@lab:8888"] {
+            let lab = Remote(name: "lab", serverURL: url, signIn: .password)
+            XCTAssertFalse(lab.canRunKernels, url)
+            // A token is sent as it always was.
+            XCTAssertTrue(Remote(name: "lab", serverURL: url).canRunKernels, url)
+            let locations = KernelLocations(remotes: [lab], selected: lab.id)
+            XCTAssertEqual(locations.choices.map(\.id), [nil], url)
+            XCTAssertNil(locations.selected, url)
+            try store.save([lab], kernels: lab.id)
+            XCTAssertNil(store.load().kernels, url)
+            XCTAssertEqual(Remote.kernelMove(saved: lab, runsKernels: true, current: true), .toDevice, url)
+            XCTAssertTrue(Remote.changesKernelServer(from: plain, secret: "s", to: lab, secret: "s"), url)
+        }
+    }
+
+    func testTheGatewayGetsAPasswordOrATokenNeverBoth() {
+        let token = Remote(name: "mini", serverURL: "http://mini:8888")
+        let password = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
+        let lab = Remote.gatewayServerConfig(for: password, secret: "pw")
+        XCTAssertEqual(lab["gateway_password"] as? String, "pw")
+        XCTAssertNil(lab["gateway_token"])
+        let mini = Remote.gatewayServerConfig(for: token, secret: "t")
+        XCTAssertEqual(mini["gateway_token"] as? String, "t")
+        XCTAssertNil(mini["gateway_password"])
+        // An empty password sends neither.
+        let empty = Remote.gatewayServerConfig(for: password, secret: "")
+        XCTAssertNil(empty["gateway_password"])
+        XCTAssertNil(empty["gateway_token"])
+        // A tunnel's secret is a token, whatever the stale setting says.
+        var tunneled = password
+        tunneled.ssh = .init(host: "lab")
+        tunneled.sshTunnel = Remote.SSHTunnel()
+        XCTAssertNil(Remote.gatewayServerConfig(for: tunneled, secret: "t")["gateway_password"])
+    }
+
+    func testAChangeOfURLSecretOrSignInRestartsTheKernelServer() {
+        let token = Remote(name: "lab", serverURL: "https://lab:8888")
+        let password = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
+        var moved = password
+        moved.serverURL = "https://other:8888"
+        var renamed = password
+        renamed.name = "bench"
+        func changes(_ old: Remote, _ new: Remote, _ newSecret: String = "s") -> Bool {
+            Remote.changesKernelServer(from: old, secret: "s", to: new, secret: newSecret)
+        }
+        XCTAssertFalse(changes(password, password))
+        XCTAssertFalse(changes(password, renamed))
+        XCTAssertTrue(changes(password, password, "new"))
+        XCTAssertTrue(changes(password, moved))
+        // The same text, now a password and not a token, and back.
+        XCTAssertTrue(changes(token, password))
+        XCTAssertTrue(changes(password, token))
+        XCTAssertTrue(changes(token, Remote(name: "lab", ssh: .init(host: "lab"))))
     }
 
     func testAPasswordIsNeverSentAsATokenAndATokenIs() {
@@ -416,10 +464,6 @@ final class RemoteStoreTests: XCTestCase {
         XCTAssertEqual(Remote.bearerToken(for: token, secret: "s3cret"), "s3cret")
         XCTAssertEqual(Remote.bearerToken(for: password, secret: "s3cret"), "")
         XCTAssertEqual(Remote.bearerToken(for: nil, secret: "s3cret"), "s3cret")
-        // The gateway's config, as the app builds it from the bearer token.
-        let config = Remote.gatewayServerConfig(
-            for: token, token: Remote.bearerToken(for: token, secret: "s3cret"))
-        XCTAssertEqual(config["gateway_token"] as? String, "s3cret")
     }
 
     // MARK: - A remote's server for terminals (#706)
@@ -540,16 +584,18 @@ final class RemoteStoreTests: XCTestCase {
 
     // MARK: - Kernels when a remote is saved (#706)
 
-    func testSavingAPasswordRemoteMovesKernelsToThisDevice() {
+    func testSavingAPasswordRemoteKeepsOrMovesKernelsAsTheToggleSays() {
         let token = Remote(name: "mini", serverURL: "https://mini:8888")
         let password = Remote(name: "mini", serverURL: "https://mini:8888", signIn: .password)
         // Kernels ran here, the editor's toggle is still on, and it became a password remote.
-        XCTAssertEqual(Remote.kernelMove(saved: password, runsKernels: true, current: true), .toDevice)
+        XCTAssertEqual(Remote.kernelMove(saved: password, runsKernels: true, current: true), .none)
         XCTAssertEqual(Remote.kernelMove(saved: token, runsKernels: true, current: true), .none)
         XCTAssertEqual(Remote.kernelMove(saved: token, runsKernels: false, current: true), .toDevice)
         XCTAssertEqual(Remote.kernelMove(saved: token, runsKernels: true, current: false), .toRemote)
-        // A password remote is never moved to, even with the toggle on.
-        XCTAssertEqual(Remote.kernelMove(saved: password, runsKernels: true, current: false), .none)
+        XCTAssertEqual(Remote.kernelMove(saved: password, runsKernels: true, current: false), .toRemote)
+        // A remote without a server is never moved to.
+        let ssh = Remote(name: "box", ssh: .init(host: "box"))
+        XCTAssertEqual(Remote.kernelMove(saved: ssh, runsKernels: true, current: true), .toDevice)
         XCTAssertEqual(Remote.kernelMove(saved: token, runsKernels: false, current: false), .none)
     }
 

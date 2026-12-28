@@ -408,6 +408,7 @@ trust_xheaders = false
 max_body_size = 536870912        # 512 MiB
 # gateway_url = "https://kernels.example.org"
 # gateway_token = "..."
+# gateway_password = "..."       # unreleased; instead of gateway_token (see Gateway)
 # gateway_name = "work-laptop"   # unset: the gateway URL's host
 terminals_enabled = true         # false: no /api/terminals
 terminal_shell = []              # empty: $SHELL -l, or powershell.exe on Windows
@@ -687,6 +688,9 @@ below); starting, interrupting, restarting and shutting down a kernel go
 through its REST API, and kernel messages through its websocket. HTTPS is
 checked against the system's trust store.
 
+A server that asks for a password instead of a token is
+[below](#a-server-that-signs-in-by-password).
+
 The token may be left out when the kernel server is a Ganymede server
 that lets this machine in by
 [tailnet identity](security.md#tailnet-identity): the gateway marks its
@@ -718,6 +722,33 @@ while the gateway is down, so one that was asleep is found again within
 that, and every minute while it answers. Before the first refresh ends,
 `reachable` is false and `error` is null: not checked yet. [List
 kernelspecs](api.md#list-kernelspecs) documents both keys.
+
+### A server that signs in by password
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+A stock `jupyter_server` may ask for a password and take no token. Give it
+as `gateway_password` in the config file (or an embedding app's JSON):
+
+```toml
+gateway_url = "http://lab.example:8888"
+gateway_password = "..."
+```
+
+There is no flag and no environment variable for it, so it isn't in a
+list of processes. Setting `gateway_token` too, from any source, stops the
+server from starting. The server logs in at the other server's `login`
+page on its first request, keeps the session cookies in memory only, and
+logs in again when the other server says the session has ended. It follows
+no redirect, and the URL may not carry a user name.
+
+A password the other server says no to is not sent again until this server
+restarts, so restart it after changing the password on either side. The
+`gateway.error` of `/api/kernelspecs` then says `gateway refused the
+password`. A login that fails some other way, such as a proxy's 502 or a
+server that doesn't answer, is tried again.
 
 ## Server info file
 

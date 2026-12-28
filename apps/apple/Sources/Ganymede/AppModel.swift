@@ -408,9 +408,8 @@ final class AppModel {
             store: configStore,
             rootDir: Self.serverRoot(root),
             staticDir: web.path,
-            gatewayURL: kernelRemote?.serverURL,
-            gatewayToken: kernelRemote.map { bearerToken(for: $0.id) },
-            gatewayName: kernelRemote?.title,
+            kernelRemote: kernelRemote,
+            kernelSecret: kernelRemote.map { token(for: $0.id) },
             mcpMode: mcpMode,
             mcpImages: mcpImages,
             mcpToken: mcpToken,
@@ -429,7 +428,7 @@ final class AppModel {
         ]
         AppKernels.mergeStaticHeaders(into: &config)
         if let remote = kernelRemote {
-            config.merge(Remote.gatewayServerConfig(for: remote, token: bearerToken(for: remote.id))) { $1 }
+            config.merge(Remote.gatewayServerConfig(for: remote, secret: token(for: remote.id))) { $1 }
         }
         if let support = try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
@@ -1496,7 +1495,7 @@ final class AppModel {
         remote.name = remote.name.trimmingCharacters(in: .whitespaces)
         remote.serverURL = remote.serverURL.trimmingCharacters(in: .whitespaces)
         remote.startFolder = remote.hasMachine ? remote.resolvedStartFolder : nil
-        let oldURL = self.remote(remote.id)?.serverURL
+        let old = self.remote(remote.id)
         let oldToken = self.token(for: remote.id)
         let newToken = remote.hasServer ? (token ?? oldToken) : ""
         if let index = remotes.firstIndex(where: { $0.id == remote.id }) {
@@ -1516,12 +1515,13 @@ final class AppModel {
         }
         var restart = false
         if kernelRemoteID == remote.id {
-            // Kernels move to this device when the remote loses its server,
-            // or signs in by password, which kernels can't (#706).
+            // Kernels move to this device when the remote can't run them.
             if !remote.canRunKernels { kernelRemoteID = nil }
-            restart = !remote.canRunKernels || oldURL != remote.serverURL || newToken != oldToken
+            restart = old.map {
+                Remote.changesKernelServer(from: $0, secret: oldToken, to: remote, secret: newToken)
+            } ?? true
         }
-        // A start for the old URL or token may still be queued (#854).
+        // A start for the old URL or secret may still be queued (#854).
         if restart { servedKernels.edited() }
         persist()
         if restart { start() }
@@ -1828,7 +1828,7 @@ final class AppModel {
         guard kernelRemoteID == remote.id, let old = self.remote(remote.id) else { return false }
         let oldToken = self.token(for: remote.id)
         let newToken = remote.hasServer ? (token ?? oldToken) : ""
-        return !remote.canRunKernels || old.serverURL != remote.serverURL || newToken != oldToken
+        return Remote.changesKernelServer(from: old, secret: oldToken, to: remote, secret: newToken)
     }
 
     /// Saves open dirty notebooks before running `commit` to apply a kernel or

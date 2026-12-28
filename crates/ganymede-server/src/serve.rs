@@ -790,6 +790,31 @@ pub fn gateway_configured(cfg: &Config) -> bool {
     cfg.gateway_url.as_deref().is_some_and(|u| !u.is_empty())
 }
 
+/// `gateway_password`, unless it is unset or empty.
+fn gateway_password(cfg: &Config) -> Option<&str> {
+    let password = cfg.gateway_password.as_ref()?.reveal();
+    (!password.is_empty()).then_some(password)
+}
+
+/// Refuses both a gateway token and a gateway password: which to send
+/// would be a guess. Names no value.
+fn one_gateway_credential(cfg: &Config) -> Result<()> {
+    let token = cfg.gateway_token.as_deref().is_some_and(|t| !t.is_empty());
+    if token && gateway_password(cfg).is_some() {
+        anyhow::bail!("gateway_token and gateway_password are both set; set only one of them");
+    }
+    Ok(())
+}
+
+/// The gateway at `url`, with whichever credential `cfg` has.
+#[cfg(feature = "gateway")]
+fn new_gateway(cfg: &Config, url: &str) -> Result<ganymede_gateway::Gateway> {
+    Ok(match gateway_password(cfg) {
+        Some(password) => ganymede_gateway::Gateway::with_password(url, password)?,
+        None => ganymede_gateway::Gateway::new(url, cfg.gateway_token.clone())?,
+    })
+}
+
 /// What `/api/kernelspecs` reports about the gateway: its name, which is
 /// `gateway_name` or else the URL's host (never its path, query or token),
 /// and whether its last refresh reached it.
@@ -815,6 +840,7 @@ impl ganymede_api::GatewayStatus for RemoteStatus {
 /// 15 seconds while it isn't answering).
 #[cfg(feature = "gateway")]
 fn gateway(cfg: &Config) -> Result<Option<Remote>> {
+    one_gateway_credential(cfg)?;
     let Some(url) = cfg
         .gateway_url
         .as_deref()
@@ -822,10 +848,7 @@ fn gateway(cfg: &Config) -> Result<Option<Remote>> {
     else {
         return Ok(None);
     };
-    let g = Arc::new(ganymede_gateway::Gateway::new(
-        url,
-        cfg.gateway_token.clone(),
-    )?);
+    let g = Arc::new(new_gateway(cfg, url)?);
     g.refresh_every(Duration::from_secs(60));
     let name = cfg
         .gateway_name
@@ -849,6 +872,7 @@ fn gateway(cfg: &Config) -> Result<Option<Remote>> {
 
 #[cfg(not(feature = "gateway"))]
 fn gateway(cfg: &Config) -> Result<Option<Remote>> {
+    one_gateway_credential(cfg)?;
     if gateway_configured(cfg) {
         anyhow::bail!("gateway_url is set, but this build has no `gateway` feature");
     }
@@ -1323,13 +1347,14 @@ fn checked_startup(cfg: &Config) -> Result<Preflight> {
         ..Default::default()
     };
     let found = preflight(cfg, &fs_options)?;
+    one_gateway_credential(cfg)?;
     #[cfg(feature = "gateway")]
     if let Some(url) = cfg
         .gateway_url
         .as_deref()
         .filter(|_| gateway_configured(cfg))
     {
-        ganymede_gateway::Gateway::new(url, cfg.gateway_token.clone())?;
+        new_gateway(cfg, url)?;
     }
     #[cfg(not(feature = "gateway"))]
     if gateway_configured(cfg) {
@@ -1608,6 +1633,7 @@ pub async fn run_with(
     let secrets = [
         token.clone(),
         cfg.gateway_token.clone(),
+        gateway_password(&cfg).map(String::from),
         cfg.mcp_token.clone(),
         std::env::var("JUPYTER_GATEWAY_AUTH_TOKEN").ok(),
     ]
