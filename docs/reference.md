@@ -446,7 +446,7 @@ frame_ancestors = "'self'"       # who may frame the server's pages
 # providers):
 # [kernel_providers]
 # enabled = false                # true: open the socket (Unix only, needs auth)
-# reserve = { "cdp-browser" = "identifier \"net.lockney.Ganymede\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"" }
+# reserve = { "cdp-browser" = "identifier \"com.ganymede-server.Ganymede\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"" }
 #                                # names only a program whose macOS code signature
 #                                # meets the requirement may register (see Kernel providers)
 
@@ -472,7 +472,7 @@ them.
 | `[tailscale] whois` | Identify requests from tailnet addresses with `tailscale whois`. Needs `ip` set to this machine's tailnet address; the server refuses to start otherwise. Default `false`. See [Security](security.md#on-the-tailnet-address). |
 | `[tailscale] cli` | The `tailscale` command `whois` runs. Default `tailscale` on `PATH`. |
 | `[kernel_providers] enabled` | Open the kernel provider socket in the runtime dir, so a program of this user can register kernelspecs and run their kernels. Unix only, needs auth on, and refused when the runtime dir has a group or other write bit or another user owns it. Default `false`. See [Kernel providers](kernel-provider.md). |
-| `[kernel_providers] reserve` | Kernelspec names reserved for one program, each mapped to a macOS code requirement (`csreq`, as `codesign -r` takes it), e.g. `reserve = { "cdp-browser" = "identifier \"net.lockney.Ganymede\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"" }`. Only a provider whose code signature meets the requirement may register the name; anyone else gets `kernelspec <name> is reserved for another program`, and off macOS the name is refused to everyone. Names are lowercased. Default `{}`. See [Kernel providers](kernel-provider.md#what-a-provider-may-register). |
+| `[kernel_providers] reserve` | Kernelspec names reserved for one program, each mapped to a macOS code requirement (`csreq`, as `codesign -r` takes it), e.g. `reserve = { "cdp-browser" = "identifier \"com.ganymede-server.Ganymede\" and anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"" }`. Only a provider whose code signature meets the requirement may register the name; anyone else gets `kernelspec <name> is reserved for another program`, and off macOS the name is refused to everyone. Names are lowercased. Default `{}`. See [Kernel providers](kernel-provider.md#what-a-provider-may-register). |
 | `frame_ancestors` | The CSP sources allowed to frame the server's pages, added to every response as `frame-ancestors <sources>`. Default `'self'`, as `jupyter_server`; add an origin, such as `'self' https://portal.example.com`, to embed `/lab` in that site. See [Security](security.md#defaults). |
 
 ### Programs that edit the file
