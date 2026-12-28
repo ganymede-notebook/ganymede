@@ -72,6 +72,56 @@ final class AgentInspectorSizeTests: XCTestCase {
         assertCardGrows(snapshot(edits: [edit]))
     }
 
+    /// The largest size fits the narrowest inspector and the default one: the
+    /// mode menu's longest label, and an approval with and without its session
+    /// button. Content that can't fit widens the window, or its own view
+    /// reaches past the edge.
+    func testLargestSizeStaysInsideTheInspector() {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        setAgentSize(CodeFont.maxSize)
+
+        for width in [InspectorController.minWidth, InspectorController.defaultWidth] {
+            for canContinue in [true, false] {
+                let approval = AgentPendingApproval(
+                    id: "a1",
+                    toolName: "shell_run",
+                    summary: "echo sized",
+                    arguments: ["command": .string("echo one")],
+                    scope: .shell,
+                    safetyValve: AgentSafetyValveNotice(
+                        reason: "limit", message: "Paused after 10 runs.", canContinueAuto: canContinue
+                    )
+                )
+                XCTAssertEqual(approval.sessionButtonTitle, canContinue ? "Continue auto-run" : nil)
+                let window = open(
+                    snapshot(approval: approval, scopes: [.kernel, .fileWrite, .shell]), width: width
+                )
+                defer { window.close() }
+                XCTAssertGreaterThan(settledHeight(window), 0)
+
+                let frames = descendants(NSView.self, of: window.contentView).map { $0.convert($0.bounds, to: nil) }
+                let message = "at \(width) points, session button: \(canContinue)"
+                XCTAssertGreaterThanOrEqual(frames.map(\.minX).min() ?? -1, -0.5, message)
+                XCTAssertLessThanOrEqual(frames.map(\.maxX).max() ?? .infinity, width + 0.5, message)
+            }
+        }
+    }
+
+    func testBorderedButtonsGrow() {
+        let button = { (size: Double?) -> NSSize in
+            let fonts = AgentFonts(size: size)
+            return NSHostingView(
+                rootView: Button {} label: { fonts.buttonLabel("Allow once") }
+                    .buttonStyle(.bordered)
+                    .controlSize(fonts.controlSize(.small))
+            ).fittingSize
+        }
+        XCTAssertGreaterThan(button(nil).height, 0)
+        XCTAssertGreaterThan(button(CodeFont.maxSize).height, button(nil).height)
+        XCTAssertGreaterThan(button(CodeFont.maxSize).width, button(nil).width)
+    }
+
     /// The height a card adds to the transcript is larger at a larger size.
     private func assertCardGrows(
         _ withCard: AgentSnapshot, file: StaticString = #filePath, line: UInt = #line
@@ -91,7 +141,8 @@ final class AgentInspectorSizeTests: XCTestCase {
     /// Enough replies that the transcript is taller than its window.
     private func snapshot(
         approval: AgentPendingApproval? = nil,
-        edits: [AgentPendingEdit] = []
+        edits: [AgentPendingEdit] = [],
+        scopes: [AgentApprovalScope] = []
     ) -> AgentSnapshot {
         let messages = (0..<12).map { index in
             AgentMessage(
@@ -108,6 +159,7 @@ final class AgentInspectorSizeTests: XCTestCase {
             messages: messages,
             pendingApproval: approval,
             pendingEdits: edits,
+            sessionScopes: scopes,
             kernelLanguage: "typescript",
             modelLabel: "Test"
         )
@@ -119,21 +171,21 @@ final class AgentInspectorSizeTests: XCTestCase {
         CodeFont.setting = setting
     }
 
-    private func open(_ snapshot: AgentSnapshot) -> NSWindow {
+    private func open(_ snapshot: AgentSnapshot, width: Double = 340) -> NSWindow {
         let page = PageModel()
         var state = PageState()
         state.path = "New.ipynb"
         page.update(state)
         page.updateAgent(snapshot)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 520),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: AgentInspectorView(page: page, agent: page.agent))
-        window.setContentSize(NSSize(width: 340, height: 520))
+        window.setContentSize(NSSize(width: width, height: 520))
         window.orderFront(nil)
         return window
     }
