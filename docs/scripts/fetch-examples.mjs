@@ -11,11 +11,11 @@
 // pages.json lists the pages and their titles, for the sidebar.
 //
 // A page shows each cell and what it showed when the notebook last ran.
-// Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are, and TeX as math. HTML renders in place, its own styles kept
-// to it, or, when it has a script, in a sandboxed iframe. HTML that
-// can't be shown in place as it is stops the build. A Plotly figure is drawn in the browser from its saved JSON
-// (theme/plotly.ts), with its text summary until then. A widget needs a
+// Markdown, text, JSON, errors, SVG and bitmaps render as they are, and TeX
+// as math. HTML renders in place, its own styles kept to it, or, when it has
+// a script, in a sandboxed iframe. HTML that can't be shown in place as it is
+// stops the build. A Plotly figure is drawn in the browser from its saved
+// JSON (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so. Only pages
 // whose notebook has a widget's state as of its own cell run theirs: the
 // cell API's (fetch-cell-api.mjs) and the app guides' (fetch-app-docs.mjs).
@@ -105,7 +105,7 @@ function pageSelector(selector) {
     .replace(/\\(?:[0-9a-f]{1,6}\s?|[\s\S])|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/gi, "_")
     .replace(/\[[^\]]*\]/g, "[]")
     .replace(/::?(?:part|state|highlight)\([^)]*\)/gi, "");
-  return /:(?:root|host|host-context|scope)(?![-\w])|(?<![-_.#:\p{L}\p{N}])(?:html|body)(?![-_\p{L}\p{N}])/iu.test(names);
+  return /:(?:root|host|scope)(?!\w)|(?<![-_.#\p{L}\p{N}])(?:html|body)(?![-_\p{L}\p{N}])/iu.test(names);
 }
 
 /**
@@ -296,7 +296,9 @@ export function output(o, slug, files, widgets = {}) {
     return `<p class="nb-output"><img src="./${name}" alt="Output of the cell above (${mime})"></p>`;
   }
   if (data["text/html"]) {
-    const html = text(data["text/html"]);
+    // One kind of line break: Markdown reads a \r as one too, so oneLine's
+    // line would be several.
+    const html = text(data["text/html"]).replace(/\r\n?/g, "\n");
     // Anything that runs or loads something goes in a sandboxed frame with
     // an opaque origin.
     if (canRun(html)) {

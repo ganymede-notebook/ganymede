@@ -121,7 +121,6 @@ html,
    and gives its inline code what it has in a <div>. The output's own styles
    still win. */
 pre:where(.nb-output) {
-  margin: 0;
   font: inherit;
   white-space: inherit;
 }

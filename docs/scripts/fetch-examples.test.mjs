@@ -99,7 +99,7 @@ test("a selector for the page's root or body, or a host, stops the build", () =>
   }
   for (const css of [".body{}", "#html{}", ".x-body{}", "tbody{}", "body-x{}", "x_html{}", ".ébody{}", "htmlé{}", '[data-a="html"]{}',
     "[body]{}", "[data-a=body]{}", '[data-a="]body"]{}', 'p:lang("html"){}', "p:lang('body'){}", ".a\\ body{}", "x::part(body){}",
-    "x:state(html){}", "::highlight(body){}", "body_x{}", "body2{}", "a2body{}", '.a::before{content:"@import :root"}', "/* html, body, :root */ b{}", "b /* html */ i{}", ".a:hosted{}"]) {
+    "x:state(html){}", "::highlight(body){}", "body_x{}", "body2{}", "a2body{}", '.a::before{content:"@import :root"}', ".a\\2c body{}", "/* html, body, :root */ b{}", "b /* html */ i{}", ".a:hosted{}"]) {
     assert.match(shown(`<style>${css}</style><b>x</b>`), /<div class="nb-output nb-html /, css);
   }
 });
@@ -109,6 +109,10 @@ test("a stylesheet that doesn't parse stops the build", () => {
   assert.throws(() => shown("<style>b{}} i{}</style><b>x</b>"), /Unexpected }/);
   // Each <style> by itself: two halves don't make a whole.
   assert.throws(() => shown("<style>b{</style><style>}</style><b>x</b>"), /Unclosed block/);
+});
+
+test("a style's source map comment reads no file", () => {
+  assert.match(shown("<style>b{}\n/*# sourceMappingURL=data:application/json;base64,bm8= */</style><b>x</b>"), /^<style>/);
 });
 
 test("a bracket, string or comment left open in a style stops the build", () => {
@@ -155,6 +159,17 @@ test("a line break in a pre-wrap element stays, through Vue", () => {
   assert.match(shown(`<style>.a{}</style>${body}`), /<div class="nb-output nb-html vp-raw nb-css-\w+" v-pre><div class="a">one&#10;two<\/div><\/div>$/);
   assert.equal(shown(body), `<div class="nb-output" v-pre>\n${body}\n</div>`);
   assert.equal(shown("<pre>a</pre>"), '<div class="nb-output" v-pre><pre>a</pre></div>');
+});
+
+test("any kind of line break in HTML is one line break", () => {
+  for (const br of ["\r\n", "\r"]) {
+    for (const source of ["<style>.a{white-space:pre}</style><b>one\ntwo</b>", '<b style="white-space:pre">one\ntwo</b>', "<pre>one\ntwo</pre>"]) {
+      assert.equal(shown(source.replaceAll("\n", br)), shown(source));
+      assert.match(shown(source), /one&#10;two/);
+    }
+    // Markdown ends the block at a line with </pre>.
+    assert.doesNotMatch(shown(`<div style="white-space:pre-wrap"><pre>a</pre>${br}${br}**b**</div>`), /[\r\n]/);
+  }
 });
 
 test("HTML that Vue can't compile stops the build, saying where", () => {
