@@ -167,6 +167,7 @@ struct StartFolderNoticeRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: fonts.length(6)) {
             Image(systemName: "exclamationmark.triangle")
+                .interfaceText()
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             Text(message)

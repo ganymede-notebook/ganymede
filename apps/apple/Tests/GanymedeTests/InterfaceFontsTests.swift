@@ -99,6 +99,40 @@ final class InterfaceFontsTests: XCTestCase {
         )
     }
 
+    /// Views under `followingInterfaceSize` get the setting's fonts and row
+    /// size, and the ones chosen in System Settings again without it.
+    func testFollowingSetsTheFontsAndRowSize() {
+        final class Seen { var fonts: InterfaceFonts?; var row: SidebarRowSize? }
+        struct Probe: View {
+            let seen: Seen
+            @Environment(\.interfaceFonts) private var fonts
+            @Environment(\.sidebarRowSize) private var row
+            var body: some View {
+                seen.fonts = fonts
+                seen.row = row
+                return Color.clear
+            }
+        }
+        struct Root: View {
+            let seen: Seen
+            @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
+            var body: some View { Probe(seen: seen).followingInterfaceSize($fonts) }
+        }
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        for system in [SidebarRowSize.small, .large] {
+            for (size, row) in [(nil, system), (8, .small), (13, .medium), (32, .large)] as [(Double?, SidebarRowSize)] {
+                setSize(size)
+                let seen = Seen()
+                let host = NSHostingView(rootView: Root(seen: seen).environment(\.sidebarRowSize, system))
+                host.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(seen.fonts, InterfaceFonts(size: size))
+                XCTAssertEqual(seen.row, row, "at \(size ?? 0)")
+            }
+        }
+    }
+
     /// The sidebar's narrowest width.
     private static let width: CGFloat = 180
 

@@ -114,6 +114,17 @@ extension View {
         modifier(InterfaceText(style: .body, weight: nil, singleLine: true))
     }
 
+    /// The text a row can't do without, when others beside it are cut short
+    /// for want of room. Nothing while no size is set.
+    func interfaceKeepsRoom() -> some View {
+        modifier(InterfaceKeepsRoom())
+    }
+
+    /// A caption at a row's end, on one line while a size is set.
+    func interfaceCaption() -> some View {
+        modifier(InterfaceText(style: .caption, weight: nil, singleLine: true))
+    }
+
     /// A list section's header.
     func interfaceHeader() -> some View {
         modifier(InterfaceText(style: .subheadline, weight: .semibold, singleLine: true))
@@ -148,6 +159,14 @@ private struct InterfaceText: ViewModifier {
             .transformEnvironment(\.lineLimit) { limit in
                 if singleLine, fonts.size != nil { limit = 1 }
             }
+    }
+}
+
+private struct InterfaceKeepsRoom: ViewModifier {
+    @Environment(\.interfaceFonts) private var fonts
+
+    func body(content: Content) -> some View {
+        content.layoutPriority(fonts.size == nil ? 0 : 1)
     }
 }
 

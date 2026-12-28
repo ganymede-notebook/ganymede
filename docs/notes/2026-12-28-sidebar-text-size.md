@@ -17,3 +17,7 @@ Appearance. It is `interfaceSize` in the code font setting, clamped to 8 to
   itself.
 - The web page drops the key when it reads the setting, and saves only the
   browser's own setting, so it can't take it out of the app's.
+- In the Running tab, a kernel's name and memory give way to the notebook's
+  title when the row is too narrow for all of them.
+- `MacFilesSidebarUITests` sets the size in Settings and measures the real
+  sidebar; the unit tests can't host it.

@@ -164,5 +164,57 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         app.typeKey(.return, modifierFlags: [])
         waitForTextInWebView("Zeta notebook prose", timeout: 25)
     }
+
+    /// Settings › Appearance's Sidebar size (#1451) reaches the open window's
+    /// sidebar: its rows and headers grow, their text stays inside it in every
+    /// tab, and Use Default Size brings the first sizes back.
+    func testTheSidebarFollowsItsTextSize() throws {
+        try writeNotebook(relativePath: "A notebook with a very long name.ipynb", cells: [markdownCell("Long name")])
+        let folder = try openTree()
+        let row = { self.waitFor(self.sidebarRow("top.ipynb", in: folder), timeout: 5).frame.height }
+        let foot = { self.app.windows.firstMatch.descendants(matching: .any)["navigator-sidebar"].firstMatch.frame.maxY
+            - folder.frame.maxY }
+        let rowHeight = row()
+        let footHeight = foot()
+        XCTAssertGreaterThan(rowHeight, 0)
+
+        let step = sizeStepper()
+        for _ in 0..<15 { step.incrementArrows.firstMatch.click() }
+        XCTAssertTrue(waitUntil(timeout: 5) { row() > rowHeight * 1.3 }, "rows kept their height, \(row())")
+        XCTAssertGreaterThan(foot(), footHeight, "the project's line grew")
+
+        app.typeKey("w", modifierFlags: .command)
+        for tab in ["files", "find", "running", "journals", "recents", "reference"] {
+            waitFor(element("sidebar-tab-\(tab)"), timeout: 5).click()
+            pause()
+            let sidebar = element("navigator-sidebar").frame
+            for text in element("navigator-sidebar").staticTexts.allElementsBoundByIndex where text.exists {
+                let frame = text.frame
+                guard frame.width > 0 else { continue }
+                XCTAssertGreaterThanOrEqual(frame.minX, sidebar.minX - 1, "\(tab): \(text.label)")
+                XCTAssertLessThanOrEqual(frame.maxX, sidebar.maxX + 1, "\(tab): \(text.label)")
+            }
+        }
+        waitFor(element("sidebar-tab-files"), timeout: 5).click()
+
+        _ = sizeStepper()
+        element("interface-text-size-default").click()
+        XCTAssertTrue(waitUntil(timeout: 5) { abs(row() - rowHeight) < 1 }, "rows stayed large, \(row())")
+    }
+
+    /// Settings › Appearance, scrolled to the Sidebar size.
+    private func sizeStepper() -> XCUIElement {
+        app.typeKey(",", modifierFlags: .command)
+        let window = app.windows.containing(.any, identifier: "interface-text-size").firstMatch
+        let appearance = app.toolbars.buttons["Appearance"].firstMatch
+        waitFor(appearance, timeout: 10).click()
+        waitFor(window, timeout: 10)
+        let stepper = window.steppers.matching(identifier: "interface-text-size").firstMatch
+        waitFor(stepper, timeout: 5)
+        for _ in 0..<20 where !isHittableNow(stepper) {
+            window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -120)
+        }
+        return stepper
+    }
 }
 #endif

@@ -541,9 +541,11 @@ struct RunningList: View {
                         HStack {
                             InterfaceLabel(title: terminal.title, systemImage: "terminal")
                                 .lineLimit(1)
+                                .interfaceKeepsRoom()
                             Spacer()
                             Text(terminal.inPanel ? "Panel" : "Tab")
                                 .foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
+                                .interfaceCaption()
                         }
                         .contentShape(Rectangle())
                     }
@@ -589,14 +591,16 @@ private struct KernelRow: View {
         } label: {
             HStack {
                 InterfaceLabel(title: session.title, systemImage: "bolt.fill")
+                    .interfaceKeepsRoom()
                 Spacer()
                 if let kernel = session.kernel {
-                    Text(kernel).foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
+                    Text(kernel).foregroundStyle(SidebarCaption()).font(fonts.font(.caption)).interfaceCaption()
                 }
                 if let memory = session.memoryLabel {
                     Text(memory)
                         .foregroundStyle(SidebarCaption())
                         .font(fonts.font(.caption).monospacedDigit())
+                        .interfaceCaption()
                         .help("Kernel memory")
                 }
             }
