@@ -1,6 +1,7 @@
 import {
   type CodeFontSetting,
   DEFAULT_AGENT_SIZE,
+  DEFAULT_MARKDOWN_SIZE,
   DEFAULT_SIZE,
   FONTS,
   MARKDOWN_FONTS,
@@ -29,9 +30,9 @@ type Props = {
 
 /**
  * The browser's font settings: the code font's face, size, ligatures and
- * style (#354, #565), with a preview, the Markdown font (#565) and the agent
- * panel's text size (#1445). The Apple apps show their own, in their
- * Settings.
+ * style (#354, #565), with a preview, the Markdown font (#565) and its size
+ * (#1449), and the agent panel's text size (#1445). The Apple apps show their
+ * own, in their Settings.
  */
 export function CodeFontSection({ value, onChange }: Props) {
   const font = catalogFont(value.font);
@@ -138,6 +139,22 @@ export function CodeFontSection({ value, onChange }: Props) {
               ))}
             </select>
           </label>
+          <label>
+            <span>Size</span>
+            <input
+              type="number"
+              aria-label="Markdown font size"
+              min={MIN_SIZE}
+              max={MAX_SIZE}
+              step={0.5}
+              placeholder={String(DEFAULT_MARKDOWN_SIZE)}
+              value={value.markdownSize ?? ''}
+              onChange={e => {
+                const n = e.target.valueAsNumber;
+                update({ markdownSize: Number.isFinite(n) ? n : null });
+              }}
+            />
+          </label>
           <p
             className="markdown-font-preview"
             data-testid="markdown-font-preview"
@@ -148,6 +165,7 @@ export function CodeFontSection({ value, onChange }: Props) {
                 value.markdown === 'mono'
                   ? (familyList(value) ?? 'var(--font-mono)')
                   : markdownFamily(value),
+              fontSize: `${value.markdownSize ?? DEFAULT_MARKDOWN_SIZE}px`,
               fontFeatureSettings: value.markdown === 'mono' ? featureSettings(value) : 'normal',
             }}
           >

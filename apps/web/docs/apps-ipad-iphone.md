@@ -335,6 +335,15 @@ Terminals and text files cover the screen.
   as on the Mac. With a keyboard, ⌘+, ⌘− and ⌘0 change the size. On a touch
   screen a cell being edited stays at 16 points or more, so iOS doesn't
   zoom the page.
+- **Markdown size**: Settings > Appearance sets the size of the text in text
+  cells, under Markdown Font. Markdown outputs and the journal view, which
+  start smaller, scale with it. Code
+  cells and the editor of a text cell keep the code size. Use Default Size
+  goes back to the page's own size.
+
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release.
+
 - **Agent text**: Settings > Appearance sets the size of the reply text in
   the agent panel, and the rest of the panel's text scales with it, the text of most
   buttons up to 24 points, or the system's size if that is larger. With no size set, the panel follows the system text

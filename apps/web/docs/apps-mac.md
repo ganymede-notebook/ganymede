@@ -623,6 +623,20 @@ The Markdown Font beside it sets the font of text cells: System, Serif
 (the font of pages from `ganymede nb publish`), or Monospace (the code
 font).
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Size, under Markdown Font, sets the size of the text in text cells, from 8
+to 32 points. Headings, tables and code in Markdown scale with it, as does the
+width of a text cell's column, up to the width of the notebook. It also
+applies to Markdown outputs of code cells and to the journal view. It leaves
+code cells, their editors (a text cell's too, while you edit it) and pages
+from `ganymede nb publish` alone. Use Default Size goes back to the page's own
+size, 16 points in a text cell. ⌘+, ⌘− and ⌘0 change the code font only. In a
+browser, the same size is under Markdown font in Settings, and clearing the
+field goes back to the default.
+
 ### Agent text
 
 > [!NOTE]

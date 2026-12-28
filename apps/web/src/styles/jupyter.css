@@ -253,12 +253,14 @@
 
 /* Markdown reads like a document, at a measure inside the card. */
 .notebook-page .jp-MarkdownOutput {
-  max-width: 700px;
+  /* The measure grows with the text size (#1449), so a line holds as many
+   * characters, until the notebook column caps it. */
+  max-width: calc(700px * var(--markdown-scale, 1));
   padding: 2px 0;
   /* The Markdown font setting (#565, src/lib/code-font.ts). */
   font-family: var(--markdown-font, var(--font-ui));
   font-feature-settings: var(--markdown-font-features, normal);
-  font-size: 16px;
+  font-size: calc(16px * var(--markdown-scale, 1));
   line-height: 1.65;
 }
 
@@ -272,7 +274,7 @@
 }
 
 .notebook-page .jp-MarkdownOutput h1 {
-  font-size: 34px;
+  font-size: calc(34px * var(--markdown-scale, 1));
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.15;
@@ -280,7 +282,7 @@
 }
 
 .notebook-page .jp-MarkdownOutput h2 {
-  font-size: 25px;
+  font-size: calc(25px * var(--markdown-scale, 1));
   font-weight: 650;
   letter-spacing: -0.015em;
   line-height: 1.25;
@@ -288,10 +290,26 @@
 }
 
 .notebook-page .jp-MarkdownOutput h3 {
-  font-size: 19px;
+  font-size: calc(19px * var(--markdown-scale, 1));
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 1.2em 0 0.35em;
+}
+
+/* The Markdown text size (#1449) for a code cell's Markdown output, which
+ * JupyterLab sizes from a variable. Text cells set theirs above. */
+.notebook-page .jp-OutputArea-output.jp-RenderedMarkdown {
+  font-size: calc(var(--jp-content-font-size1) * var(--markdown-scale, 1));
+}
+
+/* JupyterLab gives these a fixed size in text cells and outputs alike; its
+ * other headings and inline code are relative to the text. */
+.notebook-page .jp-RenderedMarkdown h5 {
+  font-size: calc(var(--jp-content-font-size1) * var(--markdown-scale, 1));
+}
+
+.notebook-page .jp-RenderedMarkdown table {
+  font-size: calc(var(--jp-ui-font-size1) * var(--markdown-scale, 1));
 }
 
 .notebook-page .jp-MarkdownOutput > :first-child {
@@ -312,6 +330,12 @@
   font-family: var(--jp-code-font-family);
   font-size: var(--jp-code-font-size);
   line-height: 1.5;
+}
+
+/* A code block in a Markdown output is the code size, scaled with the text
+ * around it, as a text cell's is. */
+.notebook-page .jp-OutputArea-output.jp-RenderedMarkdown pre {
+  font-size: calc(var(--jp-code-font-size) * var(--markdown-scale, 1));
 }
 
 .notebook-page .jp-OutputArea-child {
@@ -1073,11 +1097,11 @@
   }
 
   .touch-ui .notebook-page .jp-MarkdownOutput h1 {
-    font-size: 26px;
+    font-size: calc(26px * var(--markdown-scale, 1));
   }
 
   .touch-ui .notebook-page .jp-MarkdownOutput h2 {
-    font-size: 20px;
+    font-size: calc(20px * var(--markdown-scale, 1));
   }
 }
 

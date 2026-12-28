@@ -488,6 +488,7 @@ describe('SettingsSheet code font', () => {
             ligatures: true,
             style: 'standard',
             markdown: 'system',
+            markdownSize: null,
             agentSize: null,
           },
           owner: 'page',
@@ -515,6 +516,7 @@ describe('SettingsSheet code font', () => {
       ligatures: false,
       style: 'alternate-letters',
       markdown: 'serif',
+      markdownSize: null,
       agentSize: null,
     });
     expect(onClose).toHaveBeenCalled();
@@ -543,6 +545,34 @@ describe('SettingsSheet code font', () => {
     applyCodeFont(DEFAULT_CODE_FONT);
   });
 
+  it('saves the Markdown font size, previews it, and clears it', async () => {
+    const sheet = (markdownSize: number | null) => (
+      <SettingsSheet
+        onClose={vi.fn()}
+        store={new BrowserCredentialStore(sessionStorage, localStorage)}
+        loadModels={vi.fn()}
+        codeFont={{ setting: { ...DEFAULT_CODE_FONT, markdownSize }, owner: 'page' }}
+      />
+    );
+    const stored = () => JSON.parse(localStorage.getItem('ganymede-ui:code-font')!).markdownSize;
+    const input = () => screen.getByRole('spinbutton', { name: 'Markdown font size' });
+    const preview = () => screen.getByTestId('markdown-font-preview').style.fontSize;
+    const first = render(sheet(null));
+    expect(input()).toHaveAttribute('placeholder', '16');
+    expect(preview()).toBe('16px');
+    await userEvent.type(input(), '22');
+    expect(preview()).toBe('22px');
+    await userEvent.click(save());
+    expect(stored()).toBe(22);
+    first.unmount();
+
+    render(sheet(22));
+    await userEvent.clear(input());
+    await userEvent.click(save());
+    expect(stored()).toBeNull();
+    applyCodeFont(DEFAULT_CODE_FONT);
+  });
+
   it('leaves the code font to the app', () => {
     render(
       <SettingsSheet
@@ -556,6 +586,7 @@ describe('SettingsSheet code font', () => {
             ligatures: true,
             style: 'standard',
             markdown: 'system',
+            markdownSize: null,
             agentSize: null,
           },
           owner: 'app',

@@ -1277,10 +1277,6 @@ button {
   overflow-x: auto;
 }
 
-.markdown-font-preview {
-  font-size: 15px;
-}
-
 /* Theme and appearance picker in Settings (#856). */
 .theme-grid {
   display: grid;
@@ -4442,6 +4438,17 @@ button {
 .journal-rendered .jp-RenderedMarkdown h5,
 .journal-rendered .jp-RenderedMarkdown h6 {
   color: var(--heading);
+}
+
+/* The Markdown text size (#1449), as in the notebook (jupyter.css): the
+ * journal shows the same text cells and Markdown outputs. */
+.journal-rendered .jp-RenderedMarkdown,
+.journal-rendered .jp-RenderedMarkdown h5 {
+  font-size: calc(var(--jp-content-font-size1) * var(--markdown-scale, 1));
+}
+
+.journal-rendered .jp-RenderedMarkdown table {
+  font-size: calc(var(--jp-ui-font-size1) * var(--markdown-scale, 1));
 }
 
 /* Wide content scrolls in its own box, not the journal (#798). Outputs
