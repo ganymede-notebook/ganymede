@@ -276,7 +276,7 @@ The form does not put a secret in the notebook:
   So is a body with a file or bytes in it.
 - The answer is the card that `call` shows, with the same things hidden.
 
-The form needs a running kernel with `jupyter.widget`, such as the app's own.
+The form needs a running kernel with `ganymede.widget`, such as the app's own.
 The kernel answers one Send at a time, and not while a cell runs: after 10
 seconds the form says that the kernel may be busy or stopped. Without a
 kernel, and on a published page, you see a table of the fields instead.

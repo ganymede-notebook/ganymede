@@ -20,8 +20,8 @@ those defaults for it, and clients set it over HTTP with
 `/api/host/grants`. cdp-kernel and the
 [Python client](python-client.md#the-host-api) both call it
 `ganymede.host()`; cdp-kernel 0.20.1 and earlier have it only as
-`jupyter.host()`. In the apps, Kernel > Notebook Access… (the ⋯ menu on the iPad and iPhone) shows
-what a notebook asks for and sets its grant.
+`jupyter.host()`. In the apps, Kernel > Notebook Access… (the ⋯ menu on
+the iPad and iPhone) shows what a notebook asks for and sets its grant.
 
 > [!NOTE]
 > **Unreleased.** `ganymede.host()` in Python cells, and in TypeScript
@@ -298,7 +298,7 @@ has `h.runs.list` and `h.runs.get`. cdp-kernel 0.21.0 and earlier have no
 `host.runs`, so this example calls them by name:
 
 ```ts
-const host = await jupyter.host();
+const host = await ganymede.host();
 if (host?.has("runs.list")) {
   const { runs, next } = await host.call("runs.list", {
     path: "journal/2026-11-09-fremont-bridge.ipynb",

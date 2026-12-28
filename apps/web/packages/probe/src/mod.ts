@@ -1813,7 +1813,7 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
 /**
  * `fetch`, with a card under the cell. A plain object or array `body` goes as
  * JSON. `user:password@` in the URL goes as a Basic `Authorization` header.
- * The signal is the cell's (`jupyter.signal`), as well as `init.signal`.
+ * The signal is the cell's (`ganymede.signal`), as well as `init.signal`.
  */
 export async function fetch(url: string | URL, init: Init = {}): Promise<Reply> {
   return (await send(url, init, true)).reply;
@@ -3541,7 +3541,7 @@ export class Api {
     throw new Error(scrub(`probe.openApi: the description has no ${cut(scrub(op), 100)}${hint}`));
   }
 
-  /** Rows for `jupyter.table`, filtered by part of a text or a RegExp. */
+  /** Rows for `ganymede.table`, filtered by part of a text or a RegExp. */
   operations(find?: string | RegExp): Operation[] {
     return this.#listed(find).map(([, row]) => row);
   }
