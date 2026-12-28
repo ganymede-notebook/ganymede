@@ -19,7 +19,13 @@ enum AgentCodeHighlighter {
     /// The last few colored results, by (language, code), with the palette
     /// they were colored with, so a re-render of an unchanged block reuses
     /// them instead of rebuilding the attributed text.
-    private static var rendered: [String: (palette: NotebookSyntaxPalette, boldFont: Font?, text: AttributedString)] = [:]
+    private struct Rendered {
+        let palette: NotebookSyntaxPalette
+        let boldFont: Font?
+        let faces: AgentCodeFaces?
+        let text: AttributedString
+    }
+    private static var rendered: [String: Rendered] = [:]
     private static var renderedOrder: [String] = []
 
     /// Each language's grammar and compiled highlights query, loaded once.
@@ -42,12 +48,15 @@ enum AgentCodeHighlighter {
         _ code: String,
         language: TextLanguage,
         palette: NotebookSyntaxPalette,
-        boldFont: Font? = nil
+        boldFont: Font? = nil,
+        faces: AgentCodeFaces? = nil
     ) -> AttributedString? {
         let key = "\(language.rawValue)\u{0}\(code)"
-        if let hit = rendered[key], hit.palette == palette, hit.boldFont == boldFont { return hit.text }
+        if let hit = rendered[key], hit.palette == palette, hit.boldFont == boldFont, hit.faces == faces {
+            return hit.text
+        }
         guard let spans = spans(code, language: language),
-              let text = palette.attributedString(code, spans: spans, boldFont: boldFont)
+              let text = palette.attributedString(code, spans: spans, boldFont: boldFont, faces: faces)
         else { return nil }
         if rendered[key] == nil {
             renderedOrder.append(key)
@@ -55,7 +64,7 @@ enum AgentCodeHighlighter {
                 rendered.removeValue(forKey: renderedOrder.removeFirst())
             }
         }
-        rendered[key] = (palette, boldFont, text)
+        rendered[key] = Rendered(palette: palette, boldFont: boldFont, faces: faces, text: text)
         return text
     }
 
@@ -677,8 +686,9 @@ struct AgentHighlightedCodeView: View {
     /// A fence info word or kernel language: `ts`, `typescript`, `python`, ...
     let language: String?
     let font: Font
-    /// Bold runs' font, for a face `.weight` doesn't embolden (#1450).
-    var boldFont: Font? = nil
+    /// Bold and italic runs' fonts when `font` is a chosen code face, which
+    /// SwiftUI doesn't vary (#1450).
+    var faces: AgentCodeFaces? = nil
 
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
@@ -690,7 +700,8 @@ struct AgentHighlightedCodeView: View {
                    code,
                    language: editorLanguage,
                    palette: NotebookSyntaxPalette.palette(for: colorScheme, theme: appTheme),
-                   boldFont: boldFont ?? font.weight(.bold)
+                   boldFont: font.weight(.bold),
+                   faces: faces
                )
             {
                 Text(highlighted)
@@ -886,11 +897,13 @@ struct NotebookSyntaxPalette: Equatable {
     /// Bold runs carry `.stronglyEmphasized`, or `boldFont` instead when
     /// given (the intent would override it): SwiftUI can't embolden the
     /// caption-size monospaced font the agent panel uses from the intent, so
-    /// the view passes its own font at bold weight.
+    /// the view passes its own font at bold weight. `faces` sets the font of
+    /// bold and italic runs both, and no intent.
     func attributedString(
         _ code: String,
         spans: [AgentCodeHighlightSpan],
-        boldFont: Font? = nil
+        boldFont: Font? = nil,
+        faces: AgentCodeFaces? = nil
     ) -> AttributedString? {
         let length = code.utf16.count
         var colors = [SidebarRGB?](repeating: nil, count: length)
@@ -924,14 +937,18 @@ struct NotebookSyntaxPalette: Equatable {
             guard !run.isEmpty else { return }
             var piece = AttributedString(run)
             if let runColor { piece.foregroundColor = runColor.color }
-            var intent: InlinePresentationIntent = []
-            if runItalic { intent.insert(.emphasized) }
-            if runBold {
-                // The intent overrides a run font, so with `boldFont` set only
-                // the font is applied; without it, fall back to the intent.
-                if let boldFont { piece.font = boldFont } else { intent.insert(.stronglyEmphasized) }
+            if let faces {
+                if let font = faces.font(bold: runBold, italic: runItalic) { piece.font = font }
+            } else {
+                var intent: InlinePresentationIntent = []
+                if runItalic { intent.insert(.emphasized) }
+                if runBold {
+                    // The intent overrides a run font, so with `boldFont` set only
+                    // the font is applied; without it, fall back to the intent.
+                    if let boldFont { piece.font = boldFont } else { intent.insert(.stronglyEmphasized) }
+                }
+                if !intent.isEmpty { piece.inlinePresentationIntent = intent }
             }
-            if !intent.isEmpty { piece.inlinePresentationIntent = intent }
             result.append(piece)
             run = ""
         }

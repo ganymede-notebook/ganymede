@@ -176,8 +176,9 @@ enum CodeFont {
         Bundle.main.url(forResource: "web", withExtension: nil)?.appendingPathComponent("fonts")
     }
 
-    /// The bundled fonts; empty when the bundle has none.
-    static let catalog: [CatalogFont] = {
+    /// The bundled fonts; empty when the bundle has none. Only the tests, whose
+    /// bundle has none, set it.
+    static var catalog: [CatalogFont] = {
         guard let url = folder?.appendingPathComponent("catalog.json"),
               let data = try? Data(contentsOf: url)
         else { return [] }
@@ -294,6 +295,7 @@ enum CodeFont {
         let ligatures: Bool
         let points: Double
         let weight: CGFloat
+        let italic: Bool
     }
     private static var faces: [FaceKey: PlatformFont] = [:]
 
@@ -301,39 +303,45 @@ enum CodeFont {
     /// the system's monospace font and for a face that isn't bundled.
     static func face(
         _ setting: CodeFontSetting, points: Double, weight: PlatformFont.Weight,
-        catalog: [CatalogFont] = catalog
+        italic: Bool = false, catalog: [CatalogFont] = catalog
     ) -> PlatformFont? {
         guard let entry = catalog.first(where: { $0.id == setting.font }) else { return nil }
         let key = FaceKey(
             font: setting.font, style: setting.style, ligatures: setting.ligatures,
-            points: points, weight: weight.rawValue
+            points: points, weight: weight.rawValue, italic: italic
         )
         cacheLock.lock()
         defer { cacheLock.unlock() }
         if let font = faces[key] { return font }
         var sized = setting
         sized.size = nil
-        let made = font(defaultSize: points, setting: sized, weight: weight, catalog: catalog)
+        let made = font(defaultSize: points, setting: sized, weight: weight, italic: italic, catalog: catalog)
         guard made.familyName == entry.family else { return nil }
         faces[key] = made
         return made
     }
 
-    /// The font for `setting`, at its size or `size` when it has none.
+    /// The font for `setting`, at its size or `size` when it has none. A face
+    /// with no italic file stays upright.
     static func font(
         defaultSize size: Double = defaultSize, setting: CodeFontSetting,
-        weight: PlatformFont.Weight = .regular, catalog: [CatalogFont] = catalog
+        weight: PlatformFont.Weight = .regular, italic: Bool = false,
+        catalog: [CatalogFont] = catalog
     ) -> PlatformFont {
         let points = CGFloat(setting.size ?? size)
         let fallback = PlatformFont.monospacedSystemFont(ofSize: points, weight: weight)
         guard let entry = catalog.first(where: { $0.id == setting.font }) else { return fallback }
         registerBundledFonts()
         let features = featureSettings(setting, font: entry)
+        // The weight is named even when regular: the variable fonts' default
+        // instance is Light or ExtraLight (Fira Code, Monaspace).
+        var traits: [PlatformFontDescriptor.TraitKey: Any] = [.weight: weight.rawValue]
+        if italic, entry.files.contains(where: { $0.style == "italic" }) {
+            traits[.symbolic] = CTFontSymbolicTraits.traitItalic.rawValue
+        }
         var attributes: [PlatformFontDescriptor.AttributeName: Any] = [
             .family: entry.family,
-            // Named even when regular: the variable fonts' default instance is
-            // Light or ExtraLight (Fira Code, Monaspace).
-            .traits: [PlatformFontDescriptor.TraitKey.weight: weight.rawValue],
+            .traits: traits,
             PlatformFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [
                 wghtAxis: axisValue(weight),
             ],

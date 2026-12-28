@@ -806,7 +806,7 @@ struct AgentInspectorView: View {
                     code: toolCode.code,
                     language: toolCode.language,
                     font: fonts.font(.caption, design: .monospaced),
-                    boldFont: fonts.boldCodeFont(.caption)
+                    faces: fonts.codeFaces(.caption)
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
@@ -1091,7 +1091,7 @@ private struct AgentToolCallRow: View {
                         code: toolCode.code,
                         language: toolCode.language,
                         font: fonts.font(.caption2, design: .monospaced),
-                        boldFont: fonts.boldCodeFont(.caption2)
+                        faces: fonts.codeFaces(.caption2)
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)

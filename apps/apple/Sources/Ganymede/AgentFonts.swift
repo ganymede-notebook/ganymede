@@ -58,22 +58,26 @@ struct AgentFonts: Equatable {
     /// The code font's face for a style, at the panel's size for it (never
     /// the code font's own size). Nil with the system's monospace font, or
     /// when the chosen face isn't bundled.
-    func codeFont(
-        _ style: Font.TextStyle, weight: Font.Weight? = nil, catalog: [CatalogFont] = CodeFont.catalog
-    ) -> PlatformFont? {
+    func codeFont(_ style: Font.TextStyle, weight: Font.Weight? = nil, italic: Bool = false) -> PlatformFont? {
         guard let code else { return nil }
         return CodeFont.face(
             code,
             points: size == nil ? Self.currentPoints(style, at: typeSize) : points(style),
             weight: Self.platformWeight(weight ?? (style == .headline ? Self.headlineWeight : .regular)),
-            catalog: catalog
+            italic: italic
         )
     }
 
-    /// The code font's bold face for a style; nil with the system's, which
-    /// SwiftUI emboldens itself.
-    func boldCodeFont(_ style: Font.TextStyle) -> Font? {
-        codeFont(style, weight: .bold).map { Font($0 as CTFont) }
+    /// The chosen code face's bold and italic for a style, beside its regular
+    /// face at `weight`; nil with the system's, which SwiftUI varies itself.
+    func codeFaces(_ style: Font.TextStyle, weight: Font.Weight? = nil) -> AgentCodeFaces? {
+        guard let bold = codeFont(style, weight: .bold),
+              let italic = codeFont(style, weight: weight, italic: true),
+              let boldItalic = codeFont(style, weight: .bold, italic: true)
+        else { return nil }
+        return AgentCodeFaces(
+            bold: Font(bold as CTFont), italic: Font(italic as CTFont), boldItalic: Font(boldItalic as CTFont)
+        )
     }
 
     private func systemFont(_ style: Font.TextStyle, design: Font.Design) -> Font {
@@ -174,6 +178,24 @@ struct AgentFonts: Equatable {
         case .caption: .caption1
         case .caption2: .caption2
         default: .body
+        }
+    }
+}
+
+/// A chosen code face's fonts for bold and italic code. Runs take them
+/// directly: a Markdown intent would have SwiftUI change the face.
+struct AgentCodeFaces: Equatable {
+    let bold: Font
+    let italic: Font
+    let boldItalic: Font
+
+    /// Nil for a run that is neither: it has the text's own font.
+    func font(bold isBold: Bool, italic isItalic: Bool) -> Font? {
+        switch (isBold, isItalic) {
+        case (true, true): boldItalic
+        case (true, false): bold
+        case (false, true): italic
+        case (false, false): nil
         }
     }
 }

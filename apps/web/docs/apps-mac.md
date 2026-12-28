@@ -612,8 +612,7 @@ status bar) and are saved on this Mac.
 ### Code font
 
 Settings > Appearance sets the code font: notebook cells and text
-outputs, the text editor, the terminal and code in the agent panel (see
-Agent text below) take it at once. Pick the
+outputs, the text editor, and the terminal take it at once. Pick the
 system's monospace font or one of the bundled fonts (JetBrains Mono, Fira
 Code, Cascadia Code, the five Monaspace faces, Iosevka), the size, and,
 for fonts that have them, ligatures and a style: Standard, or a few named

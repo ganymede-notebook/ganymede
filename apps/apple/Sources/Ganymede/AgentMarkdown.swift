@@ -1124,7 +1124,7 @@ enum AgentMarkdownInline {
         codeFont: Font = .system(.callout, design: .monospaced),
         codeBackground: Color = Color.primary.opacity(0.08),
         linkColor: Color = .accentColor,
-        boldCodeFont: Font? = nil
+        codeFaces: AgentCodeFaces? = nil
     ) -> AttributedString {
         let prepared = normalizeLineBreaks(markdown)
         let options = AttributedString.MarkdownParsingOptions(
@@ -1150,18 +1150,22 @@ enum AgentMarkdownInline {
             attributed[range].foregroundColor = linkColor
         }
 
-        let codeRuns: [(Range<AttributedString.Index>, Bool)] = attributed.runs.compactMap { run in
+        let codeRuns: [(Range<AttributedString.Index>, InlinePresentationIntent)] = attributed.runs.compactMap { run in
             guard let intent = run.inlinePresentationIntent, intent.contains(.code) else {
                 return nil
             }
-            return (run.range, intent.contains(.stronglyEmphasized))
+            return (run.range, intent)
         }
-        for (range, isBold) in codeRuns {
-            attributed[range].font = isBold ? boldCodeFont ?? codeFont.bold() : codeFont
-            // `boldCodeFont` means a chosen code face: without these intents
-            // SwiftUI leaves the run's font as it is.
-            if boldCodeFont != nil {
-                attributed[range].inlinePresentationIntent?.subtract([.code, .stronglyEmphasized])
+        for (range, intent) in codeRuns {
+            let isBold = intent.contains(.stronglyEmphasized)
+            if let codeFaces {
+                attributed[range].font =
+                    codeFaces.font(bold: isBold, italic: intent.contains(.emphasized)) ?? codeFont
+                // Without these SwiftUI leaves the run's font as it is.
+                attributed[range].inlinePresentationIntent =
+                    intent.subtracting([.code, .stronglyEmphasized, .emphasized])
+            } else {
+                attributed[range].font = isBold ? codeFont.bold() : codeFont
             }
             attributed[range].backgroundColor = codeBackground
         }
@@ -1322,7 +1326,7 @@ private struct AgentMarkdownText: View {
                 codeFont: fonts.font(codeStyle, design: .monospaced, weight: codeWeight),
                 codeBackground: codeBackground,
                 linkColor: linkColor,
-                boldCodeFont: fonts.boldCodeFont(codeStyle)
+                codeFaces: fonts.codeFaces(codeStyle, weight: codeWeight)
             )
         )
         .font(font)
@@ -1350,7 +1354,7 @@ private struct AgentMarkdownCodeBlockView: View {
                     code: code,
                     language: language,
                     font: fonts.font(.caption, design: .monospaced),
-                    boldFont: fonts.boldCodeFont(.caption)
+                    faces: fonts.codeFaces(.caption)
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(7)
