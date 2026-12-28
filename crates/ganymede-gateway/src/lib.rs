@@ -342,11 +342,7 @@ impl Inner {
         let url = self.url(path)?;
         let mut expired = None;
         loop {
-            let session = self
-                .sign_in
-                .session_to_the_end(expired)
-                .await
-                .map_err(login_error)?;
+            let session = self.session(expired).await.map_err(login_error)?;
             let mut headers = reqwest::header::HeaderMap::new();
             self.sign_in
                 .credentials(&mut headers, session.as_deref())
@@ -416,10 +412,7 @@ impl Inner {
         let sign_in = &self.sign_in;
         let mut expired = None;
         loop {
-            let session = sign_in
-                .session_to_the_end(expired)
-                .await
-                .map_err(login_error)?;
+            let session = self.session(expired).await.map_err(login_error)?;
             let mut req = url.as_str().into_client_request().map_err(remote)?;
             let mut headers = reqwest::header::HeaderMap::new();
             sign_in
