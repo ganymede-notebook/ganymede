@@ -552,7 +552,9 @@ impl LspClient {
         }
         if let (Some(id), Some(tx)) = (id, st.clients.get(&self.id)) {
             let answer = json!({"jsonrpc": "2.0", "id": id, "result": null});
-            let _ = tx.send(answer.to_string().into());
+            if tx.send(answer.to_string().into()).is_err() {
+                tracing::debug!(server = %self.session.name, "shutdown answered after the client left");
+            }
         }
     }
 
