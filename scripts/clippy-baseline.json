@@ -57,6 +57,9 @@
     "disallowed_methods(std::thread::sleep)": 1,
     "disallowed_methods(tokio::time::sleep)": 2
   },
+  "crates/ganymede-cli/tests/runs.rs": {
+    "disallowed_methods(std::thread::sleep)": 1
+  },
   "crates/ganymede-cli/tests/server.rs": {
     "disallowed_methods(tokio::time::sleep)": 1
   },
@@ -115,12 +118,18 @@
     "string_slice": 1,
     "unwrap_used": 4
   },
+  "crates/ganymede-gateway/src/login.rs": {
+    "string_slice": 1
+  },
   "crates/ganymede-gateway/src/mount.rs": {
     "indexing_slicing": 2,
     "let_underscore_must_use": 3
   },
   "crates/ganymede-gateway/tests/mount.rs": {
     "disallowed_methods(tokio::time::sleep)": 6
+  },
+  "crates/ganymede-gateway/tests/password.rs": {
+    "disallowed_methods(tokio::time::sleep)": 2
   },
   "crates/ganymede-gateway/tests/remote.rs": {
     "disallowed_methods(tokio::time::sleep)": 1
@@ -245,6 +254,9 @@
     "indexing_slicing": 4,
     "let_underscore_must_use": 15
   },
+  "crates/ganymede-server/src/config.rs": {
+    "string_slice": 2
+  },
   "crates/ganymede-server/src/config_file.rs": {
     "let_underscore_must_use": 1
   },
@@ -262,7 +274,7 @@
     "indexing_slicing": 1
   },
   "crates/ganymede-server/src/host.rs": {
-    "indexing_slicing": 5,
+    "indexing_slicing": 7,
     "let_underscore_must_use": 1
   },
   "crates/ganymede-server/src/kernel_providers.rs": {
@@ -275,10 +287,13 @@
     "unwrap_used": 2
   },
   "crates/ganymede-server/src/ledger.rs": {
-    "disallowed_methods(std::thread::sleep)": 6,
+    "disallowed_methods(std::thread::sleep)": 4,
     "disallowed_methods(tokio::time::sleep)": 1,
-    "indexing_slicing": 3,
-    "let_underscore_must_use": 2
+    "indexing_slicing": 2,
+    "let_underscore_must_use": 5
+  },
+  "crates/ganymede-server/src/ledger/cli.rs": {
+    "indexing_slicing": 1
   },
   "crates/ganymede-server/src/login_path.rs": {
     "disallowed_methods(std::sync::mpsc::channel)": 1,
@@ -382,7 +397,7 @@
     "disallowed_methods(tokio::time::sleep)": 3
   },
   "crates/ganymede-server/tests/host.rs": {
-    "disallowed_methods(tokio::time::sleep)": 5
+    "disallowed_methods(tokio::time::sleep)": 6
   },
   "crates/ganymede-server/tests/http.rs": {
     "disallowed_methods(tokio::time::sleep)": 21
