@@ -30,6 +30,10 @@ the sources, keeping the outputs of the cells whose source is unchanged.
 `src/lib/examples.test.ts` fails when a notebook doesn't match its source
 or a cell that runs has no outputs.
 
+The script also runs the guides that show their outputs, such as
+`docs/probe.md`: its ` ```ts cell ` fences are the cells of
+`docs/notebooks/probe.ipynb`. `--run probe-guide` runs that one.
+
 ## Other kernels
 
 The examples also run on cdp-kernel's Node, Deno and Bun kernels, the

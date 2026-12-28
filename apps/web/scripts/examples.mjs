@@ -15,21 +15,30 @@
  *   node scripts/examples.mjs --run 03  # only notebooks whose name has "03"
  *   node scripts/examples.mjs --check   # fail if a notebook is out of date
  *
+ * It also builds the notebook behind each guide that shows its outputs
+ * (GUIDES): the page's ```ts cell fences are the cells. The docs site puts
+ * what each one showed after it (docs/scripts/fetch-app-docs.mjs). After a
+ * cell that shows a widget, `<!-- view sends: {...} -->` gives a message to
+ * send it as its view would, so the page shows what the kernel answered.
+ *
  * Set CHROMIUM to a Chromium binary when Playwright's own isn't installed.
  *
  * `--run` runs each notebook top to bottom on cdp-kernel's browser kernel, the
  * one the apps run, in headless Chromium, with network access, and saves what
  * each cell showed.
  */
-import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = join(root, 'examples/src');
 const outDir = join(root, 'examples');
+
+/** Guides that show their outputs, by the name `--run` finds them under. */
+const GUIDES = { 'probe-guide': ['docs/probe.md', 'docs/notebooks/probe.ipynb'] };
 
 /** The kernelspec the notebooks ask for: the app's in-page kernel. */
 const KERNELSPEC = {
@@ -68,6 +77,20 @@ export function parseSource(text) {
     }
   }
   flush();
+  return cells;
+}
+
+/** A guide's cells: its ```ts cell fences, each with what its view `sends`. */
+export function parseGuide(text) {
+  const cells = [];
+  const parts = text
+    .replace(/\r\n/g, '\n')
+    .matchAll(/^```ts cell\n([\s\S]*?)\n```$|^<!-- view sends: (.*) -->$/gm);
+  for (const [, source, sends] of parts) {
+    if (source !== undefined) cells.push({ cell_type: 'code', source, run: true, error: false });
+    else if (cells.length) cells.at(-1).sends = JSON.parse(sends);
+    else throw new Error('A `view sends` comment has no cell before it.');
+  }
   return cells;
 }
 
@@ -145,6 +168,18 @@ export function sources() {
     }));
 }
 
+/** The guides, as `{ stem, cells, path }`. */
+export function guides() {
+  return Object.entries(GUIDES).map(([stem, [page, notebook]]) => ({
+    stem,
+    cells: parseGuide(readFileSync(join(root, page), 'utf8')),
+    path: join(root, notebook),
+  }));
+}
+
+/** Where a source's or a guide's notebook is. */
+const pathOf = ({ stem, cells, path }) => path ?? join(outDir, notebookName(stem, cells));
+
 /**
  * The notebook's file name: the source's number and its first heading, as
  * `01 Start Here.ipynb`, so the folder lists them in order.
@@ -176,11 +211,15 @@ window.start = () => {
 };
 window.stop = () => kernel?.send("control", { header: header("shutdown_request"), parent_header: {}, metadata: {}, content: { restart: false } });
 /** Runs code; resolves to its iopub messages, in order, once the kernel is idle again. */
-window.run = (code, timeoutMs) => new Promise((done) => {
-  const msg = { header: header("execute_request"), parent_header: {}, metadata: {}, content: { code, silent: false, store_history: true, allow_stdin: false, stop_on_error: true } };
+window.run = (code, timeoutMs) => ask("execute_request", { code, silent: false, store_history: true, allow_stdin: false, stop_on_error: true }, timeoutMs);
+/** Sends a widget's model a message, as its view does. */
+window.tell = (comm_id, content, timeoutMs) => ask("comm_msg", { comm_id, data: { method: "custom", content } }, timeoutMs);
+const ask = (type, content, timeoutMs) => new Promise((done) => {
+  const msg = { header: header(type), parent_header: {}, metadata: {}, content };
   const id = msg.header.msg_id;
   const seen = [];
-  let replied = false, idle = false;
+  // Only a request is replied to.
+  let replied = type === "comm_msg", idle = false;
   const finish = () => { stop(); clearTimeout(timer); done(seen); };
   const timer = setTimeout(() => { seen.push({ msg_type: "timeout", content: {} }); finish(); }, timeoutMs);
   const stop = kernel.onMessage((channel, m) => {
@@ -221,6 +260,7 @@ function serve() {
 }
 
 const WIDGET_STATE = 'application/vnd.jupyter.widget-state+json';
+const WIDGET_VIEW = 'application/vnd.jupyter.widget-view+json';
 
 /**
  * Widget models the cells opened (ipywidgets' comm protocol), kept as
@@ -263,6 +303,12 @@ export function widgetCollector() {
         };
       }
       return { [WIDGET_STATE]: { version_major: 2, version_minor: 0, state } };
+    },
+    /** A model's state now, without what never changes: the docs site starts its view there. */
+    snapshot(id) {
+      const { state, buffers } = structuredClone(models.get(id));
+      for (const key of Object.keys(state)) if (key.startsWith('_')) delete state[key];
+      return { state, ...(buffers.length ? { buffers } : {}) };
     },
   };
 }
@@ -358,7 +404,8 @@ async function runAll(selected) {
     executablePath: process.env.CHROMIUM || undefined,
   });
   try {
-    for (const { stem, cells } of selected) {
+    for (const one of selected) {
+      const { stem, cells } = one;
       const page = await browser.newPage();
       page.on('console', m => process.env.EXAMPLES_DEBUG && console.log(`  [page] ${m.text()}`));
       await page.goto(url);
@@ -376,6 +423,18 @@ async function runAll(selected) {
           [c.source, 120_000],
         );
         outputs[i] = toOutputs(messages, displays, widgets.message);
+        const view = outputs[i].find(o => o.data?.[WIDGET_VIEW]);
+        if (c.sends) {
+          if (!view) throw new Error(`${stem}: a cell has \`view sends\` but shows no widget.`);
+          const answer = await page.evaluate(
+            ([id, content, t]) => window.tell(id, content, t),
+            [view.data[WIDGET_VIEW].model_id, c.sends, 120_000],
+          );
+          toOutputs(answer, displays, widgets.message);
+        }
+        // A guide's widgets run on its page.
+        if (view && one.path)
+          view.metadata.docs = widgets.snapshot(view.data[WIDGET_VIEW].model_id);
         const err = outputs[i].find(o => o.output_type === 'error');
         const first = c.source.split('\n')[0];
         console.log(
@@ -389,7 +448,8 @@ async function runAll(selected) {
         for (const o of cell.outputs ?? [])
           if (o.output_type === 'execute_result') o.execution_count = cell.execution_count;
       }
-      writeFileSync(join(outDir, notebookName(stem, cells)), serialize(nb));
+      mkdirSync(dirname(pathOf(one)), { recursive: true });
+      writeFileSync(pathOf(one), serialize(nb));
       await page.close();
     }
   } finally {
@@ -400,25 +460,27 @@ async function runAll(selected) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const all = sources();
+  const all = [...sources(), ...guides()];
   if (args[0] === '--run') {
     const filter = args[1];
     await runAll(all.filter(s => !filter || s.stem.includes(filter)));
   } else {
     let stale = 0;
-    for (const { stem, cells } of all) {
-      const path = join(outDir, notebookName(stem, cells));
+    for (const one of all) {
+      const { stem, cells } = one;
+      const path = pathOf(one);
+      const name = basename(path);
       const text = serialize(rebuild(stem, cells, path));
       const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
       if (text === current) continue;
       if (args[0] === '--check') {
         console.error(
-          `${notebookName(stem, cells)} is out of date: run node scripts/examples.mjs --run ${stem.slice(0, 2)}`,
+          `${name} is out of date: run node scripts/examples.mjs --run ${one.path ? stem : stem.slice(0, 2)}`,
         );
         stale++;
       } else {
         writeFileSync(path, text);
-        console.log(`wrote ${notebookName(stem, cells)}`);
+        console.log(`wrote ${name}`);
       }
     }
     if (stale) process.exitCode = 1;

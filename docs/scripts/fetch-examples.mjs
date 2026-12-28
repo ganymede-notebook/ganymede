@@ -12,8 +12,8 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are. HTML renders in place, or, when it has a script, in a sandboxed
-// iframe. A Plotly figure is drawn in the browser from its saved JSON
+// are. HTML renders in place, in a shadow root when it has its own styles,
+// or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so (only
 // cdp-kernel's reference pages, via fetch-cell-api.mjs, run theirs).
@@ -130,12 +130,19 @@ export function output(o, slug, files, widgets = {}) {
   }
   if (data["text/html"]) {
     const html = text(data["text/html"]);
-    // Anything that runs, styles the page, loads something, or keeps its
-    // whitespace goes in a sandboxed frame with an opaque origin; the rest
-    // is plain markup, shown in place.
-    if (/<(script|style|link|iframe|object|embed|pre|textarea)\b|\son\w+\s*=/i.test(html)) {
+    // Anything that runs or loads something goes in a sandboxed frame with
+    // an opaque origin.
+    if (/<(script|link|iframe|object|embed)\b|[\s"'/]on\w+\s*=|javascript:/i.test(html)) {
       return `<iframe class="nb-output" title="Output of the cell above" sandbox="allow-scripts" loading="lazy" srcdoc="${attr(html)}"></iframe>`;
     }
+    // What has its own styles, or keeps its whitespace, goes in a shadow
+    // root (theme/html.ts), where its styles stay off the page and it is as
+    // tall as it needs. Its text shows until then.
+    if (/<(style|pre|textarea)\b/i.test(html)) {
+      const summary = escapeHtml(plain(text(data["text/plain"]))).trim();
+      return `<div class="nb-output nb-html" v-pre data-html="${attr(html)}">${summary && `<pre>${summary.replace(/\n/g, "&#10;")}</pre>`}</div>`;
+    }
+    // The rest is plain markup, shown in place.
     // A blank line would end the HTML block and turn the rest into Markdown.
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }
