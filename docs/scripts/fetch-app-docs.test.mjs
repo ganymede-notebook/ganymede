@@ -13,6 +13,7 @@ test("the API guide shows what its cells gave", () => {
   assert.ok(cells > 10);
   assert.ok(!/^```ts cell|^<!-- notebook:/m.test(markdown));
   assert.ok(markdown.match(/^<div class="nb-output nb-html vp-raw nb-css-/gm).length >= 8, "the cards");
+  assert.equal(markdown.match(/^<style>$/gm).length, 1, "the cards' stylesheet, once");
   assert.equal(markdown.match(/^<div class="nb-widget"/gm).length, 1, "the form");
   assert.match(markdown, /sent a press of Send from the view/);
 });

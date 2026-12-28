@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import postcss from "postcss";
 
 const css = readFileSync(new URL("../.vitepress/theme/custom.css", import.meta.url), "utf8");
 
@@ -42,6 +43,30 @@ test("a card's green and red are at least 4.5:1 in both themes", () => {
     assert.ok(contrast(light, palette(":root").bg) >= 4.5, `${kind}, light`);
     assert.ok(contrast(dark, palette(".dark").bg) >= 4.5, `${kind}, dark`);
   }
+});
+
+// A light panel behind an output that takes the page's colours, or VitePress's
+// dark rows in it, makes its text unreadable in one of the themes (#1457).
+test("outputs drawn in the page's colours have no panel of their own", () => {
+  const root = postcss.parse(css);
+  // The declarations of the rule with exactly this selector.
+  const rule = (selector, within = root) => {
+    const found = within.nodes.filter((n) => n.type === "rule" && n.selector === selector);
+    assert.equal(found.length, 1, `one rule for ${selector}`);
+    return Object.fromEntries(found[0].nodes.filter((n) => n.type === "decl").map((d) => [d.prop, d.value]));
+  };
+  const light = [];
+  root.walkDecls("background", (d) => {
+    if (d.value === "#fff" && d.parent.selector.includes(".nb-")) light.push(d.parent.selector);
+  });
+  assert.deepEqual(light, [".vp-doc :is(p, iframe).nb-output", ".vp-doc .nb-widget", ".vp-doc .nb-plotly"]);
+  assert.equal(rule(".vp-doc .nb-output:not(.nb-html) tr").background, "none");
+  assert.equal(rule(".vp-doc .nb-output:not(.nb-html) th").background, "none");
+  const form = rule(".vp-doc .nb-widget:has(.gm-probe-form)");
+  assert.deepEqual(form, { background: "none", color: "inherit", "color-scheme": "inherit" });
+  const phone = root.nodes.find((n) => n.type === "atrule" && n.params === "(max-width: 640px)" && n.toString().includes(".nb-output"));
+  assert.ok(phone, "a rule for phones");
+  assert.equal(rule(".vp-doc .nb-output:not(.nb-html) table", phone).width, "max-content");
 });
 
 // text-3 is the code blocks' language label and line numbers, which sit on

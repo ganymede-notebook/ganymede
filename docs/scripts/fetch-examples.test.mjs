@@ -70,7 +70,9 @@ test("HTML with its own styles is in the page, with no script, and its styles st
   assert.match(card, /^<style>\n\.(nb-css-[0-9a-f]{8}) \{\nb\{color:red\}\n\ni\{\}\n\}\n<\/style>\n\n<div class="nb-output nb-html vp-raw \1" v-pre>/);
   assert.ok(card.endsWith('<div  title="t"><pre>1&#10;&#10;2</pre></div></div>'));
   // These can't be nested in the class.
-  assert.throws(() => show("<style>@keyframes x{}</style><b>x</b>"), /@keyframes/);
+  for (const at of ["import", "keyframes", "font-face", "charset", "namespace", "property"]) {
+    assert.throws(() => show(`<style>@${at} x{}</style><b>x</b>`), new RegExp(`styles use @${at},`));
+  }
   assert.throws(() => show("<style>b{}</style><style>i{}<b>x</b>"), /isn't closed/);
 });
 
