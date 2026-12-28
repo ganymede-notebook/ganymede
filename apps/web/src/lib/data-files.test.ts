@@ -206,11 +206,11 @@ describe('notebook from a file', () => {
     expect(tableName('....csv')).toBe('data');
     expect(notebookNameFor('a/b/moons.csv')).toBe('moons.ipynb');
   });
-  it('loads the file with jupyter.sql, by its name beside the notebook', () => {
+  it('loads the file with ganymede.sql, by its name beside the notebook', () => {
     const nb = notebookFor('dir/Big "Moons".csv', spec);
     expect(nb.metadata.kernelspec).toEqual(spec);
     const code = nb.cells.filter(c => c.cell_type === 'code').map(c => c.source);
-    expect(code[0]).toBe('await jupyter.sql.load("big_moons", "Big \\"Moons\\".csv");');
+    expect(code[0]).toBe('await ganymede.sql.load("big_moons", "Big \\"Moons\\".csv");');
     expect(code[1]).toContain('select * from big_moons limit 100');
   });
 });

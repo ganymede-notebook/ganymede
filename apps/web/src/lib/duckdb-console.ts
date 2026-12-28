@@ -876,7 +876,7 @@ export class ConsoleSession {
 
 // ---------- Export ----------
 
-/** Text as a template literal's content: what `jupyter.sql` then reads back as written. */
+/** Text as a template literal's content: what `ganymede.sql` then reads back as written. */
 export function templateText(sql: string): string {
   return sql.replaceAll('\\', '\\\\').replaceAll('`', '\\`').replaceAll('${', '\\${');
 }
@@ -885,9 +885,9 @@ export function templateText(sql: string): string {
 export const CONSOLE_NOTEBOOK = 'duckdb-console.ipynb';
 
 /**
- * The notebook Export to Notebook writes: one `jupyter.sql.load` cell for
+ * The notebook Export to Notebook writes: one `ganymede.sql.load` cell for
  * each file the session read (a table named for the file, with `_file`
- * after it so it never meets a table of your own), then one `jupyter.sql`
+ * after it so it never meets a table of your own), then one `ganymede.sql`
  * cell per statement that ran without an error, in order. The notebook sits
  * in the folder the paths are relative to, so a kernel that runs there
  * finds them.
@@ -920,11 +920,11 @@ export function consoleNotebook(
     },
     ...loads.map(({ path, name }): Cell => ({
       cell_type: 'code',
-      source: `await jupyter.sql.load(${JSON.stringify(name)}, ${JSON.stringify(relative(path))});`,
+      source: `await ganymede.sql.load(${JSON.stringify(name)}, ${JSON.stringify(relative(path))});`,
     })),
     ...session.ran.map((sql): Cell => ({
       cell_type: 'code',
-      source: `await jupyter.sql\`${templateText(sql)}\`;`,
+      source: `await ganymede.sql\`${templateText(sql)}\`;`,
     })),
   ];
   return notebookOf(kernelspec, cells, 'console');

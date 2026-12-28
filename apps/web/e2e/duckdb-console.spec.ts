@@ -121,10 +121,10 @@ test('Export to Notebook writes the statements that ran and opens the notebook',
   const code = page.locator('.jp-CodeCell .cm-content');
   await expect(code).toHaveCount(2);
   await expect(code.nth(0)).toContainText(
-    'jupyter.sql.load("console_moons_file", "console-moons.csv")',
+    'ganymede.sql.load("console_moons_file", "console-moons.csv")',
   );
   await expect(code.nth(1)).toContainText(
-    "jupyter.sql`select count(*) as n from 'console-moons.csv'`",
+    "ganymede.sql`select count(*) as n from 'console-moons.csv'`",
   );
   expect(readFileSync(join(ROOT_DIR, 'duckdb-console.ipynb'), 'utf8')).not.toContain('selec 1');
 });

@@ -85,8 +85,8 @@ describe('sampleNotebook', () => {
     expect(nb.metadata.kernelspec.language).toBe('typescript');
     expect(nb.cells.length).toBeLessThanOrEqual(8);
     const code = nb.cells.filter(c => c.cell_type === 'code').map(c => c.source);
-    expect(code.some(s => s.includes('jupyter.md`'))).toBe(true);
-    expect(code.some(s => s.includes('jupyter.svg`'))).toBe(true);
+    expect(code.some(s => s.includes('ganymede.md`'))).toBe(true);
+    expect(code.some(s => s.includes('ganymede.svg`'))).toBe(true);
     // Unique ids, as nbformat 4.5 wants.
     expect(new Set(nb.cells.map(c => c.id)).size).toBe(nb.cells.length);
   });

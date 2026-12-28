@@ -1,8 +1,8 @@
 /**
  * The sample notebook (#214): a short TypeScript tour, with Markdown, a
  * table and a plot, that first-run onboarding copies into the folder
- * through the contents API. It uses only cdp-kernel's `jupyter.md` and
- * `jupyter.svg`, so it needs no packages and runs on every cdp-kernel
+ * through the contents API. It uses only cdp-kernel's `ganymede.md` and
+ * `ganymede.svg`, so it needs no packages and runs on every cdp-kernel
  * target, in the page or on a server.
  */
 import type { Contents, KernelSpec } from '@jupyterlab/services';
@@ -69,7 +69,7 @@ const CELLS: Cell[] = [
     source: [
       '## A table',
       '',
-      '`jupyter.md` renders Markdown from a template string, so a table is a',
+      '`ganymede.md` renders Markdown from a template string, so a table is a',
       'few lines of text built from the data.',
     ].join('\n'),
   },
@@ -77,7 +77,7 @@ const CELLS: Cell[] = [
     cell_type: 'code',
     source: [
       'const rows = moons.map(m => `| ${m.name} | ${m.radiusKm.toFixed(1)} | ${m.orbitDays} |`);',
-      'jupyter.md`',
+      'ganymede.md`',
       '| Moon | Radius (km) | Orbit (days) |',
       '| :--- | ---: | ---: |',
       '${rows.join("\\n")}',
@@ -89,7 +89,7 @@ const CELLS: Cell[] = [
     source: [
       '## A plot',
       '',
-      '`jupyter.svg` shows SVG, enough for a bar chart with no library.',
+      '`ganymede.svg` shows SVG, enough for a bar chart with no library.',
     ].join('\n'),
   },
   {
@@ -103,7 +103,7 @@ const CELLS: Cell[] = [
       '    <rect x="80" y="${y}" width="${w.toFixed(1)}" height="28" rx="4" fill="#4f7cac"/>',
       '    <text x="${(86 + w).toFixed(1)}" y="${y + 19}" font-size="12" fill="#888">${m.radiusKm} km</text>`;',
       '});',
-      'jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="${moons.length * 36}">${bars.join("")}</svg>`;',
+      'ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="${moons.length * 36}">${bars.join("")}</svg>`;',
     ].join('\n'),
   },
   {

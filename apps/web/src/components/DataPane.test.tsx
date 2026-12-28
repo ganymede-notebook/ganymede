@@ -118,7 +118,7 @@ describe('DataPane', () => {
       { content: { cells: { source: string }[] } },
     ];
     expect(path).toBe('data/moons.ipynb');
-    expect(model.content.cells[1]!.source).toBe('await jupyter.sql.load("moons", "moons.csv");');
+    expect(model.content.cells[1]!.source).toBe('await ganymede.sql.load("moons", "moons.csv");');
   });
 
   it('refuses a file over the ceiling, saying what to do instead', async () => {
