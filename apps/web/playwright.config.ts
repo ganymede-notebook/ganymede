@@ -29,9 +29,6 @@ const WEBKIT_DESKTOP_IGNORE = [
   '**/offline-sql.spec.ts',
   // Scripted-model agent panel tests; run and verified on Chromium only so far:
   '**/agent-panel.spec.ts',
-  // Starts its own `ui` and `lab` servers around a service worker; run and
-  // verified on Chromium only:
-  '**/ui-and-lab.spec.ts',
   // Generates README screenshots in the Chromium CI job:
   '**/screenshots.spec.ts',
   // Routed across the 4 responsive touch WebKit projects instead:
