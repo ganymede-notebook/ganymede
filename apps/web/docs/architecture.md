@@ -186,7 +186,7 @@ Three kernels are registered:
 
 - **TypeScript (cdp-kernel)**, `cdp-browser`, the default.
   `CdpBrowserKernel` wraps `startBrowserKernel` from
-  `@tlockney/cdp-kernel/browser`: the kernel's message handling runs on the
+  `@ganymede-notebook/cdp-kernel/browser`: the kernel's message handling runs on the
   page and cells run in a module Worker. It answers every request itself,
   so messages pass through as Jupyter JSON. The wrapper copies the parent's
   session id into replies, which `LiteKernelClient` routes on, and

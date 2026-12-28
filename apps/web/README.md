@@ -619,7 +619,7 @@ picture, and the Ganymede site shows it at
   `browser` builds JupyterLite's in-page server (`src/lib/lite.ts`,
   `@jupyterlite/services`) with three Web Worker kernels, storing notebooks in
   IndexedDB: cdp-kernel's TypeScript kernel (`src/lib/cdp-kernel.ts`, from
-  `@tlockney/cdp-kernel/browser`), the default, JupyterLite's JavaScript
+  `@ganymede-notebook/cdp-kernel/browser`), the default, JupyterLite's JavaScript
   kernel (`@jupyterlite/javascript-kernel`), and JupyterLite's Pyodide Python
   kernel (`src/lib/pyodide-kernel.ts`, from `@jupyterlite/pyodide-kernel`,
   served from `pyodide/`). A `ganymede` connection with

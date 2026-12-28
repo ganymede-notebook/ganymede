@@ -110,7 +110,7 @@ grep -q "not both" "$work/err" || fail "--main --version message: $(cat "$work/e
 # Without Node the kernel step is skipped with instructions, not an error.
 PATH=/nonexistent:/usr/bin:/bin "$sh" "$script" --version "$version" --bin-dir "$work/bin5" >"$work/out" 2>&1 ||
 	fail "kernel step without node: $(cat "$work/out")"
-grep -q "npm install -g @tlockney/cdp-kernel" "$work/out" || fail "kernel hint: $(cat "$work/out")"
+grep -q "npm install -g @ganymede-notebook/cdp-kernel" "$work/out" || fail "kernel hint: $(cat "$work/out")"
 
 # Stub commands in front of PATH: a cdp-kernel install that fails is
 # reported, but ganymede is installed and the script succeeds; one that
@@ -134,6 +134,55 @@ grep -q "cdp-kernel install failed" "$work/out" || fail "kernel failure message:
 PATH=$work/kok:$PATH "$sh" "$script" --version "$version" --bin-dir "$work/bin8" >"$work/out" 2>&1 ||
 	fail "stub kernel install: $(cat "$work/out")"
 grep -q "Installed cdp-kernel 1.2.3" "$work/out" || fail "kernel version: $(cat "$work/out")"
+
+# The kernel's old package is removed before the new one is installed, only
+# when it is there, and only once npm has fetched the new one. The stub's
+# npm logs its calls, keeps the old package in $NPM/old, and fails the
+# calls $NPM_FAIL matches.
+# shellcheck disable=SC2016 # expanded by the stub, not here
+stub "$work/kold" npm '[ "$1" = ls ] || echo "$*" | sed "s|--prefix [^ ]*|--prefix TMP|" >>"$NPM/log"
+[ "$1" != ls ] || { [ -e "$NPM/old" ]; exit; }
+if [ -n "$NPM_FAIL" ] && echo "$*" | grep -q -e "$NPM_FAIL"; then echo "npm broke" >&2; exit 1; fi
+[ "$1" != uninstall ] || rm "$NPM/old"'
+stub "$work/kold" node 'echo 24'
+stub "$work/kold" cdp-kernel 'echo 1.2.3'
+mkdir "$work/npm"
+try="install -g --prefix TMP @ganymede-notebook/cdp-kernel"
+remove="uninstall -g @tlockney/cdp-kernel"
+add="install -g @ganymede-notebook/cdp-kernel"
+old_kernel() { # failing-call expected-calls; leaves the output in $work/out
+	: >"$work/npm/log"
+	NPM=$work/npm NPM_FAIL=$1 PATH=$work/kold:$PATH \
+		"$sh" "$script" --version "$version" --bin-dir "$work/binkold" >"$work/out" 2>&1 ||
+		fail "install with npm failing on '$1': $(cat "$work/out")"
+	[ "$(cat "$work/npm/log")" = "$2" ] || fail "npm calls when '$1' fails: $(cat "$work/npm/log")"
+}
+old_kernel "" "$add"
+if grep -q "other runtimes too" "$work/out"; then fail "a move with no old kernel: $(cat "$work/out")"; fi
+touch "$work/npm/old"
+old_kernel "" "$try
+$remove
+$add"
+grep -q "Installed cdp-kernel 1.2.3" "$work/out" || fail "moving to the new kernel: $(cat "$work/out")"
+grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes: $(cat "$work/out")"
+# npm can't fetch the new package: the old one stays.
+touch "$work/npm/old"
+old_kernel "--prefix" "$try"
+[ -e "$work/npm/old" ] || fail "removed the old kernel with no new one"
+grep -q "npm $remove" "$work/out" || fail "no command to remove the old kernel: $(cat "$work/out")"
+# The new package fails after the old one is gone: the word on other
+# runtimes is still there.
+touch "$work/npm/old"
+old_kernel "^install -g @" "$try
+$remove
+$add"
+grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes after a failure: $(cat "$work/out")"
+# npm can't remove the old one, as in a directory that needs root.
+touch "$work/npm/old"
+old_kernel "^uninstall\|^install -g @" "$try
+$remove
+$add"
+grep -q "npm $remove" "$work/out" || fail "no command to remove the old kernel: $(cat "$work/out")"
 
 # cdp-kernel's floor is Node 22.18: 22.18 and later get the kernel, and
 # anything older gets the upgrade hint and no kernel, without an error.
@@ -186,7 +235,7 @@ if [ "${TEST_KERNEL:-}" = 1 ]; then
 			#!/bin/sh
 			for a do
 				shift
-				[ "\$a" = @tlockney/cdp-kernel ] && a=@tlockney/cdp-kernel@$CDP_KERNEL_VERSION
+				[ "\$a" = @ganymede-notebook/cdp-kernel ] && a=@ganymede-notebook/cdp-kernel@$CDP_KERNEL_VERSION
 				set -- "\$@" "\$a"
 			done
 			exec "$(command -v npm)" "\$@"
@@ -197,6 +246,18 @@ if [ "${TEST_KERNEL:-}" = 1 ]; then
 	PATH=$kernel_path JUPYTER_DATA_DIR=$work/jupyter "$sh" "$script" --version "$version" --bin-dir "$work/bin6" ||
 		fail "install with cdp-kernel"
 	[ -f "$work/jupyter/kernels/cdp-node/kernel.json" ] || fail "no cdp-node kernelspec"
+
+	# Over the last release under the old name, in an npm prefix of its own.
+	(
+		export npm_config_prefix="$work/npm-prefix" JUPYTER_DATA_DIR="$work/jupyter-old"
+		mkdir -p "$npm_config_prefix/bin" "$npm_config_prefix/lib"
+		npm install -g @tlockney/cdp-kernel@0.20.1 >/dev/null 2>&1 || fail "installing the old cdp-kernel"
+		PATH=$npm_config_prefix/bin:$kernel_path "$sh" "$script" --version "$version" --bin-dir "$work/bin11" ||
+			fail "install over the old cdp-kernel"
+		[ -d "$npm_config_prefix/lib/node_modules/@ganymede-notebook/cdp-kernel" ] || fail "the new cdp-kernel isn't installed"
+		[ ! -d "$npm_config_prefix/lib/node_modules/@tlockney/cdp-kernel" ] || fail "the old cdp-kernel is still installed"
+		[ -f "$JUPYTER_DATA_DIR/kernels/cdp-node/kernel.json" ] || fail "no kernelspec after the move"
+	) || exit 1
 fi
 
 # A corrupted archive is refused and nothing is installed.

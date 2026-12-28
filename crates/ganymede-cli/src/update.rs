@@ -15,6 +15,7 @@ use clap::Args;
 use ganymede_server::lab::compare_versions;
 use ganymede_server::update::{base_version, is_main_build};
 use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -473,12 +474,7 @@ fn replace(new: tempfile::TempPath, exe: &Path) -> Result<()> {
 /// beside the binary, for the ones that are there.
 fn hints() -> Vec<&'static str> {
     let mut out = Vec::new();
-    if on_path("cdp-kernel") {
-        out.push(
-            "cdp-kernel is updated separately: \
-             npm install -g @tlockney/cdp-kernel && cdp-kernel install",
-        );
-    }
+    out.extend(kernel_hint(std::env::var_os("PATH").as_deref()));
     if ganymede_server::lab::installs_dir()
         .is_some_and(|d| !ganymede_server::lab::installed(&d).is_empty())
     {
@@ -490,14 +486,27 @@ fn hints() -> Vec<&'static str> {
     out
 }
 
-fn on_path(cmd: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|d| {
-        ["", ".cmd", ".exe"]
-            .iter()
-            .any(|ext| d.join(format!("{cmd}{ext}")).is_file())
+/// How to update cdp-kernel, if `path` (the PATH variable) has it. Through
+/// 0.20.1 its package was `@tlockney/cdp-kernel`, and npm won't replace
+/// that one's command with the new package's, so it has to go first.
+fn kernel_hint(path: Option<&OsStr>) -> Option<&'static str> {
+    let command = std::env::split_paths(path?)
+        .flat_map(|d| ["", ".cmd", ".exe"].map(|ext| d.join(format!("cdp-kernel{ext}"))))
+        .find(|p| p.is_file())?;
+    // npm links the command to a file in the package. On Windows it writes
+    // a script instead, beside node_modules.
+    let linked = std::fs::canonicalize(&command)
+        .is_ok_and(|p| p.components().any(|c| c.as_os_str() == "@tlockney"));
+    let beside = command.with_file_name("node_modules/@tlockney/cdp-kernel");
+    Some(if linked || beside.is_dir() {
+        "cdp-kernel is updated separately, and its package has a new name: \
+         npm uninstall -g @tlockney/cdp-kernel && \
+         npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install \
+         (with --runtime NAME, again for each other runtime you use)"
+    } else {
+        "cdp-kernel is updated separately: \
+         npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install \
+         (with --runtime NAME, again for each other runtime you use)"
     })
 }
 
@@ -517,6 +526,49 @@ mod tests {
             tar.append_data(&mut h, name, *body).unwrap();
         }
         tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    const REMOVE_OLD: &str = "npm uninstall -g @tlockney/cdp-kernel &&";
+
+    #[test]
+    fn no_kernel_hint_without_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(kernel_hint(Some(dir.path().as_os_str())), None);
+        assert_eq!(kernel_hint(None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_kernel_hint_follows_the_command_to_its_package() {
+        for (scope, removes) in [("@tlockney", true), ("@ganymede-notebook", false)] {
+            let prefix = tempfile::tempdir().unwrap();
+            let dist = prefix
+                .path()
+                .join("lib/node_modules")
+                .join(scope)
+                .join("cdp-kernel/dist");
+            let bin = prefix.path().join("bin");
+            std::fs::create_dir_all(&dist).unwrap();
+            std::fs::create_dir(&bin).unwrap();
+            std::fs::write(dist.join("main.js"), "").unwrap();
+            std::os::unix::fs::symlink(dist.join("main.js"), bin.join("cdp-kernel")).unwrap();
+            let path = std::env::join_paths([prefix.path().join("none"), bin]).unwrap();
+            let hint = kernel_hint(Some(&path)).unwrap();
+            assert_eq!(hint.contains(REMOVE_OLD), removes, "{hint}");
+        }
+    }
+
+    /// npm on Windows: a script beside `node_modules`, not a link.
+    #[test]
+    fn the_kernel_hint_finds_the_package_beside_a_script() {
+        for (scope, removes) in [("@tlockney", true), ("@ganymede-notebook", false)] {
+            let prefix = tempfile::tempdir().unwrap();
+            let package = prefix.path().join("node_modules").join(scope);
+            std::fs::create_dir_all(package.join("cdp-kernel")).unwrap();
+            std::fs::write(prefix.path().join("cdp-kernel.cmd"), "").unwrap();
+            let hint = kernel_hint(Some(prefix.path().as_os_str())).unwrap();
+            assert_eq!(hint.contains(REMOVE_OLD), removes, "{hint}");
+        }
     }
 
     #[test]

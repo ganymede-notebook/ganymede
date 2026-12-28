@@ -125,7 +125,7 @@ export default async function globalSetup() {
     const specs = await (await fetch(`${WITH_URL}/api/kernelspecs?token=${TOKEN}`)).json();
     if (!specs.kernelspecs?.[KERNEL]) {
       throw new Error(
-        `kernelspec ${KERNEL} not found: npm install -g @tlockney/cdp-kernel && cdp-kernel install --runtime node`,
+        `kernelspec ${KERNEL} not found: npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install --runtime node`,
       );
     }
     if (!(await extensions(WITH_URL)).includes(EXTENSION)) {

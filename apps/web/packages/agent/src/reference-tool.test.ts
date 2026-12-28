@@ -18,7 +18,7 @@ type Result = { output?: { type: string; text: string }[]; isError?: boolean };
 const JUPYTER: ReferencePage = {
   id: 'jupyter',
   title: 'jupyter reference',
-  packageName: '@tlockney/cdp-kernel',
+  packageName: '@ganymede-notebook/cdp-kernel',
   packageVersion: '0.18.0',
   markdown: [
     '# `jupyter` reference',
@@ -65,7 +65,7 @@ const JUPYTER: ReferencePage = {
 const WIDGETS: ReferencePage = {
   id: 'widgets',
   title: 'Widgets and comms reference',
-  packageName: '@tlockney/cdp-kernel',
+  packageName: '@ganymede-notebook/cdp-kernel',
   packageVersion: '0.18.0',
   markdown: [
     '# Widgets and comms reference',
@@ -180,8 +180,10 @@ describe('reference_read', () => {
     const { text, error } = await read({});
 
     expect(error).toBe(false);
-    expect(text).toContain('jupyter: jupyter reference (@tlockney/cdp-kernel 0.18.0)');
-    expect(text).toContain('widgets: Widgets and comms reference (@tlockney/cdp-kernel 0.18.0)');
+    expect(text).toContain('jupyter: jupyter reference (@ganymede-notebook/cdp-kernel 0.18.0)');
+    expect(text).toContain(
+      'widgets: Widgets and comms reference (@ganymede-notebook/cdp-kernel 0.18.0)',
+    );
     expect(text).toContain('jupyter.table(value, options?)');
     expect(text).toContain('TableOptions');
     expect(text).not.toContain('not an entry');
@@ -423,7 +425,10 @@ function page(id: string, markdown: string[]): ReferencePage {
 }
 
 function realDoc(name: string): URL {
-  return new URL(`../../../node_modules/@tlockney/cdp-kernel/docs/${name}`, import.meta.url);
+  return new URL(
+    `../../../node_modules/@ganymede-notebook/cdp-kernel/docs/${name}`,
+    import.meta.url,
+  );
 }
 
 describe('reference_read across pages', () => {
@@ -579,14 +584,17 @@ describe('reference_read clipped ## entries', () => {
 
 describe('the real bundled jupyter reference', () => {
   const doc = new URL(
-    '../../../node_modules/@tlockney/cdp-kernel/docs/jupyter-reference.md',
+    '../../../node_modules/@ganymede-notebook/cdp-kernel/docs/jupyter-reference.md',
     import.meta.url,
   );
-  const pkg = new URL('../../../node_modules/@tlockney/cdp-kernel/package.json', import.meta.url);
+  const pkg = new URL(
+    '../../../node_modules/@ganymede-notebook/cdp-kernel/package.json',
+    import.meta.url,
+  );
   const page: ReferencePage = {
     id: 'jupyter',
     title: 'jupyter reference',
-    packageName: '@tlockney/cdp-kernel',
+    packageName: '@ganymede-notebook/cdp-kernel',
     packageVersion: (JSON.parse(readFileSync(pkg, 'utf8')) as { version: string }).version,
     markdown: readFileSync(doc, 'utf8'),
   };

@@ -196,7 +196,7 @@ window.run = (code, timeoutMs) => new Promise((done) => {
 
 function serve() {
   const require = createRequire(import.meta.url);
-  const dist = dirname(require.resolve('@tlockney/cdp-kernel/browser'));
+  const dist = dirname(require.resolve('@ganymede-notebook/cdp-kernel/browser'));
   const files = {
     '/': ['text/html', () => PAGE],
     '/kernel.js': ['text/javascript', () => readFileSync(join(dist, 'kernel.js'))],

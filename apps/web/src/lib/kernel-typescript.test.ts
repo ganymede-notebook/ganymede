@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tlockney/cdp-kernel/browser/language-worker?worker&url', () => ({
+vi.mock('@ganymede-notebook/cdp-kernel/browser/language-worker?worker&url', () => ({
   default: '/language-worker.js',
 }));
 

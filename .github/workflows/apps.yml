@@ -178,7 +178,7 @@ jobs:
     timeout-minutes: 45
     env:
       # What this job installs, in one place.
-      CDP_KERNEL_VERSION: 0.20.1
+      CDP_KERNEL_VERSION: 0.21.0
     defaults:
       run:
         working-directory: apps/web
@@ -204,7 +204,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           cp "$CLI" "$HOME/.local/bin/ganymede"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          npm install -g "@tlockney/cdp-kernel@$CDP_KERNEL_VERSION"
+          npm install -g "@ganymede-notebook/cdp-kernel@$CDP_KERNEL_VERSION"
           cdp-kernel install --runtime node
           "$HOME/.local/bin/ganymede" --version
           "$HOME/.local/bin/ganymede" kernelspec list
@@ -295,7 +295,7 @@ jobs:
           cp "$CLI" "$HOME/.local/bin/ganymede"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/ganymede" lab install
-          npm install -g "@tlockney/cdp-kernel@$CDP_KERNEL_VERSION"
+          npm install -g "@ganymede-notebook/cdp-kernel@$CDP_KERNEL_VERSION"
           cdp-kernel install --runtime node
       # The root install builds packages/device, which the extension bundles.
       - run: npm ci

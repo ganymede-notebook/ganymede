@@ -79,7 +79,7 @@ managers and version managers (nvm, fnm, and others). Then install the
 kernel and register it:
 
 ```sh
-npm install -g @tlockney/cdp-kernel
+npm install -g @ganymede-notebook/cdp-kernel
 cdp-kernel install --runtime node
 ```
 
@@ -92,12 +92,12 @@ machine:
 
 ```json
 {
-  "argv": ["/usr/local/bin/node", "/usr/local/lib/node_modules/@tlockney/cdp-kernel/dist/main.js",
+  "argv": ["/usr/local/bin/node", "/usr/local/lib/node_modules/@ganymede-notebook/cdp-kernel/dist/main.js",
            "kernel", "--runtime", "node", "--conn", "{connection_file}"],
   "display_name": "TypeScript (cdp-kernel, node)",
   "language": "typescript",
   "interrupt_mode": "message",
-  "metadata": { "runtime": "node", "denoCompat": false, "version": "0.20.1", "debugger": true }
+  "metadata": { "runtime": "node", "denoCompat": false, "version": "0.21.0", "debugger": true }
 }
 ```
 
@@ -263,7 +263,10 @@ later update removes it. It doesn't update cdp-kernel, JupyterLab or
 ganymede-ui, and prints how to update the ones you have.
 
 To update cdp-kernel, rerun step 2's `npm install -g`
-and `cdp-kernel install` lines. A new Ganymede release can default to a
+and `cdp-kernel install` lines. If npm stops with `EEXIST`, you have a
+version from before cdp-kernel's package changed its name (0.20.1 or
+earlier): run `npm uninstall -g @tlockney/cdp-kernel` first, and
+`cdp-kernel install` again for each runtime you use. A new Ganymede release can default to a
 newer JupyterLab; run `ganymede lab install` again to get it. Older
 versions stay until you remove them.
 
@@ -274,7 +277,7 @@ ganymede lab list                                             # installed versio
 ganymede lab remove 4.7.0
 ganymede lab extension remove anywidget jupyterlab-widgets
 cdp-kernel uninstall cdp-node
-npm uninstall -g @tlockney/cdp-kernel
+npm uninstall -g @ganymede-notebook/cdp-kernel
 rm ~/.local/bin/ganymede
 ```
 

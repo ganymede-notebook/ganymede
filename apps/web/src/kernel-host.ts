@@ -9,8 +9,8 @@
  * each cdp-kernel gets its preload, which installs `globalThis.device` in the
  * cells' Worker, and reports `capabilities.device` in kernel_info_reply.
  */
-import { startBrowserKernel, type BrowserKernel } from '@tlockney/cdp-kernel/browser';
-import workerUrl from '@tlockney/cdp-kernel/browser/worker?worker&url';
+import { startBrowserKernel, type BrowserKernel } from '@ganymede-notebook/cdp-kernel/browser';
+import workerUrl from '@ganymede-notebook/cdp-kernel/browser/worker?worker&url';
 import { findMessageHandler, webkitHost } from '@ganymede-notebook/device/webkit';
 import devicePreloadUrl from '@ganymede-notebook/device/preload.js?url&no-inline';
 import sqlPreloadUrl from 'virtual:sql-preload';

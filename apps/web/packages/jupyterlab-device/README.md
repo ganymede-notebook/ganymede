@@ -105,7 +105,7 @@ and config dirs, and need:
   (`ganymede lab install`); the newest installed one is used, or set
   `E2E_LAB_STATIC_DIR` to a JupyterLab's `static` dir;
 - cdp-kernel's `cdp-node` kernelspec (`npm install -g
-@tlockney/cdp-kernel && cdp-kernel install --runtime node`);
+@ganymede-notebook/cdp-kernel && cdp-kernel install --runtime node`);
 - the browsers (`npx playwright install chromium webkit`).
 
 CI's `web-jupyterlab` job (`.github/workflows/apps.yml`) runs all of them

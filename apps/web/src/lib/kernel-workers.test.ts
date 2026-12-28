@@ -14,9 +14,12 @@ const mocks = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock('@tlockney/cdp-kernel/browser/worker?worker&url', () => ({ default: '/worker.js' }));
-vi.mock('@tlockney/cdp-kernel/browser', async importOriginal => ({
-  SQL_MODULES: (await importOriginal<typeof import('@tlockney/cdp-kernel/browser')>()).SQL_MODULES,
+vi.mock('@ganymede-notebook/cdp-kernel/browser/worker?worker&url', () => ({
+  default: '/worker.js',
+}));
+vi.mock('@ganymede-notebook/cdp-kernel/browser', async importOriginal => ({
+  SQL_MODULES: (await importOriginal<typeof import('@ganymede-notebook/cdp-kernel/browser')>())
+    .SQL_MODULES,
   startBrowserKernel: (options: (typeof mocks.options)[number]) => {
     mocks.options.push(options);
     let close!: () => void;

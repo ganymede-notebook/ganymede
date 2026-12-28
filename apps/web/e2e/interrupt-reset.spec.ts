@@ -12,7 +12,7 @@ import { outputs, useThisBrowser, waitForIdle, waitForReady } from './helpers';
 
 /** The installed cdp-kernel: its version, and whether its kernel sends the metadata. */
 const kernel = (() => {
-  const dir = join(process.cwd(), 'node_modules', '@tlockney', 'cdp-kernel');
+  const dir = join(process.cwd(), 'node_modules', '@ganymede-notebook', 'cdp-kernel');
   const version = (
     JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { version: string }
   ).version;

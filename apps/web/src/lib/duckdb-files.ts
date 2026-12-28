@@ -11,7 +11,7 @@
  * The kernel's Worker can't read this page's cache, so the files reach
  * it as blob URLs (same origin), through the `modules` option.
  */
-import { SQL_MODULES } from '@tlockney/cdp-kernel/browser';
+import { SQL_MODULES } from '@ganymede-notebook/cdp-kernel/browser';
 
 /** The version cdp-kernel imports, from its specifier. */
 const VERSION = SQL_MODULES.duckdb.slice(SQL_MODULES.duckdb.lastIndexOf('@') + 1);

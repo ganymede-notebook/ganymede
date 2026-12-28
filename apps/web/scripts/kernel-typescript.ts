@@ -22,7 +22,7 @@ export const DIR = 'kernel-typescript';
 
 const modulesDir = () => join(process.cwd(), 'node_modules');
 const tsLib = () => join(modulesDir(), 'typescript', 'lib');
-const runtimeDir = () => join(modulesDir(), '@tlockney', 'cdp-kernel', 'runtime');
+const runtimeDir = () => join(modulesDir(), '@ganymede-notebook', 'cdp-kernel', 'runtime');
 
 function version(name: string): string {
   const path = join(modulesDir(), name, 'package.json');
@@ -50,7 +50,7 @@ export function esnextLibFiles(read: (name: string) => string): string[] {
 /** Each file served, by its path under kernel-typescript/, and where it is on disk. */
 export function servedFiles(): Map<string, string> {
   const ts = `typescript-${version('typescript')}`;
-  const kernel = `cdp-kernel-${version('@tlockney/cdp-kernel')}`;
+  const kernel = `cdp-kernel-${version('@ganymede-notebook/cdp-kernel')}`;
   const files = new Map<string, string>();
   files.set(`${ts}/typescript.js`, join(tsLib(), 'typescript.js'));
   for (const name of esnextLibFiles(n => readFileSync(join(tsLib(), n), 'utf8'))) {
@@ -80,7 +80,7 @@ export function kernelTypescript(): Plugin {
       used = true;
       const at = (dir: string) => `${base}${DIR}/${dir}`;
       const ts = `typescript-${version('typescript')}`;
-      const kernel = `cdp-kernel-${version('@tlockney/cdp-kernel')}`;
+      const kernel = `cdp-kernel-${version('@ganymede-notebook/cdp-kernel')}`;
       const urls = {
         module: at(`${ts}/typescript.js`),
         libs: at(`${ts}/lib/`),

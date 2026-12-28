@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SQL_MODULES } from '@tlockney/cdp-kernel/browser';
+import { SQL_MODULES } from '@ganymede-notebook/cdp-kernel/browser';
 import { loadDuckdbFiles } from './duckdb-files';
 import {
   columnFor,

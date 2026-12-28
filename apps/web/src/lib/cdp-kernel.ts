@@ -1,8 +1,8 @@
 import type { KernelMessage } from '@jupyterlab/services';
 import type { IKernel } from '@jupyterlite/services';
 import { Signal } from '@lumino/signaling';
-import { startBrowserKernel, type BrowserKernel } from '@tlockney/cdp-kernel/browser';
-import workerUrl from '@tlockney/cdp-kernel/browser/worker?worker&url';
+import { startBrowserKernel, type BrowserKernel } from '@ganymede-notebook/cdp-kernel/browser';
+import workerUrl from '@ganymede-notebook/cdp-kernel/browser/worker?worker&url';
 import sqlPreloadUrl from 'virtual:sql-preload';
 import { noteKernelRequest } from './duckdb-files';
 import { kernelModules } from './kernel-modules';

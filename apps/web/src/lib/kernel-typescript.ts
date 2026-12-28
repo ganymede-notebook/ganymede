@@ -1,5 +1,5 @@
 import urls from 'virtual:kernel-typescript';
-import languageWorkerUrl from '@tlockney/cdp-kernel/browser/language-worker?worker&url';
+import languageWorkerUrl from '@ganymede-notebook/cdp-kernel/browser/language-worker?worker&url';
 
 /**
  * The browser kernel's `typescript` option (#668): TypeScript 6 and its lib

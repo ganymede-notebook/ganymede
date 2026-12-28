@@ -825,7 +825,7 @@ describe('mountReferenceApp navigation and filtering', () => {
       id: 'jupyter',
       label: 'jupyter',
       title: 'jupyter reference',
-      packageName: '@tlockney/cdp-kernel',
+      packageName: '@ganymede-notebook/cdp-kernel',
       packageVersion: '0.18.0',
       markdown: [
         '# `jupyter` reference',
@@ -843,7 +843,7 @@ describe('mountReferenceApp navigation and filtering', () => {
       id: 'widgets',
       label: 'Widgets & comms',
       title: 'Widgets and comms reference',
-      packageName: '@tlockney/cdp-kernel',
+      packageName: '@ganymede-notebook/cdp-kernel',
       packageVersion: '0.18.0',
       markdown: [
         '# Widgets and comms reference',
