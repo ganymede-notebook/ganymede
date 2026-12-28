@@ -9,6 +9,7 @@ import { defineConfig } from "vitepress";
 import { editLink } from "./editlink.ts";
 import { type Group, groups, uiUnplaced } from "./levels.ts";
 import { writeLlms } from "./llms.ts";
+import { math } from "./math.ts";
 import { notesPlugin } from "./notes.ts";
 import { outputsPlugin } from "./outputs.ts";
 import { themedImages, writeThemedSvgs } from "./themed.ts";
@@ -110,6 +111,7 @@ export default defineConfig({
   markdown: {
     config(md) {
       themedImages(md, docsDir);
+      math(md);
       const render = md.renderer.rules.link_open ?? ((tokens, i, opts, _env, self) => self.renderToken(tokens, i, opts));
       md.renderer.rules.link_open = (tokens, i, opts, env, self) => {
         const token = tokens[i];

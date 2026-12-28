@@ -57,7 +57,7 @@ ganymede.table(moons, { title: "Galilean moons" });
 `ganymede.md` shows Markdown, math included.
 
 ```ts
-ganymede.md`Kepler's third law: the square of the period grows with the cube of the orbit, $T^2 \propto a^3$.
+ganymede.md`Kepler's third law: the square of the period grows with the cube of the orbit, $T^2 \\propto a^3$.
 Callisto's period is ${(moons[3].orbitDays / moons[0].orbitDays).toFixed(1)} times Io's.`;
 ```
 
