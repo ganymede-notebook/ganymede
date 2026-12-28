@@ -367,7 +367,8 @@ Terminals and text files cover the screen.
   the key you give Keyboard Shortcuts in Settings > Shortcuts moves the
   menu's key. In command mode `H` and `?` open the list as well, and the
   notebook's other command-mode keys work with a hardware keyboard, on the
-  iPad also right after a notebook opens, with nothing tapped.
+  iPad also right after a notebook opens, with nothing tapped (for the
+  iPhone, see **Hardware keyboard** above).
 
 - **Terminals**: the terminal button opens a shell on a remote, over SSH
   or on its server's terminals. SSH signs in with an ed25519 key the app

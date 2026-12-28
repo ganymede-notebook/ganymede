@@ -2,8 +2,8 @@
 import XCTest
 
 /// The iPhone's hardware keys reach the notebook in command mode, after a tap
-/// on a cell, and not once its page waits behind the folder list
-/// (ganymede#1273). `typeKey` on the simulator sends hardware keyboard events,
+/// on a cell, and not once its page waits behind the folder list or under a
+/// sheet (ganymede#1273). `typeKey` on the simulator sends hardware keyboard events,
 /// as a keyboard attached to an iPhone does.
 @MainActor
 final class IOSPhoneKeyDeliveryUITests: GanymedeUITestCase {
@@ -29,11 +29,11 @@ final class IOSPhoneKeyDeliveryUITests: GanymedeUITestCase {
 
     /// A tiny notebook, opened from the list, with its Markdown cell tapped:
     /// command mode, on that cell.
-    private func openAndTapMarkdownCell(extraArguments: [String] = []) throws {
+    private func openAndTapMarkdownCell(markdown: String? = nil) throws {
         try writeNotebook(
             relativePath: Self.notebook,
-            cells: [markdownCell(Self.prose), codeCell("console.log('\(Self.code)');")])
-        launchApp(extraArguments: ["--uitest-key-log"] + extraArguments)
+            cells: [markdownCell(markdown ?? Self.prose), codeCell("console.log('\(Self.code)');")])
+        launchApp(extraArguments: ["--uitest-key-log"])
         openFromList()
         waitFor(webText(Self.prose), timeout: 10).tap()
         XCTAssertTrue(waitUntil(timeout: 10) { editorCount == 1 }, "one code cell's editor, not \(editorCount)")
@@ -111,6 +111,33 @@ final class IOSPhoneKeyDeliveryUITests: GanymedeUITestCase {
         openFromList()
         XCTAssertTrue(webText(Self.prose).exists, "X on the list cut the Markdown cell")
         expectEditors(2, "B on the list left the notebook alone")
+    }
+
+    /// The Outline sheet covers the notebook: keys typed over it leave the
+    /// notebook alone.
+    func testPhoneKeysOverTheOutlineSheetLeaveTheNotebookAlone() throws {
+        try XCTSkipIf(isPad, "iPhone-only Outline sheet")
+        try openAndTapMarkdownCell(markdown: "# \(Self.prose)")
+        // The tap gave the page the keyboard.
+        app.typeKey("b", modifierFlags: [])
+        expectEditors(2, "B inserts a cell below")
+        waitFor(webText(Self.prose), timeout: 10).tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
+        element("phone-outline-button").tap()
+        let sheet = element("outline-sheet")
+        waitFor(sheet, timeout: 10)
+        let heading = sheet.buttons.containing(NSPredicate(format: "label CONTAINS %@", Self.prose)).firstMatch
+        waitFor(heading, timeout: 10)
+        app.typeKey("x", modifierFlags: [])
+        app.typeKey("b", modifierFlags: [])
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+
+        // Goes to the heading, and closes the sheet.
+        heading.tap()
+        waitForDisappear(sheet, timeout: 10)
+        waitFor(webText(Self.prose), timeout: 10)
+        expectEditors(2, "X and B over the sheet left the notebook alone")
     }
 }
 #endif

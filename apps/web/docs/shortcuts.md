@@ -13,13 +13,6 @@ tapped. An iPad keyboard has no `Esc` key: `⌘.` is `Esc` there, as in
 other iPad apps, so it leaves a cell's editor and closes the list. The
 iPhone has no Help menu item, so its page keeps the key.
 
-On the iPhone, the command-mode keys work with a hardware keyboard too,
-after a tap on a cell, and `⌘.` is `Esc` there as well.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 That opens a read-only list of every shortcut with the keys you have now,
 grouped as the sheet is (Notebook, Command mode, Edit mode, App, and the
 palette's File, Cell, Kernel, View, Agent and Help commands that have a
@@ -29,6 +22,13 @@ and the like) left out. Type to filter by command name or key, press `Esc`
 or `⌥⌘/` again to close it, and focus goes back where it was. `⌥⌘/` works
 while you edit a cell too. Customize… opens the editing view: Settings ›
 Shortcuts in the Mac, iPad and iPhone apps, and the sheet in a browser.
+
+On the iPhone, the command-mode keys work with a hardware keyboard too,
+after a tap on a cell, and `⌘.` is `Esc` there as well.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 Command mode is when a cell is selected but not being edited (press `Esc`
 to get there); edit mode is when the cursor is in a cell (press `Enter`).
