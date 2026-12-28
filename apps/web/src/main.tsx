@@ -11,12 +11,20 @@ import { startCrashReports } from './lib/crash-reports';
 import { startHardwareKeys } from './lib/hardware-keys';
 import { untrackRequestStatuses } from './lib/kernel-status';
 import { isNativeApp } from './lib/native';
+import { reloadPage } from './lib/reload';
 import { startShortcutsPage } from './lib/shortcuts-page';
 
 import './styles/app.css';
 import './styles/jupyter.css';
 
-registerSW({ immediate: true });
+// A new service worker reloads the page (autoUpdate), after it saves the
+// open notebooks, or asks when something can't be saved.
+registerSW({
+  immediate: true,
+  onNeedReload: () => {
+    reloadPage().catch((e: unknown) => console.error('Reload for a new version failed', e));
+  },
+});
 // Before any kernel connects: a debug or interrupt request's statuses
 // aren't the kernel's (#485).
 untrackRequestStatuses();

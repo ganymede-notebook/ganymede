@@ -217,10 +217,10 @@ pub async fn run(
             }
             crate::attach::DiscoverOutcome::None {
                 mismatched,
-                mcp_unavailable,
+                unavailable,
             } => {
-                crate::attach::warn_not_attached("mcp", &mismatched, &mcp_unavailable);
-                not_joined = crate::attach::not_joined_note(&mismatched, &mcp_unavailable);
+                crate::attach::warn_not_attached("mcp", &mismatched, &unavailable);
+                not_joined = crate::attach::not_joined_note(&mismatched, &unavailable);
             }
         }
     }
@@ -863,7 +863,7 @@ fn endpoint_with_warnings(
             crate::attach::DiscoverOutcome::Attach(s) => Some(endpoint_from_server(s)),
             crate::attach::DiscoverOutcome::None {
                 mismatched,
-                mcp_unavailable,
+                unavailable,
             } => {
                 if let Some(ep) = find_own(root) {
                     return Some(ep);
@@ -880,7 +880,7 @@ fn endpoint_with_warnings(
                             m.cli_version
                         );
                     }
-                    for u in &mcp_unavailable {
+                    for u in &unavailable {
                         eprintln!(
                             "ganymede mcp call: not attaching to running Ganymede at {} \
                              (pid {}, root {}): {}",

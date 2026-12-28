@@ -335,6 +335,25 @@ impl Lab {
     }
 }
 
+/// The service worker a JupyterLab server answers `/sw.js` with, to remove
+/// the web app's from a browser that had it on this origin (#1452).
+const RETIRE_SW: &str = include_str!("retire_sw.js");
+
+async fn retire_sw() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        RETIRE_SW,
+    )
+}
+
+/// `GET /sw.js`, public.
+pub(crate) fn retire_sw_router<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new().route("/sw.js", get(retire_sw))
+}
+
 /// Routes for the page, assets, and `/lab/api/*`. Assets are public, as
 /// in `jupyter_server`; the page sends a browser without a login to
 /// `/login`, and the API answers 403.
@@ -382,6 +401,7 @@ pub fn router(state: AppState, lab: &Lab) -> Router {
                     Redirect::to(&format!("{}lab", s.base_url))
                 }),
             )
+            .merge(retire_sw_router())
             .nest_service("/static/lab", ServeDir::new(&lab.static_dir))
             .route("/lab/api/themes/{*path}", get(theme_file));
     for e in &lab.extensions {

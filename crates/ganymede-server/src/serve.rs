@@ -1709,15 +1709,20 @@ pub async fn run_with(
     let host_api = Arc::new(crate::host::HostApi::new(state.clone(), &cfg.host));
     let host: Arc<dyn ganymede_host::Responder> = host_api.clone();
     kernels.set_host(&host, env!("CARGO_PKG_VERSION"));
+    // A base of `/sw.js` already has that path.
+    let origin_sw = (state.lab.is_some() && !base.is_empty() && base != "/sw.js")
+        .then(|| crate::origin_retire_sw(state.clone()));
     let mut app = crate::build_router(state);
     if !base.is_empty() {
+        let mut nested = axum::Router::new().nest(&base, app);
+        if let Some(sw) = origin_sw {
+            nested = nested.merge(sw);
+        }
         // Paths outside the prefix get the same frame-ancestors.
-        app = axum::Router::new()
-            .nest(&base, app)
-            .layer(axum::middleware::from_fn_with_state(
-                frame_ancestors,
-                crate::frame_ancestors,
-            ));
+        app = nested.layer(axum::middleware::from_fn_with_state(
+            frame_ancestors,
+            crate::frame_ancestors,
+        ));
     }
     let app = app.layer(
         tower_http::trace::TraceLayer::new_for_http().make_span_with(

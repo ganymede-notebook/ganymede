@@ -179,7 +179,19 @@ pub fn build_router(state: AppState) -> axum::Router {
         }
         (None, None) => {}
     }
-    app = app
+    outer_layers(app, state)
+}
+
+/// The origin's `/sw.js` for a JupyterLab served under a base URL. The web
+/// app's worker on that origin was registered at the root, outside the
+/// prefix, and only this path updates it (#1452).
+pub(crate) fn origin_retire_sw(state: AppState) -> axum::Router {
+    outer_layers(lab::retire_sw_router(), state)
+}
+
+/// What every route goes through, the Host check among it.
+fn outer_layers(app: axum::Router, state: AppState) -> axum::Router {
+    let mut app = app
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::strip_token,

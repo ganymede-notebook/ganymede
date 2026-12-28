@@ -1716,6 +1716,45 @@ async fn lab_page_carries_page_config_and_assets_are_public() {
     );
 }
 
+/// A browser with the web app's worker for this origin fetches `/sw.js` as
+/// its update, with or without a login (#1452).
+#[tokio::test]
+async fn lab_server_answers_sw_js_with_the_worker_that_retires_the_apps() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = build_router(lab_state(dir.path()));
+    let resp = app
+        .clone()
+        .oneshot(Request::get("/sw.js").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("registration.unregister()"), "{body}");
+    assert!(!body.contains(TOKEN), "{body}");
+}
+
+#[tokio::test]
+async fn app_server_serves_its_own_sw_js() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = dir.path().join("app");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("sw.js"), "the app's worker").unwrap();
+    let mut st = state(dir.path());
+    st.static_dir = Some(files);
+    assert_eq!(
+        get_text(&build_router(st), "/sw.js").await,
+        (StatusCode::OK, "the app's worker".into())
+    );
+}
+
 #[tokio::test]
 async fn lab_extensions_are_listed_read_only() {
     let dir = tempfile::tempdir().unwrap();

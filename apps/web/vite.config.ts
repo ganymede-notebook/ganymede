@@ -26,17 +26,11 @@ function release(): string {
 }
 process.env.VITE_RELEASE ??= release();
 
-// The build's HTML pages. Every page but the app's own is left out of the
-// service worker's navigation fallback, which would answer it with the
-// notebook app (#518, #521). kernel.html is the Apple apps' hidden kernel
-// web view (#99); in the apps no worker controls it (#557), but in a
-// browser on the same origin the notebook page's worker does.
-// reference.html is the offline cell API reference (#423).
+// The build's HTML pages. kernel.html is the Apple apps' hidden kernel web
+// view (#99); in the apps no worker controls it (#557), but in a browser on
+// the same origin the notebook page's worker does. reference.html is the
+// offline cell API reference (#423).
 const PAGES = { main: 'index.html', kernel: 'kernel.html', reference: 'reference.html' };
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const OTHER_PAGES = Object.values(PAGES)
-  .filter(page => page !== 'index.html')
-  .map(page => new RegExp(`^/${escapeRegExp(page)}(\\?|$)`));
 
 // Where `npm run dev` proxies /api to. Start Ganymede with
 // `ganymede serve --port 8888 --token <token>`.
@@ -235,11 +229,12 @@ const config: UserConfig = {
         // Likewise `_xsrf_refresh` must stay unignored: `xsrfFetch` (#1418) gets a
         // fresh `_xsrf` cookie with `/?_xsrf_refresh=…`, which must not hit the precache.
         ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^page$/, /^theme$/],
-        // The server API is never cached. The other pages (kernel.html,
-        // reference.html, when a browser opens them under this worker): with a
-        // non-ignored query they miss the precache, and the fallback would load
-        // the notebook app in their place (#518).
-        navigateFallbackDenylist: [/^\/api\//, ...OTHER_PAGES],
+        // The service worker answers page loads with the app only for the
+        // app's own page, `/` with any query (#1452). Anything else goes to
+        // the server: `/api/`, `/login`, `/files/…`, the other pages above
+        // (#518), and another server's pages on this origin, such as
+        // JupyterLab's `/lab`.
+        navigateFallbackAllowlist: [/^\/(index\.html)?(\?|$)/],
         // JupyterLite's service-worker relay (kernel file access and
         // stdin, public/lite-service-worker.js) runs inside this worker:
         // one origin gets one worker at `/`, and a narrower scope wouldn't

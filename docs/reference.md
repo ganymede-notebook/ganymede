@@ -870,10 +870,14 @@ naming the running server (without any token) and attaches to it:
   token) on stdout and exits `0` instead of spawning a duplicate server.
   With `--mcp` (or `mcp_enabled = true` in `ganymede.toml`), it only
   attaches when the running server also has MCP enabled.
-- `ganymede ui` prints the URL for the target folder on that server
-  (with `?dir=<path>` for subdirectories, never including the token) on
-  stdout, opens it in the browser via a private `0600` redirect page in
-  the runtime dir unless `--no-browser` is passed, and exits `0`.
+- `ganymede ui` only attaches to a server that shows a web app at `/`.
+  It passes over one that shows JupyterLab (such as `ganymede lab`) or no
+  app and goes on to the next covering server. When none is left, it says
+  on stderr why it joined none of them and starts its own. When it
+  attaches, it prints the URL for the target folder on that server (with
+  `?dir=<path>` for subdirectories, never including the token) on stdout,
+  opens it in the browser via a private `0600` redirect page in the
+  runtime dir unless `--no-browser` is passed, and exits `0`.
 - `ganymede mcp` proxies stdio MCP traffic to that server's `/mcp`
   endpoint using `mcp_token` (if present in the `0600` info file) or
   `token`. If the running server has MCP disabled or no valid MCP token,

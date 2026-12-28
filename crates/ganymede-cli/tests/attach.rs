@@ -55,6 +55,31 @@ fn write_fake_ui(state: &Path, version: &str) {
     .unwrap();
 }
 
+/// A folder standing in for a web app's build, for `serve --static-dir`.
+fn fake_app(state: &Path) -> String {
+    let dir = state.join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><title>app</title>").unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
+/// A folder `serve --static-dir` recognises as JupyterLab's static bundle.
+fn fake_lab(state: &Path) -> String {
+    let dir = state.join("lab").join("static");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        r#"<!doctype html><script id="jupyter-config-data"></script>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("package.json"),
+        r#"{"jupyterlab": {"version": "4.0.0"}}"#,
+    )
+    .unwrap();
+    dir.to_str().unwrap().to_string()
+}
+
 fn write_info_0600(runtime: &Path, name: &str, value: &Value) -> PathBuf {
     std::fs::create_dir_all(runtime).unwrap();
     let path = runtime.join(name);
@@ -314,7 +339,8 @@ fn ui_attaches_to_running_server_and_own_server_starts_dedicated_ui() {
     write_fake_ui(state.path(), "0.17.0");
 
     let token = "ui-attach-secret";
-    let (_server, base) = start_server(root.path(), state.path(), token, &[]);
+    let app = fake_app(state.path());
+    let (_server, base) = start_server(root.path(), state.path(), token, &["--static-dir", &app]);
 
     // `ganymede ui --no-browser` on a subdirectory prints the folder URL without token.
     let mut cmd = ganymede(&["ui", "--no-browser", "--root-dir"]);
@@ -413,6 +439,64 @@ fn ui_refuses_attach_on_version_mismatch() {
     let err = std::fs::read_to_string(&stderr_path).unwrap();
     assert!(err.contains("version mismatch"), "{err}");
     assert!(err.contains("0.0.1"), "{err}");
+}
+
+#[test]
+fn ui_does_not_join_a_jupyterlab_server_that_serve_joins() {
+    ui_passes_over_lab(&[]);
+}
+
+/// A real server answers `/x/` with 404 and `/x` with the redirect.
+#[test]
+fn ui_names_a_jupyterlab_server_under_a_base_url() {
+    ui_passes_over_lab(&["--base-url", "/x/"]);
+}
+
+fn ui_passes_over_lab(server_args: &[&str]) {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    write_fake_ui(state.path(), "0.17.0");
+    let lab = fake_lab(state.path());
+    let (_server, base) = start_server(
+        root.path(),
+        state.path(),
+        "tok",
+        &[&["--static-dir", lab.as_str()], server_args].concat(),
+    );
+
+    let stderr_path = state.path().join("ui.err");
+    let mut cmd = ganymede(&[
+        "ui",
+        "--no-browser",
+        "--port",
+        "0",
+        "--token",
+        "fresh-ui",
+        "--root-dir",
+    ]);
+    cmd.arg(root.path())
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&stderr_path).unwrap());
+    isolate(&mut cmd, state.path());
+    let mut child = KillOnDrop(cmd.spawn().unwrap());
+    let mut line = String::new();
+    BufReader::new(child.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let err = std::fs::read_to_string(&stderr_path).unwrap();
+    assert!(line.contains("?token=fresh-ui"), "{line}: {err}");
+    assert!(
+        err.contains("it shows JupyterLab, not the web app; starting own server"),
+        "{err}"
+    );
+
+    // With that `ui` server gone, `serve` still joins the JupyterLab one.
+    drop(child);
+    let mut cmd = ganymede(&["serve", "--root-dir"]);
+    cmd.arg(root.path());
+    isolate(&mut cmd, state.path());
+    let out = run_ok(cmd);
+    assert_eq!(stdout(&out).trim(), base, "{}", stderr(&out));
 }
 
 /// Minimal stdio MCP handshake + `notebooks_list` returning `(tool_text, stderr)`.
