@@ -28,6 +28,7 @@ tokio-tungstenite = { workspace = true, features = ["__rustls-tls"] }
 # `gateway`: the server only mounts machines with it (tests/mount.rs).
 ganymede-server = { path = "../ganymede-server", default-features = false, features = ["gateway"] }
 ganymede-engine = { path = "../ganymede-engine", default-features = false }
+ganymede-lsp = { path = "../ganymede-lsp" }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tempfile.workspace = true
 axum.workspace = true

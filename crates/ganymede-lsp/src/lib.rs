@@ -16,6 +16,10 @@
 //! `documents.rs`), and notebook documents are also written to disk for
 //! servers that read files (see [`shadow`]).
 //!
+//! Because the process is shared, one client can't end it: the relay
+//! answers a client's `shutdown` itself, and forwards neither `shutdown`
+//! nor `exit`.
+//!
 //! On iOS and wasm an app cannot start processes, so
 //! [`LspManager::supported`] is false and [`LspManager::connect`] fails.
 
@@ -136,7 +140,8 @@ pub struct LspConfig {
     pub root_dir: PathBuf,
 }
 
-/// A `file://` URI for a path, as the lab page config's `rootUri`.
+/// A `file://` URI for a path, as the `rootUri` of the lab page config and
+/// of `/lsp/status`.
 /// Percent-encoded as Python's `Path.as_uri()` does, so a root with a
 /// space (iCloud's `Mobile Documents`), `#`, `?`, or `%` gives a valid URI.
 /// A Windows verbatim path (`\\?\C:\...`, what `canonicalize` returns)
@@ -173,7 +178,7 @@ fn file_uri_str(path: &str) -> String {
     }
 }
 
-/// `virtualDocumentsUri` for the page config.
+/// `virtualDocumentsUri` for the page config and `/lsp/status`.
 pub fn virtual_documents_uri(root_dir: &Path) -> String {
     file_uri(&root_dir.join(VIRTUAL_DOCUMENTS_DIR))
 }
@@ -226,7 +231,11 @@ impl LspManager {
         self.sessions.is_empty()
     }
 
-    /// `GET /lsp/status`: `{"version", "sessions", "specs"}`.
+    /// `GET /lsp/status`: `{"version", "sessions", "specs", "rootUri",
+    /// "virtualDocumentsUri"}`. The first three are `jupyter-lsp`'s. The
+    /// URIs are those the lab page config has, for a client that doesn't
+    /// load that page: the root's `file://` URI, and that of
+    /// [`VIRTUAL_DOCUMENTS_DIR`] under it.
     pub fn status(&self) -> Value {
         let sessions: Map<String, Value> = self
             .sessions
@@ -238,7 +247,13 @@ impl LspManager {
             .iter()
             .map(|(name, s)| (name.clone(), s.spec.censored()))
             .collect();
-        json!({"version": SPEC_VERSION, "sessions": sessions, "specs": specs})
+        json!({
+            "version": SPEC_VERSION,
+            "sessions": sessions,
+            "specs": specs,
+            "rootUri": file_uri(&self.root_dir),
+            "virtualDocumentsUri": virtual_documents_uri(&self.root_dir),
+        })
     }
 
     /// Attaches a client to a server, starting the server if no client
@@ -454,14 +469,19 @@ impl LspClient {
 
     /// Sends a JSON-RPC message to the server. A document message is
     /// first reconciled with other clients' (see `documents.rs`), and the
-    /// document written to disk if it is a virtual one.
+    /// document written to disk if it is a virtual one. `shutdown` and
+    /// `exit` stay here.
     pub async fn send(&self, message: String) {
         let value = serde_json::from_str::<Value>(&message).ok();
-        let is_document = value
+        let method = value
             .as_ref()
             .and_then(|v| v.get("method"))
-            .and_then(Value::as_str)
-            .is_some_and(|m| m.starts_with("textDocument/did"));
+            .and_then(Value::as_str);
+        if let (Some(value), Some("shutdown" | "exit")) = (&value, method) {
+            self.leave(value);
+            return;
+        }
+        let is_document = method.is_some_and(|m| m.starts_with("textDocument/did"));
         // Document notifications (`didOpen`, `didChange`, `didClose`)
         // go through the document table, by their method rather than by
         // text another message may also contain (#356); requests go
@@ -516,6 +536,25 @@ impl LspClient {
                 let _ = self.to_server.send(v.to_string());
             }
             documents::Relay::Drop => {}
+        }
+    }
+
+    /// A client ending its own session with `shutdown` or `exit`. Other
+    /// clients use the same process, so neither reaches it: a `shutdown`
+    /// request is answered here, to this client alone, and the process
+    /// stops when the last client is dropped, as it does otherwise.
+    fn leave(&self, message: &Value) {
+        let mut st = self.session.state.lock().unwrap();
+        st.last_handler_message_at = Some(now_iso());
+        let id = message.get("id").filter(|id| !id.is_null());
+        if message["method"] != "shutdown" {
+            return;
+        }
+        if let (Some(id), Some(tx)) = (id, st.clients.get(&self.id)) {
+            let answer = json!({"jsonrpc": "2.0", "id": id, "result": null});
+            if tx.send(answer.to_string().into()).is_err() {
+                tracing::debug!(server = %self.session.name, "shutdown answered after the client left");
+            }
         }
     }
 

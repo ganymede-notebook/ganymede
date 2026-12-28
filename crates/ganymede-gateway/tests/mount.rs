@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message as WsMsg;
 
 const LOCAL_TOKEN: &str = "local-token";
@@ -584,6 +585,8 @@ async fn only_the_allowlist_is_forwarded() {
         "nbconvert/html/a.ipynb",
         "kernelspecs/python3/logo-64x64.png",
         "api/host/grants/a.ipynb",
+        "lsp/status",
+        "lsp/ws/pyright",
     ] {
         let resp = get(&local, &format!("/machines/m/{path}"))
             .send()
@@ -592,7 +595,7 @@ async fn only_the_allowlist_is_forwarded() {
         assert_eq!(resp.status(), 200, "{path}");
     }
     let n = seen(&log).len();
-    assert_eq!(n, 15);
+    assert_eq!(n, 17);
     // None of these does.
     for path in [
         "mcp",
@@ -605,7 +608,14 @@ async fn only_the_allowlist_is_forwarded() {
         "api/",
         "lab",
         "login",
-        "lsp/status",
+        "lsp",
+        "lsp/",
+        "lsp/ws",
+        "lsp/ws/",
+        "lsp/status/x",
+        "lsp/ws/a/b",
+        "lsp/x",
+        "LSP/status",
         "api/status/extra",
         "kernelspecs",
         "kernelspecs/python3",
@@ -1286,6 +1296,156 @@ async fn a_flood_to_a_page_that_does_not_read_does_not_block_the_other_direction
     assert_eq!(heard.ok().flatten().as_deref(), Some("from the page"));
 }
 
+// ----- message limits ----------------------------------------------------------------
+
+/// Over tungstenite's and axum's default frame limit, 16 MiB.
+const LARGE: usize = 17 << 20;
+
+/// A socket to `path` on `server` whose client takes frames of any size the
+/// relay can send.
+async fn large_ws_to(
+    server: &Server,
+    path: &str,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    let mut req = format!("ws://{}{path}", server.addr)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        "Authorization",
+        format!("token {}", server.token).parse().unwrap(),
+    );
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(64 << 20))
+        .max_frame_size(Some(64 << 20));
+    tokio_tungstenite::connect_async_with_config(req, Some(limits), false)
+        .await
+        .unwrap()
+        .0
+}
+
+/// A machine whose language server is `argv`, mounted on a local server as
+/// `mini`.
+#[cfg(unix)]
+async fn with_language_server(argv: &[&str]) -> (Server, Server) {
+    let mini = start(|cfg| {
+        cfg.token = Some(MACHINE_TOKEN.into());
+        let spec = serde_json::from_value(json!({"argv": argv, "languages": ["python"]})).unwrap();
+        cfg.language_servers = [("big".to_string(), spec)].into();
+    })
+    .await;
+    let local = start(|_| {}).await;
+    local.mount("mini", &mini);
+    (local, mini)
+}
+
+#[cfg(unix)]
+async fn next_text<S>(ws: &mut S) -> String
+where
+    S: futures::Stream<Item = Result<WsMsg, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    match tokio::time::timeout(Duration::from_secs(60), ws.next())
+        .await
+        .expect("a message in time")
+    {
+        Some(Ok(WsMsg::Text(t))) => t.as_str().to_string(),
+        other => panic!("expected a message, got {other:?}"),
+    }
+}
+
+/// A language server's large message reaches the page: the machine's side of
+/// the mount takes it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_message_from_a_language_server_arrives() {
+    // Says one large thing, unasked.
+    let script = format!(
+        r"printf 'Content-Length: {LARGE}\r\n\r\n'; head -c {LARGE} /dev/zero | tr '\0' x; cat >/dev/null"
+    );
+    let (local, _mini) = with_language_server(&["sh", "-c", &script]).await;
+    let mut ws = large_ws_to(&local, "/machines/mini/lsp/ws/big").await;
+    let got = next_text(&mut ws).await;
+    assert_eq!(got.len(), LARGE);
+}
+
+/// A large message from the page reaches the machine's language server: the
+/// mount's socket and the machine's `/lsp/ws` both take it in one frame.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_message_to_a_language_server_arrives() {
+    let (local, _mini) = with_language_server(&["cat"]).await;
+    let mut ws = large_ws_to(&local, "/machines/mini/lsp/ws/big").await;
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {"text": "x".repeat(LARGE)},
+    })
+    .to_string();
+    ws.send(WsMsg::Text(msg.clone().into())).await.unwrap();
+    assert!(next_text(&mut ws).await == msg, "not the message sent");
+}
+
+/// Every other mounted socket keeps the 16 MiB frame limit, both ways.
+#[tokio::test(flavor = "multi_thread")]
+async fn other_mounted_sockets_keep_their_limit() {
+    use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+    let (got_tx, mut got_rx) = tokio::sync::mpsc::unbounded_channel::<usize>();
+    async fn big(
+        State(got): State<tokio::sync::mpsc::UnboundedSender<usize>>,
+        uri: axum::http::Uri,
+        ws: WebSocketUpgrade,
+    ) -> Response {
+        let send = uri.path().ends_with("/api/events/subscribe");
+        ws.max_message_size(64 << 20)
+            .max_frame_size(64 << 20)
+            .on_upgrade(move |mut socket: WebSocket| async move {
+                if send {
+                    let msg = "x".repeat(LARGE);
+                    let _ = socket.send(Message::Text(msg.into())).await;
+                }
+                while let Some(Ok(msg)) = socket.recv().await {
+                    if let Message::Text(t) = msg {
+                        let _ = got.send(t.len());
+                    }
+                }
+            })
+    }
+    let app = axum::Router::new().fallback(big).with_state(got_tx);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let local = start(|_| {}).await;
+    local
+        .machines
+        .add("m", &format!("http://{addr}/"), None)
+        .unwrap();
+
+    // From the machine: the socket ends instead of passing it on.
+    let mut ws = large_ws_to(&local, "/machines/m/api/events/subscribe").await;
+    until_closed_without_a_message(&mut ws).await;
+
+    // From the page.
+    let mut ws = large_ws_to(&local, "/machines/m/api/kernels/k/channels").await;
+    let _ = ws.send(WsMsg::Text("x".repeat(LARGE).into())).await;
+    until_closed_without_a_message(&mut ws).await;
+    assert!(got_rx.try_recv().is_err(), "the machine got it");
+}
+
+async fn until_closed_without_a_message<S>(ws: &mut S)
+where
+    S: futures::Stream<Item = Result<WsMsg, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), ws.next())
+            .await
+            .expect("the socket stayed open")
+        {
+            Some(Ok(WsMsg::Text(t))) => panic!("a {}-byte message passed", t.len()),
+            Some(Ok(WsMsg::Close(_))) | Some(Err(_)) | None => return,
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
 // ----- lifecycle ---------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1451,6 +1611,90 @@ async fn ws_to(
             .insert("Sec-WebSocket-Protocol", p.parse().unwrap());
     }
     tokio_tungstenite::connect_async(req).await.unwrap()
+}
+
+/// A machine's language servers through the mount: a real machine server,
+/// with `cat` as the server, which echoes each framed message.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machines_language_server_is_reached_through_the_mount() {
+    let mini = start(|cfg| {
+        cfg.token = Some(MACHINE_TOKEN.into());
+        let spec = serde_json::from_value(json!({
+            "argv": ["cat"],
+            "languages": ["python"],
+            "env": {"SECRET": "x"},
+        }))
+        .unwrap();
+        // A name that must stay percent-encoded on the way through.
+        cfg.language_servers = [("my echo".to_string(), spec)].into();
+    })
+    .await;
+    let local = start(|_| {}).await;
+    local.mount("mini", &mini);
+
+    let resp = get(&local, "/machines/mini/lsp/status")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let status: Value = resp.json().await.unwrap();
+    assert_eq!(status["specs"]["my echo"]["argv"], json!([""]));
+    assert_eq!(status["specs"]["my echo"]["env"], json!({}));
+    // The machine's root, not this server's.
+    let root = mini.work().canonicalize().unwrap();
+    assert_eq!(status["rootUri"], ganymede_lsp::file_uri(&root));
+    assert_eq!(
+        status["virtualDocumentsUri"],
+        ganymede_lsp::virtual_documents_uri(&root)
+    );
+
+    // Without the local credentials, neither route is forwarded.
+    let resp = client()
+        .get(format!("http://{}/machines/mini/lsp/status", local.addr))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403);
+    let bare = format!("ws://{}/machines/mini/lsp/ws/my%20echo", local.addr);
+    match tokio_tungstenite::connect_async(bare).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => assert_eq!(r.status(), 403),
+        other => panic!("expected a 403, got {other:?}"),
+    }
+
+    // A name the machine doesn't have is refused at the handshake.
+    let mut req = format!("ws://{}/machines/mini/lsp/ws/missing", local.addr)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        "Authorization",
+        format!("token {LOCAL_TOKEN}").parse().unwrap(),
+    );
+    match tokio_tungstenite::connect_async(req).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(r)) => {
+            assert_eq!(r.status(), 502);
+            let body = String::from_utf8_lossy(r.body().as_deref().unwrap_or_default());
+            assert!(body.contains("404"), "{body}");
+        }
+        other => panic!("expected a 502, got {other:?}"),
+    }
+
+    let (mut ws, _) = ws_to(&local, "/machines/mini/lsp/ws/my%20echo", None).await;
+    // Several megabytes, as a language server's answers can be.
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {"text": "x".repeat(5 << 20)},
+    })
+    .to_string();
+    ws.send(WsMsg::Text(msg.clone().into())).await.unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(20), ws.next())
+        .await
+        .expect("reply in time")
+        .unwrap()
+        .unwrap();
+    assert!(frame == WsMsg::Text(msg.into()), "not the message sent");
+    ws.close(None).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

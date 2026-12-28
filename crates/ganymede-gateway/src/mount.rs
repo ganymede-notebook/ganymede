@@ -30,7 +30,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 /// Sent on every forwarded request, so a machine with `[tailscale] allow`
@@ -40,6 +40,22 @@ pub const CLIENT_HEADER: (&str, &str) = ("Ganymede-Client", "ganymede-mount");
 
 /// Longest machine id, and what it is made of: `[A-Za-z0-9_-]`.
 const MAX_ID: usize = 64;
+
+/// The largest language server message, and frame, a `lsp/ws/{name}`
+/// socket takes through the mount: a server's message is one websocket
+/// frame, up to `ganymede_lsp::framing::MAX_MESSAGE`. Kept here so the
+/// gateway doesn't depend on that crate; a test holds the two together.
+pub const LSP_MAX_MESSAGE: usize = 64 * 1024 * 1024;
+
+/// The message and frame limit for the websocket at `rest`, a path
+/// [`route`] allowed: [`LSP_MAX_MESSAGE`] for a language server's, `None`
+/// for any other, which keeps the websocket library's own limits. For both
+/// ends of the mount: the page's socket and the machine's.
+pub fn socket_limit(rest: &str) -> Option<usize> {
+    let mut segments = rest.split('/').map(percent_decode);
+    let mut is = |name: &str| segments.next().flatten().as_deref() == Some(name);
+    (is("lsp") && is("ws")).then_some(LSP_MAX_MESSAGE)
+}
 
 // ----- paths --------------------------------------------------------------------
 
@@ -106,7 +122,10 @@ fn percent_decode(s: &str) -> Option<String> {
 /// code on the machine through this mount adds nothing by setting what its
 /// notebooks may reach (#972). And `api/runs` and `api/runs/{id}`, the
 /// machine's run records (#1303): that page already runs notebooks and reads
-/// files there. Nothing else, `mcp` and the rest of
+/// files there. And `lsp/status` and `lsp/ws/{name}`, the machine's
+/// language servers: a server's command comes only from the machine's
+/// config, and a page that may call the mount already runs code there.
+/// Nothing else, `mcp` and the rest of
 /// `api/host` (the cells' own host API) included.
 pub fn route(rest: &str) -> Result<Kind, Refused> {
     let mut segments = Vec::new();
@@ -142,6 +161,9 @@ pub fn route(rest: &str) -> Result<Kind, Refused> {
         // The run records, and one of them (#1303).
         | ["api", "runs"]
         | ["api", "runs", _]
+        // The machine's language servers.
+        | ["lsp", "status"]
+        | ["lsp", "ws", _]
         | ["kernelspecs", _, _] => Kind::Other,
         _ => return Err(Refused::NotAllowed),
     };
@@ -683,7 +705,8 @@ impl Machine {
     /// `protocols`, with this machine's credentials and no `Origin`. A
     /// handshake a session is turned down with (401 or 403) logs in again
     /// once, under the same rules as [`Machine::forward`] (a session it had
-    /// accepted, or an old one; at most one login per retry delay).
+    /// accepted, or an old one; at most one login per retry delay). What
+    /// the machine may send is bounded by [`socket_limit`].
     pub async fn connect(
         &self,
         rest: &str,
@@ -717,8 +740,17 @@ impl Machine {
                 req.headers_mut().insert("Sec-WebSocket-Protocol", v);
             }
             let connector = tokio_tungstenite::Connector::Rustls(self.tls.clone());
-            let attempt =
-                tokio_tungstenite::connect_async_tls_with_config(req, None, true, Some(connector));
+            let limits = socket_limit(rest).map(|max| {
+                WebSocketConfig::default()
+                    .max_message_size(Some(max))
+                    .max_frame_size(Some(max))
+            });
+            let attempt = tokio_tungstenite::connect_async_tls_with_config(
+                req,
+                limits,
+                true,
+                Some(connector),
+            );
             let opened = tokio::time::timeout(Duration::from_secs(10), attempt)
                 .await
                 .map_err(|_| format!("machine {} is unreachable: timed out", self.id))?;
@@ -942,6 +974,24 @@ mod tests {
     }
 
     #[test]
+    fn only_language_server_sockets_take_larger_messages() {
+        const { assert!(LSP_MAX_MESSAGE >= ganymede_lsp::framing::MAX_MESSAGE) };
+        for rest in ["lsp/ws/pyright", "lsp/ws/my%20echo", "lsp/ws/a/"] {
+            assert_eq!(socket_limit(rest), Some(LSP_MAX_MESSAGE), "{rest}");
+        }
+        for rest in [
+            "lsp/status",
+            "api/events/subscribe",
+            "api/kernels/k/channels",
+            "api/collaboration/room/x",
+            "terminals/websocket/1",
+            "files/lsp/ws/a",
+        ] {
+            assert_eq!(socket_limit(rest), None, "{rest}");
+        }
+    }
+
+    #[test]
     fn the_allowlist_is_exact() {
         for ok in [
             "api/status",
@@ -966,6 +1016,11 @@ mod tests {
             "api/events/subscribe",
             "api/nbconvert",
             "nbconvert/html/a.ipynb",
+            "lsp/status",
+            "lsp/ws/pyright",
+            "lsp/ws/my%20server",
+            // A trailing slash is dropped, as for a terminal's socket.
+            "lsp/ws/a/",
             "kernelspecs/python3/logo-64x64.png",
             "kernelspecs/a/b%20c.svg",
             "kernelspecs/a/b/",
@@ -1002,7 +1057,16 @@ mod tests {
             "terminals/websocket",
             "terminals/websocket/1/2",
             "lab",
-            "lsp/status",
+            "lsp",
+            "lsp/",
+            "lsp/ws",
+            "lsp/ws/",
+            "lsp/status/x",
+            "lsp/ws/a/b",
+            "lsp/x",
+            "LSP/status",
+            "lsp/Status",
+            "lsp/WS/a",
             "login",
             "File",
             "Files/x",
@@ -1030,6 +1094,9 @@ mod tests {
         assert_eq!(route("api/host/grants/a/b%20c.ipynb"), Ok(Kind::Other));
         assert_eq!(route("api/host/grants/.."), Err(Refused::Malformed));
         assert_eq!(route("api/host/grants/%2e%2e"), Err(Refused::Malformed));
+        assert_eq!(route("lsp/ws/a"), Ok(Kind::Other));
+        assert_eq!(route("lsp/ws/a%2Fb"), Err(Refused::Malformed));
+        assert_eq!(route("lsp/ws/%2e%2e"), Err(Refused::Malformed));
     }
 
     #[test]

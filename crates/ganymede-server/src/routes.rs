@@ -1727,7 +1727,8 @@ pub(crate) fn lsp(s: &AppState) -> HttpResult<&ganymede_lsp::LspManager> {
 }
 
 /// `GET /lsp/status`: the configured servers and their sessions, as
-/// `jupyter-lsp` reports them.
+/// `jupyter-lsp` reports them, with the root's URIs
+/// ([`ganymede_lsp::LspManager::status`]).
 async fn lsp_status(State(s): State<AppState>) -> HttpResult<Json<Value>> {
     Ok(Json(lsp(&s)?.status()))
 }

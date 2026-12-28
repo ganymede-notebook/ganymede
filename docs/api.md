@@ -832,11 +832,17 @@ What `ganymede serve` answers, beyond the examples above:
   ([Export](frontends.md#export)),
   `/api/terminals` and `/terminals/websocket/{name}`.
 - Extensions' routes, with no Python behind them: `jupyter-lsp`'s
-  `/lsp/status` and `/lsp/ws/{name}`; `jupyter-collaboration`'s
+  `/lsp/status` (with Ganymede's `rootUri` and `virtualDocumentsUri`
+  [additions](frontends.md#language-servers)) and `/lsp/ws/{name}`; `jupyter-collaboration`'s
   `/api/collaboration` rooms with `/api/fileid/*`, and
   `jupyter-server-documents`' `/api/kernels/{id}/execute`, with Ganymede's
   `wait`, room-source and `by` (who runs the cells) extensions
   ([Live editing and document rooms](rooms.md)); `jupyter-resource-usage`'s `/api/metrics/v1`.
+
+  > **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`
+  > are available only from a build of `main` (HEAD), not in the latest
+  > release.
+
 - Ganymede's own: `/api/mounts` ([List mounts](#list-mounts)),
   `/api/kernels/{id}/log`, `/api/kernels/{id}/executions`
   and `/api/executions` ([List recent executions](#list-recent-executions)),

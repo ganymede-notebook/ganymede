@@ -4860,7 +4860,10 @@ async fn language_server_status_and_websocket() {
     use ganymede_lsp::{LanguageServerSpec, LspConfig, LspManager};
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as TMsg};
     let dir = tempfile::tempdir().unwrap();
-    let mut st = state(dir.path());
+    // A root with a space, which its URIs must encode.
+    let root = dir.path().join("my notebooks");
+    std::fs::create_dir(&root).unwrap();
+    let mut st = lab_state(&root);
     let spec: LanguageServerSpec = serde_json::from_value(json!({
         "argv": ["cat"],
         "languages": ["python"],
@@ -4871,7 +4874,7 @@ async fn language_server_status_and_websocket() {
     .unwrap();
     st.lsp = Some(Arc::new(LspManager::new(LspConfig {
         servers: [("echo".to_string(), spec)].into(),
-        root_dir: dir.path().into(),
+        root_dir: root.clone(),
     })));
     let app = build_router(st);
 
@@ -4886,6 +4889,24 @@ async fn language_server_status_and_websocket() {
     assert_eq!(status["specs"]["echo"]["env"], json!({}));
     assert_eq!(status["specs"]["echo"]["display_name"], "Echo");
     assert_eq!(status["sessions"]["echo"]["status"], "not_started");
+    // The URIs the lab page config has.
+    let root_uri = status["rootUri"].as_str().unwrap();
+    assert!(root_uri.starts_with("file:///"), "{root_uri}");
+    assert!(root_uri.ends_with("/my%20notebooks"), "{root_uri}");
+    assert_eq!(
+        status["virtualDocumentsUri"],
+        format!("{root_uri}/.virtual_documents")
+    );
+    let auth = format!("token {TOKEN}");
+    let (s, page) = get_text_with(&app, "/lab", &[(header::AUTHORIZATION, &auth)]).await;
+    assert_eq!(s, StatusCode::OK);
+    let config = page
+        .split_once("id=\"jupyter-config-data\" type=\"application/json\">")
+        .and_then(|(_, rest)| rest.split_once("</script>"))
+        .map(|(json, _)| serde_json::from_str::<serde_json::Value>(json).unwrap())
+        .expect("page config");
+    assert_eq!(config["rootUri"], status["rootUri"]);
+    assert_eq!(config["virtualDocumentsUri"], status["virtualDocumentsUri"]);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

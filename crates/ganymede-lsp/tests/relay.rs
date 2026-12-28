@@ -431,8 +431,8 @@ async fn a_request_mentioning_a_document_notification_is_still_routed() {
 }
 
 /// Answers each request with `{"id": <its id>, "result": <the request as
-/// it arrived>}`, exits on an `exit` notification, and echoes anything
-/// else. Perl, which both CI runners
+/// it arrived>}`, exits on an `exit` (or `quit`, which the relay forwards)
+/// notification, and echoes anything else. Perl, which both CI runners
 /// have, because `cat` can't answer.
 const ANSWERS: &str = r#"
 $| = 1; binmode STDIN; binmode STDOUT;
@@ -445,7 +445,7 @@ while (1) {
     }
     last unless defined $len;
     read(STDIN, my $body, $len) == $len or last;
-    last if $body =~ /"method":"exit"/;
+    last if $body =~ /"method":"(exit|quit)"/;
     my $out = $body;
     if ($body =~ /"method"/ && $body =~ /"id":(\d+|"[^"]*")/) {
         $out = qq({"id":$1,"jsonrpc":"2.0","result":$body});
@@ -485,6 +485,93 @@ async fn two_clients_with_the_same_request_id_get_their_own_answers() {
     a.send(ping.into()).await;
     assert_eq!(next(&mut a).await.as_deref(), Some(ping));
     assert_eq!(next(&mut b).await.as_deref(), Some(ping));
+}
+
+fn shutdown(id: serde_json::Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": "shutdown"}).to_string()
+}
+
+const EXIT: &str = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+
+fn parsed(m: Option<String>) -> serde_json::Value {
+    serde_json::from_str(&m.expect("the socket ended")).unwrap()
+}
+
+/// `shutdown` is answered by the relay, to that client with its own id,
+/// and neither it nor `exit` reaches the server, which `cat` would show by
+/// echoing them.
+#[tokio::test]
+async fn shutdown_and_exit_stay_in_the_relay() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("echo", &["cat"], false)]);
+    let mut a = m.connect("echo").unwrap();
+    let mut b = m.connect("echo").unwrap();
+    for id in [json!(7), json!("seven")] {
+        a.send(shutdown(id.clone())).await;
+        assert_eq!(
+            parsed(next(&mut a).await),
+            json!({"jsonrpc": "2.0", "id": id, "result": null})
+        );
+    }
+    a.send(EXIT.into()).await;
+    let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+    b.send(ping.into()).await;
+    assert_eq!(next(&mut b).await.as_deref(), Some(ping));
+    assert_eq!(next(&mut a).await.as_deref(), Some(ping));
+}
+
+/// One client leaving the protocol's way doesn't end the server the other
+/// uses (`ANSWERS` exits on `exit`).
+#[tokio::test]
+async fn one_clients_exit_leaves_the_server_to_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("answers", &["perl", "-e", ANSWERS], false)]);
+    let a = m.connect("answers").unwrap();
+    let mut b = m.connect("answers").unwrap();
+    a.send(shutdown(json!(1))).await;
+    a.send(EXIT.into()).await;
+    b.send(json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover"}).to_string())
+        .await;
+    let got = parsed(next(&mut b).await);
+    assert_eq!(got["id"], 2);
+    assert_eq!(got["result"]["method"], "textDocument/hover");
+    assert_eq!(m.status()["sessions"]["answers"]["status"], "started");
+}
+
+/// The only client's socket still works after `shutdown` and `exit`, and
+/// the server stops when it closes.
+#[tokio::test]
+async fn a_sole_clients_server_stops_when_its_socket_closes() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("answers", &["perl", "-e", ANSWERS], false)]);
+    let mut a = m.connect("answers").unwrap();
+    a.send(shutdown(json!(1))).await;
+    assert_eq!(parsed(next(&mut a).await)["result"], json!(null));
+    a.send(EXIT.into()).await;
+    a.send(json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover"}).to_string())
+        .await;
+    assert_eq!(parsed(next(&mut a).await)["id"], 2);
+    assert_eq!(m.status()["sessions"]["answers"]["status"], "started");
+    drop(a);
+    assert_eq!(m.status()["sessions"]["answers"]["status"], "stopped");
+}
+
+/// `shutdown` is answered while the server has yet to answer `initialize`.
+#[tokio::test]
+async fn shutdown_is_answered_before_initialize_is() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(
+        root.path(),
+        &[("silent", &["sh", "-c", "cat >/dev/null"], false)],
+    );
+    let mut a = m.connect("silent").unwrap();
+    a.send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string())
+        .await;
+    a.send(shutdown(json!(2))).await;
+    assert_eq!(
+        parsed(next(&mut a).await),
+        json!({"jsonrpc": "2.0", "id": 2, "result": null})
+    );
 }
 
 #[tokio::test]
@@ -544,7 +631,7 @@ async fn a_client_of_an_ended_server_leaves_the_new_ones_documents_alone() {
 
     // The first server ends; its client stays connected.
     let mut old = m.connect("answers").unwrap();
-    old.send(r#"{"jsonrpc":"2.0","method":"exit"}"#.into())
+    old.send(r#"{"jsonrpc":"2.0","method":"quit"}"#.into())
         .await;
     assert_eq!(next(&mut old).await, None);
 

@@ -83,6 +83,13 @@ only the `ganymede` binary hands the server a way to ask.
   `/lsp/status` reports each server's spec with `argv` and `env`
   blanked. Notebook text sent to a server is written under
   `.virtual_documents/` in the root dir, and nowhere else.
+  `/lsp/status` also gives the root dir's `file://` URI (`rootUri`) and
+  that of `.virtual_documents/` (`virtualDocumentsUri`). It needs the
+  same authentication as the JupyterLab page, whose config already has
+  both, so it tells no one anything new.
+
+  > **Unreleased.** The two URIs in `/lsp/status` are available only from
+  > a build of `main` (HEAD), not in the latest release.
 - Treat the URL with the token like a password. Anyone who sees it (a
   shared terminal, a screenshot, shell history) can run code as you. A
   token set with `--token` or in the config file stays valid across
@@ -414,6 +421,14 @@ app's own pages:
   mount already runs notebooks and reads files on that machine.
 
   > [!NOTE]
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release.
+
+- `lsp/status` and `lsp/ws/{name}`, the machine's [language
+  servers](frontends.md#language-servers), are on the allowlist: a
+  server's command comes only from the machine's config file, and a page
+  that may call the mount can already run code on that machine.
+
   > **Unreleased.** Available only from a build of `main` (HEAD), not in
   > the latest release.
 
