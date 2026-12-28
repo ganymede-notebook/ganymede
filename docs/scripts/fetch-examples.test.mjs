@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import postcss from "postcss";
 import { output, render, slugOf, titleOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
@@ -216,7 +217,14 @@ test("$ that is code, escaped, markup or a price stays as written", () => {
     "  ~~~\n$a$\n\n  ~~~",
     "> ~~~\n> $a$\n> ~~~",
     "- ```sh\n  $ a $b$\n  ```",
+    "1. ```sh\n   $ a $b$\n   ```",
+    "- ~~~\n  $a$\n  ~~~",
+    "> - ```sh\n>   $a$\n>   ```",
+    "10. Run:\n\n    ```sh\n    echo \"$A$B\" $C&$D\n    ```",
+    "- a\n  - b\n\n    ```sh\n    export PATH=$HOME/bin:$PATH\n    ```",
+    "<CODE>$a$</CODE>",
     "```\n$a$ unclosed",
+    "- ```\n  $a$ unclosed",
     "Text.\n\n    $a$\n\n    $b$",
     "<code>$a$</code> <pre>\n$a$\n</pre> <!-- $a$ --> <b title=\"$a$\">t</b>",
     "![$a$](i.png) [l](http://x.io/$a$) <http://x.io/$a$>",
@@ -233,6 +241,27 @@ test("math after code, a price or a list item is drawn, and so are the other TeX
   assert.deepEqual(annotations(inMarkdown("```\nx\n```\n\n$d$\n\n- item\n\n  $e$")), ["d", "e"]);
   assert.deepEqual(annotations(inMarkdown("$\\$1$")), ["\\$1"]);
   assert.deepEqual(annotations(inMarkdown("\\\\(a\\\\) \\\\[b\\\\]\n\n\\begin{matrix}c\\end{matrix}")), ["a", "b", "\\begin{matrix}c\\end{matrix}"]);
+});
+
+test("a code block in a list ends where it does on the page", () => {
+  const page = inMarkdown("- ```sh\n  ls\n  ```\n\nafter $y$\n\n```\n$z$\n```\n\nend $w$");
+  assert.deepEqual(annotations(page), ["y", "w"]);
+  assert.match(page, /```\n\$z\$\n```/);
+  assert.deepEqual(annotations(inMarkdown("> - ```\n>   $x$\n>   ```\n\n$y$")), ["y"]);
+  assert.deepEqual(annotations(inMarkdown("- ```$x$``` is code\n\n$y$")), ["y"]);
+});
+
+test("a line of TeX that looks like a list item stays in the math", async () => {
+  const page = await html(inMarkdown("$$\na\n- b\n$$"));
+  assert.deepEqual(annotations(page), ["\na\n- b\n"]);
+  assert.doesNotMatch(page, /<li>/);
+});
+
+test("display math in Markdown is a block that scrolls", () => {
+  const css = postcss.parse(readFileSync(new URL("../.vitepress/theme/custom.css", import.meta.url), "utf8"));
+  const [rule] = css.nodes.filter((n) => n.selectors?.includes('.vp-doc span.nb-math:has(math[display="block"])'));
+  const declared = Object.fromEntries((rule?.nodes ?? []).filter((n) => n.type === "decl").map((d) => [d.prop, d.value]));
+  assert.deepEqual(declared, { display: "block", "overflow-x": "auto", "padding-block": "4px" });
 });
 
 test("math doesn't cross a blank line", () => {

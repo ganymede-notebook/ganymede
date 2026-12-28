@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "The Ganymede docs site, built with VitePress.",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "fetch-ui": "node scripts/fetch-app-docs.mjs",
     "fetch-cell-api": "node scripts/fetch-cell-api.mjs",

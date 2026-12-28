@@ -382,7 +382,7 @@ fonts in `site/book/fonts/`. It is generated outside this repository from
 the code architecture primer, which the maintainer keeps and rebuilds
 by hand. A small fix, such as a broken link, can go straight into
 `index.html`; tell the maintainer so the primer gets it too. These docs are
-Markdown in `docs/`, built by VitePress:
+Markdown in `docs/`, built by VitePress on Node 22.18 or later:
 
 ```sh
 cd docs && npm install

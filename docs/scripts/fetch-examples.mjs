@@ -26,7 +26,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import katex from "katex";
-import { collectMarkdownCodeSkips, findMathRanges, mergeSpans } from "../../apps/web/src/lib/markdown-math.ts";
+import { collectMarkdownCodeSkips, findMathRanges } from "../../apps/web/src/lib/markdown-math.ts";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
@@ -65,22 +65,27 @@ function mathHTML(latex) {
 const inert = (html) =>
   html.replace(/(<[^>]*>|&#?\w+;)|[!-\/:-@[-\x60{-~\n]/g, (c, kept) => kept ?? `&#${c.charCodeAt(0)};`);
 
-// Where the apps find math in the source but put the text back once it's
-// rendered: HTML code, an image's description, and a fence that starts on a
-// list marker's line.
-const notMath = /<(pre|code)\b[\s\S]*?<\/\1>|!\[[^\]\n]*\]|^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(`{3,}|~{3,})[\s\S]*?\n[ \t]*\2/gim;
+// A fenced block at any indentation, in a quote or after a list marker, to its
+// closing fence or else the end. The apps' scanner misses some of these.
+const fenced = /^(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*(`{3,}(?![^\n]*`)|~{3,})[\s\S]*?(?:\n[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))/gm;
+
+// The apps take math in these for math too, but put the source back once the
+// Markdown is rendered: HTML code, and an image's description.
+const notMath = /<(pre|code)\b[\s\S]*?<\/\1>|!\[[^\]\n]*\]/gi;
 
 /**
  * `md` with its math drawn (MathML from KaTeX, as for text/latex), and the
- * rest left as written. The apps' own scanner finds the math, so code, links
- * and prices are told apart from it as they are there. TeX that KaTeX can't
- * read fails the build.
+ * rest left as written. The apps' own scanner finds the math outside
+ * fences, so prices are told apart from it as they are there. TeX that KaTeX
+ * can't read fails the build.
  */
 export function withMath(md) {
-  const skips = mergeSpans([...collectMarkdownCodeSkips(md), ...[...md.matchAll(notMath)].map((m) => ({ from: m.index, to: m.index + m[0].length }))]);
+  // Blank, with every character in its place.
+  const prose = md.replace(fenced, (block) => block.replace(/[^\n]/g, " "));
+  const skips = [...collectMarkdownCodeSkips(prose), ...[...prose.matchAll(notMath)].map((m) => ({ from: m.index, to: m.index + m[0].length }))];
   let out = "";
   let end = 0;
-  for (const m of findMathRanges(md, skips, 0, md.length, { allowLatexDelimiters: true, skipInlineMarkup: true })) {
+  for (const m of findMathRanges(prose, skips, 0, prose.length, { allowLatexDelimiters: true, skipInlineMarkup: true })) {
     out += `${md.slice(end, m.from)}<span class="nb-math">${inert(mathml(m.tex, m.display))}</span>`;
     end = m.to;
   }
