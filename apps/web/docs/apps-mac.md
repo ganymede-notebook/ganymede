@@ -655,22 +655,23 @@ Code in the panel (code blocks, inline code, language labels, and what tool,
 approval and edit cards show) is in the code font, with its style and
 ligatures. Its size follows the agent text, not the code font's size.
 
-### Sidebar and inspector text
+### Sidebar, inspector and tab text
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
 > the latest release.
 
-Sidebar and Inspector, also in Settings > Appearance, sets the size of the text
-and symbols in the window's sidebar and Variables inspector, from 8 to 32 points
-of body text (13 is standard). Open windows change at once. In the sidebar,
-rows, section headers, the name at the top, the folder line at the foot, the
-place menu and the Find and Filter fields follow it. The tab strip's symbols and
-name stop growing at 15 points, the system draws folder arrows and the Contents
-checkbox at their own size, and a name that doesn't fit its row is cut short. In
-the Running tab, a kernel's name and memory show only where there is room for
-them. The notice about a missing start folder stops growing at 18 points. A size
-also picks the sidebar's row size (small below 12 points, large from 15).
+Sidebar, Inspector and Tabs, also in Settings > Appearance, sets the size of the
+text and symbols in the window's sidebar, Variables inspector and tab strip,
+from 8 to 32 points of body text (13 is standard). Open windows change at once.
+In the sidebar, rows, section headers, the name at the top, the folder line at
+the foot, the place menu and the Find and Filter fields follow it. The sidebar's
+row of navigator buttons stops growing at 15 points, the system draws folder
+arrows and the Contents checkbox at their own size, and a name that doesn't fit
+its row is cut short. In the Running tab, a kernel's name and memory show only
+where there is room for them. The notice about a missing start folder stops
+growing at 18 points. A size also picks the sidebar's row size (small below 12
+points, large from 15).
 
 In the inspector, the filter, sort and expand controls, the rows, the pinned
 watches, the expression bar and its result, the breadcrumbs and the pagers
@@ -681,7 +682,13 @@ less where a narrow inspector would leave a name no room. While a size is set, a
 row's Focus and Open in Modal buttons show over its end under the pointer. The
 system draws the titles of the inspector's tab picker at its own size.
 
-Use Default Size goes back to the standard fonts, and Sidebar icon size in
+In the tab strip, tabs, their marks, the + button, a connected machine's page
+header and the preview of a dragged tab follow the size. Tabs get wider and
+taller with it, titles that don't fit are cut short, and the strip scrolls when
+its tabs don't fit. Where the window is too narrow for the selected tab at the
+chosen size, the strip stops growing at the size that fits.
+
+Use Default Size goes back to the standard sizes, and Sidebar icon size in
 System Settings > Appearance applies again, as it does while no size is set. The
 Agent tab keeps its own size. The icons in a row over or under the terminal
 panel don't follow this one. ⌘+, ⌘− and ⌘0 change the code font only. iPad and

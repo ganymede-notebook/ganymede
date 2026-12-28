@@ -42,6 +42,9 @@ final class TabDragCoordinator {
     @ObservationIgnored private var previewPanel: NSPanel?
     @ObservationIgnored private var lastOutcome: TabDragGeometry.DragOutcome = .none
 
+    /// The drag image's frame on screen, while it shows.
+    var previewFrame: NSRect? { previewPanel?.frame }
+
     func registerStrip(
         window: NSWindow,
         controller: WorkspaceTabController,
@@ -52,6 +55,11 @@ final class TabDragCoordinator {
             controller: controller,
             snapshot: snapshot
         )
+    }
+
+    /// The strip registered for a window, as drags see it.
+    func targetStrip(windowNumber: Int) -> TabDragGeometry.TargetStrip? {
+        strips[windowNumber]?.snapshot()
     }
 
     func unregisterStrip(windowNumber: Int) {
@@ -208,16 +216,18 @@ final class TabDragCoordinator {
         at screenPoint: CGPoint,
         badge: String
     ) {
-        let size = NSSize(width: 220, height: 42)
+        let fonts = InterfaceFonts(setting: CodeFont.setting)
+        let size = NSSize(width: fonts.length(220), height: fonts.length(42))
         let origin = NSPoint(x: screenPoint.x - size.width / 2, y: screenPoint.y + 14)
         let content = TabDragPreviewCard(
             descriptor: descriptor,
             subtitle: badge,
-            theme: ThemeStore.shared.currentTheme
+            theme: ThemeStore.shared.currentTheme,
+            fonts: fonts
         )
         if let panel = previewPanel {
             (panel.contentView as? NSHostingView<TabDragPreviewCard>)?.rootView = content
-            panel.setFrameOrigin(origin)
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
             if !panel.isVisible {
                 panel.orderFrontRegardless()
             }
@@ -248,43 +258,46 @@ final class TabDragCoordinator {
     }
 }
 
-private struct TabDragPreviewCard: View {
+struct TabDragPreviewCard: View {
     let descriptor: WorkspaceTabDescriptor
     let subtitle: String
     let theme: CatalogTheme
+    /// Given rather than read from the environment: the card has its own panel.
+    let fonts: InterfaceFonts
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let palette = TabStripPalette(colorScheme: colorScheme, theme: theme)
-        HStack(spacing: 8) {
+        let scale = CGFloat(fonts.scale)
+        HStack(spacing: fonts.length(8)) {
             previewIcon(palette: palette)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: fonts.length(1)) {
                 Text(descriptor.title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12.5 * scale, weight: .semibold))
                     .foregroundStyle(palette.activeText(for: descriptor.kind))
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10 * scale, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(width: 220, height: 42)
+        .padding(.horizontal, fonts.length(12))
+        .padding(.vertical, fonts.length(6))
+        .frame(width: fonts.length(220), height: fonts.length(42))
         .background(
             ZStack(alignment: .top) {
                 palette.activeSurface(for: descriptor.kind)
                 Rectangle()
                     .fill(palette.topEdgeColor(for: descriptor.topEdgeTone))
-                    .frame(height: 2)
+                    .frame(height: fonts.length(2))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: fonts.length(10), style: .continuous))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: fonts.length(10), style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
         )
         .opacity(0.95)
@@ -296,25 +309,26 @@ private struct TabDragPreviewCard: View {
         case .notebook, .editor:
             if let badge = descriptor.badge {
                 Text(badge.code)
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: 8 * CGFloat(fonts.scale), weight: .bold))
                     .foregroundStyle(Color.white)
-                    .frame(width: 18, height: 18)
+                    .lineLimit(1)
+                    .frame(width: fonts.length(18), height: fonts.length(18))
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: fonts.length(4), style: .continuous)
                             .fill(palette.badgeColor(badge, selected: true))
                     )
             }
         case .reference:
             Image(systemName: "books.vertical")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13 * CGFloat(fonts.scale), weight: .medium))
                 .foregroundStyle(palette.activeText(for: .reference))
         case .machine:
             Image(systemName: descriptor.machineSymbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13 * CGFloat(fonts.scale), weight: .medium))
                 .foregroundStyle(palette.activeText(for: .machine))
         case .terminal:
             Text(">_")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .font(.system(size: 12 * CGFloat(fonts.scale), weight: .semibold, design: .monospaced))
                 .foregroundStyle(palette.terminalPrompt(selected: true))
         }
     }

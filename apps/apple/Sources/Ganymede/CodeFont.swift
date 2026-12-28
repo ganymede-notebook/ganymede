@@ -37,8 +37,8 @@ struct CodeFontSetting: Codable, Equatable {
     /// keeps the panel's own.
     var agentSize: Double?
     /// The interface's body text size in points (#1451, `InterfaceFonts`),
-    /// which the Mac's sidebar and Variables inspector follow; nil keeps the
-    /// system's own.
+    /// which the Mac's sidebar, Variables inspector and tab strip follow; nil
+    /// keeps their own.
     var interfaceSize: Double?
     /// What a setting saved before styles turned on; `normalized` turns it
     /// into the style with just those. Never saved.
@@ -528,9 +528,9 @@ struct CodeFontSettings: View {
                 identifier: "interface-text-size"
             )
         } header: {
-            Text("Sidebar and Inspector")
+            Text("Sidebar, Inspector and Tabs")
         } footer: {
-            Text("Text and symbols in the window's sidebar and Variables inspector.")
+            Text("Text and symbols in the window's sidebar, Variables inspector and tab strip.")
         }
         #endif
     }

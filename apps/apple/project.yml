@@ -843,6 +843,9 @@ targets:
       - path: Sources/Ganymede/Tabs/WorkspaceTabHandoff.swift
       - path: Sources/Ganymede/Tabs/TabStripLayout.swift
       - path: Sources/Ganymede/Tabs/TabDragGeometry.swift
+      # The Mac tab strip and its drag image, hosted (#1451).
+      - path: Sources/Ganymede/Tabs/WorkspaceTabStrip.swift
+      - path: Sources/Ganymede/Tabs/TabDragCoordinator.swift
       - path: Sources/Ganymede/Tabs/TabOverviewState.swift
       - path: Sources/Ganymede/Tabs/RestorableTabSet.swift
       # What a saved tab set restores to (#1224).
