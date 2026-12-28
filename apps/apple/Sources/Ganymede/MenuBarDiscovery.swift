@@ -229,7 +229,7 @@ struct MenuBarServerDiscovery: Sendable {
     /// Largest `jpserver-*.json` file we will read (matches `attach.rs`: 64 KiB).
     static let maxInfoFileBytes: Int64 = 64 * 1024
     /// Explicit `"role"` value written by `ganymede serve --role background`
-    /// (tlockney/ganymede#1059).
+    /// (ganymede-notebook/ganymede#1059).
     static let backgroundRole = "background"
 
     let probe: any ThisMacProbe
@@ -583,7 +583,7 @@ struct MenuBarServerDiscovery: Sendable {
 
     /// Selects the single LaunchAgent background server from verified bundled
     /// candidates:
-    /// 1. Explicit `role == "background"` (tlockney/ganymede#1059).
+    /// 1. Explicit `role == "background"` (ganymede-notebook/ganymede#1059).
     /// 2. `launchd`-owned process (`PPID == 1`), distinguishing the LaunchAgent
     ///    from a manually run `~/.local/bin/ganymede serve --own-server` whose
     ///    parent is a user shell (`PPID != 1`).

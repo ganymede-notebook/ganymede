@@ -1,6 +1,6 @@
 # ganymede-ui
 
-A standalone notebook app for [Ganymede](https://github.com/tlockney/ganymede),
+A standalone notebook app for [Ganymede](https://github.com/ganymede-notebook/ganymede),
 built on JupyterLab's notebook packages used directly as libraries, with Vite, styled to look like a macOS app, and
 installable as a PWA. Kernels run either on a Ganymede server or in the
 browser.
@@ -11,7 +11,7 @@ JupyterLite's JavaScript kernel, and Python via Pyodide. Started in
 [tlockney/research](https://github.com/tlockney/research) and moved here with
 its history.
 
-[![Apps CI](https://github.com/tlockney/ganymede/actions/workflows/apps.yml/badge.svg)](https://github.com/tlockney/ganymede/actions/workflows/apps.yml)
+[![Apps CI](https://github.com/ganymede-notebook/ganymede/actions/workflows/apps.yml/badge.svg)](https://github.com/ganymede-notebook/ganymede/actions/workflows/apps.yml)
 
 | Light                                                                                                                                                                                                                                          | Dark                                                                        |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -50,11 +50,11 @@ against a real server.
 
 ## Download the Mac app
 
-- [Latest release](https://github.com/tlockney/ganymede/releases/latest):
+- [Latest release](https://github.com/ganymede-notebook/ganymede/releases/latest):
   download `Ganymede-macOS-<version>.zip` from the release's assets.
-- [Latest build of `main`](https://github.com/tlockney/ganymede/releases/download/main-build/Ganymede-macOS.zip):
+- [Latest build of `main`](https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip):
   a direct download from the
-  [`main-build`](https://github.com/tlockney/ganymede/releases/tag/main-build)
+  [`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build)
   prerelease, rebuilt on each push to `main` that changes the app.
 
 Both are signed and notarized apps that run the Ganymede server in their
@@ -81,7 +81,7 @@ disk" while the file changed under you; a saved file adds nothing there.
 ## Run
 
 You need Node.js 22.12 or later (CI uses 24). The server modes need
-[Ganymede](https://ganymede-server.com/docs/install) 0.3.0 or later and a
+[Ganymede](https://ganymede-notebook.com/docs/install) 0.3.0 or later and a
 kernel on it, such as cdp-kernel's TypeScript kernel, which Ganymede's
 install script sets up.
 
@@ -236,7 +236,7 @@ Collapse all closes them. Neither touches the expression result.
 
 > [!NOTE]
 > Memory needs a Ganymede with the metrics endpoint
-> (tlockney/ganymede#361), which is 0.6.0 or later.
+> (ganymede-notebook/ganymede#361), which is 0.6.0 or later.
 
 Each running kernel shows its memory beside its name, from the server's
 jupyter-resource-usage endpoint, updated every few seconds while the
@@ -297,7 +297,7 @@ banner to inspect the diff, download, restore, or discard it.
 ### Live editing on a Ganymede server
 
 On a Ganymede server, including the apps' own, an open notebook joins the
-server's [document room](https://ganymede-server.com/docs/rooms) for it. Edits
+server's [document room](https://ganymede-notebook.com/docs/rooms) for it. Edits
 another client makes show up as they happen: a Claude session journaling
 with the Ganymede Journal plugin or `ganymede mcp`, nb-cli, or the same
 notebook in another window or in JupyterLab with the collaboration
@@ -507,7 +507,7 @@ show it.
   connected machine's notebooks while that machine's "Show my name"
   setting is on (the default).
 
-Ganymede's [security page](https://ganymede-server.com/docs/security)
+Ganymede's [security page](https://ganymede-notebook.com/docs/security)
 covers tokens, cookies and cross-origin access on the server side.
 
 - **Agent keys:** the optional agent (Settings, off by default) keeps its
@@ -580,7 +580,7 @@ leaves it.
   release, and the browser and OS to Ganymede's Sentry. Breadcrumbs,
   URLs, host names, notebook content and errors from your own code (a
   notebook's JavaScript output) are left out in the page before anything
-  is sent. Ganymede's [privacy page](https://ganymede-server.com/docs/privacy)
+  is sent. Ganymede's [privacy page](https://ganymede-notebook.com/docs/privacy)
   has the rules for every part.
 
 ## Known gaps
@@ -606,13 +606,13 @@ It is a prototype. What it doesn't do yet, or does roughly:
 - **The iPad and iPhone app** is on TestFlight for internal testers
   only, not the App Store.
 
-[Issues](https://github.com/tlockney/ganymede/issues) has the full list.
+[Issues](https://github.com/ganymede-notebook/ganymede/issues) has the full list.
 
 ## How it fits together
 
 In short below; [docs/architecture.md](docs/architecture.md) has the full
 picture, and the Ganymede site shows it at
-[ganymede-server.com/docs/ganymede-ui/architecture](https://ganymede-server.com/docs/ganymede-ui/architecture).
+[ganymede-notebook.com/docs/ganymede-ui/architecture](https://ganymede-notebook.com/docs/ganymede-ui/architecture).
 
 - **Backends** (`src/lib/backends.ts`). The UI only uses a
   `ServiceManager.IManager`. `ganymede` builds one over REST and websocket;
@@ -661,4 +661,4 @@ step, what was checked, and what broke.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the commands (checks, tests,
 end-to-end tests, releases) and how changes are made. Work is tracked in
-[issues](https://github.com/tlockney/ganymede/issues).
+[issues](https://github.com/ganymede-notebook/ganymede/issues).

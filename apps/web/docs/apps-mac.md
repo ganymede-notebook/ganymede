@@ -248,7 +248,7 @@ Settings > Remotes.
   Reference opens the same tab, as does the sidebar's Reference tab. With no
   notebook window open, it falls back to the reference's own window. Help >
   Ganymede Website, Ganymede Documentation
-  and Apps Guide open ganymede-server.com, its docs and the apps guide in the
+  and Apps Guide open ganymede-notebook.com, its docs and the apps guide in the
   browser. Every example in the reference has a Copy button, which puts its
   code on the clipboard, and an Insert into notebook button, which adds a code
   cell below the active cell of the most recently used TypeScript notebook tab
@@ -272,7 +272,7 @@ Settings > Remotes.
   folder, the command that starts it (with a Copy button), `env` and
   `metadata`. A field the server leaves out or sends empty is not shown.
   The folder needs Ganymede 0.14.0 or later
-  ([tlockney/ganymede#890](https://github.com/tlockney/ganymede/issues/890));
+  ([ganymede-notebook/ganymede#890](https://github.com/ganymede-notebook/ganymede/issues/890));
   kernels on a remote, listed through the gateway, don't report it.
 
 - The kernel menu also lists "TypeScript (cdp-kernel, in app)": cdp-kernel

@@ -1,6 +1,6 @@
 # In-app kernels as server kernels
 
-A design note for [#266](https://github.com/tlockney/ganymede/issues/266):
+A design note for [#266](https://github.com/ganymede-notebook/ganymede/issues/266):
 registering the kernel the Apple apps run in-app with the server embedded
 in the same app, so it becomes a kernel like any other.
 
@@ -45,7 +45,7 @@ talk to: Swift connects the kernel page to the Rust server instead of to
 the notebook page, and the notebook page uses the ordinary HTTP and
 websocket API, as it does against `ganymede serve`. The engine stays
 the WebKit Worker (decided 2026-11-20 from the device runs in
-[#646](https://github.com/tlockney/ganymede/issues/646);
+[#646](https://github.com/ganymede-notebook/ganymede/issues/646);
 [ganymede-ui#765](https://github.com/tlockney/ganymede-ui/issues/765)),
 and the registration does not depend on that choice.
 
@@ -236,7 +236,7 @@ the debugger or runs without a web view are wanted. Either way, a run
 with no web view needs scripts stripped and bundled when they are saved.
 The engine question is decided: the in-app kernel stays on the WebKit
 Worker. The device runs in
-[#646](https://github.com/tlockney/ganymede/issues/646) measured jitless
+[#646](https://github.com/ganymede-notebook/ganymede/issues/646) measured jitless
 V8 2 to 8x slower on both the Mac and the iPhone, with a larger download
 and footprint and an extra entitlement
 ([ganymede-ui#765](https://github.com/tlockney/ganymede-ui/issues/765)).

@@ -75,7 +75,7 @@ Paths are absolute, start with `~/`, or are relative to the folder the
 app serves; encode them as URL query values (a space is `%20`).
 `timeout` is in seconds, 600 unless given, at most 3600.
 
-`run` takes [parameters](https://github.com/tlockney/ganymede/blob/main/docs/reference.md#parameters-and-named-results)
+`run` takes [parameters](https://github.com/ganymede-notebook/ganymede/blob/main/docs/reference.md#parameters-and-named-results)
 as `p.NAME=VALUE`, each value JSON if it parses and else a string, as
 `ganymede execute -p` reads them, or all at once as `params=` and a JSON
 object: `ganymede://run?path=~/reports/daily.ipynb&p.day=2026-11-10`.
@@ -205,7 +205,7 @@ you have connected. The Mac sends the reply; iPad and iPhone send none.
 
 ## The command line tool
 
-The Mac app carries the [`ganymede` command](https://ganymede-server.com)
+The Mac app carries the [`ganymede` command](https://ganymede-notebook.com)
 inside it, and Settings › General › Command Line Tool (or Ganymede ›
 Install Command Line Tool…) links it into `~/.local/bin`, the folder
 Ganymede's install script uses. **Install** creates `~/.local/bin` if it
@@ -268,7 +268,7 @@ passes the path and signature checks. The process is out of date when it is
 binary (a rebuild with the same version). The app acts only on that job, and
 only in a signed build. With no kernel running and no terminal open, it
 restarts an out-of-date server fully, at once. Otherwise a server that can
-[restart in place](https://ganymede-server.com/docs/kernels#restart-the-server-and-keep-kernels) does that,
+[restart in place](https://ganymede-notebook.com/docs/kernels#restart-the-server-and-keep-kernels) does that,
 and its kernels keep running with their variables:
 
 - While a kernel is running a cell or starting, nothing happens yet: the app
@@ -452,7 +452,7 @@ shown, writes it to the shared file, so it applies to them as well. The
 background server serves MCP by default too, unless MCP is Off in
 Settings (`mcp_enabled = false`), from the `ganymede` release the app bundles
 that includes it
-([ganymede#1114](https://github.com/tlockney/ganymede/issues/1114)). The background server reads
+([ganymede#1114](https://github.com/ganymede-notebook/ganymede/issues/1114)). The background server reads
 `ganymede.toml` only when it starts, so each time you change MCP in
 Settings the app restarts it (if Keep Ganymede running in the background is
 on and approved), without asking, which also restarts its kernels; changes
@@ -474,12 +474,12 @@ While MCP is on, Settings shows what to give the agent, with Copy:
   `claude mcp add --transport http` command with the app's URL and
   token.
 
-Claude Code's command needs the [`ganymede` command](https://ganymede-server.com)
+Claude Code's command needs the [`ganymede` command](https://ganymede-notebook.com)
 on its PATH, which [The command line tool](#the-command-line-tool)
 installs from the app; Claude Desktop's config uses the bundled tool's
 full path when no `ganymede` is on Ganymede's PATH. While Ganymede's server
 runs, the app writes a
-[server info file](https://ganymede-server.com/docs/reference#server-info-file)
+[server info file](https://ganymede-notebook.com/docs/reference#server-info-file)
 (`jpserver-<pid>.json`, mode `0600`) in your Jupyter runtime directory so
 `ganymede` CLI commands can discover it: `token` holds the MCP-only token
 while MCP is on and is empty (`""`) while MCP is off (the app's own page
@@ -561,7 +561,7 @@ and its kernels.
 The server believes the login Tailscale sends only on connections from
 this Mac, so any program on the Mac could send one too: share only from a
 Mac you alone use. MCP still needs its token. The details are in
-Ganymede's [security notes](https://ganymede-server.com/docs/security#tailnet-identity).
+Ganymede's [security notes](https://ganymede-notebook.com/docs/security#tailnet-identity).
 
 Turning sharing off, like quitting, disconnects every device using this
 Mac's notebooks (other machines, including tailnet devices; a connection
@@ -576,7 +576,7 @@ nobody else is connected, or when the server doesn't report connections.
 A remote can leave its token empty when it is a Ganymede server that lets
 you in by your tailnet login, such as another Mac sharing Ganymede as
 above, or `ganymede serve` set up as in Ganymede's
-[security notes](https://ganymede-server.com/docs/security#tailnet-identity).
+[security notes](https://ganymede-notebook.com/docs/security#tailnet-identity).
 The apps send that server a `Ganymede-Client` header, which marks their
 requests as an app's rather than a web page's, on iPad and iPhone too.
 On the Mac, the remote editor's **Tailnet Device** menu lists the other

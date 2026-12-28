@@ -70,7 +70,7 @@ There is no maintained native Android Jupyter client; people use a browser.
 
 | Client | Maintained | Talks to | Against Ganymede |
 |---|---|---|---|
-| **nb-cli** (`nb`, jupyter-ai-contrib) | Yes, 0.0.10, last commit 2026-09-09, BSD-3 | Remote mode: jupyter-server-documents or jupyter-collaboration if served, else the contents API and kernel websocket. Gateway mode: kernel-gateway subset, notebook on local disk | **Works**, tested 2026-10-31 on cdp-kernel and ipykernel (contents API) and re-tested 2026-11-03 on document rooms (see below) with [`validation/nb-cli.sh`](https://github.com/tlockney/ganymede/blob/main/validation/nb-cli.sh): `create`, `read`, `cell add/update/delete`, `execute` (kernel state kept across calls), `search --with-errors`, `output clear`, `--restart-kernel`, and `execute --gateway`. Connect with `nb connect --server URL --token T`: auto-detect runs `jupyter server list`. `nb create` looks the kernel up on local disk, so the kernelspec must be installed locally too (or under `VIRTUAL_ENV`). In gateway mode pass `--kernel-id`; without it nb takes the first kernel listed, whatever its language. |
+| **nb-cli** (`nb`, jupyter-ai-contrib) | Yes, 0.0.10, last commit 2026-09-09, BSD-3 | Remote mode: jupyter-server-documents or jupyter-collaboration if served, else the contents API and kernel websocket. Gateway mode: kernel-gateway subset, notebook on local disk | **Works**, tested 2026-10-31 on cdp-kernel and ipykernel (contents API) and re-tested 2026-11-03 on document rooms (see below) with [`validation/nb-cli.sh`](https://github.com/ganymede-notebook/ganymede/blob/main/validation/nb-cli.sh): `create`, `read`, `cell add/update/delete`, `execute` (kernel state kept across calls), `search --with-errors`, `output clear`, `--restart-kernel`, and `execute --gateway`. Connect with `nb connect --server URL --token T`: auto-detect runs `jupyter server list`. `nb create` looks the kernel up on local disk, so the kernelspec must be installed locally too (or under `VIRTUAL_ENV`). In gateway mode pass `--kernel-id`; without it nb takes the first kernel listed, whatever its language. |
 
 Ganymede answers `jupyter-server-documents`' `POST /api/fileid/index`,
 so nb-cli's remote mode edits notebooks through a document room and runs
@@ -82,7 +82,7 @@ into the room; see
 0.0.10 quirks show on it: it reads cell indexes and counts from the file
 while editing the room, so edits within the room's one-second save delay
 can land at a stale index, and it drops `execute_result` outputs it
-reads from a room ([#296](https://github.com/tlockney/ganymede/issues/296));
+reads from a room ([#296](https://github.com/ganymede-notebook/ganymede/issues/296));
 see [Agents with nb-cli](agents.md#connect-nb-cli).
 
 A client that sends each cell's `source_hash` without `wait`, as nb-cli

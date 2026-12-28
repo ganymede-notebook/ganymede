@@ -34,7 +34,7 @@ in another site, list that origin in `frame_ancestors`
 
 Off by default. With `check_for_updates` on (`--check-for-updates`), the
 server asks GitHub for the latest release's version
-(`github.com/tlockney/ganymede/releases/latest`) once at start and then
+(`github.com/ganymede-notebook/ganymede/releases/latest`) once at start and then
 once a day, and reports what it found at `GET /api/update`, which needs
 the token as the other API routes do. A check is one request, or
 a few if the repository has moved to a new address on GitHub. They aren't
@@ -518,7 +518,7 @@ in JupyterLab only once the notebook is trusted, signed with the key in
 ## Reporting a problem
 
 Report security problems privately through GitHub's
-[Report a vulnerability](https://github.com/tlockney/ganymede/security/advisories/new)
+[Report a vulnerability](https://github.com/ganymede-notebook/ganymede/security/advisories/new)
 form, not in a public issue.
-[SECURITY.md](https://github.com/tlockney/ganymede/blob/main/SECURITY.md)
+[SECURITY.md](https://github.com/ganymede-notebook/ganymede/blob/main/SECURITY.md)
 has what to include and which versions are supported.

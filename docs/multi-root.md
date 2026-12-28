@@ -1,8 +1,8 @@
 # Multi-root named mounts
 
 **Status: implemented (#1010, #1011, #1012, #1013).** Design note for
-[#1008](https://github.com/tlockney/ganymede/issues/1008) (building on
-[#845](https://github.com/tlockney/ganymede/issues/845)), unblocking
+[#1008](https://github.com/ganymede-notebook/ganymede/issues/1008) (building on
+[#845](https://github.com/ganymede-notebook/ganymede/issues/845)), unblocking
 [ganymede-ui#465](https://github.com/tlockney/ganymede-ui/issues/465). See
 the [roadmap](roadmap.md) and [known gaps](known-gaps.md) for current
 status.
@@ -520,14 +520,14 @@ on the same machine by passing a unique `--port` (or `--port 0` in tests):
 Each step below can land and pass CI independently on `main` without
 breaking single-root behavior:
 
-1. **PR 1 (`tlockney/ganymede`): Virtual `Contents` router and config/CLI schema** —
+1. **PR 1 (`ganymede-notebook/ganymede`): Virtual `Contents` router and config/CLI schema** —
    mount validation (naming rules, case-insensitive uniqueness, canonical
    non-overlapping check), `MultiRootContents` wrapping per-mount `FsContents`
    with read-only `""`, cross-mount `copy`, `400` cross-mount `rename`, per-mount
    canonical-hash `--checkpoint-dir` isolation, explicit vs defaulted `root_dir`
    handling (`config.rs`, `config_file.rs`, `serve.rs`), `Config::mounts`,
    `--mount` / `--multi-root` flags, and `ServerInfo::mounts`.
-2. **PR 2 (`tlockney/ganymede`): Per-mount `Collab`, `FileIds`, recovery, `.ganymede.toml`, `HostApi`, and `WriteObserver`** —
+2. **PR 2 (`ganymede-notebook/ganymede`): Per-mount `Collab`, `FileIds`, recovery, `.ganymede.toml`, `HostApi`, and `WriteObserver`** —
    generalize `Collab` (including `delete_if_unchanged`, `room_in_use`,
    `open_notebook`, `fileid_id`) and `Stamping` to a mount table with shared
    `rooms`, shared `Watcher`, UUID room/file-id index, cross-mount
@@ -536,13 +536,13 @@ breaking single-root behavior:
    `server_redactions` / `publish_redactions`, `GrantPath` mount-relative vs
    leading-`/` storage + HTTP translation + `HostApi::resolved` / `may_enter`,
    and dual OS/virtual paths in `WriteObserver`.
-3. **PR 3 (`tlockney/ganymede`): Kernels, terminals, LSP/Lab, and MCP across mounts** —
+3. **PR 3 (`ganymede-notebook/ganymede`): Kernels, terminals, LSP/Lab, and MCP across mounts** —
    dynamic root resolver in `KernelManagerConfig` and `TerminalConfig`,
    `Lab::page_config` / `LspManager` multi-root handling (and `known-gaps.md`
    entry if deferred), `McpState` mount lookups (`open_checked`,
    `notebook_paths`, `cell_snapshot`, `notebook_publish`, `folder_kernel`),
    and `ganymede mcp` `find_server` mount discovery.
-4. **PR 4 (`tlockney/ganymede`): Runtime mount lifecycle and `ganymede-ffi`** —
+4. **PR 4 (`ganymede-notebook/ganymede`): Runtime mount lifecycle and `ganymede-ffi`** —
    thread-safe `MountRegistry` with draining state, graceful `remove_mount`
    flushing dirty rooms, draining `Stamping` / `run_notebook` writes, closing
    mount rooms/watchers/kernels (`path_under`) without disturbing other

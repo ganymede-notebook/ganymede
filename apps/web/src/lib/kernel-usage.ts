@@ -15,7 +15,7 @@ const bytes = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 /**
  * A kernel's usage, from the server's jupyter-resource-usage endpoint
- * (tlockney/ganymede#361), or null when the server hasn't the endpoint,
+ * (ganymede-notebook/ganymede#361), or null when the server hasn't the endpoint,
  * doesn't know the kernel (an in-page kernel), or can't measure it
  * (`"reason": "no_process"` or `"timeout"`).
  */

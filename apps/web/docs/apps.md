@@ -9,7 +9,7 @@ user guide, which goes on in the pages listed below;
 ## Install
 
 - **Mac** (macOS 26 or later, Apple silicon): each
-  [Ganymede release](https://github.com/tlockney/ganymede/releases) from
+  [Ganymede release](https://github.com/ganymede-notebook/ganymede/releases) from
   0.24.0 on (0.3.0 to 0.23, each
   [ganymede-ui release](https://github.com/tlockney/ganymede-ui/releases))
   attaches `Ganymede-macOS-<version>.zip`, an app signed with a
@@ -67,7 +67,7 @@ the app's version, the OS and the device model. Breadcrumbs,
 screenshots, sessions, the device name, paths under your home folder and
 notebook content are left out in the app before anything is sent. The
 page's own error reports follow the same choice. Ganymede's
-[privacy page](https://ganymede-server.com/docs/privacy) has the rules.
+[privacy page](https://ganymede-notebook.com/docs/privacy) has the rules.
 
 The test buttons (an error, a Swift crash, a Rust panic) are in
 [Developer settings](#developer-settings), and work only while crash

@@ -39,7 +39,7 @@ RUN set -e; \
     esac; \
     version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' /tmp/Cargo.toml); \
     name="ganymede-$version-$target"; \
-    base="https://github.com/tlockney/ganymede/releases/download/v$version"; \
+    base="https://github.com/ganymede-notebook/ganymede/releases/download/v$version"; \
     cd /tmp; \
     curl -fsSLO "$base/$name.tar.gz"; \
     curl -fsSLO "$base/$name.tar.gz.sha256"; \
