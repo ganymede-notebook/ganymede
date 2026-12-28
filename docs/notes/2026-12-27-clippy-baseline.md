@@ -10,6 +10,9 @@ job. [Development](../development.md#build-and-test) says how to use it.
 - Test code is what `cargo clippy --all-targets` reports and `cargo
   clippy` doesn't, so it runs twice. Sleeps count only in test code; the
   rest only outside it.
+- A sleep inside a polling loop doesn't count. At first it did, and one
+  day of merges added a dozen polls that would each have had to raise the
+  baseline, which teaches people to raise it without looking.
 - A count above the baseline fails; one below is only a notice, so two
   pull requests that lower one count, or a newer clippy, don't turn main
   red.

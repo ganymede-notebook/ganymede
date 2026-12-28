@@ -18,7 +18,7 @@ disallowed-methods = [
     # A queue with no bound grows until the process runs out of memory.
     { path = "tokio::sync::mpsc::unbounded_channel", reason = "use tokio::sync::mpsc::channel with a capacity, and say what a full queue does (#436, #472)" },
     { path = "std::sync::mpsc::channel", reason = "use std::sync::mpsc::sync_channel with a capacity (#579)" },
-    # Counted in test code only.
-    { path = "std::thread::sleep", reason = "in a test, wait for the thing itself with a deadline; a slow runner outlasts a fixed wait (#520, #1026)" },
-    { path = "tokio::time::sleep", reason = "in a test, wait for the thing itself with a deadline; a slow runner outlasts a fixed wait (#832, #1204)" },
+    # Counted in test code only, outside a polling loop.
+    { path = "std::thread::sleep", reason = "in a test, poll for the thing itself in a loop with a deadline; a slow runner outlasts a fixed wait. A wait that has to stay ends its line with `// allow-sleep: <reason>` (#520, #1026)" },
+    { path = "tokio::time::sleep", reason = "in a test, poll for the thing itself in a loop with a deadline; a slow runner outlasts a fixed wait. A wait that has to stay ends its line with `// allow-sleep: <reason>` (#832, #1204)" },
 ]

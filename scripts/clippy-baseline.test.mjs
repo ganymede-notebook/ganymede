@@ -4,7 +4,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { collect, compare, countedSites, judge, main, readRun, tally } from './clippy-baseline.mjs';
+import {
+  collect,
+  compare,
+  countedSites,
+  judge,
+  main,
+  paced,
+  readRun,
+  tally,
+} from './clippy-baseline.mjs';
 
 let offset = 0;
 /** A cargo JSON line for `lint` at `file`, highlighting all of `source`. */
@@ -62,6 +71,44 @@ test('test code does not count, except for sleeps, which count only there', () =
       'disallowed_methods(tokio::time::sleep)': 1,
     },
   });
+});
+
+test('a sleep that paces a poll does not count, a fixed wait does', () => {
+  const at = source => {
+    const lines = source.split('\n');
+    return paced(lines, lines.findIndex(l => l.includes('sleep(')));
+  };
+  for (const source of [
+    'for _ in 0..500 {\n    if ready() {\n        return;\n    }\n    sleep(d).await;\n}',
+    'loop {\n    match state() {\n        Busy => {\n            sleep(d).await;\n        }\n    }\n}',
+    "'wait: while busy() {\n    sleep(d);\n}",
+    '    while a()\n        && b()\n    {\n        sleep(d);\n    }',
+    'timeout(d, async {\n    while busy() {\n        sleep(d).await;\n    }\n})',
+    'sleep(d); // allow-sleep: shows that nothing happens',
+  ]) {
+    assert.equal(at(source), true, source);
+  }
+  for (const source of [
+    'fn a() {\n    sleep(d);\n}',
+    'fn a() {\n    while busy() {\n        step();\n    }\n    sleep(d);\n}',
+    'for case in cases {\n    sleep(d);\n}',
+    'for _ in 0..3 {\n    spawn(async move {\n        sleep(d).await;\n    });\n}',
+    'for _ in 0..3 {\n    spawn(move || {\n        sleep(d);\n    });\n}',
+    'if a()\n    && b()\n{\n    sleep(d);\n}',
+    'sleep(d); // allow-sleep:',
+  ]) {
+    assert.equal(at(source), false, source);
+  }
+});
+
+test('the source decides whether a sleep in a test counts', () => {
+  const sleep = diagnostic('disallowed_methods', server, 'sleep(d)', {
+    method: 'std::thread::sleep',
+  });
+  const found = first =>
+    countedSites(output(sleep), output(), () => [first, '    x();', '    sleep(d);', '}']).length;
+  assert.equal(found('while busy() {'), 0);
+  assert.equal(found('fn a() {'), 1);
 });
 
 test('panic lints count only in the crates that parse outside input', () => {

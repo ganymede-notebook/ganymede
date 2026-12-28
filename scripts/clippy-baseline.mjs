@@ -9,7 +9,8 @@
 //
 // What is counted, per file and lint:
 //   disallowed_methods (scripts/clippy-conf/clippy.toml): sleeps in test
-//     code, everything else outside it
+//     code, everything else outside it. A sleep that paces a polling loop
+//     doesn't count, nor one whose line ends in `// allow-sleep: <reason>`
 //   indexing_slicing, string_slice, unwrap_used, expect_used, panic,
 //     unreachable: non-test code of the crates that parse outside input,
 //     except `.lock().unwrap()` and `.lock().expect("...")`
@@ -123,11 +124,44 @@ export function counts(site, isTest) {
   return PARSING_CRATES.some(dir => site.file.startsWith(dir));
 }
 
-/** The counted sites, given both runs' output. */
-export function countedSites(allTargets, sourceOnly) {
+const indent = line => line.length - line.trimStart().length;
+
+/**
+ * Whether the sleep at `lines[at]` paces a polling loop or gives its reason.
+ * rustfmt (which CI checks) indents a block past the line that opens it, so
+ * the enclosing blocks are the lines above with ever less indentation.
+ */
+export function paced(lines, at) {
+  if (/\/\/ allow-sleep: *\S/.test(lines[at])) return true;
+  let depth = indent(lines[at]);
+  for (let i = at - 1; i >= 0 && depth > 0; i--) {
+    let line = lines[i].trim();
+    if (!line || line.startsWith('//') || indent(lines[i]) >= depth) continue;
+    depth = indent(lines[i]);
+    // A header over several lines ends in a `{` of its own: find its start.
+    if (line === '{') {
+      while (i > 0 && (indent(lines[i]) > depth || /^[{})\]]/.test(lines[i].trim()))) i--;
+      line = lines[i].trim();
+    }
+    // `for _ in`: a loop over cases waits once for each, which is a fixed wait.
+    if (/^(?:'\w+: )?(?:loop\b|while\b|for _\w* in\b)/.test(line)) return true;
+    // Another task or function runs on its own time, whatever loop starts it.
+    if (/\bfn \w|\basync\b|\|[^|]*\| *(?:move )?\{?$/.test(line)) return false;
+  }
+  return false;
+}
+
+/**
+ * The counted sites, given both runs' output. `read` gives a file's lines, to
+ * tell a sleep that paces a poll from a fixed wait.
+ */
+export function countedSites(allTargets, sourceOnly, read) {
   const source = collect(sourceOnly);
   return [...collect(allTargets)]
     .filter(([id, site]) => counts(site, !source.has(id)))
+    .filter(
+      ([, site]) => !(read && SLEEPS.includes(site.method) && paced(read(site.file), site.line - 1))
+    )
     .map(([, site]) => site)
     .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column);
 }
@@ -241,7 +275,14 @@ export function main(argv, { platform = process.platform, spawn = spawnSync, roo
   }
   const file = path.join(root, 'scripts/clippy-baseline.json');
   const baseline = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-  const sites = countedSites(clippy(root, ['--all-targets'], spawn), clippy(root, [], spawn));
+  const files = new Map();
+  const read = name => {
+    if (!files.has(name)) {
+      files.set(name, fs.readFileSync(path.join(root, name), 'utf8').split('\n'));
+    }
+    return files.get(name);
+  };
+  const sites = countedSites(clippy(root, ['--all-targets'], spawn), clippy(root, [], spawn), read);
   const { status, lines, write } = judge(sites, baseline, {
     update: argv.includes('--update'),
     allowNew: argv.includes('--allow-new'),

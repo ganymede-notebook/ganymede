@@ -35,6 +35,10 @@ Until then the file can gain that many sites unnoticed. `--update` never
 raises a count; a moved file, or a use that has to stay, needs `--update
 --allow-new` and a reason in the pull request.
 
+A sleep that paces a polling loop (`loop`, `while` or `for _ in`) isn't
+counted. A fixed wait that has to stay, such as one that shows nothing
+happens, ends its line with `// allow-sleep: <reason>`.
+
 An `#[allow]` or `#[expect]` doesn't take a site out of the count, since
 the script forces the lints on. The methods refused are in
 `scripts/clippy-conf/clippy.toml`, which only this script reads, so plain
