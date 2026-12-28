@@ -11,7 +11,11 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 cat > "$work/bin/gh" <<'STUB'
 #!/bin/sh
-echo "$LAST"
+# Knows release.yml's runs only: asked about another workflow, it fails.
+case $2 in
+  */actions/workflows/release.yml/runs*) echo "$LAST" ;;
+  *) exit 1 ;;
+esac
 STUB
 chmod +x "$work/bin/gh"
 

@@ -187,8 +187,9 @@ are built and tested by `apps.yml` there.
 ## Main builds
 
 Besides release commits, `release.yml` builds `main` once a night (10:07
-UTC) if more than docs changed since its last successful nightly run
-(`scripts/release-plan.sh` decides), and on a manual run on `main`. A push
+UTC) if more than docs changed since its last successful nightly run, or if
+a manual run built another commit since (`scripts/release-plan.sh` decides),
+and on a manual run on `main`. A push
 that isn't a release commit builds nothing: with each merge's macOS jobs, pull
 requests waited for a runner (#1402). A failure that only a release build
 shows, such as one on Windows or x86_64 macOS, turns up in the nightly run;
@@ -342,7 +343,8 @@ UTC) that what the app bundles has changed (`scripts/apps-ci-changes.sh` prints
 the XCFramework builds, and `ganymede-cli` and `ganymede-engine`, which the
 app bundles), and on a manual run on `main` (#539, #966, #1191, #1402). A
 night is compared with the commit of the last successful nightly run, so
-it makes up for one that failed. It runs `release-app.sh` with `MAIN_BUILD=1`, in the same
+it makes up for one that failed; after a manual run at another commit it
+always builds. It runs `release-app.sh` with `MAIN_BUILD=1`, in the same
 `release` environment with the signing, notary and Sparkle update
 secrets: signed, notarized and stapled, zipped as `Ganymede-macOS.zip`, with
 a signed `appcast.xml` whose enclosure points at a per-build copy
