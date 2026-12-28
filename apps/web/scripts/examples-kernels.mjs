@@ -13,6 +13,8 @@
  * cells: ```ts no-run cells are skipped, and a ```ts error cell must fail
  * while every other cell must not. Exits 1 on any other result.
  *
+ * An example that imports a package only the apps serve is skipped (APP_ONLY).
+ *
  * The notebooks are not changed: their saved outputs come from the
  * browser kernel.
  */
@@ -42,6 +44,13 @@ function check(code, results) {
   return bad;
 }
 
+/**
+ * Examples that only run in the apps for now. The probe package isn't on
+ * npm yet, and only the apps serve it, so these kernels can't import it.
+ * Remove the entry once it is published.
+ */
+const APP_ONLY = { '09-document-an-api': 'the probe package is not on npm yet' };
+
 const selected = sources().filter(s => !filter || s.stem.includes(filter));
 if (!selected.length) throw new Error(`No example matches "${filter}".`);
 
@@ -49,6 +58,10 @@ let failed = 0;
 for (const kernel of kernels) {
   console.log(kernel);
   for (const { stem, cells } of selected) {
+    if (APP_ONLY[stem]) {
+      console.log(`  - ${stem}: skipped, ${APP_ONLY[stem]}`);
+      continue;
+    }
     const code = cells.filter(c => c.cell_type === 'code' && c.run);
     if (!code.length) {
       console.log(`  - ${stem}: no cells to run`);

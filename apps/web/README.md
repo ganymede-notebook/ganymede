@@ -163,6 +163,11 @@ were saved with their outputs, marked trusted:
 | 06 Widgets             | `jupyter.widget` (anywidget): controls that talk to the kernel       |
 | 07 UI Frameworks       | React, Preact and Lit components as output                           |
 | 08 Device              | The `device` API, each call checked with `device.has`                |
+| 09 Document an API     | A guide to a public API, with `probe`: calls, checks and a form      |
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release. This is the notebook 09 Document an API.
 
 They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how

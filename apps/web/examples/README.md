@@ -38,7 +38,10 @@ runtimes differ, a cell picks its way at run time: DuckDB uses its
 WebAssembly build in the apps and its native build, `@duckdb/node-api`,
 elsewhere; Generative Art draws on `OffscreenCanvas` in the apps and on
 `@napi-rs/canvas` where that has no 2D context. Device is for the apps
-only: all its cells are `no-run`.
+only: all its cells are `no-run`. Document an API is for the apps only for
+now: it imports the `probe` package, which is not on npm yet, so
+`examples-kernels.mjs` skips it (`APP_ONLY`). `examples.mjs --run` serves the
+package from `packages/probe`, as the app does.
 
 To check them, with `ganymede` on `PATH` and the kernelspecs installed
 (`cdp-kernel install --runtime node`, and `deno`, `bun`):

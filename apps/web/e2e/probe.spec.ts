@@ -3,8 +3,6 @@
 // (scripts/kernel-modules.ts), and its cards show. On the server's cdp-node
 // kernel, a copy of src/mod.ts saved beside the notebook imports.
 import { copyFileSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
 import { KERNEL, ROOT_DIR } from './env';
@@ -17,78 +15,21 @@ import {
   useThisBrowser,
   waitForReady,
 } from './helpers';
+import { focusCell, run, TOKEN, zoo } from './probe-zoo';
 
-const TOKEN = 'probe-e2e-secret';
-let server: Server;
 let api: string;
+let close: () => void;
 
 test.beforeAll(async () => {
-  server = createServer((req, res) => {
-    const path = req.url!.split('?')[0];
-    // `/closed` sends no CORS headers, so a browser refuses it.
-    if (path !== '/closed') {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    }
-    if (req.method === 'OPTIONS') return void res.writeHead(204).end();
-    res.setHeader('content-type', 'application/json');
-    if (path === '/openapi.json') {
-      res.end(
-        JSON.stringify({
-          openapi: '3.0.3',
-          info: { title: 'Zoo', version: '1' },
-          paths: {
-            '/animals': {
-              get: {
-                summary: 'List the animals',
-                parameters: [{ name: 'kind', in: 'query', schema: { type: 'string' } }],
-                responses: { '200': { description: 'They came' } },
-              },
-            },
-          },
-        }),
-      );
-    } else {
-      res.end(
-        JSON.stringify({
-          items: [{ name: 'Okapi', legs: 4 }],
-          heard: req.headers.authorization ?? null,
-        }),
-      );
-    }
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ api, close } = await zoo());
 });
 
-test.afterAll(() => {
-  server.closeAllConnections();
-  server.close();
-});
+test.afterAll(() => close());
 
 /** The `n`th HTML output's card: the app draws each in a sandboxed frame. */
 const card = (page: Page, n: number) =>
   page.locator('.jp-OutputArea-output iframe').nth(n).contentFrame().locator('.gm-probe');
 const frames = (page: Page) => page.locator('.jp-OutputArea-output iframe');
-
-/** The `n`th code cell's editor (-1: the last), with the focus. */
-async function focusCell(page: Page, n: number) {
-  const editor = page.locator('.jp-CodeCell').nth(n).locator('.cm-content');
-  // A frame above can resize and move the cell as it is clicked.
-  await expect(async () => {
-    await editor.click();
-    await expect(editor).toBeFocused({ timeout: 1_000 });
-  }).toPass();
-  return editor;
-}
-
-async function run(page: Page, source: string) {
-  const editor = await focusCell(page, -1);
-  await page.keyboard.insertText(source);
-  await expect(editor).toContainText(source.split('\n')[0]!);
-  await page.keyboard.press('Shift+Enter');
-}
 
 test('the browser kernel imports it offline and shows its cards', async ({ page }) => {
   const away: string[] = [];

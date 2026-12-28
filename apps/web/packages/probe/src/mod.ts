@@ -52,6 +52,13 @@ const SECRET_PARAMS = new Set(
   ].map(plainName),
 );
 
+/**
+ * Headers and query parameters that a description names as API keys, as plain
+ * names: hidden by name from then on (`learnNames`).
+ */
+const namedHeaders = new Set<string>();
+const namedQuery = new Set<string>();
+
 /** Fields of an answer that hold a credential, as a login call's answer does. */
 const SECRET_FIELD_NAMES = [
   'access_token',
@@ -86,16 +93,21 @@ const lastName = (name: string) =>
     .filter(Boolean)
     .at(-1) ?? name;
 
-const weakName = (name: string) => WEAK_NAMES.has(plainName(lastName(name)));
+const weakName = (name: string) => {
+  const plain = plainName(lastName(name));
+  // A description's API key is one, whatever it is called.
+  return WEAK_NAMES.has(plain) && !namedQuery.has(plain);
+};
 
 function secretName(name: string, names: Set<string>): boolean {
+  const listed = (part: string) =>
+    names.has(plainName(part)) || (names === SECRET_PARAMS && namedQuery.has(plainName(part)));
   // `user[password]` is a password too.
-  return (
-    names.has(plainName(name)) || (/[[\].]/.test(name) && names.has(plainName(lastName(name))))
-  );
+  return listed(name) || (/[[\].]/.test(name) && listed(lastName(name)));
 }
 
-function sensitiveHeader(name: string): boolean {
+/** A header that holds a credential whatever any description says. */
+function builtinHeader(name: string): boolean {
   const n = name.toLowerCase().replaceAll('_', '-');
   return (
     /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|apikey)$/.test(n) ||
@@ -103,6 +115,8 @@ function sensitiveHeader(name: string): boolean {
     n.split('-').includes('auth')
   );
 }
+
+const sensitiveHeader = (name: string) => builtinHeader(name) || namedHeaders.has(plainName(name));
 
 const ENTITIES: Record<string, string> = {
   '&': '&amp;',
@@ -245,6 +259,8 @@ function pairFound(
  */
 function findCredentials(text: string, names: Set<string> | null, form: boolean): Credential[] {
   const found = names ? jsonFields(text, names) : [];
+  // A URL's parameters are under the parameter names, also in an answer.
+  const inUrls = names && names !== SECRET_FIELDS ? names : SECRET_PARAMS;
   const pairs: Credential[] = [];
   if (names && form) {
     let at = 0;
@@ -282,9 +298,9 @@ function findCredentials(text: string, names: Set<string> | null, form: boolean)
     const name = decodeForm(text.slice(after, stop.index));
     // Only a value that may matter is read to its end, to stay linear.
     const json = from >= checked && /^([[{]|%5b|%7b)/i.test(text.slice(from, from + 3));
-    if (!json && !secretName(name, SECRET_PARAMS)) continue;
+    if (!json && !secretName(name, inUrls)) continue;
     checked = endOf(text, from, VALUE_END);
-    const pair = pairFound(text, name, from, checked, SECRET_PARAMS, false);
+    const pair = pairFound(text, name, from, checked, inUrls, false);
     if (pair) {
       found.push(pair);
       MARK.lastIndex = checked;
@@ -294,7 +310,8 @@ function findCredentials(text: string, names: Set<string> | null, form: boolean)
 }
 
 // One text is learnt from and then hidden, often more than once.
-let last: { text: string; names: Set<string> | null; form: boolean; found: Credential[] };
+let last:
+  { text: string; names: Set<string> | null; form: boolean; found: Credential[] } | undefined;
 
 /** `findCredentials`, keeping what it last found. */
 function credentials(text: string, names: Set<string> | null, form: boolean): Credential[] {
@@ -510,12 +527,18 @@ interface Short {
   /** The longest other one that this one starts with. */
   within: Short | undefined;
 }
+/** Long secrets that start alike. */
+interface Long {
+  /** In order, for a binary search. */
+  list: Short[];
+  longest: number;
+}
 interface Index {
   size: number;
   /** In order, for a binary search. */
   short: Short[];
   /** By the hash of their first `HEAD` characters. */
-  long: Map<number, string[]>;
+  long: Map<number, Long>;
   /** Which hashes the first `MIN_SECRET` characters of the short ones have. */
   starts: Uint8Array;
 }
@@ -554,42 +577,47 @@ function indexed(): Index {
   const short: Short[] = [];
   const long: Index['long'] = new Map();
   const starts = new Uint8Array(1 << 20);
-  let before: Short | undefined;
+  /** Adds a secret to a list in order, linked to the longest one it starts with. */
+  const add = (list: Short[], secret: string) => {
+    let before = list.at(-1);
+    while (before && !secret.startsWith(before.secret)) before = before.within;
+    list.push({ secret, within: before });
+  };
   for (const secret of [...remembered].sort()) {
     if (secret.length > HEAD) {
       const hash = hashOf(secret, HEAD);
-      const alike = long.get(hash);
-      if (alike) alike.push(secret);
-      else long.set(hash, [secret]);
+      let alike = long.get(hash);
+      if (!alike) long.set(hash, (alike = { list: [], longest: 0 }));
+      add(alike.list, secret);
+      alike.longest = Math.max(alike.longest, secret.length);
       continue;
     }
-    while (before && !secret.startsWith(before.secret)) before = before.within;
-    const entry: Short = { secret, within: before };
-    short.push(entry);
-    before = entry;
+    add(short, secret);
     starts[slot(hashOf(secret, MIN_SECRET))] = 1;
   }
   return (index = { size: remembered.size, short, long, starts });
 }
 
-/** The longest short secret that `text` has at `at`. */
-function shortAt(short: Short[], text: string, at: number): string | undefined {
-  const here = text.slice(at, at + HEAD);
+/** The longest secret in `list`, none over `size` long, that `text` has at `at`. */
+function secretAt(list: Short[], text: string, at: number, size: number): string | undefined {
+  const here = text.slice(at, at + size);
   let low = 0;
-  let high = short.length;
+  let high = list.length;
   while (low < high) {
     const middle = (low + high) >> 1;
-    if (short[middle]!.secret <= here) low = middle + 1;
+    if (list[middle]!.secret <= here) low = middle + 1;
     else high = middle;
   }
   // What `here` starts with sorts before it, and starts all that is between.
-  let found: Short | undefined = short[low - 1];
+  let found: Short | undefined = list[low - 1];
   while (found && !here.startsWith(found.secret)) found = found.within;
   return found?.secret;
 }
 
-/** Up to these, a long secret is compared at each place where one may start. */
-const MANY_PLACES = 4096;
+/**
+ * Long secrets are looked up at each place where one may start, while that
+ * compares no more than this many characters, or four times the text's.
+ */
 const MANY_CHARACTERS = 1 << 22;
 
 type Span = [from: number, to: number, mask: string];
@@ -609,30 +637,41 @@ function rememberedIn(text: string): Span[] {
     for (let at = 0; at < text.length; at++) {
       const from = at + 1 - MIN_SECRET;
       if (!starts[slot(hash.take(text, at))] || from < 0) continue;
-      const found = shortAt(short, text, from);
+      const found = secretAt(short, text, from, HEAD);
       if (found) add(from, found.length);
     }
   }
   if (long.size && text.length > HEAD) {
     const hash = new Rolling(HEAD);
     const places = new Map<number, number[]>();
+    const budget = Math.max(MANY_CHARACTERS, 4 * text.length);
+    // With more places than this, a group is over the budget whatever it holds.
+    const most = Math.ceil(budget / HEAD);
     for (let at = 0; at < text.length; at++) {
       const value = hash.take(text, at);
       if (at + 1 < HEAD || !long.has(value)) continue;
       const known = places.get(value);
       if (!known) places.set(value, [at + 1 - HEAD]);
-      else if (known.length < MANY_PLACES) known.push(at + 1 - HEAD);
+      else if (known.length < most) known.push(at + 1 - HEAD);
     }
     for (const [value, starting] of places) {
-      for (const secret of long.get(value)!) {
+      const { list, longest } = long.get(value)!;
+      run = undefined;
+      // Those up to this length are looked up. Mostly there is one place for each
+      // secret, but a text that repeats itself may have millions.
+      let within = 0;
+      if (starting.length < most) {
+        within = Math.min(longest, Math.floor(budget / starting.length));
+        for (const from of starting) {
+          const found = secretAt(list, text, from, within);
+          if (found) add(from, found.length);
+        }
+      }
+      if (longest <= within) continue;
+      for (const { secret } of list) {
+        if (secret.length <= within) continue;
         run = undefined;
-        // Mostly a few places. A text that repeats itself may have millions.
-        const few =
-          starting.length < MANY_PLACES && starting.length * secret.length <= MANY_CHARACTERS;
-        const found = few
-          ? starting.filter(from => text.startsWith(secret, from))
-          : placesOf(text, secret);
-        for (const from of found) add(from, secret.length);
+        for (const from of placesOf(text, secret)) add(from, secret.length);
       }
     }
   }
@@ -786,17 +825,26 @@ const oneLine = (text: string) =>
     .join(' ');
 
 /** A table of already scrubbed cells, at most `MAX_ROWS` of them. */
-function table(head: string[], rows: string[][]): Output {
+function table(
+  head: string[],
+  rows: string[][],
+  classOf?: (row: number, column: number) => string | undefined,
+): Output {
   const shown = rows.slice(0, MAX_ROWS);
   const left = rows.length - shown.length;
   const more = left ? `and ${left} more` : '';
   // "14 of 14" on two lines is hard to read.
   const whole = head.indexOf('Has a value');
-  const row = (cells: string[], tag: string) =>
-    `<tr>${cells.map((c, i) => `<${tag}${i === whole ? ' class="nw"' : ''}>${esc(c)}</${tag}>`).join('')}</tr>`;
+  const row = (cells: string[], tag: string, at?: number) => {
+    const cell = (c: string, i: number) => {
+      const name = i === whole ? 'nw' : at === undefined ? undefined : classOf?.(at, i);
+      return `<${tag}${name ? ` class="${name}"` : ''}>${esc(c)}</${tag}>`;
+    };
+    return `<tr>${cells.map(cell).join('')}</tr>`;
+  };
   return {
     html:
-      `<table>${row(head, 'th')}${shown.map(r => row(r, 'td')).join('')}</table>` +
+      `<table>${row(head, 'th')}${shown.map((r, i) => row(r, 'td', i)).join('')}</table>` +
       (more ? `<div class="dim">${more}</div>` : ''),
     // A cell is one line of the plain text.
     text:
@@ -1598,7 +1646,21 @@ function headerEntries(headers: HeadersInit | undefined): [string, string][] {
   return Object.entries(headers).filter(([, v]) => v !== undefined) as [string, string][];
 }
 
-function reasonOf(error: unknown): string {
+/** The headers to send. The runtime's own message for a bad one quotes its value. */
+function sendable(given: [string, string][]): Headers {
+  const headers = new Headers();
+  for (const [name, value] of given) {
+    try {
+      headers.append(name, value);
+    } catch {
+      throw new Error(`the ${cut(scrub(String(name)), 60)} header can't be sent as it is`);
+    }
+  }
+  return headers;
+}
+
+/** An error's message and its causes, learnt from and not yet hidden. */
+function learnReason(error: unknown, otherwise: string): string {
   const parts: string[] = [];
   let at = error as { message?: unknown; code?: unknown; cause?: unknown; errors?: unknown[] };
   for (let i = 0; at && i < 5; i++) {
@@ -1606,10 +1668,22 @@ function reasonOf(error: unknown): string {
     if (text && !parts.includes(text)) parts.push(text);
     at = (at.cause ?? at.errors?.[0]) as typeof at;
   }
-  const reason = parts.join(': ') || 'the request failed';
+  const reason = parts.join(': ') || otherwise;
   learnText(reason, SECRET_PARAMS, false);
-  return cut(hideText(reason, SECRET_PARAMS), 1000);
+  return reason;
 }
+
+const hideReason = (reason: string) => cut(hideText(reason, SECRET_PARAMS), 1000);
+
+/** An error's reason, to show. */
+const reasonOf = (error: unknown, otherwise = 'the request failed') =>
+  hideReason(learnReason(error, otherwise));
+
+/** The replies whose body is not the JSON their content type says it is. */
+const unparsed = new WeakSet<Reply>();
+
+/** The errors of calls that got no answer, each with its reason. */
+const unanswered = new WeakMap<Error, string>();
 
 /** A kernel in a web page: the browser's rules (CORS) apply to its calls. */
 function inBrowser(): boolean {
@@ -1652,18 +1726,15 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
     learnText(part.slice(1), SECRET_PARAMS, true, true);
   }
   const shownUrl = scrub(target.href);
-  const headers = new Headers();
   const failure = (reason: string) =>
     new Error(`probe.fetch: ${scrub(method)} ${scrub(shownUrl)} failed: ${reason}`);
   const given = headerEntries(init.headers);
   for (const [name, value] of given) learnHeader(name, value, true);
-  for (const [name, value] of given) {
-    try {
-      headers.append(name, value);
-    } catch {
-      // The runtime's message quotes the value.
-      throw failure(`the ${cut(scrub(String(name)), 60)} header can't be sent as it is`);
-    }
+  let headers: Headers;
+  try {
+    headers = sendable(given);
+  } catch (error) {
+    throw failure((error as Error).message);
   }
   if (basic && !headers.has('authorization')) headers.set('authorization', `Basic ${basic}`);
   let encoded: Encoded;
@@ -1701,10 +1772,18 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
       tag(error) === 'Error' && (error as Error).name === 'TypeError' && inBrowser()
         ? '. The API may refuse requests from a browser (CORS): run the notebook on a connected machine'
         : '';
-    throw failure(reasonOf(error) + cors);
+    const reason = reasonOf(error) + cors;
+    const failed = failure(reason);
+    unanswered.set(failed, reason);
+    throw failed;
   }
   const ms = Math.round(performance.now() - start);
   const data = readData(bytes, response.headers);
+  // A text where JSON was promised: it is either a JSON text, or no JSON at all.
+  const notJson =
+    typeof data === 'string' &&
+    isJsonType(mimeOf(response.headers)) &&
+    attempt(() => JSON.parse(new TextDecoder().decode(bytes)) as unknown) === undefined;
   for (const [name, value] of response.headers) learnHeader(name, value, false);
   const finalUrl = response.url || target.href;
   learnText(finalUrl, null, false);
@@ -1725,6 +1804,7 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
     ms,
     bytes: bytes.length,
   });
+  if (notJson) unparsed.add(reply);
   return { reply, finalUrl };
 }
 
@@ -1735,6 +1815,114 @@ async function send(url: string | URL, init: Init, rememberAnswer: boolean) {
  */
 export async function fetch(url: string | URL, init: Init = {}): Promise<Reply> {
   return (await send(url, init, true)).reply;
+}
+
+/* ------------------------------------------------------------------ checks */
+
+interface Tested {
+  name: string;
+  passed: boolean;
+  reason: string;
+}
+
+/** Named tests and how each went: see `check`. */
+export class Check {
+  readonly passed: boolean;
+  readonly failed: string[];
+  readonly #name: string;
+  readonly #tests: Tested[];
+  constructor(name: string, tests: Tested[]) {
+    this.#name = name;
+    this.#tests = tests;
+    this.failed = tests.filter(t => !t.passed).map(t => t.name);
+    this.passed = !this.failed.length;
+  }
+  [DISPLAY]() {
+    const title = show(this.#name);
+    const count = `${this.#tests.length - this.failed.length} of ${this.#tests.length} passed`;
+    const shown = this.#tests.slice(0, MAX_ROWS);
+    const left = this.#tests.length - shown.length;
+    const lines = shown.map(({ name, passed, reason }) => {
+      const mark = passed ? '✓ pass' : '✗ FAIL';
+      const rest = `${show(name)}${reason ? `: ${show(reason, 1000)}` : ''}`;
+      return { passed, mark, rest };
+    });
+    const more = left ? [`and ${left} more`] : [];
+    return bundle({
+      html: [
+        `<div class="m">${esc(title)}</div>`,
+        `<div class="${this.passed ? 'ok' : 'bad'}">${count}</div>`,
+        ...lines.map(
+          l =>
+            `<div><span class="${l.passed ? 'ok' : 'bad'}">${l.mark}</span> ${esc(l.rest)}</div>`,
+        ),
+        ...more.map(m => `<div class="dim">${m}</div>`),
+      ].join(''),
+      text: [title, count, ...lines.map(l => `${l.mark} ${oneLine(l.rest)}`), ...more].join('\n'),
+    });
+  }
+}
+
+/** What a test gave, when that is neither true nor false. */
+function kindOf(value: unknown): string {
+  if (value === null || value === undefined) return String(value);
+  if (Array.isArray(value)) return 'an array';
+  const type = typeof value;
+  return type === 'object' ? 'an object' : `a ${type}`;
+}
+
+/**
+ * Runs named tests, in order, and shows which passed: only `true` does. The
+ * outcome is published as the named result `name`, which `ganymede execute
+ * --expect` can test. A failed test is not an error.
+ */
+export async function check(
+  name: string,
+  tests: Record<string, unknown | (() => unknown | Promise<unknown>)>,
+): Promise<Check> {
+  if (typeof name !== 'string' || !name) throw new Error('probe.check: give the check a name');
+  const all = Object.entries(tests);
+  if (!all.length) throw new Error(scrub(`probe.check: ${show(name)} has no tests`));
+  // A promise given as a test is awaited in its turn: until then, no one else.
+  for (const [, test] of all) {
+    if (!(test instanceof Promise)) continue;
+    test.catch(() => {
+      // Not lost: the loop below awaits it and shows why it failed.
+    });
+  }
+  const signal = kernelSignal();
+  const ran: { test: string; passed: boolean; gave?: string; thrown?: { error: unknown } }[] = [];
+  for (const [test, run] of all) {
+    let passed = false;
+    let gave: string | undefined;
+    let thrown: { error: unknown } | undefined;
+    try {
+      const got: unknown = await (typeof run === 'function' ? (run as () => unknown)() : run);
+      passed = got === true;
+      if (typeof got !== 'boolean') gave = `gave ${kindOf(got)}, not true or false`;
+    } catch (error) {
+      thrown = { error };
+    }
+    // An interrupt stops the check: it is no test's failure.
+    if (signal?.aborted) throw signal.reason;
+    ran.push({ test, passed, gave, thrown });
+  }
+  // Learnt from every message before any name or reason is hidden.
+  const read = ran.map(({ gave, thrown, ...rest }) => ({
+    ...rest,
+    reason: thrown ? learnReason(thrown.error, 'it threw') : (gave ?? ''),
+  }));
+  const tested = read.map(({ test, passed, reason }) => ({
+    name: scrub(test),
+    passed,
+    reason: hideReason(reason),
+  }));
+  const made = new Check(scrub(name), tested);
+  const { jupyter } = globalThis as {
+    jupyter?: { result?: (name: string, value: unknown) => void };
+  };
+  jupyter?.result?.(scrub(name), { passed: made.passed, failed: [...made.failed] });
+  return made;
 }
 
 /* ---------------------------------------------------------------- OpenAPI */
@@ -1767,6 +1955,10 @@ const isObject = (value: unknown): value is Record<string, Json> =>
 /** A description may be wrong: what should be a list, as one. */
 const listOf = (value: unknown): Json[] => (Array.isArray(value) ? value : []);
 
+/** An object's own value: a parameter may be named `constructor` or `__proto__`. */
+const ownValue = (object: object | undefined, name: string): unknown =>
+  object && Object.hasOwn(object, name) ? (object as Record<string, unknown>)[name] : undefined;
+
 /** A value as it goes in a path, query or form. */
 function asText(value: unknown): string {
   const json = asJson(value);
@@ -1778,28 +1970,39 @@ function asText(value: unknown): string {
 
 const mediaType = (type: string) => type.split(';')[0]!.trim().toLowerCase();
 const isJsonType = (type: string) => /^application\/json$|\+json$/.test(mediaType(type));
+/** The parameters of a media type, each to be compared as it is. */
+const mediaParams = (type: string) =>
+  type
+    .toLowerCase()
+    .split(';')
+    .slice(1)
+    .map(part => part.replace(/[\s"]/g, ''))
+    .filter(Boolean);
+
+/** What one `$ref` names, which may have a `$ref` of its own. */
+function pointed(spec: Json, ref: string): Json {
+  if (!ref.startsWith('#/')) return undefined;
+  let target: Json = spec;
+  for (const part of ref.slice(2).split('/')) {
+    const key = decodePart(part).replaceAll('~1', '/').replaceAll('~0', '~');
+    target =
+      (isObject(target) || Array.isArray(target)) && Object.hasOwn(target, key)
+        ? (target as Json)[key]
+        : undefined;
+  }
+  return target;
+}
 
 /** What a `$ref` points to; `{ $unresolved: name }` when it can't be followed. */
 function resolve(spec: Json, value: Json, seen = new Set<string>()): Json {
   while (isObject(value) && typeof value.$ref === 'string') {
     const ref = value.$ref;
-    const parts = ref
-      .slice(2)
-      .split('/')
-      .map(p => decodePart(p).replaceAll('~1', '/').replaceAll('~0', '~'));
-    const unresolved = { $unresolved: parts.at(-1) || ref };
-    if (!ref.startsWith('#/') || seen.has(ref)) return unresolved;
-    seen.add(ref);
-    let target: Json = spec;
-    for (const part of parts) {
-      target =
-        isObject(target) || Array.isArray(target)
-          ? Object.hasOwn(target, part)
-            ? (target as Json)[part]
-            : undefined
-          : undefined;
+    const target = seen.has(ref) ? undefined : pointed(spec, ref);
+    if (target === undefined) {
+      const name = ref.slice(2).split('/').at(-1)!;
+      return { $unresolved: decodePart(name).replaceAll('~1', '/').replaceAll('~0', '~') || ref };
     }
-    if (target === undefined) return unresolved;
+    seen.add(ref);
     value = target;
   }
   return value;
@@ -1807,25 +2010,32 @@ function resolve(spec: Json, value: Json, seen = new Set<string>()): Json {
 
 /** A schema with its `$ref` followed and its `allOf` parts merged in. */
 function flatten(spec: Json, schema: Json, seen = new Set<string>()): Json {
-  const found = resolve(spec, schema, seen);
+  const ref = isObject(schema) && typeof schema.$ref === 'string' ? schema.$ref : undefined;
+  const next = ref === undefined || seen.has(ref) ? undefined : pointed(spec, ref);
+  // One `$ref` at a time: each in a chain may have keywords beside it.
+  const found =
+    next === undefined ? resolve(spec, schema, seen) : flatten(spec, next, seen.add(ref!));
   if (!isObject(found)) return {};
   const merged: Json = { ...found, required: [...listOf(found.required)] };
   if (isObject(found.properties)) merged.properties = { ...found.properties };
   else delete merged.properties;
   delete merged.allOf;
   const parts = [...listOf(found.allOf)];
-  // In 3.1 a `$ref` may have keywords beside it.
+  // In 3.1 a `$ref` may have keywords beside it: they win over what it names.
+  let beside: Json;
   if (isObject(schema) && schema.$ref && Object.keys(schema).length > 1) {
-    const rest = { ...schema };
-    delete rest.$ref;
-    parts.push(rest);
+    beside = { ...schema };
+    delete beside.$ref;
+    parts.push(beside);
   }
   for (const part of parts) {
     const flat = flatten(spec, part, new Set(seen));
     if (flat.properties) merged.properties = { ...merged.properties, ...flat.properties };
     merged.required.push(...listOf(flat.required));
     for (const [key, v] of Object.entries(flat)) {
-      if (!['properties', 'required'].includes(key)) merged[key] ??= v;
+      if (['properties', 'required'].includes(key)) continue;
+      if (part === beside) merged[key] = v;
+      else merged[key] ??= v;
     }
   }
   return merged;
@@ -1861,8 +2071,8 @@ function typeName(spec: Json, schema: Json, level = 0): string {
 }
 
 function choicesOf(spec: Json, schema: Json): string {
-  const flat = flatten(spec, schema);
-  const values = listOf(flat.enum ?? (flat.items ? flatten(spec, flat.items).enum : undefined));
+  const flat = notNull(spec, schema);
+  const values = listOf(flat.enum ?? (flat.items ? notNull(spec, flat.items).enum : undefined));
   return values.map(asText).join(', ');
 }
 
@@ -1922,12 +2132,595 @@ interface ApiOptions {
   /** Where the description came from: asked for, and after redirects. */
   origin: string | undefined;
   documentUrl: string | undefined;
+  keys: Keys;
 }
 
+/** What a case sent, short, its credentials hidden by their names. */
+function sentOf(options: CallOptions, body: unknown, type: string | undefined): string {
+  const parts: string[] = [];
+  const said = (value: unknown): string => {
+    const json = asJson(value);
+    if (typeof json === 'string') return hideText(json, SECRET_PARAMS);
+    if (typeof json !== 'object') return scrub(str(json));
+    if (Array.isArray(json) && json.length && json.every(v => typeof v !== 'object')) {
+      return json.map(said).join(',');
+    }
+    const copy = attempt(() => JSON.parse(toJson(json)) as unknown);
+    return copy === undefined ? MASK : JSON.stringify(clean(copy, SECRET_PARAMS));
+  };
+  for (const [given, secret] of [
+    [Object.entries(options.path ?? {}), (name: string) => secretName(name, SECRET_PARAMS)],
+    [Object.entries(options.query ?? {}), (name: string) => secretName(name, SECRET_PARAMS)],
+    [headerEntries(options.headers), sensitiveHeader],
+  ] as const) {
+    for (const [name, value] of given) {
+      if (value === undefined || value === null) continue;
+      parts.push(`${scrub(name)}=${secret(name) ? MASK : said(value)}`);
+    }
+  }
+  if (body !== undefined && body !== null) {
+    const headers = new Headers(type === undefined ? [] : [['content-type', type]]);
+    const { shown } = encodeBody(body, headers);
+    parts.push(`body ${typeof shown === 'string' ? shown : JSON.stringify(shown)}`);
+  }
+  return cut(oneLine(parts.join(' ')), 200);
+}
+
+const firstText = (values: unknown[]) =>
+  values.find((v): v is string => typeof v === 'string' && v.trim() !== '');
+
+/**
+ * What an error answer says is wrong with each input: a list under a name such
+ * as `errors` or `parameterErrors`, or an object of them by field.
+ */
+function problemsOf(answer: Record<string, Json>): string[] {
+  for (const [key, value] of Object.entries(answer)) {
+    if (!/(errors?|details?|issues|violations)$/i.test(key)) continue;
+    const items: [unknown, Json][] = Array.isArray(value)
+      ? value.map(item => [undefined, item])
+      : /s$/i.test(key) && isObject(value)
+        ? Object.entries(value).map(([name, item]) => [name, [item].flat()[0]])
+        : [];
+    const found = items.flatMap(([name, item]) => {
+      const message = firstText([item, item?.message, item?.msg, item?.detail, item?.title]);
+      if (message === undefined) return [];
+      const loc = Array.isArray(item?.loc) ? item.loc.map(str).join('.') : undefined;
+      const about = firstText([
+        name,
+        item?.parameter,
+        item?.param,
+        item?.field,
+        item?.path,
+        loc,
+        item?.source?.parameter,
+        item?.source?.pointer,
+      ]);
+      // By itself first: with a name before it, a form is not seen as one.
+      const said = hideText(message);
+      return [about === undefined ? said : `${about}: ${said}`];
+    });
+    if (found.length) return found;
+  }
+  return [];
+}
+
+/** What an answer says, in one line: of an error its message, else what it holds. */
+function saysOf(reply: Reply): string {
+  const data = reply.data as Json;
+  if (!reply.ok) {
+    const at: Json = isObject(data) ? data : {};
+    const message = firstText([
+      at.detail,
+      at.message,
+      at.error_description,
+      at.error,
+      at.error?.message,
+      at.title,
+    ]);
+    const problems = problemsOf(at);
+    // "Bad Request" says no more than the status does.
+    const general = [reply.statusText, at.title].some(
+      v => typeof v === 'string' && v.toLowerCase() === message?.toLowerCase(),
+    );
+    const found = [
+      ...(message !== undefined && !(general && problems.length) ? [message] : []),
+      ...problems.slice(0, 1),
+    ].map(part => cut(oneLine(hideText(part)), MAX_STRING / 2));
+    const more = problems.length > 1 ? `, and ${problems.length - 1} more` : '';
+    if (found.length) return found.join(': ') + more;
+  }
+  // A text is read as its content type says, as in the card: it may be a form.
+  const mime = mediaType(reply.header('content-type') ?? '');
+  const hidden =
+    typeof data === 'string' ? hideText(data, SECRET_FIELDS, isForm(data, mime)) : undefined;
+  if (!reply.ok && hidden?.trim()) {
+    return cut(
+      hidden
+        .split('\n')
+        .map(line => line.trim())
+        .find(Boolean)!,
+    );
+  }
+  if (data === null && !reply.bytes) return 'No body';
+  const node = look(hidden ?? data);
+  if ('leaf' in node) return node.leaf;
+  return node.summary.charAt(0).toUpperCase() + node.summary.slice(1);
+}
+
+export interface Case {
+  case: string;
+  sent: string;
+  status: number | 'failed';
+  says: string;
+  /** `null` when no answer came. */
+  ms: number | null;
+}
+
+/** Several inputs to one operation: see `Api.cases`. */
+export class Cases {
+  readonly rows: Case[];
+  readonly #operation: string;
+  readonly #replies: Record<string, Reply>;
+  constructor(operation: string, rows: Case[], replies: Record<string, Reply>) {
+    this.#operation = operation;
+    this.rows = rows;
+    this.#replies = replies;
+  }
+
+  /** The reply of each case that got one, by its name. */
+  get replies(): Record<string, Reply> {
+    return this.#replies;
+  }
+
+  [DISPLAY]() {
+    const statusText = new Map(
+      Object.values(this.#replies).map(r => [r.status, scrub(r.statusText)]),
+    );
+    const rows = this.rows.map(r => [
+      show(r.case),
+      scrub(r.sent),
+      r.status === 'failed' ? r.status : `${r.status} ${statusText.get(r.status) ?? ''}`.trim(),
+      scrub(r.says),
+    ]);
+    const out = table(['Case', 'Sent', 'Status', 'What it says'], rows, (row, column) => {
+      const { status } = this.rows[row]!;
+      if (column !== 2) return undefined;
+      return status !== 'failed' && status >= 200 && status < 300 ? 'ok' : 'bad';
+    });
+    const title = `${scrub(this.#operation)} · ${plural(this.rows.length, 'case')}`;
+    return bundle({
+      html: `<div class="m">${esc(title)}</div>${out.html}`,
+      text: `${title}\n${out.text}`,
+    });
+  }
+}
+
+export interface Covered {
+  operation: string;
+  called: number;
+  statuses: string;
+}
+
+/** Which operations were called: see `Api.coverage`. */
+export class Coverage {
+  readonly rows: Covered[];
+  constructor(rows: Covered[]) {
+    this.rows = rows;
+  }
+  [DISPLAY]() {
+    const called = this.rows.filter(r => r.called).length;
+    const title = `${called} of ${plural(this.rows.length, 'operation')} called`;
+    const out = table(
+      ['Operation', 'Called', 'Statuses'],
+      this.rows.map(r => [show(r.operation), String(r.called), r.statuses]),
+    );
+    return bundle({
+      html: `<div class="m">${title}</div>${out.html}`,
+      text: `${title}\n${out.text}`,
+    });
+  }
+}
+
+/* ------------------------------------------------------------- differences */
+
+/** The most levels of a value, and values, that are compared with a schema. */
+const MAX_COMPARED_LEVELS = 64;
+const MAX_COMPARED = 100_000;
+/** The most schemas inside schemas, at those levels, and different problems. */
+const MAX_NESTED = 128;
+const MAX_PROBLEMS = 1000;
+
+export interface Difference {
+  at: string;
+  problem: string;
+  count: number;
+}
+
+/** Where an answer and the description disagree: see `Api.differences`. */
+export class Differences {
+  readonly rows: Difference[];
+  /** What was compared, and where the comparison stopped. */
+  readonly #title: string;
+  readonly #notes: string[];
+  constructor(rows: Difference[], title: string, notes: string[] = []) {
+    this.rows = rows;
+    this.#title = title;
+    this.#notes = notes;
+  }
+  [DISPLAY]() {
+    const title = scrub(this.#title);
+    const out = this.rows.length
+      ? table(
+          ['At', 'Problem', 'Count'],
+          this.rows.map(r => [scrub(r.at), scrub(r.problem), String(r.count)]),
+        )
+      : { html: '', text: '' };
+    return bundle({
+      html: [
+        `<div class="m">${esc(title)}</div>`,
+        // Before the table: the plain text of a long one is cut.
+        ...this.#notes.map(n => `<div class="dim">${esc(n)}</div>`),
+        out.html,
+      ].join(''),
+      text: [title, ...this.#notes, out.text].filter(Boolean).join('\n'),
+    });
+  }
+}
+
+/** The schemas that all apply to one value: `$ref`s followed, `allOf` parts too. */
+interface Expanded {
+  nodes: Json[];
+  properties: Map<string, Json[]>;
+  required: Set<string>;
+  /** A field that no property names may be there. */
+  open: boolean;
+  /** No field but those that properties name may be there. */
+  closed: boolean;
+  /** Its schema is `false`: nothing fits. */
+  never: boolean;
+  /** Schemas of the fields no property names. */
+  additional: Json[];
+  /** How many first items have a schema of their own. */
+  prefix: number;
+  choices: Json[][];
+  nullable: boolean;
+  /** Every branch of its choices is in it too: all that describes the value. */
+  union: boolean;
+  /** Those of its fields and items, made when first needed. */
+  fields: Map<string, Expanded>;
+  items: Map<number, Expanded>;
+  extra: Expanded | undefined;
+}
+
+/** Whether a branch lets an object have any field: it says nothing of them. */
+function anyFields(of: Expanded): boolean {
+  if (of.never || of.properties.size || of.required.size || of.choices.length) return false;
+  return of.nodes.every(
+    node =>
+      node.additionalProperties !== false &&
+      node.const === undefined &&
+      node.enum === undefined &&
+      (node.type === undefined || [node.type].flat().includes('object')),
+  );
+}
+
+function expand(spec: Json, schemas: Json[], union = false): Expanded {
+  const made: Expanded = {
+    nodes: [],
+    properties: new Map(),
+    required: new Set(),
+    open: false,
+    closed: false,
+    never: false,
+    additional: [],
+    prefix: 0,
+    choices: [],
+    nullable: false,
+    union,
+    fields: new Map(),
+    items: new Map(),
+    extra: undefined,
+  };
+  const seen = new Set<unknown>();
+  const todo = [...schemas].reverse();
+  while (todo.length) {
+    const schema = todo.pop();
+    if (schema === false) made.never = true;
+    if (!isObject(schema) || seen.has(schema)) continue;
+    seen.add(schema);
+    if (typeof schema.$ref === 'string') {
+      // In 3.1 a `$ref` may have keywords beside it.
+      const rest = { ...schema };
+      delete rest.$ref;
+      if (Object.keys(rest).length) todo.push(rest);
+      // What can't be followed, to its end, may name any field.
+      if (resolve(spec, schema)?.$unresolved !== undefined) made.open = true;
+      // One step: what it names may have keywords beside a `$ref` too.
+      todo.push(pointed(spec, schema.$ref));
+      continue;
+    }
+    made.nodes.push(schema);
+    todo.push(...[...listOf(schema.allOf)].reverse());
+    for (const [name, child] of Object.entries(schema.properties ?? {})) {
+      const known = made.properties.get(name);
+      if (known) known.push(child);
+      else made.properties.set(name, [child]);
+    }
+    for (const name of listOf(schema.required)) made.required.add(String(name));
+    const more = schema.additionalProperties;
+    // Which fields a pattern takes isn't checked, nor what these keywords say.
+    const unchecked = ['patternProperties', 'if', 'dependentSchemas', 'not'];
+    if (more === true || isObject(more) || unchecked.some(k => schema[k] !== undefined)) {
+      made.open = true;
+    }
+    if (more === false && !schema.patternProperties) made.closed = true;
+    if (isObject(more) && !schema.patternProperties) made.additional.push(more);
+    made.prefix = Math.max(made.prefix, listOf(schema.prefixItems).length);
+    for (const list of [schema.oneOf, schema.anyOf]) {
+      if (!Array.isArray(list) || !list.length) continue;
+      made.choices.push(list);
+      if (!union) continue;
+      todo.push(...list);
+      if (list.some(branch => anyFields(expand(spec, [branch])))) made.open = true;
+    }
+    if (schema.nullable === true) made.nullable = true;
+  }
+  return made;
+}
+
+/** A field or, with no name, an item: a path from its end. */
+interface Step {
+  name: string | undefined;
+  up: Step | undefined;
+}
+
+/** A JSON value against a schema. Values are not kept, only types and names. */
+function compare(spec: Json, value: unknown, schema: Json) {
+  const problems = new Map<string, Difference>();
+  const names = new Map<string, string>();
+  let left = MAX_COMPARED;
+  let deep = false;
+  let unlisted = false;
+
+  const pathOf = (step: Step | undefined): string => {
+    const steps: Step[] = [];
+    for (let at = step; at; at = at.up) steps.push(at);
+    let path = '';
+    for (const { name } of steps.reverse()) {
+      if (name === undefined) path += '[]';
+      else {
+        let shown = names.get(name);
+        if (shown === undefined) names.set(name, (shown = show(name, 100)));
+        path += path ? `.${shown}` : shown;
+      }
+    }
+    return path || 'body';
+  };
+  const add = (step: Step | undefined, problem: string) => {
+    const at = pathOf(step);
+    const key = JSON.stringify([at, problem]);
+    const known = problems.get(key);
+    if (known) known.count++;
+    else if (problems.size < MAX_PROBLEMS) problems.set(key, { at, problem, count: 1 });
+    else unlisted = true;
+  };
+
+  const single = new WeakMap<object, Expanded>();
+  const one = (branch: Json): Expanded => {
+    let made = isObject(branch) ? single.get(branch) : undefined;
+    if (!made) {
+      made = expand(spec, [branch]);
+      if (isObject(branch)) single.set(branch, made);
+    }
+    return made;
+  };
+  const field = (of: Expanded, name: string): Expanded => {
+    let made = of.fields.get(name);
+    if (!made) {
+      of.fields.set(name, (made = expand(spec, of.properties.get(name) ?? [], of.union)));
+    }
+    return made;
+  };
+  /** A field, by its own schemas or else those of the fields no property names. */
+  const child = (of: Expanded, name: string): Expanded =>
+    of.properties.has(name) || !of.additional.length
+      ? field(of, name)
+      : (of.extra ??= expand(spec, of.additional, of.union));
+  const item = (of: Expanded, i: number): Expanded => {
+    const at = Math.min(i, of.prefix);
+    let made = of.items.get(at);
+    if (!made) {
+      const schemas = of.nodes.map(n => listOf(n.prefixItems)[at] ?? n.items);
+      of.items.set(at, (made = expand(spec, schemas, of.union)));
+    }
+    return made;
+  };
+  const same = (a: unknown, b: unknown, level: number): boolean => {
+    if (a === b) return true;
+    if (level > MAX_COMPARED_LEVELS || --left < 0) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+    const keys = Object.keys(a);
+    if (Array.isArray(a) !== Array.isArray(b) || keys.length !== Object.keys(b).length) {
+      return false;
+    }
+    return keys.every(k => Object.hasOwn(b, k) && same((a as Json)[k], (b as Json)[k], level + 1));
+  };
+  const sets = new WeakMap<unknown[], Set<unknown>>();
+  const allows = (allowed: unknown[], at: unknown) => {
+    if (typeof at === 'object' && at !== null) return allowed.some(v => same(at, v, 0));
+    let set = sets.get(allowed);
+    if (!set) sets.set(allowed, (set = new Set(allowed)));
+    return set.has(at);
+  };
+
+  /**
+   * Whether `at` fits. With `report` every problem is told; without it, as
+   * for a `oneOf` branch, the first one ends the walk.
+   */
+  const walk = (
+    at: unknown,
+    of: Expanded,
+    /** All that describes this value, wherever it is said. */
+    all: Expanded,
+    step: Step | undefined,
+    level: number,
+    nested: number,
+    known: { has(name: string): boolean } | undefined,
+    secret: boolean,
+    report: boolean,
+  ): boolean => {
+    if (left <= 0) return true;
+    left--;
+    if (level > MAX_COMPARED_LEVELS || nested > MAX_NESTED) {
+      deep = true;
+      return true;
+    }
+    if (at === null && of.nullable) return true;
+    let fits = true;
+    const problem = (where: Step | undefined, what: () => string) => {
+      fits = false;
+      if (report) add(where, what());
+    };
+    const done = () => (!report && !fits) || left <= 0;
+    if (of.never) {
+      problem(step, () => "isn't allowed");
+      return false;
+    }
+    const got = typeOf(at);
+    for (const node of of.nodes) {
+      const types = [node.type].flat().filter(t => typeof t === 'string') as string[];
+      if (
+        types.length &&
+        !types.includes(got) &&
+        !(got === 'integer' && types.includes('number'))
+      ) {
+        problem(step, () => `is ${got}, described as ${show(types.join(' or '))}`);
+        return false;
+      }
+    }
+    const refused = of.nodes.some(
+      node =>
+        (node.const !== undefined && !allows([node.const], at)) ||
+        (Array.isArray(node.enum) && !allows(node.enum, at)),
+    );
+    if (refused) {
+      problem(step, () => {
+        const what =
+          at !== null && typeof at === 'object'
+            ? `an ${got}`
+            : secret
+              ? MASK
+              : typeof at === 'string'
+                ? JSON.stringify(cut(hideText(at), 60))
+                : scrub(String(at));
+        return `is ${what}, not one of the described values`;
+      });
+    }
+    if (got === 'object') {
+      const object = at as Record<string, unknown>;
+      for (const name of of.required) {
+        if (done()) break;
+        left--;
+        if (Object.hasOwn(object, name)) continue;
+        if (child(all, name).nodes.some(n => n.writeOnly === true)) continue;
+        problem({ name, up: step }, () => 'is required, but missing');
+      }
+      // A field no property names isn't told here (see `describe`), but a
+      // branch that allows no other doesn't fit with one.
+      for (const [name, value] of Object.entries(object)) {
+        if (done()) break;
+        let below: Expanded | undefined;
+        if (of.properties.has(name)) below = field(of, name);
+        else if (of.closed) fits = false;
+        else if (!known?.has(name) && of.additional.length) below = child(of, name);
+        if (!below) {
+          left--;
+          continue;
+        }
+        const next = { name, up: step };
+        const hidden = secret || secretName(name, SECRET_FIELDS);
+        const inner = child(all, name);
+        if (!walk(value, below, inner, next, level + 1, nested + 1, undefined, hidden, report)) {
+          fits = false;
+        }
+      }
+    } else if (got === 'array') {
+      for (const [i, value] of (at as unknown[]).entries()) {
+        if (done()) break;
+        const below = item(of, i);
+        if (!below.nodes.length && !below.never) continue;
+        const next = { name: undefined, up: step };
+        const inner = item(all, i);
+        if (!walk(value, below, inner, next, level + 1, nested + 1, undefined, secret, report)) {
+          fits = false;
+        }
+      }
+    }
+    for (const list of of.choices) {
+      if (done()) break;
+      // What is described around a branch isn't one of its additional fields.
+      const around = known ?? (of.properties.size ? of.properties : undefined);
+      const fitsOne = list.some(branch =>
+        walk(at, one(branch), all, step, level, nested + 1, around, secret, false),
+      );
+      // With nothing left, a branch wasn't really tried.
+      if (!fitsOne && left > 0) {
+        problem(step, () => {
+          const tried = list.slice(0, 10).map(b => refName(b) ?? typeName(spec, b));
+          const more = list.length > tried.length ? ', …' : '';
+          return `fits none of: ${show(tried.join(', '))}${more}`;
+        });
+      }
+    }
+    return fits;
+  };
+
+  const all = expand(spec, [schema], true);
+  let toSee = MAX_COMPARED;
+  /**
+   * The fields that nothing describes: each is judged once, against every
+   * schema and branch that could. It has its own bounds, as large.
+   */
+  const describe = () => {
+    const visit = (at: unknown, all: Expanded, step: Step | undefined, level: number) => {
+      if (level > MAX_COMPARED_LEVELS) deep = true;
+      if (level > MAX_COMPARED_LEVELS || toSee-- <= 0) return;
+      if (Array.isArray(at)) {
+        for (const [i, value] of at.entries()) {
+          visit(value, item(all, i), { name: undefined, up: step }, level + 1);
+        }
+      } else if (typeOf(at) === 'object') {
+        for (const [name, value] of Object.entries(at as object)) {
+          const next = { name, up: step };
+          const known = all.properties.has(name) || all.additional.length;
+          if (!known && (all.properties.size || all.closed) && !all.open)
+            add(next, "isn't described");
+          visit(value, child(all, name), next, level + 1);
+        }
+      }
+    };
+    visit(value, all, undefined, 0);
+  };
+
+  walk(value, one(schema), all, undefined, 0, 0, undefined, false, true);
+  describe();
+  const notes = [
+    ...(left <= 0 || toSee < 0
+      ? [`Stopped after ${MAX_COMPARED.toLocaleString('en-US')} values: there may be more.`]
+      : []),
+    ...(deep ? [`Not compared below ${MAX_COMPARED_LEVELS} levels.`] : []),
+    ...(unlisted ? [`Only the first ${MAX_PROBLEMS} differences are listed.`] : []),
+  ];
+  return { rows: [...problems.values()], notes };
+}
+
+/** The operation of each reply that `call` and `cases` made. */
+const operationOf = new WeakMap<Reply, string>();
+
 /** Whether a request body, as it is sent, holds a credential. */
-function holdsSecret(body: unknown): boolean {
+function holdsSecret(body: unknown, names = SECRET_PARAMS): boolean {
   if (tag(body) === 'String' || tag(body) === 'URLSearchParams') {
-    return credentials(String(body), SECRET_PARAMS, true).length > 0;
+    return credentials(String(body), names, true).length > 0;
   }
   const todo: unknown[] = [body];
   const seen = new Set<object>();
@@ -1941,11 +2734,724 @@ function holdsSecret(body: unknown): boolean {
         ? [...(value as FormData)]
         : partsOf(value).pairs(partsOf(value).count);
     for (const [name, child] of pairs) {
-      if (typeof name === 'string' && child != null && secretName(name, SECRET_PARAMS)) return true;
+      if (typeof name === 'string' && child != null && secretName(name, names)) return true;
       todo.push(child);
     }
   }
   return false;
+}
+
+/* -------------------------------------------------------------------- form */
+
+/**
+ * The view of the form's widget, as source: anywidget runs it in the browser.
+ * Text goes in as text. Only the reply's card, which this module escaped, is
+ * set as HTML. What is typed goes to the kernel in a message, never into the
+ * model's state, which the notebook saves.
+ */
+const FORM_VIEW = `export default {
+  render({ model, el }) {
+    const doc = el.ownerDocument;
+    const make = (tag, text, name) => {
+      const node = doc.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (name) node.className = name;
+      return node;
+    };
+    const id = 'gm-probe-' + Math.random().toString(36).slice(2, 8);
+    const root = make('div', undefined, 'gm-probe-form');
+    // JupyterLab's shortcuts leave the keys in here alone.
+    root.setAttribute('data-lm-suppress-shortcuts', 'true');
+    const title = make('div');
+    title.append(make('span', model.get('method'), 'm'), ' ', make('code', model.get('path')));
+    const form = make('form');
+    const inputs = [];
+    const add = (input, label, about) => {
+      const row = make('div', undefined, 'field');
+      input.id = id + '-' + form.childElementCount;
+      const name = make('label', label);
+      name.htmlFor = input.id;
+      row.append(name, input);
+      if (about) {
+        const small = make('small', about, 'dim');
+        small.id = input.id + '-about';
+        input.setAttribute('aria-describedby', small.id);
+        row.append(small);
+      }
+      form.append(row);
+      return input;
+    };
+    (model.get('fields') || []).forEach((field) => {
+      const input = make(field.choices ? 'select' : 'input');
+      if (field.choices) {
+        ['', ...field.choices].forEach((choice) => {
+          const option = make('option', choice || (field.set ? 'set in the notebook' : ''));
+          option.value = choice;
+          input.append(option);
+        });
+      } else {
+        input.type = field.secret ? 'password' : 'text';
+        input.placeholder = field.set ? 'set in the notebook' : field.type;
+        input.spellcheck = false;
+      }
+      input.setAttribute('autocomplete', 'off');
+      input.value = field.value;
+      input.required = field.required && !field.set;
+      inputs.push(add(input, field.name + (field.required ? ' *' : ''), field.about));
+    });
+    const body = model.get('body');
+    let area;
+    if (body && body.mode !== 'binary') {
+      area = make('textarea');
+      area.rows = 6;
+      area.spellcheck = false;
+      area.placeholder = body.set ? body.hint || 'set in the notebook' : '';
+      area.value = body.value;
+      area.required = body.required && !body.set;
+      add(area, 'Body (' + body.type + ')' + (body.required ? ' *' : ''),
+        body.set ? 'Leave it blank to send the body set in the notebook.' : '');
+    } else if (body) {
+      form.append(make('div', 'The body is ' + body.type + ': use call to send one.', 'dim'));
+    }
+    const button = make('button', 'Send');
+    button.type = 'submit';
+    form.append(button);
+    const status = make('div');
+    status.setAttribute('aria-live', 'polite');
+    const card = make('div');
+    root.append(title, form, status, card);
+    el.append(root);
+
+    let timer;
+    const ready = () => {
+      clearTimeout(timer);
+      button.disabled = false;
+      button.textContent = 'Send';
+    };
+    const show = () => {
+      const answer = model.get('answer') || {};
+      card.innerHTML = answer.html || '';
+      const said = card.querySelector('.ok, .bad');
+      status.textContent = answer.error || (answer.html ? 'Answer: ' + (said ? said.textContent : 'received') : '');
+      status.className = answer.error ? 'bad' : 'dim';
+      ready();
+    };
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = 'Sending…';
+      status.textContent = '';
+      model.send({
+        type: 'send',
+        seen: (model.get('answer') || {}).count,
+        values: inputs.map((input) => input.value),
+        body: area ? area.value : '',
+      });
+      timer = setTimeout(() => {
+        ready();
+        status.className = 'dim';
+        status.textContent = 'No answer yet: the kernel may be busy or stopped.';
+      }, 10000);
+    });
+    // JupyterLab stops the browser's own submit on Enter.
+    form.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing || event.target.tagName !== 'INPUT') return;
+      event.preventDefault();
+      form.requestSubmit();
+    });
+    model.on('change:answer', show);
+    show();
+    return () => {
+      clearTimeout(timer);
+      model.off('change:answer', show);
+    };
+  },
+};
+`;
+
+/** The card's look. The answer's card brings its own styles. */
+const FORM_CSS = `.gm-probe-form{font:13px/1.5 system-ui,sans-serif;max-width:860px;min-width:0}
+.gm-probe-form .m{font-weight:700}.gm-probe-form .dim{opacity:.7}.gm-probe-form .bad{color:#c0392b;font-weight:700}
+.gm-probe-form .field{margin:8px 0}.gm-probe-form label{display:block;font-weight:600}
+.gm-probe-form small{display:block;overflow-wrap:anywhere}.gm-probe-form code{overflow-wrap:anywhere}
+.gm-probe-form input,.gm-probe-form select,.gm-probe-form textarea{box-sizing:border-box;width:100%;max-width:520px;font:inherit;color:inherit;background:transparent;border:1px solid #8888;border-radius:6px;padding:4px 8px}
+.gm-probe-form textarea{font:12px/1.5 ui-monospace,Menlo,monospace;max-width:100%}
+.gm-probe-form option{color:CanvasText;background:Canvas}
+.gm-probe-form button{font:inherit;color:inherit;background:#8882;border:1px solid #8888;border-radius:6px;padding:4px 16px;margin:4px 0;cursor:pointer}
+.gm-probe-form button:disabled{opacity:.6;cursor:default}`;
+
+/** A field as the form shows it. All of it is saved in the notebook. */
+interface FormField {
+  name: string;
+  in: string;
+  type: string;
+  required: boolean;
+  about: string;
+  choices?: string[];
+  /** The choices for each item of a list. */
+  itemChoices?: string[];
+  /** A credential: typed unseen. */
+  secret: boolean;
+  /** The kernel holds a starting value that is not shown. */
+  set: boolean;
+  /** The starting value, when it is shown. */
+  value: string;
+}
+
+interface FormBody {
+  type: string;
+  mode: 'json' | 'form' | 'text' | 'binary';
+  required: boolean;
+  value: string;
+  set: boolean;
+  /** A body that is not shown, with its secrets masked. */
+  hint: string;
+}
+
+/** How a typed value becomes the call's. */
+interface Typed {
+  name: string;
+  in: string;
+  kind: 'text' | 'array' | 'object' | 'json' | 'bearer' | 'basic';
+}
+
+interface FormParts {
+  method: string;
+  path: string;
+  fields: FormField[];
+  typed: Typed[];
+  body: FormBody | undefined;
+  /** A starting body that is form data as text: see `formPairs`. */
+  pairs: URLSearchParams | undefined;
+}
+
+/** Names of the client's headers that a call leaves out. */
+const OMIT = Symbol('omit');
+type FormOptions = CallOptions & { [OMIT]?: string[] };
+
+/** A text area gives `\n` for every line end. */
+const lines = (text: string) => text.replace(/\r\n?/g, '\n');
+
+/** Whether a text is a JSON object or list. */
+const isDocument = (text: string) => {
+  const value = attempt(() => JSON.parse(text) as unknown);
+  return isObject(value) || Array.isArray(value);
+};
+
+/** A JSON number as its sign, digits and power of ten, to compare two spellings. */
+function decimal(text: string): string {
+  const [, sign = '', whole = '', part = '', power = '0'] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(text) ?? [];
+  const digits = (whole + part).replace(/^0+/, '');
+  let end = digits.length;
+  while (end && digits[end - 1] === '0') end--;
+  if (!end) return '0';
+  return `${sign}${digits.slice(0, end)}e${Number(power) - part.length + digits.length - end}`;
+}
+
+/** Whether a JSON text has a number that parsing it would change. */
+function losesNumber(json: string): boolean {
+  const tokens = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  for (const [token] of json.matchAll(tokens)) {
+    if (token[0] !== '"' && decimal(token) !== decimal(String(Number(token)))) return true;
+  }
+  return false;
+}
+
+const inexact = (what: string) =>
+  new Error(`${what} has a number that can't be kept exactly: write it as a text, in quotes`);
+
+/** Form data as an object, a repeated name as a list. */
+function pairsObject(pairs: URLSearchParams): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  for (const [name, value] of pairs) {
+    put(out, name, Object.hasOwn(out, name) ? [out[name]!, value].flat() : value);
+  }
+  return out;
+}
+
+/** The object in a form's text area, as form data. */
+function objectPairs(fields: Record<string, unknown>): URLSearchParams {
+  const pairs = new URLSearchParams();
+  for (const [name, value] of Object.entries(fields)) {
+    for (const v of [value].flat()) {
+      if (v !== undefined && v !== null) pairs.append(name, asText(v));
+    }
+  }
+  return pairs;
+}
+
+/** The call that the typed values make, over the starting options. */
+function typedCall(
+  parts: FormParts,
+  start: CallOptions,
+  values: unknown[],
+  body: string,
+  contentType: boolean,
+): FormOptions {
+  const path: Record<string, unknown> = { ...start.path };
+  const query: Record<string, unknown> = { ...start.query };
+  const headers = new Map<string, [string, string]>(
+    headerEntries(start.headers).map(([k, v]) => [k.toLowerCase(), [k, v]]),
+  );
+  const omit: string[] = [];
+  parts.typed.forEach(({ name, in: at, kind }, i) => {
+    const field = parts.fields[i]!;
+    const text = typeof values[i] === 'string' ? (values[i] as string) : '';
+    // Unchanged, or blank over a hidden one: the value given in the notebook.
+    if (!field.set && field.value !== '' && text === field.value) return;
+    const blank = !text.trim();
+    if (blank && field.set) return;
+    let value: unknown = blank ? undefined : text;
+    const bad = () => new Error(`${at}.${show(name)} is not valid JSON`);
+    if (!blank && kind === 'array') {
+      const items = text
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean);
+      value = items.length ? items : undefined;
+    } else if (!blank && (kind === 'object' || kind === 'json')) {
+      const parsed = attempt(() => ({ json: JSON.parse(text) as unknown }));
+      if (!parsed) throw bad();
+      // A header goes as it is typed, so nothing of it is lost.
+      if (at !== 'header' && losesNumber(text)) throw inexact(`${at}.${show(name)}`);
+      value = at === 'header' ? text : parsed.json;
+    } else if (!blank && kind === 'bearer') {
+      // A scheme has a token after it: a token with a space behind it is not one.
+      const token = text.trim();
+      value = /^[A-Za-z][\w-]*\s+\S/.test(token) ? token : `Bearer ${token}`;
+    } else if (!blank && kind === 'basic') {
+      // A password may end in a space: only a whole header is trimmed.
+      value = /^\s*basic\s+\S/i.test(text)
+        ? text.trim()
+        : `Basic ${base64(new TextEncoder().encode(text))}`;
+    }
+    if (at === 'header') {
+      headers.delete(name.toLowerCase());
+      if (value === undefined) omit.push(name.toLowerCase());
+      else headers.set(name.toLowerCase(), [name, value as string]);
+    } else {
+      const into = at === 'path' ? path : query;
+      if (value === undefined) delete into[name];
+      else put(into, name, value);
+    }
+  });
+
+  let sent = start.body;
+  const area = parts.body;
+  const unchanged = area && !area.set && area.value !== '' && lines(body) === lines(area.value);
+  const kept = unchanged || (area?.set && !body.trim());
+  // Form data given as text goes as a form, not as `text/plain`.
+  if (parts.pairs && kept) sent = new URLSearchParams(parts.pairs);
+  if (area && area.mode !== 'binary' && !kept) {
+    if (!body.trim()) sent = undefined;
+    else if (area.mode === 'text') sent = body;
+    else {
+      const parsed = attempt(() => ({ json: JSON.parse(body) as unknown }));
+      if (!parsed) throw new Error('the body is not valid JSON');
+      if (area.mode === 'form' && !isObject(parsed.json)) {
+        throw new Error('the body must be a JSON object');
+      }
+      if (area.mode === 'form' && losesNumber(body)) throw inexact('the body');
+      // As typed, so that a large number keeps its digits.
+      sent = area.mode === 'json' ? body : parsed.json;
+      if (parts.pairs) sent = objectPairs(parsed.json as Record<string, unknown>);
+    }
+  }
+  // A text, typed or kept, has no type of its own: give it the one the form names.
+  const typeless = !contentType && !headers.has('content-type');
+  if (area && area.mode !== 'binary' && typeof sent === 'string' && typeless) {
+    const anything = mediaType(area.type) === '*/*' && isDocument(sent);
+    const fallback = area.mode === 'json' || anything ? 'application/json' : '';
+    // A text can't be named multipart: only its writer knows the boundary.
+    const named = mediaType(area.type) === MULTIPART ? '' : area.type;
+    const type = area.type.includes('*') ? fallback : named;
+    if (type) headers.set('content-type', ['content-type', type]);
+  }
+  return {
+    path,
+    query,
+    headers: Object.fromEntries(headers.values()),
+    body: sent,
+    [OMIT]: omit,
+  };
+}
+
+interface Widget {
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
+  on(event: 'msg:custom', listener: (content: unknown) => Promise<void>): void;
+}
+
+type MakeWidget = (options: { esm: string; css: string; state: object }) => Widget;
+
+const WIDGET_VIEW = 'application/vnd.jupyter.widget-view+json';
+
+/** A form that sends one operation: see `Api.form`. */
+export class Form {
+  readonly #describe: () => FormParts;
+  readonly #send: (parts: FormParts, values: unknown[], body: string) => Promise<Reply>;
+  readonly #name: string;
+  #parts: FormParts | undefined;
+  #widget: Widget | undefined;
+  #reply: Reply | undefined;
+  #sending = false;
+
+  constructor(
+    name: string,
+    describe: () => FormParts,
+    send: (parts: FormParts, values: unknown[], body: string) => Promise<Reply>,
+  ) {
+    this.#name = name;
+    this.#describe = describe;
+    this.#send = send;
+  }
+
+  /** The reply to the last Send that got one. */
+  get reply(): Reply | undefined {
+    return this.#reply;
+  }
+
+  toJSON() {
+    return { operation: scrub(this.#name), reply: this.#reply?.toJSON() };
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')]() {
+    return this.toJSON();
+  }
+
+  [Symbol.for('Deno.customInspect')](
+    inspect: (value: unknown, options?: unknown) => string,
+    options?: unknown,
+  ) {
+    return inspect(this.toJSON(), options);
+  }
+
+  [DISPLAY]() {
+    const parts = (this.#parts ??= this.#describe());
+    // Another kernel may have no widgets, or none that works.
+    const view = attempt(() => {
+      const widget = (this.#widget ??= this.#make(parts)) as unknown as
+        { [DISPLAY](): Record<string, unknown> } | undefined;
+      return widget?.[DISPLAY]()[WIDGET_VIEW];
+    });
+    const still = bundle(
+      this.#still(
+        parts,
+        view === undefined
+          ? "This kernel can't show the form: use call."
+          : 'A form to send this request: open the notebook to use it.',
+      ),
+    );
+    return view === undefined ? still : { [WIDGET_VIEW]: view, ...still };
+  }
+
+  #make(parts: FormParts): Widget | undefined {
+    const { jupyter } = globalThis as { jupyter?: { widget?: MakeWidget } };
+    const widget = jupyter?.widget?.({
+      esm: FORM_VIEW,
+      css: FORM_CSS,
+      state: {
+        method: parts.method,
+        path: show(parts.path),
+        fields: parts.fields,
+        body: parts.body ?? null,
+        answer: { count: 0 },
+      },
+    });
+    widget?.on('msg:custom', content => this.#receive(widget, content));
+    return widget;
+  }
+
+  /** A Send from a view. It never throws: an error is the form's answer. */
+  async #receive(widget: Widget, content: unknown): Promise<void> {
+    try {
+      const { type, seen, values, body } = content as Record<string, unknown>;
+      const { count } = widget.get('answer') as { count: number };
+      // One at a time. A Send made before the last answer arrived is one that
+      // waited in the kernel's queue behind it.
+      if (type !== 'send' || this.#sending || seen !== count) return;
+      this.#sending = true;
+      let answer: { html: string } | { error: string };
+      try {
+        const reply = await this.#send(
+          this.#parts!,
+          listOf(values),
+          typeof body === 'string' ? body : '',
+        );
+        this.#reply = reply;
+        answer = { html: reply[DISPLAY]()['text/html'] };
+      } catch (error) {
+        answer = { error: reasonOf(error, 'the call failed') };
+      } finally {
+        this.#sending = false;
+      }
+      widget.set('answer', { ...answer, count: count + 1 });
+    } catch {
+      // A message that is not the view's, or a closed widget: nothing to show.
+    }
+  }
+
+  /** What shows with no kernel, as on a published page. */
+  #still(parts: FormParts, note: string): Output {
+    const { method, fields, body } = parts;
+    const path = show(parts.path);
+    const out = table(
+      ['Name', 'In', 'Type', 'Required', 'Choices', 'Value'],
+      fields.map(f => [
+        f.name,
+        f.in,
+        f.type,
+        f.required ? 'yes' : '',
+        cut((f.choices ?? f.itemChoices ?? []).join(', ')),
+        f.set ? MASK : show(f.value),
+      ]),
+    );
+    const html = [
+      `<div><span class="m">${method}</span> <code>${esc(path)}</code></div>`,
+      out.html,
+    ];
+    const text = [`${method} ${path}`, out.text];
+    if (body) {
+      const title = `Body (${body.type}${body.required ? ', required' : ''})`;
+      const value = cut(scrub(body.set ? body.hint || MASK : body.value), MAX_RAW);
+      html.push(value ? fold(title, `<pre>${esc(value)}</pre>`) : `<div>${esc(title)}</div>`);
+      text.push(value ? `${title}\n${value}` : title);
+    }
+    html.push(`<div class="dim">${esc(note)}</div>`);
+    text.push(note);
+    return { html: html.join(''), text: text.join('\n') };
+  }
+}
+
+/** A credential that the description's security asks for. */
+interface Scheme {
+  name: string;
+  in: 'header' | 'query';
+  kind: 'text' | 'bearer' | 'basic';
+  about: string;
+}
+
+/** The header or query parameter of an `apiKey` scheme. */
+function apiKey(scheme: Json): { name: string; in: 'header' | 'query' } | undefined {
+  if (scheme?.type !== 'apiKey' || (scheme.in !== 'header' && scheme.in !== 'query')) return;
+  // Some descriptions list the caller's name for itself. It is no secret.
+  if (typeof scheme.name !== 'string' || /^user-agent$/i.test(scheme.name)) return;
+  return { name: scheme.name, in: scheme.in };
+}
+
+/**
+ * The names that one client refuses to send to another origin: the built-in
+ * ones and its own description's. Another description's names only hide.
+ */
+interface Keys {
+  headers: Set<string>;
+  params: Set<string>;
+}
+
+/**
+ * LEARN the names a description gives its API keys. A cookie is a credential by
+ * its header already.
+ */
+function learnNames(spec: Json): Keys {
+  const keys: Keys = { headers: new Set(), params: new Set(SECRET_PARAMS) };
+  for (const value of Object.values<Json>(spec.components?.securitySchemes ?? {})) {
+    const key = apiKey(resolve(spec, value));
+    if (!key) continue;
+    const name = plainName(key.name);
+    (key.in === 'header' ? namedHeaders : namedQuery).add(name);
+    (key.in === 'header' ? keys.headers : keys.params).add(name);
+  }
+  // What was found in a text depends on the names.
+  last = undefined;
+  return keys;
+}
+
+/** One for each header or query parameter that the security schemes use. */
+function schemesOf(spec: Json, def: Json): Scheme[] {
+  const found = new Map<string, Scheme>();
+  for (const requirement of listOf(def.security ?? spec.security)) {
+    for (const key of Object.keys(isObject(requirement) ? requirement : {})) {
+      const scheme = resolve(spec, spec.components?.securitySchemes?.[key]);
+      const type = str(scheme?.type);
+      const http = type === 'http' ? str(scheme.scheme).toLowerCase() : '';
+      let made: Omit<Scheme, 'about'> | undefined;
+      if (http === 'bearer' || type === 'oauth2' || type === 'openIdConnect') {
+        made = { name: 'Authorization', in: 'header', kind: 'bearer' };
+      } else if (http === 'basic') {
+        made = { name: 'Authorization', in: 'header', kind: 'basic' };
+      } else {
+        const key = apiKey(scheme);
+        if (key) made = { ...key, kind: 'text' };
+      }
+      if (!made) continue;
+      const at = `${made.in} ${made.in === 'header' ? made.name.toLowerCase() : made.name}`;
+      const known = found.get(at);
+      // A token wins over a password for the one header.
+      if (!known || made.kind === 'bearer') {
+        found.set(at, { ...made, about: str(scheme.description ?? '') });
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/** Whether a scheme's credential goes in this parameter or header. */
+const isScheme = (s: Scheme, at: string, name: string) =>
+  s.in === at && (at === 'header' ? s.name.toLowerCase() === name.toLowerCase() : s.name === name);
+
+/**
+ * A schema, or what the other branch of its `anyOf` or `oneOf` says when one of
+ * two is `null`: a list or a choice that may be left empty.
+ */
+function notNull(spec: Json, schema: Json): Json {
+  let flat = flatten(spec, schema);
+  for (let i = 0; i < 4; i++) {
+    const { anyOf, oneOf, ...rest } = flat;
+    const branches = [oneOf, anyOf].find(Array.isArray) as Json[] | undefined;
+    if (branches?.length !== 2) break;
+    const others = branches.map(b => flatten(spec, b)).filter(b => b.type !== 'null');
+    if (others.length !== 1) break;
+    flat = { ...others[0], ...rest };
+  }
+  return flat;
+}
+
+/** A schema's one type that is not `null`, listed or told by its keywords; else `''`. */
+function onlyType(schema: Json): string {
+  const types = [schema.type].flat().filter(t => typeof t === 'string' && t !== 'null');
+  if (types.length) return types.length === 1 ? (types[0] as string) : '';
+  return schema.items ? 'array' : schema.properties ? 'object' : '';
+}
+
+/** Whether a list's item would not survive being split at commas. */
+function needsJson(item: unknown): boolean {
+  const json = asJson(item);
+  return typeof json === 'string' ? json.includes(',') : typeof json === 'object' && json !== null;
+}
+
+/** The values of an `enum` or `const` as choices: none empty, hidden or `null`. */
+const choiceTexts = (listed: unknown[]) =>
+  listed
+    .filter(v => v !== null)
+    .map(v => asText(v))
+    .filter(v => v !== '' && scrub(v) === v);
+
+/** Whether a body has a file or bytes, or anything else that a text would lose. */
+function holdsBytes(body: unknown): boolean {
+  const todo: unknown[] = [body];
+  const seen = new Set<object>();
+  while (todo.length) {
+    const at = todo.pop();
+    if (typeof at !== 'object' || at === null || seen.has(at)) continue;
+    seen.add(at);
+    // Before `toJSON`, which a Node `Buffer` has.
+    if (tag(at) !== 'String' && isRaw(at)) return true;
+    const value = asJson(at);
+    if (typeof value !== 'object' || value === null) continue;
+    const { count, pairs } = partsOf(value);
+    for (const [, child] of pairs(count)) todo.push(child);
+  }
+  return false;
+}
+
+/**
+ * A starting body that is form data already: `URLSearchParams`, or a text for a
+ * form, by the content type given or else the types listed.
+ */
+function formPairs(
+  request: Json,
+  start: unknown,
+  given: string | undefined,
+): URLSearchParams | undefined {
+  if (tag(start) === 'URLSearchParams') return start as URLSearchParams;
+  if (typeof start !== 'string') return;
+  const listed = Object.keys(request?.content ?? {}).some(t => mediaType(t) === FORM);
+  const form =
+    given === undefined
+      ? listed && formLike(start) && !/^\s*[[{]/.test(start)
+      : mediaType(given) === FORM;
+  return form ? new URLSearchParams(start) : undefined;
+}
+
+/** The text area of a request body, with what may be shown of its start. */
+function formBody(request: Json, start: unknown, given: string | undefined): FormBody | undefined {
+  const types = Object.keys(request?.content ?? {});
+  if (!types.length) return undefined;
+  const pairs = formPairs(request, start, given);
+  const json = types.find(t => mediaType(t) === 'application/json') ?? types.find(isJsonType);
+  const form =
+    types.find(t => mediaType(t) === FORM) ?? types.find(t => mediaType(t) === MULTIPART);
+  const plain = types.find(t => mediaType(t).includes('*') || TEXT_TYPES.test(mediaType(t)));
+  let mode: FormBody['mode'] = json ? 'json' : form ? 'form' : plain ? 'text' : 'binary';
+  let type = json ?? form ?? plain ?? types[0]!;
+  // A content type given goes with the call, whatever is listed.
+  if (given !== undefined) {
+    const media = mediaType(given);
+    type = given;
+    mode = isJsonType(given)
+      ? 'json'
+      : media === FORM || media === MULTIPART
+        ? 'form'
+        : TEXT_TYPES.test(media)
+          ? 'text'
+          : 'binary';
+  } else if (pairs) {
+    mode = 'form';
+    type = types.find(t => mediaType(t) === FORM) ?? FORM;
+  }
+  const body: FormBody = {
+    type: show(type),
+    mode,
+    required: request.required === true,
+    value: '',
+    set: false,
+    hint: '',
+  };
+  if (start === undefined || start === null || mode === 'binary') return body;
+  body.set = true;
+  const unshown = "set in the notebook: it can't be shown as text";
+  if (pairs) {
+    const fields = pairsObject(pairs);
+    const masked: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(fields)) {
+      const hidden = secretName(name, SECRET_PARAMS)
+        ? MASK
+        : [value].flat().map(v => hideText(v, SECRET_PARAMS));
+      put(masked, name, Array.isArray(hidden) && !Array.isArray(value) ? hidden[0] : hidden);
+    }
+    const value = JSON.stringify(fields, null, 2);
+    const shown = JSON.stringify(masked, null, 2);
+    const text = String(start);
+    if (shown !== value) body.hint = cut(shown, MAX_RAW);
+    else if (!holdsSecret(pairs) && hideText(text, SECRET_PARAMS, true) === text) {
+      body.set = false;
+      body.value = value;
+    }
+    return body;
+  }
+  // What has no text of its own is sent as it is.
+  if (tag(start) !== 'String' && holdsBytes(start)) {
+    body.hint = unshown;
+    return body;
+  }
+  const value = attempt(() =>
+    isRaw(start) ? String(start) : JSON.stringify(JSON.parse(jsonBody(start)) as unknown, null, 2),
+  );
+  if (value === undefined) {
+    body.hint = unshown;
+    return body;
+  }
+  const masked = isRaw(start)
+    ? hideText(value, SECRET_PARAMS, mode === 'form' || formLike(value))
+    : JSON.stringify(clean(JSON.parse(value), SECRET_PARAMS), null, 2);
+  if (masked !== value) body.hint = cut(masked, MAX_RAW);
+  else if (!holdsSecret(start)) {
+    body.set = false;
+    body.value = value;
+  }
+  return body;
 }
 
 /** A client made from an OpenAPI description: see `openApi`. */
@@ -1955,6 +3461,8 @@ export class Api {
   /** Where calls go, as it may be shown. */
   readonly base: string;
   readonly #options: ApiOptions;
+  /** By `METHOD /path`. */
+  readonly #calls = new Map<string, { called: number; statuses: Set<number> }>();
 
   constructor(options: ApiOptions) {
     this.#options = options;
@@ -2030,7 +3538,12 @@ export class Api {
 
   /** Rows for `jupyter.table`, filtered by part of a text or a RegExp. */
   operations(find?: string | RegExp): Operation[] {
-    const rows: Operation[] = [];
+    return this.#listed(find).map(([, row]) => row);
+  }
+
+  /** The operations `find` matches, each with its `METHOD /path` as written. */
+  #listed(find?: string | RegExp): [string, Operation][] {
+    const rows: [string, Operation][] = [];
     for (const [method, path, , def] of this.#all()) {
       const operation = scrub(`${method.toUpperCase()} ${path}`);
       const first = typeof def.description === 'string' ? def.description.split('\n')[0] : '';
@@ -2038,7 +3551,8 @@ export class Api {
       const text = `${operation} ${about} ${scrub(str(def.operationId ?? ''))}`;
       if (typeof find === 'string' && !text.toLowerCase().includes(find.toLowerCase())) continue;
       if (find !== undefined && typeof find !== 'string' && text.search(find) < 0) continue;
-      rows.push({ operation, about, deprecated: def.deprecated === true });
+      const row = { operation, about, deprecated: def.deprecated === true };
+      rows.push([`${method.toUpperCase()} ${path}`, row]);
     }
     return rows;
   }
@@ -2125,25 +3639,348 @@ export class Api {
 
   /** Calls one operation by its parameters. */
   async call(op: string, options: CallOptions = {}): Promise<Reply> {
-    const { method, path, item, def, params } = this.#find(op);
-    const { spec, headers: own, base: chosen, origin } = this.#options;
+    const found = this.#find(op);
+    const { url, init } = this.#request(found, options, false);
+    return this.#record(found, await fetch(url, init));
+  }
+
+  /**
+   * Calls one operation once for each case, in order. What an API says to a
+   * missing query parameter, header or body is worth reading, so a case sends
+   * what it has.
+   */
+  async cases(op: string, cases: Record<string, CallOptions>): Promise<Cases> {
+    const found = this.#find(op);
+    const operation = `${found.method} ${found.path}`;
+    const signal = kernelSignal();
+    // All are made before any is sent, so that a missing path parameter, a
+    // credential for another origin, or a header or body that can't be sent
+    // sends nothing.
+    const made = Object.entries(cases).map(([name, options]) => {
+      try {
+        const request = this.#request(found, options, true);
+        sendable(headerEntries(request.init.headers));
+        return { name, options, ...request };
+      } catch (error) {
+        const failed = error as Error;
+        failed.message = scrub(`${failed.message} (case ${show(name)})`);
+        throw failed;
+      }
+    });
+    const answers: { reply?: Reply; reason?: string }[] = [];
+    for (const { url, init } of made) {
+      const signals = [init.signal, signal].filter(s => !!s);
+      try {
+        const both = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+        const reply = await fetch(url, { ...init, signal: both });
+        answers.push({ reply: this.#record(found, reply) });
+      } catch (error) {
+        // An interrupt stops all the cases. A case's own signal fails that one.
+        const cell = kernelSignal();
+        if (cell?.aborted) throw cell.reason;
+        const own = init.signal?.aborted && error === init.signal.reason;
+        const reason = own
+          ? reasonOf(error, 'aborted')
+          : error instanceof Error
+            ? unanswered.get(error)
+            : undefined;
+        if (reason === undefined) throw error;
+        answers.push({ reason });
+      }
+    }
+    const replies: Record<string, Reply> = {};
+    // Made last: an answer may tell what to hide in an earlier case.
+    const rows = made.map(({ name, options, init }, i): Case => {
+      const { reply, reason } = answers[i]!;
+      if (reply) put(replies, name, reply);
+      const type = new Map(
+        (init.headers as [string, string][]).map(([k, v]) => [k.toLowerCase(), v]),
+      ).get('content-type');
+      return {
+        case: show(name),
+        sent: sentOf(options, init.body, type),
+        status: reply?.status ?? 'failed',
+        says: reply ? saysOf(reply) : cut(oneLine(scrub(reason!))),
+        ms: reply?.ms ?? null,
+      };
+    });
+    return new Cases(operation, rows, replies);
+  }
+
+  /**
+   * Where an answer and the description disagree. `op` is needed for a reply
+   * that `call` or `cases` didn't make.
+   */
+  differences(reply: Reply, op?: string): Differences {
+    const route = op ?? operationOf.get(reply);
+    if (route === undefined) {
+      throw new Error(
+        'probe.openApi: differences needs the operation of this reply: differences(reply, "GET /path")',
+      );
+    }
+    const { def } = this.#find(route);
+    const { spec } = this.#options;
+    const { status } = reply;
+    const answers: Json = def.responses ?? {};
+    const key = [String(status), `${String(status)[0]}XX`, 'default'].find(k =>
+      Object.hasOwn(answers, k),
+    );
+    const one = (at: string, problem: string, title: string) =>
+      new Differences([{ at, problem, count: 1 }], `1 difference (${title})`);
+    if (key === undefined) {
+      return one('status', `${status} isn't in the description`, String(status));
+    }
+    const answer = resolve(spec, answers[key]);
+    const mime = mediaType(reply.header('content-type') ?? '');
+    const compared = `${status}, ${show(mime || 'no content type')}`;
+    const none = (why: string) => new Differences([], `${why} (${compared})`);
+    if (reply.data === null && !reply.bytes) return none('No body to compare');
+    const content = Object.entries<Json>(isObject(answer?.content) ? answer.content : {});
+    if (!content.length) return none('No schema to compare with');
+    // Of those with its type, the one with the most parameters that the answer
+    // has all of: the bare type has none.
+    const params = mediaParams(reply.header('content-type') ?? '');
+    const same = content.filter(([name]) => mediaType(name) === mime);
+    const fitting = same
+      .filter(([name]) => mediaParams(name).every(p => params.includes(p)))
+      .sort((a, b) => mediaParams(b[0]).length - mediaParams(a[0]).length);
+    const listed =
+      fitting[0] ??
+      same[0] ??
+      [`${mime.split('/')[0]}/*`, '*/*']
+        .map(type => content.find(([name]) => mediaType(name) === type))
+        .find(Boolean);
+    if (!listed) {
+      const types = show(content.map(([name]) => name).join(', '));
+      return one(
+        'content-type',
+        `${show(mime || 'no content type')} isn't listed (${types})`,
+        compared,
+      );
+    }
+    const schema = listed[1]?.schema;
+    // An empty schema says nothing.
+    const says = isObject(schema) && Object.keys(schema).length > 0;
+    const unresolved = says && resolve(spec, schema)?.$unresolved !== undefined;
+    if (!says || unresolved || !isJsonType(mime)) return none('No schema to compare with');
+    if (unparsed.has(reply)) {
+      return one('body', "isn't JSON, though its content type says it is", compared);
+    }
+    const { rows, notes } = compare(spec, reply.data, schema);
+    const title = rows.length
+      ? plural(rows.length, 'difference')
+      : notes.length
+        ? 'No differences found'
+        : 'No differences';
+    return new Differences(rows, `${title} (${compared})`, notes);
+  }
+
+  /** Which operations were called through this client, those first. */
+  coverage(find?: string | RegExp): Coverage {
+    const rows = this.#listed(find).map(([route, { operation }]): Covered => {
+      const made = this.#calls.get(route);
+      const statuses = [...(made?.statuses ?? [])].sort((a, b) => a - b).join(', ');
+      return { operation, called: made?.called ?? 0, statuses };
+    });
+    return new Coverage(rows.sort((a, b) => Number(b.called > 0) - Number(a.called > 0)));
+  }
+
+  /** Counts an answered call, and remembers what it was a call of. */
+  #record({ method, path }: Found, reply: Reply): Reply {
+    const route = `${method} ${path}`;
+    const made = this.#calls.get(route) ?? { called: 0, statuses: new Set<number>() };
+    made.called++;
+    made.statuses.add(reply.status);
+    this.#calls.set(route, made);
+    operationOf.set(reply, route);
+    return reply;
+  }
+
+  /**
+   * LEARN from what a call carries, but for its body: the headers to send,
+   * the parameters, and the names of those that are credentials.
+   */
+  #learnCall(options: FormOptions) {
+    const { headers: own, keys } = this.#options;
     const given = { path: options.path ?? {}, query: options.query ?? {} };
     const headers = new Map<string, [string, string]>();
     for (const [name, value] of [...own, ...headerEntries(options.headers)]) {
       learnHeader(name, value, true);
       headers.set(name.toLowerCase(), [name, value]);
     }
+    for (const name of options[OMIT] ?? []) headers.delete(name);
 
-    const sensitive = [...headers.values()].map(([name]) => name).filter(sensitiveHeader);
-    for (const [name, value] of [...Object.entries(given.path), ...Object.entries(given.query)]) {
-      if (value === undefined || value === null) continue;
-      const json = asJson(value);
-      if (secretName(name, SECRET_PARAMS)) {
-        sensitive.push(name);
-        for (const v of [json].flat()) rememberField(name, asText(v), true, true);
-      } else if (typeof json === 'object' && holdsSecret(json)) sensitive.push(name);
-      learn(value, SECRET_PARAMS, true);
+    const sensitive = [...headers.values()]
+      .map(([name]) => name)
+      .filter(name => builtinHeader(name) || keys.headers.has(plainName(name)));
+    for (const values of [given.path, given.query]) {
+      for (const [name, value] of Object.entries(values)) {
+        if (value === undefined || value === null) continue;
+        const json = asJson(value);
+        if (secretName(name, SECRET_PARAMS)) {
+          for (const v of [json].flat()) rememberField(name, asText(v), true, true);
+        }
+        if (
+          secretName(name, keys.params) ||
+          (typeof json === 'object' && holdsSecret(json, keys.params))
+        ) {
+          sensitive.push(name);
+        }
+        learn(value, SECRET_PARAMS, true);
+      }
     }
+    return { given, headers, sensitive };
+  }
+
+  /**
+   * A form that sends one operation from its view. `options` are what the form
+   * starts with; its `signal` is not used.
+   */
+  form(op: string, options: CallOptions = {}): Form {
+    const found = this.#find(op);
+    const { signal: _, ...start } = options;
+    // Learnt before anything is shown, the body as a call reads it.
+    const { headers } = this.#learnCall(start);
+    const given = headers.get('content-type')?.[1];
+    if (start.body !== undefined && start.body !== null) {
+      attempt(() => encodeBody(start.body, new Headers(given ? [['content-type', given]] : [])));
+    }
+    return new Form(
+      `${found.method} ${found.path}`,
+      () => this.#formParts(found, start, headers),
+      (parts, values, body) =>
+        this.call(op, typedCall(parts, start, values, body, given !== undefined)),
+    );
+  }
+
+  /** The fields and the body of a form, with what may be shown of their start. */
+  #formParts(
+    { method, path, def, params }: Found,
+    start: CallOptions,
+    headers: Map<string, [string, string]>,
+  ): FormParts {
+    const { spec } = this.#options;
+    const schemes = schemesOf(spec, def);
+    const fields: FormField[] = [];
+    const typed: Typed[] = [];
+
+    const add = (name: string, at: string, schema: Json, about: unknown, param?: Json) => {
+      const flat = notNull(spec, schema);
+      const only = onlyType(flat);
+      const items = only === 'array' && flat.items ? notNull(spec, flat.items) : {};
+      const scheme = schemes.find(s => isScheme(s, at, name));
+      const secret = at === 'header' ? sensitiveHeader(name) : secretName(name, SECRET_PARAMS);
+      const value =
+        at === 'header'
+          ? headers.get(name.toLowerCase())?.[1]
+          : ownValue(at === 'path' ? start.path : start.query, name);
+      const has = value !== undefined && value !== null;
+      const json = has ? asJson(value) : undefined;
+      // A header's list is one text, its commas and all.
+      const listAsJson =
+        only === 'array' &&
+        (onlyType(items) === 'object' ||
+          (at !== 'header' && has && (Array.isArray(json) ? json : [json]).some(needsJson)));
+      const kind: Typed['kind'] =
+        scheme && scheme.kind !== 'text'
+          ? scheme.kind
+          : listAsJson || Object.keys(param?.content ?? {}).some(isJsonType)
+            ? 'json'
+            : only === 'array' || only === 'object'
+              ? only
+              : 'text';
+      let shown = '';
+      let hidden = has;
+      if (has && !secret) {
+        const text = attempt(() => {
+          // A header goes as its own text.
+          if (kind === 'json' && at !== 'header') return toJson(value);
+          return Array.isArray(json) ? json.map(asText).join(',') : asText(value);
+        });
+        // A one-line input drops line ends.
+        hidden =
+          text === undefined || /[\r\n]/.test(text) || hideText(text, SECRET_PARAMS) !== text;
+        if (!hidden) shown = text!;
+      }
+      let choices: string[] | undefined;
+      const listed: unknown =
+        flat.const !== undefined
+          ? [flat.const]
+          : (flat.enum ?? (only === 'boolean' ? [true, false] : undefined));
+      if (kind === 'text' && Array.isArray(listed)) {
+        choices = choiceTexts(listed);
+        if (shown && !choices.includes(shown)) choices.push(shown);
+      }
+      const of: unknown = items.const !== undefined ? [items.const] : items.enum;
+      const itemChoices = Array.isArray(of) ? choiceTexts(of) : [];
+      fields.push({
+        name: show(name),
+        in: at,
+        type:
+          scheme?.kind === 'bearer'
+            ? 'token'
+            : scheme?.kind === 'basic'
+              ? 'user:password'
+              : show(typeName(spec, flat)),
+        // A credential from the security schemes may come from anywhere.
+        required: !scheme && !!param?.required,
+        about: [
+          show(about ?? ''),
+          itemChoices.length ? `Items: ${cut(itemChoices.join(', '), 200)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        ...(choices ? { choices } : {}),
+        ...(itemChoices.length ? { itemChoices } : {}),
+        secret,
+        set: hidden,
+        value: shown,
+      });
+      typed.push({ name, in: at, kind });
+    };
+
+    const template = [...path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]!);
+    const places = ['path', 'query', 'header'];
+    const listed = [
+      ...template
+        .filter(name => !params.some(p => p.in === 'path' && p.name === name))
+        .map(name => ({ name, in: 'path', required: true })),
+      ...params,
+    ]
+      .filter(p => places.includes(p.in))
+      .filter(p => p.in !== 'header' || !/^(accept|content-type|authorization)$/i.test(p.name))
+      .sort((a, b) => Number(b.in === 'path') - Number(a.in === 'path'));
+    for (const p of listed) {
+      const schema = p.schema ?? (Object.values(p.content ?? {})[0] as Json)?.schema;
+      add(p.name, p.in, schema, p.description, p);
+    }
+    for (const s of schemes) {
+      const same = typed.some(t => isScheme(s, t.in, t.name));
+      if (!same) add(s.name, s.in, { type: 'string' }, s.about);
+    }
+    const request = resolve(spec, def.requestBody);
+    const given = headers.get('content-type')?.[1];
+    return {
+      method,
+      path,
+      fields,
+      typed,
+      body: formBody(request, start.body, given),
+      pairs: formPairs(request, start.body, given),
+    };
+  }
+
+  /**
+   * The request of one call. `partial`: only a missing path parameter stops it,
+   * as the rest can be sent without.
+   */
+  #request(
+    { method, path, item, def, params }: Found,
+    options: FormOptions,
+    partial: boolean,
+  ): { url: URL; init: Init } {
+    const { spec, base: chosen, origin, keys } = this.#options;
+    const { given, headers, sensitive } = this.#learnCall(options);
 
     const template = [...path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]!);
     const absent = (value: unknown) => value === undefined || value === null;
@@ -2151,9 +3988,9 @@ export class Api {
     const required = (where: string) =>
       params.filter(p => p.in === where && p.required).map(p => p.name as string);
     const missing = [
-      ...template.filter(name => absent(given.path[name])).map(name => `path.${name}`),
+      ...template.filter(name => absent(ownValue(given.path, name))).map(name => `path.${name}`),
       ...required('query')
-        .filter(name => absent(given.query[name]))
+        .filter(name => absent(ownValue(given.query, name)))
         .map(name => `query.${name}`),
       // OpenAPI ignores parameters for these three: they are set other ways.
       ...required('header')
@@ -2163,12 +4000,13 @@ export class Api {
       ...(headers.has('cookie') ? [] : required('cookie').map(name => `cookie.${name}`)),
       ...(request?.required && absent(options.body) ? ['body'] : []),
     ];
-    if (missing.length) {
-      throw new Error(scrub(`probe.openApi: ${method} ${path} needs ${missing.join(', ')}`));
+    const needed = partial ? missing.filter(name => name.startsWith('path.')) : missing;
+    if (needed.length) {
+      throw new Error(scrub(`probe.openApi: ${method} ${path} needs ${needed.join(', ')}`));
     }
 
     let filled = path.replace(/\{([^}]+)\}/g, (_, name: string) => {
-      const value = asJson(given.path[name]);
+      const value = asJson(ownValue(given.path, name));
       const parts = Array.isArray(value) ? value : [value];
       if (parts.some(v => ['', '.', '..'].includes(asText(v))) || !parts.length) {
         throw new Error(
@@ -2215,17 +4053,17 @@ export class Api {
         // `fetch` writes the content type of each, with a boundary for parts.
         if (!form) headers.delete('content-type');
         body = made;
-        if (holdsSecret(fields)) sensitive.push('a secret body field');
+        if (holdsSecret(fields, keys.params)) sensitive.push('a secret body field');
       } else {
         // The JSON that will be sent.
         const json = JSON.parse(jsonBody(body)) as unknown;
         learn(json, SECRET_PARAMS, true);
-        if (holdsSecret(json)) sensitive.push('a secret body field');
+        if (holdsSecret(json, keys.params)) sensitive.push('a secret body field');
         if (!set && isJsonType(type) && !type.includes('*')) {
           headers.set('content-type', ['content-type', type]);
         }
       }
-    } else if (holdsSecret(body)) sensitive.push('a secret body field');
+    } else if (holdsSecret(body, keys.params)) sensitive.push('a secret body field');
 
     const url = new URL(this.#baseFor(item, def));
     if (chosen === undefined && url.origin !== origin && sensitive.length) {
@@ -2278,12 +4116,8 @@ export class Api {
     }
     url.search = query.join('&');
 
-    return fetch(url, {
-      method,
-      headers: [...headers.values()],
-      body,
-      signal: options.signal,
-    });
+    const init: Init = { method, headers: [...headers.values()], body, signal: options.signal };
+    return { url, init };
   }
 
   [DISPLAY]() {
@@ -2317,7 +4151,8 @@ export async function openApi(
   let origin: string | undefined;
   let documentUrl: string | undefined;
   if (typeof source === 'string' || tag(source) === 'URL') {
-    const shown = own.filter(([name]) => !sensitiveHeader(name));
+    // By the built-in names, so that it is the same request every time.
+    const shown = own.filter(([name]) => !builtinHeader(name));
     const { reply, finalUrl } = await send(source as string | URL, { headers: shown }, false);
     if (!reply.ok) {
       throw new Error(
@@ -2349,5 +4184,9 @@ export async function openApi(
         : 'This is not an OpenAPI description. ';
     throw new Error(`probe.openApi: ${what}Only OpenAPI 3.x descriptions as JSON are supported.`);
   }
-  return new Api({ spec, headers: own, base, origin, documentUrl });
+  const keys = learnNames(spec);
+  // Again, now that the names say which of these are credentials.
+  for (const [name, value] of own) learnHeader(name, value, true);
+  if (base !== undefined) learnText(base, null, true);
+  return new Api({ spec, headers: own, base, origin, documentUrl, keys });
 }

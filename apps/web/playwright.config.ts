@@ -11,7 +11,11 @@ const webkitProjectArg = process.argv.some(
 );
 const useWebkit = Boolean(process.env.E2E_WEBKIT) || webkitProjectArg;
 
-const RESPONSIVE_WEBKIT_SPECS = ['**/webkit-eyebrow.spec.ts', '**/anywidget-examples.spec.ts'];
+const RESPONSIVE_WEBKIT_SPECS = [
+  '**/webkit-eyebrow.spec.ts',
+  '**/anywidget-examples.spec.ts',
+  '**/probe-form.spec.ts',
+];
 // Phone-sized (it sets a 390 px viewport): the iPhone projects only.
 const IPHONE_WEBKIT_SPECS = [...RESPONSIVE_WEBKIT_SPECS, '**/journal-phone.spec.ts'];
 

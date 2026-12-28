@@ -2,8 +2,8 @@
 /**
  * Runs the probe package (ganymede#1329) on cdp-kernel's local kernels,
  * against a server here: an import from a copy of src/mod.ts beside the
- * cell, a call, a field table and a described operation. It also checks that
- * no output holds a credential the calls carried.
+ * cell, a call, a field table, a described operation, cases, a check and a
+ * form's bundle. It also checks that no output holds a credential the calls carried.
  *
  *   node scripts/probe-kernels.mjs               # every kernel
  *   node scripts/probe-kernels.mjs -k cdp-deno
@@ -25,6 +25,8 @@ const module = readFileSync(new URL('../packages/probe/src/mod.ts', import.meta.
 const spec = {
   openapi: '3.1.0',
   info: { title: 'Zoo', version: '1' },
+  components: { securitySchemes: { token: { type: 'http', scheme: 'bearer' } } },
+  security: [{ token: [] }],
   paths: {
     '/animals/{id}': {
       get: {
@@ -88,6 +90,32 @@ probe.inspect(one, /./)`,
     says: ['/animals/7', 'authorization', '••••'],
   },
   {
+    code: `const made = await api.cases("GET /animals/{id}", {
+  first: { path: { id: 1 }, query: { token: ${secret('querykey')} } },
+  second: { path: { id: 2 } },
+});
+console.log(made, JSON.stringify(made));
+jupyter.display(made);
+await probe.check("zoo", {
+  "all answer": () => made.rows.every(row => row.status === 200),
+  "none does": false,
+})`,
+    says: ['first | id=1 token=•••• | 200 OK', '1 of 2 passed', '✗ FAIL none does', 'zoo = '],
+  },
+  {
+    // Displayed by the cell, with a widget: the field table is in its text.
+    code: `const form = api.form("GET /animals/{id}", { path: { id: 7 } });
+const shown = form[Symbol.for("Jupyter.display")]();
+console.log(Object.keys(shown).sort().join(" "));
+form`,
+    says: [
+      'application/vnd.jupyter.widget-view+json text/html text/plain',
+      'id | path | integer | yes |  | 7',
+      'Authorization | header |',
+    ],
+    bundle: true,
+  },
+  {
     code: `await probe.fetch("http://127.0.0.1:1/?token=" + ${secret('querykey')}, {
   headers: { authorization: "Bearer " + ${secret('bearer')} },
 })`,
@@ -115,6 +143,10 @@ for (const kernel of kernels) {
       bad.push(
         `cell ${i + 1}: ${r ? `${r.status} ${r.ename ?? ''} ${r.evalue ?? ''}` : 'did not run'}`,
       );
+    }
+    const widget = 'application/vnd.jupyter.widget-view+json';
+    if (cell.bundle && !r?.outputs?.some(o => o.data?.[widget] && o.data?.['text/html'])) {
+      bad.push(`cell ${i + 1}: no widget view with HTML`);
     }
     for (const words of cell.says) {
       if (!read.includes(words)) bad.push(`cell ${i + 1}: no "${words}" in its output`);
