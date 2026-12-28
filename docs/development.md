@@ -383,7 +383,7 @@ the code architecture primer, which the maintainer keeps and rebuilds
 by hand. A small fix, such as a broken link, can go straight into
 `index.html`; tell the maintainer so the primer gets it too. These docs are
 Markdown in `docs/`, built by VitePress. `$...$` and `$$...$$` are math (TeX) on
-every page, so put shell variables in code spans, or write `\$`:
+every page but the development log, so put shell variables in code spans, or write `\$`:
 
 ```sh
 cd docs && npm install

@@ -1,13 +1,13 @@
 // Draws $...$ and $$...$$ in Markdown as math, as GitHub, JupyterLab and the
 // apps do. The math is MathML from KaTeX, which browsers draw with no script,
 // as for a text/latex output (../scripts/fetch-examples.mjs, mathHTML). It is
-// part of the Markdown parser, so a dollar sign in code, a link's address or
-// HTML is not math, and a page's published Markdown copy keeps the TeX.
+// part of the Markdown parser, so math never starts in code, a link's address
+// or HTML, and a page's published Markdown copy keeps the TeX.
 import katex from "katex";
 import type { MarkdownRenderer } from "vitepress";
 
-// What the search for a closing $ steps over: an escaped character, a code
-// span, a link's address, an autolink and an HTML tag.
+// What the search for a closing $ reads whole: an escaped character, a code
+// span, a link's plain address, an autolink and an HTML tag.
 const opaque =
   /\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|\]\([^()\s]*\)|<[a-z][a-z+.-]*:[^\s<>]*>|<\/?[a-z][\w-]*(?:\s+[\w:@.-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?>/iy;
 
@@ -15,7 +15,8 @@ const dollars = (text: string, at: number) => /^\$*/.exec(text.slice(at))![0].le
 
 /**
  * Where the math that `size` dollar signs open at `from` closes in `text`, or
- * -1. A $ in braces closes nothing (\text{for $n$}). As in the apps
+ * -1. A $ in braces closes nothing (\text{for $n$}), and any other $ on the
+ * way, such as one in a code span, means this isn't math. As in the apps
  * (apps/web/src/lib/markdown-math.ts), a single $ has no space inside it and
  * no digit after the closing one, so prices stay prices.
  */
@@ -26,17 +27,27 @@ function closing(text: string, from: number, size: number): number {
   for (let i = start; i < text.length; i++) {
     opaque.lastIndex = i;
     const skipped = opaque.exec(text);
-    if (skipped) i += skipped[0].length - 1;
-    else if (text[i] === "{") depth++;
-    else if (text[i] === "}") depth--;
-    else if (text[i] === "$" && depth <= 0) {
-      const run = dollars(text, i);
-      if (run === size) return size === 2 || (!/\s/.test(text[i - 1]) && !/\d/.test(text[i + 1] ?? "")) ? i : -1;
-      if (size === 1) return -1;
-      i += run - 1;
+    if (skipped) {
+      if (text[i] !== "\\" && skipped[0].includes("$")) return -1;
+      i += skipped[0].length - 1;
+    } else if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth < 0) return -1;
+    else if (text[i] === "$" && depth === 0) {
+      if (dollars(text, i) !== size || !text.slice(start, i).trim()) return -1;
+      return size === 2 || (!/\s/.test(text[i - 1]) && !/\d/.test(text[i + 1] ?? "")) ? i : -1;
     }
   }
   return -1;
+}
+
+/** Whether display math that opens in `text` is still open at its end. */
+function open(text: string): boolean {
+  for (let i = text.indexOf("$$"); i !== -1; ) {
+    const close = closing(text, i, 2);
+    if (close === -1) return true;
+    i = text.indexOf("$$", close + 2);
+  }
+  return false;
 }
 
 // The development log quotes dollar signs from bug reports, so it stays as
@@ -73,6 +84,8 @@ export function math(md: MarkdownRenderer): void {
     (state, start, end, silent) => {
       if (skip(state.env)) return false;
       if (dollars(state.src, state.bMarks[start] + state.tShift[start]) !== 2) return false;
+      // In a paragraph, this may be the end of math that began mid-line.
+      if (silent && open(state.getLines(state.line, start, state.blkIndent, false))) return false;
       for (let line = start; line < end && !state.isEmpty(line) && state.sCount[line] >= state.blkIndent; line++) {
         const text = state.getLines(start, line + 1, state.blkIndent, false).trim();
         const close = closing(text, 0, 2);
@@ -90,7 +103,7 @@ export function math(md: MarkdownRenderer): void {
       }
       return false;
     },
-    { alt: ["paragraph", "reference", "blockquote"] },
+    { alt: ["paragraph", "blockquote"] },
   );
 
   md.renderer.rules.math_inline = md.renderer.rules.math_block = (tokens, i) => {

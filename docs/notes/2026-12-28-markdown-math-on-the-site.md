@@ -10,5 +10,7 @@
 - Lesson: the first version replaced math in the Markdown before VitePress
   parsed it, and two reviews kept finding code blocks it changed. The parser
   already knows what is code.
-- Not drawn: `\(...\)`, `\[...\]` and a bare `\begin{...}`, which the apps draw.
-  A `|` in a table cell's math splits the cell; write `\vert`.
+- It draws the two forms `text/latex` outputs use. LaTeX's other delimiters
+  stay source. In a table cell, write `\vert` for `|`. Math with a line that
+  looks like a list item needs its opening `$$` at the start of a line.
+- Math in a heading is missing from the page's title, so keep it out of there.
