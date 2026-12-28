@@ -1,9 +1,10 @@
+import { showHtml } from "./html.ts";
 import { drawPlotly } from "./plotly.ts";
 import { runWidgets } from "./widgets.ts";
 import { attachZoom } from "./zoom.ts";
 
 /** What runs on every page after it mounts or the route changes. */
-export const pageSteps: readonly (() => unknown)[] = [attachZoom, runWidgets, drawPlotly];
+export const pageSteps: readonly (() => unknown)[] = [attachZoom, showHtml, runWidgets, drawPlotly];
 
 /** Runs the steps in order; `steps` is for the tests. */
 export function attachPage(steps: readonly (() => unknown)[] = pageSteps): void {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { render, slugOf, titleOf } from "./fetch-examples.mjs";
+import { output, render, slugOf, titleOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
 
@@ -47,10 +47,21 @@ test("outputs", () => {
   assert.match(markdown, /<img src="\.\/images\/02-b-1\.svg"/);
   assert.match(markdown, /<div class="nb-output" v-pre>\n<b>1<\/b>\n<i>2<\/i>\n<\/div>/);
   assert.match(markdown, /sandbox="allow-scripts"[^>]*srcdoc="&lt;div&gt;&lt;\/div&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
-  assert.equal(markdown.match(/<iframe /g).length, 4);
-  assert.match(markdown, /srcdoc="&lt;pre&gt;a&#10;&#10;b&lt;\/pre&gt;"/);
+  assert.equal(markdown.match(/<iframe /g).length, 2);
+  assert.match(markdown, /<div class="nb-output nb-html" v-pre data-html="&lt;pre&gt;a&#10;&#10;b&lt;\/pre&gt;"><\/div>/);
+  assert.match(markdown, /data-html="&lt;style&gt;p\{\}&lt;\/style&gt;"/);
   assert.match(markdown, /::: info Widget/);
   assert.match(markdown, /````text\n```\n````/);
+});
+
+test("only HTML that can't run anything leaves the frame", () => {
+  const show = (html) => output({ output_type: "display_data", data: { "text/html": `<style></style>${html}`, "text/plain": "a <b>\n\nc" } }, "p", new Map());
+  for (const html of ["<script>x</script>", '<img src="x"onerror=x()>', "<svg/onload=x()>", '<a href="javascript:x()">a</a>', "<iframe></iframe>",
+    '<link rel="stylesheet" href="x">', "<object data=x></object>", "<embed src=x>", '<meta http-equiv="refresh" content="0">', '<base href="x">',
+    '<a href="java&#115;cript:x()">a</a>', '<a href="java&#x73;cript:x()">a</a>', '<a href="java&Tab;script:x()">a</a>', '<a href="java\nscript&colon;x()">a</a>']) {
+    assert.match(show(html), /^<iframe [^>]*sandbox="allow-scripts"/, html);
+  }
+  assert.match(show("<b>x</b>"), /<pre>a &lt;b&gt;&#10;&#10;c<\/pre><\/div>$/);
 });
 
 test("titleOf", () => {
@@ -119,6 +130,6 @@ test("a widget with no snapshot shows its bundle's HTML, when it has one", async
   });
   const files = new Map();
   assert.match(output(widget({ "text/html": "<table><tr><td>kind</td></tr></table>" }), "p", files), /^<div class="nb-output" v-pre>\n<table>/);
-  assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /^<iframe class="nb-output"[^>]*sandbox="allow-scripts"/);
+  assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /^<div class="nb-output nb-html"/);
   assert.match(output(widget({}), "p", files), /^::: info Widget\n/);
 });

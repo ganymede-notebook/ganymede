@@ -743,8 +743,9 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
             config.preferences.inactiveSchedulingPolicy = .none
         }
         #if os(iOS)
-        // Hands the page the hardware keys WebKit doesn't (#1347); the
-        // iPad's takes the keyboard when nothing has it (#1217).
+        // Hands the page the hardware keys WebKit doesn't (#1347,
+        // ganymede#1273); the iPad's also takes the keyboard when nothing
+        // has it (#1217).
         let paged = PageWebView(frame: .zero, configuration: config)
         paged.claimsKeyboard = !isPhone
         let view: WKWebView = paged

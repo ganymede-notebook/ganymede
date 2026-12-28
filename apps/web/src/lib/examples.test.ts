@@ -6,7 +6,9 @@ import { addExamples, copyExamples, exampleNames, examplesKernel, prepare } from
 import { NOTEBOOKS } from './example-notebooks';
 // The script that builds the notebooks from examples/src (#414).
 // @ts-expect-error: a plain .mjs script, with no types.
-import { notebookName, rebuild, serialize, sources } from '../../scripts/examples.mjs';
+import * as script from '../../scripts/examples.mjs';
+
+const { guides, notebookName, parseGuide, rebuild, serialize, sources } = script;
 
 type Cell = {
   cell_type: string;
@@ -81,6 +83,52 @@ describe('the example notebooks', () => {
         expect(failed, where).toBe(!!cell.error);
       });
     }
+  });
+});
+
+describe('the notebooks behind the guides', () => {
+  const all = guides() as (Source & { path: string })[];
+
+  it('match their pages, and every cell ran (node scripts/examples.mjs --run probe-guide)', () => {
+    expect(all.length).toBeGreaterThan(0);
+    for (const { stem, cells, path } of all) {
+      const saved = readFileSync(path, 'utf8');
+      expect(cells.length, stem).toBeGreaterThan(0);
+      expect(saved, stem).toBe(serialize(rebuild(stem, cells, path)));
+      for (const cell of (JSON.parse(saved) as Notebook).cells) {
+        expect(cell.execution_count, `${stem}: ${String(cell.source)}`).not.toBeNull();
+        expect(cell.outputs!.some(o => o.output_type === 'error')).toBe(false);
+      }
+    }
+  });
+
+  it('save a widget as the message to it left it', () => {
+    const { path } = all.find(g => g.stem === 'probe-guide')!;
+    const saved = JSON.parse(readFileSync(path, 'utf8')) as {
+      cells: { outputs: { metadata?: { docs?: { state: Record<string, unknown> } } }[] }[];
+    };
+    const [form] = saved.cells.flatMap(c => c.outputs).flatMap(o => o.metadata?.docs ?? []);
+    expect(form!.state.answer).toMatchObject({ html: expect.stringContaining('200') });
+    expect(Object.keys(form!.state).filter(k => k.startsWith('_'))).toEqual([]);
+  });
+
+  it('are out of date once the page sends a widget something else', () => {
+    const { stem, cells, path } = all.find(g => g.stem === 'probe-guide')!;
+    const saved = readFileSync(path, 'utf8');
+    const change = (to: object) => cells.map(c => ('sends' in c ? { ...c, ...to } : c));
+    for (const to of [{ sent: 'a click' }, { sends: { type: 'send', values: [] } }]) {
+      expect(serialize(rebuild(stem, change(to), path))).not.toBe(saved);
+    }
+  });
+
+  it('take only the `ts cell` fences, with what each view sends', () => {
+    const page =
+      '```ts no-run\na\n```\n\n```ts cell\nb\n```\n\n<!-- view sends for a click: {"type":"x"} -->\n\n```ts cell\nc\n```\n';
+    expect(parseGuide(page)).toMatchObject([
+      { source: 'b', sent: 'a click', sends: { type: 'x' } },
+      { source: 'c' },
+    ]);
+    expect(() => parseGuide('<!-- view sends for a click: {} -->')).toThrow('no cell before it');
   });
 });
 

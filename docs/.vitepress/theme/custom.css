@@ -109,6 +109,19 @@ html,
   display: block;
   max-width: 100%;
 }
+/* These draw their own frame. */
+.vp-doc .nb-html {
+  padding: 0;
+  border: 0;
+  color-scheme: light;
+}
+/* Its text, until theme/html.ts shows it. */
+.vp-doc .nb-html > pre {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  font-size: 0.75rem;
+}
 .vp-doc iframe.nb-output {
   display: block;
   width: 100%;
@@ -126,6 +139,16 @@ html,
   background: #fff;
   color: #1b1f24;
   color-scheme: light;
+}
+/* A widget's own look, not the page's. */
+.vp-doc .nb-widget code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+}
+.vp-doc .nb-widget :is(details, summary) {
+  margin-block: 0;
 }
 .vp-doc .nb-widget-failed {
   font-size: 0.875rem;

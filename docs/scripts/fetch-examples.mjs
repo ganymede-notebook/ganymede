@@ -12,11 +12,12 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are. HTML renders in place, or, when it has a script, in a sandboxed
-// iframe. A Plotly figure is drawn in the browser from its saved JSON
+// are. HTML renders in place, in a shadow root when it has its own styles,
+// or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
-// kernel, so the page shows the HTML saved with it, or says so (only
-// cdp-kernel's reference pages, via fetch-cell-api.mjs, run theirs).
+// kernel, so the page shows the HTML saved with it, or says so. Only pages
+// whose notebook has a widget's state as of its own cell run theirs: the
+// cell API's (fetch-cell-api.mjs) and the app guides' (fetch-app-docs.mjs).
 //
 //   npm run fetch-examples
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +27,21 @@ import { fileURLToPath } from "node:url";
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
 const repo = "ganymede-notebook/ganymede";
+
+/**
+ * Whether `html` could run a script, load a document or leave the page. A
+ * link's scheme is compared as a browser reads it: character references
+ * decoded, and tabs and newlines dropped.
+ */
+export function canRun(html) {
+  const char = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+  const links = html
+    .replace(/&#x([0-9a-f]+);?/gi, (_, n) => char(parseInt(n, 16)))
+    .replace(/&#(\d+);?/g, (_, n) => char(Number(n)))
+    .replace(/&colon;/g, ":")
+    .replace(/&(?:Tab|NewLine);|[\0-\x20]/g, "");
+  return /<(script|link|iframe|object|embed|meta|base)\b|[\s"'/]on\w+\s*=/i.test(html) || /javascript:/i.test(links);
+}
 
 /** "01 Start Here.ipynb" -> "01-start-here". */
 export function slugOf(file) {
@@ -99,8 +115,8 @@ export function output(o, slug, files, widgets = {}) {
   if (data[viewMime]) {
     const model = widgetModel(o, widgets);
     // An anywidget with a snapshot runs on the page (theme/widgets.ts),
-    // against that state, with no kernel behind it. Only cdp-kernel's docs
-    // runner writes snapshots, so only its pages' widgets run here.
+    // against that state, with no kernel behind it. cdp-kernel's docs
+    // runner and apps/web/scripts/examples.mjs, for a guide, write snapshots.
     if (model?.model_module === "anywidget" && typeof model.state?._esm === "string") {
       const sent = model.view_sent ? `As the kernel left it after the docs build sent ${attr(model.view_sent)} from the view. ` : "";
       return `<div class="nb-widget" v-pre data-model="${attr(JSON.stringify(model))}"></div>\n\n<p class="nb-note">${sent}Running from the saved notebook, with no kernel behind this page.</p>`;
@@ -130,12 +146,19 @@ export function output(o, slug, files, widgets = {}) {
   }
   if (data["text/html"]) {
     const html = text(data["text/html"]);
-    // Anything that runs, styles the page, loads something, or keeps its
-    // whitespace goes in a sandboxed frame with an opaque origin; the rest
-    // is plain markup, shown in place.
-    if (/<(script|style|link|iframe|object|embed|pre|textarea)\b|\son\w+\s*=/i.test(html)) {
+    // Anything that runs or loads something goes in a sandboxed frame with
+    // an opaque origin.
+    if (canRun(html)) {
       return `<iframe class="nb-output" title="Output of the cell above" sandbox="allow-scripts" loading="lazy" srcdoc="${attr(html)}"></iframe>`;
     }
+    // What has its own styles, or keeps its whitespace, goes in a shadow
+    // root (theme/html.ts), where its styles stay off the page and it is as
+    // tall as it needs. Its text shows until then.
+    if (/<(style|pre|textarea)\b/i.test(html)) {
+      const summary = escapeHtml(plain(text(data["text/plain"]))).trim();
+      return `<div class="nb-output nb-html" v-pre data-html="${attr(html)}">${summary && `<pre>${summary.replace(/\n/g, "&#10;")}</pre>`}</div>`;
+    }
+    // The rest is plain markup, shown in place.
     // A blank line would end the HTML block and turn the rest into Markdown.
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }

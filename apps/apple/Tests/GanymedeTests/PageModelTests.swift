@@ -418,6 +418,33 @@ final class PageModelTests: XCTestCase {
         window.isHidden = true
     }
 
+    /// A press goes to the page from a web view on screen, on the iPhone too
+    /// (it never claims the keyboard), and not from a parked one or an
+    /// unselected tab's (ganymede#1273).
+    func testTheWebViewTakesPressesOnScreenAndNotParked() {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let web = PageWebView(frame: window.bounds, configuration: WKWebViewConfiguration())
+        XCTAssertFalse(web.claimsKeyboard)
+        XCTAssertFalse(web.takesPresses, "in no window")
+        window.addSubview(web)
+        window.isHidden = false
+        XCTAssertTrue(web.takesPresses)
+        web.claimsKeyboard = true
+        XCTAssertTrue(web.takesPresses)
+        web.claimsKeyboard = false
+        // As `WebViewStore.parking` is.
+        let parking = UIView(frame: window.bounds)
+        parking.alpha = 0
+        window.addSubview(parking)
+        parking.addSubview(web)
+        XCTAssertFalse(web.takesPresses, "parked")
+        window.addSubview(web)
+        XCTAssertTrue(web.takesPresses)
+        web.isSelectedTab = false
+        XCTAssertFalse(web.takesPresses, "an unselected tab's")
+        window.isHidden = true
+    }
+
     /// The notification's frame is the screen's; the web view's window says
     /// how much of itself that covers.
     func testTheKeyboardsNotificationIsMeasuredAgainstTheWebViewsWindow() {

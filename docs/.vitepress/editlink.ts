@@ -11,7 +11,7 @@ export function editLink({ filePath }: { filePath: string }): string {
   // exception is charts.md, which is hand-written in cdp-kernel's
   // docs/charts.md and edited there.
   // The pages under ganymede-ui/ are copies of apps/web/docs/
-  // (docs/scripts/fetch-app-docs.sh).
+  // (docs/scripts/fetch-app-docs.mjs).
   return filePath.startsWith("ganymede-ui/")
     ? `https://github.com/ganymede-notebook/ganymede/edit/main/apps/web/docs/${filePath.slice("ganymede-ui/".length)}`
     : filePath === "cell-api/charts.md"

@@ -397,7 +397,9 @@ The pages under `/docs/ganymede-ui/` are the apps' docs,
 `apps/web/docs/*.md` (all but the dev log), copied into `docs/ganymede-ui/`
 (not committed) by `npm run fetch-ui`. Edit them in `apps/web/docs/`. The
 path is the one they had while the apps lived in ganymede-ui, so published
-links keep working. The example notebooks under `/docs/examples/` are
+links keep working. A guide that names a notebook in a comment on its first
+line shows what each of its `ts cell` examples gave: after changing one, run
+`node scripts/examples.mjs --run probe-guide` in `apps/web`. The example notebooks under `/docs/examples/` are
 rendered from `apps/web/examples/` and `examples/journals/` by
 `npm run fetch-examples`.
 
