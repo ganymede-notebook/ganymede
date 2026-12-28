@@ -257,10 +257,12 @@ you.
 
 Ganymede may use only the file you opened, so a cell can't read other
 files next to the original. To do that, add their folder with **Add
-Folder…** and open the notebook from there. A working copy you haven't
-opened from Files or Mail for 30 days is removed if its original, read
-then, holds the same bytes, unless it is in your recents or would be
-reopened.
+Folder…** and open the notebook from there. A cell can write to the
+working copies, though, as to any notebook in a folder Ganymede serves:
+one that changes another opened file's copy changes that file's original
+too. A working copy you haven't opened from Files or Mail for 30 days is
+removed if its original, read then, holds the same bytes, unless it is in
+your recents or would be reopened in the window you used last.
 
 ### Kernels on another machine
 

@@ -76,8 +76,9 @@ another app, hold one in Files, tap **Get Info**, and pick Ganymede under
 - A file in the app's folder or a sidebar folder opens there.
 - A copy handed over in `Documents/Inbox` is moved, and a file that can't
   be written is copied, to the app's folder.
-- Any other file opens as a working copy in `Application Support/Opened
-  Files`, a mount the server has and the sidebar doesn't list.
+- Any other file opens as a working copy in
+  `Application Support/Opened Files`, a mount the server has and the
+  sidebar doesn't list.
   `OpenedFiles.swift` writes each save back to the original with a file
   coordinator.
 
@@ -109,7 +110,9 @@ has what a person sees.
 `-UITesting --uitest-open-file <path>` hands the app a file once at
 launch, as Files does, and `--uitest-open-file-on-return <path>` when it
 comes back from the background. `--uitest-ask-crash-reports` leaves the
-crash report question unanswered, so the app asks it.
+crash report question unanswered, so the app asks it, and
+`--uitest-no-opened-file-watch` leaves the copies unwatched, so only the
+other write-backs run.
 
 ## Crash reports
 

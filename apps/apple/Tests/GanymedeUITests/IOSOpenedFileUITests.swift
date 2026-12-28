@@ -21,7 +21,8 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
         }
 
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
-        launchApp(extraArguments: ["--uitest-open-file", original.path])
+        // Unwatched, so only leaving the app writes back.
+        launchApp(extraArguments: ["--uitest-no-opened-file-watch", "--uitest-open-file", original.path])
         waitForNotebookOpen(timeout: 35)
         waitForTextInWebView("outside-cell", timeout: 25)
 
@@ -120,6 +121,28 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
                 return (notebook["cells"] as? [Any])?.count == 2
             },
             "The original never got the new cell")
+    }
+
+    /// The original changed elsewhere while the app was closed: the notebook
+    /// reopened at launch shows that.
+    func testAReopenedNotebookTakesAChangeOfItsOriginal() throws {
+        let elsewhere = temporaryDirectory("changed")
+        let original = try writeNotebook(
+            relativePath: "changed.ipynb", in: elsewhere, cells: [codeCell("console.log('before-cell');")])
+        launchApp(extraArguments: ["--uitest-open-file", original.path])
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("before-cell", timeout: 25)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        })
+        app.terminate()
+
+        _ = try writeNotebook(
+            relativePath: "changed.ipynb", in: elsewhere, cells: [codeCell("console.log('after-cell');")])
+        launchApp(keepState: true)
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("after-cell", timeout: 25)
     }
 
     /// The crash report question, left unanswered at an earlier launch, is up

@@ -1135,6 +1135,23 @@ final class OpenedFilesTests: XCTestCase {
         await saving.value
     }
 
+    @MainActor
+    func testAShortcutWaitsOnlyForItsOwnNotebook() async throws {
+        let mine = try write("one", to: "Notebooks/trip.ipynb")
+        let other = try write("one", to: "Elsewhere/plan.ipynb")
+        let store = makeStore()
+        let mineCopy = try (await store.open(mine, mounts: mounts)).file.get()
+        let otherCopy = try (await store.open(other, mounts: mounts)).file.get()
+        let files = OpenedFiles(store: store)
+        files.autosaveDelay = .zero
+        try Data("two".utf8).write(to: mineCopy, options: .atomic)
+        try Data("two".utf8).write(to: otherCopy, options: .atomic)
+
+        await files.writeBack(savedTo: mineCopy)
+        XCTAssertEqual(text(mine), "two")
+        XCTAssertEqual(text(other), "one")
+    }
+
     func testFindSaysNoMatchesWhenAllItFoundIsHidden() throws {
         let search = PageState.Search(
             query: "trip",
@@ -1328,6 +1345,11 @@ final class OpenedFilesTests: XCTestCase {
                 .openFileOnReturnPath,
             "/tmp/y.ipynb")
         XCTAssertFalse(config.asksCrashReports)
+        XCTAssertFalse(config.withoutOpenedFileWatchers)
+        XCTAssertEqual(
+            UITestHarness.parse(arguments: ["app", "-UITesting", "--uitest-no-opened-file-watch"])?
+                .withoutOpenedFileWatchers,
+            true)
         XCTAssertEqual(
             UITestHarness.parse(arguments: ["app", "-UITesting", "--uitest-ask-crash-reports"])?.asksCrashReports,
             true)

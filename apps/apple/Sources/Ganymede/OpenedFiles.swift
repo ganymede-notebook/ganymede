@@ -1311,7 +1311,9 @@ final class OpenedFiles {
         let copies = AppURL.resolvedURL(store.directory).path
         guard AppURL.contains(base: copies, AppURL.resolvedURL(file).path) else { return }
         try? await Task.sleep(for: autosaveDelay)
-        await writeBack(open: [])
+        // Not the others that differ: one whose original doesn't answer
+        // would hold up the Shortcut.
+        await sync(await store.ids(showing: [file]))
     }
 
     /// `files` came to be shown: they take what their originals hold now.
@@ -1355,6 +1357,7 @@ final class OpenedFiles {
     }
 
     private func watch(_ id: UUID) {
+        guard !UITestHarness.withoutOpenedFileWatchers else { return }
         guard let record = store.record(id), !record.detached else {
             watchers[id] = nil
             return

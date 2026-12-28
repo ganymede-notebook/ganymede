@@ -75,6 +75,9 @@ enum UITestHarness {
         /// `--uitest-ask-crash-reports`: leaves "Send crash reports?"
         /// unanswered, so the app asks it (#1409).
         var asksCrashReports = false
+        /// `--uitest-no-opened-file-watch`: doesn't watch opened files'
+        /// copies, so a test sees what the other write-backs do (#1409).
+        var withoutOpenedFileWatchers = false
         let suiteName: String
 
         var configDirectory: URL {
@@ -152,6 +155,7 @@ enum UITestHarness {
             openFilePath: value(after: "--uitest-open-file"),
             openFileOnReturnPath: value(after: "--uitest-open-file-on-return"),
             asksCrashReports: arguments.contains("--uitest-ask-crash-reports"),
+            withoutOpenedFileWatchers: arguments.contains("--uitest-no-opened-file-watch"),
             suiteName: "com.ganymede-server.Ganymede.uitesting.\(digest)"
         )
     }
@@ -161,6 +165,9 @@ enum UITestHarness {
 
     /// Whether the app asks "Send crash reports?" in this test (#1409).
     static var asksCrashReports: Bool { active?.asksCrashReports == true }
+
+    /// Whether opened files' copies go unwatched in this test (#1409).
+    static var withoutOpenedFileWatchers: Bool { active?.withoutOpenedFileWatchers == true }
 
     /// Whether the iPad scene ignores its own saved tabs (#1225).
     static var dropsSceneTabs: Bool { active?.dropsSceneTabs == true }
