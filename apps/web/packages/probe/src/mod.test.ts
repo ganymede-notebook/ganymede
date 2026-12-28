@@ -1461,14 +1461,16 @@ describe('a credential in an answer never shows', () => {
   });
 
   test('nor one whose JSON name is written with escapes', async () => {
-    const body = String.raw`{"pass\u0077ord":"escaped-cross-1"}`;
     const api = await probe.openApi(spec([{ url: otherBase }]));
     const before = otherSeen.length;
-    await expect(api.call('POST /animals', { body })).rejects.toThrow('a secret body field');
+    for (const name of [String.raw`pass\u0077ord`, String.raw`passw\u006Frd`]) {
+      const body = `{"${name}":"escaped-cross-1"}`;
+      await expect(api.call('POST /animals', { body })).rejects.toThrow('a secret body field');
+      // Sent where it may go, it is hidden.
+      const res = await probe.fetch(`${base}/animals`, { method: 'POST', body });
+      expect(`${both(res)}${res.as('curl')}`).not.toContain('escaped-cross-1');
+    }
     expect(otherSeen).toHaveLength(before);
-    // Sent where it may go, it is hidden.
-    const res = await probe.fetch(`${base}/animals`, { method: 'POST', body });
-    expect(`${both(res)}${res.as('curl')}`).not.toContain('escaped-cross-1');
   });
 
   test('nor one inside a query object', async () => {
@@ -5043,6 +5045,7 @@ const named = (header: string, query: string, server = otherBase) => ({
 });
 
 describe('the names a description adds, and where a call may go', () => {
+  beforeAll(() => void routes.set('/r', (_, res) => json(res, {})));
   afterAll(() => routes.delete('/desc.json'));
 
   test('do not change what a second openApi sends for the description', async () => {
