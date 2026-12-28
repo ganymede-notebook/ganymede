@@ -36,8 +36,7 @@ export replaces nothing, the sheet refuses its page the same way.
 and iPhone, the Command Palette and the toolbar in the browser) runs the notebook as a program, the way `ganymede execute -p
 --results` does ([Programs](https://ganymede-notebook.com/docs/programs)):
 top to bottom in a new kernel on the server, with the parameters you
-type (a JSON object, such as `{"day": "mon"}`) in `ganymede.params`
-(`jupyter.params` before cdp-kernel 0.21.0). The
+type (a JSON object, such as `{"day": "mon"}`) in `ganymede.params`. The
 sheet shows the results the notebook names with `ganymede.result`, or
 where it failed. The notebook in the window doesn't change. The server
 runs the notebook as this window shows it, unsaved edits included, while
@@ -47,6 +46,11 @@ parameters you last ran it with here, or else those `ganymede execute
 under `runs/` (Ganymede 0.10 or later). Stop (or Esc) ends the run and
 its kernel. It needs a Ganymede server, 0.8 or later; a Jupyter server
 has no such run.
+
+> [!NOTE]
+> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
+> own kernel is available only from a build of `main` (HEAD). In the
+> latest release, write `jupyter`: `jupyter.params` and `jupyter.result`.
 
 ## Exporting a notebook
 

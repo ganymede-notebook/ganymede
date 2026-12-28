@@ -173,6 +173,11 @@ They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how
 they are built.
 
+> [!NOTE]
+> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
+> own kernel is available only from a build of `main` (HEAD). In the
+> latest release, write `jupyter`.
+
 Open a notebook from the sidebar, which also lists running kernels. The
 toolbar runs cells (Run Cell, with Run All and restarts in its menu),
 interrupts the kernel, shares (download, export, publish) and holds the
@@ -363,6 +368,11 @@ Both choices stay in this browser (`ganymede-ui:code-font` in local
 storage); the Mac and iPad apps keep their own, in their Settings.
 
 ### Offline SQL
+
+> [!NOTE]
+> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
+> own kernel is available only from a build of `main` (HEAD). In the
+> latest release, write `jupyter`.
 
 `ganymede.sql` in the browser's kernels, the DuckDB console and Parquet
 files run on DuckDB, whose wasm and worker (36 MB) come from jsDelivr.

@@ -28,8 +28,8 @@ ganymede.image('chart.png'); // PNG or JPEG from a file or bytes
 ```
 
 `ganymede.table`, `ganymede.chart` and `ganymede.sql` are in the kernel
-the in-app notebooks run; `typeof ganymede.chart` tells you if one is
-missing. cdp-kernel's
+the in-app notebooks run, and in any kernel that has the name
+`ganymede`. cdp-kernel's
 [`ganymede` reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
 has every option.
 

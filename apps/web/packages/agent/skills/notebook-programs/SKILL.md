@@ -23,6 +23,10 @@ still runs on its own. In TypeScript on cdp-kernel:
 const { counter = 'Fremont', days = 30 } = ganymede.params as { counter?: string; days?: number };
 ```
 
+The global `ganymede` is `jupyter` in cdp-kernel 0.20.1 and earlier: when
+`typeof ganymede` is `"undefined"`, write `jupyter` instead, here and in
+the cells below.
+
 `ganymede.params` reads the `GANYMEDE_PARAMS` variable the run sets. It
 isn't specific to TypeScript: a Python notebook reads the variable and
 parses the same JSON. The server knows no language; it passes JSON in.

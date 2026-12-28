@@ -27,8 +27,8 @@ await ganymede.display(v, { display_id: "p", update: true });   // update in pla
 ganymede.image("chart.png");                                    // PNG or JPEG from a file or bytes
 ```
 
-`ganymede.table`, `ganymede.chart` and `ganymede.sql` need cdp-kernel
-0.11.0 or later; `typeof ganymede.chart` is `"undefined"` before it.
+The table, chart and SQL calls need cdp-kernel 0.11.0 or later;
+`typeof jupyter.chart` is `"undefined"` before it.
 cdp-kernel's [`ganymede` reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
 has every option.
 

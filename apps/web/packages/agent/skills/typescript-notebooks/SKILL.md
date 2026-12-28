@@ -107,8 +107,8 @@ helper or option, read its entry with `reference_read` (for example
 `reference_read('jupyter', 'ganymede.table')`) before using it.
 cdp-kernel's
 [`ganymede` reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
-has every option. Check what the kernel has: `typeof ganymede.chart` is
-`"undefined"` when it is missing.
+has every option. Every helper here is in each version that has the
+name `ganymede`.
 
 `ganymede.image(path)` needs a file system: on Node, Deno and Bun it
 reads the file, while in a browser or the in-app kernel pass the bytes

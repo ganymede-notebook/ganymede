@@ -19,7 +19,7 @@ that checks for a package (`import polars`) can run with
 ## Output
 
 A cell's last expression is its result. `IPython.display` builds rich
-output, as cdp-kernel's `jupyter` global does in TypeScript:
+output, as cdp-kernel's `ganymede` global does in TypeScript:
 
 ```python
 from IPython.display import display, Markdown, SVG, Image

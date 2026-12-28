@@ -346,9 +346,9 @@ seconds for it, then restarts, and output it sends meanwhile may be lost.
   it had.
 - Kernels on a [gateway](#kernels-on-another-server) or a kernel provider
   can't be carried over: it is refused unless you pass `--end-kernels`.
-- A cell's `ganymede.host()` client (`jupyter.host()` in TypeScript
-  before cdp-kernel 0.21.0) from before the
-  restart is closed; call it again.
+- A client that a cell got from `ganymede.host()` (`jupyter.host()` in
+  TypeScript on cdp-kernel 0.20.1 and earlier) is closed by the restart;
+  call it again.
 
   > **Unreleased.** `ganymede.host()` in Python cells is available only
   > from a build of `main` (HEAD), not in the latest release.
