@@ -30,13 +30,21 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const MCP_NOT_ENABLED: &str = "MCP is not enabled on that server";
 const NO_MCP_TOKEN: &str = "no valid MCP token in server info";
 
+/// Why `ganymede ui` doesn't join a server (`probe_web_app`).
+const SHOWS_JUPYTERLAB: &str = "it shows JupyterLab, not the web app";
+const NO_WEB_APP: &str = "it serves no web app";
+
 /// What kind of attachment the caller needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// Full Jupyter REST API access (`ganymede serve`, `ganymede ui`).
     /// When `require_mcp` is true (`ganymede serve --mcp`), the server must
-    /// also expose `/mcp`.
-    Api { require_mcp: bool },
+    /// also expose `/mcp`. When `require_app` is true (`ganymede ui`), its
+    /// `/` must show a web app.
+    Api {
+        require_mcp: bool,
+        require_app: bool,
+    },
     /// MCP endpoint access (`ganymede mcp`, `mcp call`, `mcp watch`).
     Mcp,
 }
@@ -103,10 +111,10 @@ pub struct VersionMismatch {
 }
 
 /// A live, version-matching Ganymede server covering the target folder that
-/// cannot serve MCP (either `/mcp` is disabled or no valid MCP token is in
-/// the server info file).
+/// lacks what the caller needs: MCP (`/mcp` is disabled, or there is no
+/// valid MCP token in the server info file), or for `ganymede ui` a web app.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct McpUnavailable {
+pub struct Unavailable {
     pub url: String,
     pub pid: u32,
     pub root_dir: PathBuf,
@@ -121,22 +129,25 @@ pub enum DiscoverOutcome {
     /// A compatible live server was found and verified.
     Attach(RunningServer),
     /// No compatible live server was found. Any live incompatible or
-    /// MCP-unavailable servers covering the target folder are listed so the
+    /// unavailable servers covering the target folder are listed so the
     /// caller can report them clearly.
     None {
         mismatched: Vec<VersionMismatch>,
-        mcp_unavailable: Vec<McpUnavailable>,
+        unavailable: Vec<Unavailable>,
     },
 }
 
 /// Discover a running Ganymede server for `ganymede serve` or `ganymede ui`.
-pub fn discover_api(target_dir: &Path, require_mcp: bool) -> DiscoverOutcome {
+pub fn discover_api(target_dir: &Path, require_mcp: bool, require_app: bool) -> DiscoverOutcome {
     let runtime_dir = ganymede_engine::host::kernelspec::jupyter_runtime_dir();
     discover_in(
         &runtime_dir,
         target_dir,
         env!("CARGO_PKG_VERSION"),
-        Mode::Api { require_mcp },
+        Mode::Api {
+            require_mcp,
+            require_app,
+        },
     )
 }
 
@@ -162,14 +173,14 @@ pub fn discover_in(
     let Ok(target) = target_dir.canonicalize() else {
         return DiscoverOutcome::None {
             mismatched: Vec::new(),
-            mcp_unavailable: Vec::new(),
+            unavailable: Vec::new(),
         };
     };
 
     let Ok(entries) = std::fs::read_dir(runtime_dir) else {
         return DiscoverOutcome::None {
             mismatched: Vec::new(),
-            mcp_unavailable: Vec::new(),
+            unavailable: Vec::new(),
         };
     };
 
@@ -259,7 +270,7 @@ pub fn discover_in(
 
     let agent = probe_agent();
     let mut mismatched = Vec::new();
-    let mut mcp_unavailable = Vec::new();
+    let mut unavailable = Vec::new();
     let cli_base = ganymede_server::update::base_version(cli_version);
 
     for c in candidates {
@@ -284,7 +295,10 @@ pub fn discover_in(
         }
 
         match mode {
-            Mode::Api { require_mcp } => {
+            Mode::Api {
+                require_mcp,
+                require_app,
+            } => {
                 if !probe_api_status(&agent, &c.url, c.token.as_deref()) {
                     continue;
                 }
@@ -301,10 +315,22 @@ pub fn discover_in(
                         continue;
                     }
                 }
+                if require_app {
+                    if let Err(reason) = probe_web_app(&agent, &c.url) {
+                        unavailable.push(Unavailable {
+                            url: c.url,
+                            pid: c.pid,
+                            root_dir: c.root_dir,
+                            reason,
+                            kind: c.kind,
+                        });
+                        continue;
+                    }
+                }
                 if require_mcp {
                     let mcp_tok = c.mcp_token.as_deref().or(c.token.as_deref());
                     if let Err(reason) = probe_mcp(&agent, &c.url, mcp_tok) {
-                        mcp_unavailable.push(McpUnavailable {
+                        unavailable.push(Unavailable {
                             url: c.url,
                             pid: c.pid,
                             root_dir: c.root_dir,
@@ -352,7 +378,7 @@ pub fn discover_in(
                         });
                     }
                     Err(reason) => {
-                        mcp_unavailable.push(McpUnavailable {
+                        unavailable.push(Unavailable {
                             url: c.url,
                             pid: c.pid,
                             root_dir: c.root_dir,
@@ -367,7 +393,7 @@ pub fn discover_in(
 
     DiscoverOutcome::None {
         mismatched,
-        mcp_unavailable,
+        unavailable,
     }
 }
 
@@ -470,12 +496,12 @@ pub fn attached_message(command: &str, server: &RunningServer) -> String {
 }
 
 /// Write clear warnings to stderr when live covering servers were found but
-/// could not be attached to (version mismatch or MCP disabled). Never
+/// could not be attached to (version mismatch, MCP disabled or no web app). Never
 /// includes tokens.
 pub fn warn_not_attached(
     command: &str,
     mismatched: &[VersionMismatch],
-    mcp_unavailable: &[McpUnavailable],
+    unavailable: &[Unavailable],
 ) {
     for m in mismatched {
         eprintln!(
@@ -488,7 +514,7 @@ pub fn warn_not_attached(
             m.cli_version
         );
     }
-    for u in mcp_unavailable {
+    for u in unavailable {
         eprintln!(
             "ganymede {command}: not attaching to running Ganymede at {} (pid {}, root {}): \
              {}; starting own server",
@@ -507,7 +533,7 @@ pub fn warn_not_attached(
 /// Never includes tokens.
 pub fn not_joined_note(
     mismatched: &[VersionMismatch],
-    mcp_unavailable: &[McpUnavailable],
+    unavailable: &[Unavailable],
 ) -> Option<String> {
     let name = |kind: ManagedKind| match kind {
         ManagedKind::App => "Ganymede.app's server",
@@ -517,7 +543,7 @@ pub fn not_joined_note(
         ManagedKind::App => "Notebooks open in the app",
         ManagedKind::Background => "Notebooks open there",
     };
-    if let Some((u, kind)) = mcp_unavailable.iter().find_map(|u| u.kind.map(|k| (u, k))) {
+    if let Some((u, kind)) = unavailable.iter().find_map(|u| u.kind.map(|k| (u, k))) {
         let (why, fix) = match u.reason {
             MCP_NOT_ENABLED => (
                 "MCP is off there: Settings › General › MCP".to_string(),
@@ -810,6 +836,26 @@ fn probe_agent() -> ureq::Agent {
         .into()
 }
 
+/// Whether `GET {base}`, the page `ganymede ui` opens, is a web app, or why
+/// not. Unauthenticated: a server's app files and its redirect to `/lab`
+/// are public.
+fn probe_web_app(agent: &ureq::Agent, base: &str) -> Result<(), &'static str> {
+    let Ok(resp) = agent.get(base).call() else {
+        return Err(NO_WEB_APP);
+    };
+    let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
+    let status = resp.status();
+    if status.is_redirection() && header("location").is_some_and(|l| l.ends_with("/lab")) {
+        return Err(SHOWS_JUPYTERLAB);
+    }
+    let html = header("content-type").is_some_and(|t| t.starts_with("text/html"));
+    if status.as_u16() == 200 && html {
+        Ok(())
+    } else {
+        Err(NO_WEB_APP)
+    }
+}
+
 /// Unauthenticated liveness probe against `GET {base}api`.
 fn probe_api_alive(agent: &ureq::Agent, base: &str) -> bool {
     let url = format!("{base}api");
@@ -920,6 +966,12 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+
+    /// How `ganymede serve` asks.
+    const API: Mode = Mode::Api {
+        require_mcp: false,
+        require_app: false,
+    };
 
     /// Minimal loopback HTTP mock server for unit tests.
     struct MockServer {
@@ -1139,7 +1191,7 @@ mod tests {
         );
 
         // Exact root match.
-        let out = discover_in(&runtime, &root, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &root, "0.18.0", API);
         let DiscoverOutcome::Attach(s) = out else {
             panic!("expected attach: {out:?}");
         };
@@ -1147,7 +1199,7 @@ mod tests {
         assert_eq!(s.dir, None);
 
         // Subdirectory match.
-        let out = discover_in(&runtime, &sub, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &sub, "0.18.0", API);
         let DiscoverOutcome::Attach(s) = out else {
             panic!("expected attach: {out:?}");
         };
@@ -1158,7 +1210,7 @@ mod tests {
         {
             let link = tmp.path().join("link-to-proj");
             std::os::unix::fs::symlink(&sub, &link).unwrap();
-            let out = discover_in(&runtime, &link, "0.18.0", Mode::Api { require_mcp: false });
+            let out = discover_in(&runtime, &link, "0.18.0", API);
             let DiscoverOutcome::Attach(s) = out else {
                 panic!("expected attach through symlink: {out:?}");
             };
@@ -1168,17 +1220,12 @@ mod tests {
         // Outside root_dir (including sibling prefix).
         let outside = tmp.path().join("workspace-other");
         std::fs::create_dir_all(&outside).unwrap();
-        let out = discover_in(
-            &runtime,
-            &outside,
-            "0.18.0",
-            Mode::Api { require_mcp: false },
-        );
+        let out = discover_in(&runtime, &outside, "0.18.0", API);
         assert_eq!(
             out,
             DiscoverOutcome::None {
                 mismatched: Vec::new(),
-                mcp_unavailable: Vec::new(),
+                unavailable: Vec::new(),
             }
         );
     }
@@ -1242,12 +1289,12 @@ mod tests {
             }),
         );
 
-        let out = discover_in(&runtime, &root, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &root, "0.18.0", API);
         assert_eq!(
             out,
             DiscoverOutcome::None {
                 mismatched: Vec::new(),
-                mcp_unavailable: Vec::new(),
+                unavailable: Vec::new(),
             }
         );
     }
@@ -1273,7 +1320,7 @@ mod tests {
             }),
         );
 
-        let out = discover_in(&runtime, &root, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &root, "0.18.0", API);
         let DiscoverOutcome::None { mismatched, .. } = out else {
             panic!("expected mismatch: {out:?}");
         };
@@ -1304,7 +1351,7 @@ mod tests {
             }),
         );
 
-        let out = discover_in(&runtime, &root, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &root, "0.18.0", API);
         let DiscoverOutcome::None { mismatched, .. } = out else {
             panic!("expected mismatch: {out:?}");
         };
@@ -1337,12 +1384,12 @@ mod tests {
         let real = write_info_0600(tmp.path(), "real.json", &info);
         std::os::unix::fs::symlink(&real, runtime.join("jpserver-link.json")).unwrap();
 
-        let out = discover_in(&runtime, &root, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &root, "0.18.0", API);
         assert_eq!(
             out,
             DiscoverOutcome::None {
                 mismatched: Vec::new(),
-                mcp_unavailable: Vec::new(),
+                unavailable: Vec::new(),
             }
         );
     }
@@ -1376,10 +1423,10 @@ mod tests {
         assert_eq!(s.mcp_auth_token(), Some("mcp-only"));
 
         // API mode refuses because `mcp-only` gets 403 on `/api/status`.
-        let out = discover_in(&runtime, &root, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &root, "0.18.0", API);
         assert!(matches!(out, DiscoverOutcome::None { .. }), "{out:?}");
 
-        // Server with MCP disabled: MCP reports mcp_unavailable.
+        // Server with MCP disabled: MCP reports unavailable.
         let runtime2 = tmp.path().join("runtime2");
         std::fs::create_dir_all(&runtime2).unwrap();
         let mock_no_mcp = standard_mock("secret", None, false, "0.18.0");
@@ -1397,14 +1444,14 @@ mod tests {
         let out = discover_in(&runtime2, &root, "0.18.0", Mode::Mcp);
         let DiscoverOutcome::None {
             mismatched,
-            mcp_unavailable,
+            unavailable,
         } = out
         else {
-            panic!("expected mcp_unavailable: {out:?}");
+            panic!("expected unavailable: {out:?}");
         };
         assert!(mismatched.is_empty());
-        assert_eq!(mcp_unavailable.len(), 1);
-        assert!(mcp_unavailable[0].reason.contains("not enabled"));
+        assert_eq!(unavailable.len(), 1);
+        assert!(unavailable[0].reason.contains("not enabled"));
     }
 
     /// Run `discover_in` in MCP mode against one fake server info file
@@ -1443,14 +1490,13 @@ mod tests {
             (json!({}), None),
         ] {
             // MCP off.
-            let DiscoverOutcome::None {
-                mcp_unavailable, ..
-            } = skipped_server(extra.clone(), false, "0.18.0")
+            let DiscoverOutcome::None { unavailable, .. } =
+                skipped_server(extra.clone(), false, "0.18.0")
             else {
-                panic!("expected mcp_unavailable");
+                panic!("expected unavailable");
             };
-            assert_eq!(mcp_unavailable.len(), 1);
-            assert_eq!(mcp_unavailable[0].kind, want, "{extra}");
+            assert_eq!(unavailable.len(), 1);
+            assert_eq!(unavailable[0].kind, want, "{extra}");
             // Version mismatch.
             let DiscoverOutcome::None { mismatched, .. } =
                 skipped_server(extra.clone(), true, "0.17.0")
@@ -1462,8 +1508,8 @@ mod tests {
         }
     }
 
-    fn unavailable(reason: &'static str, kind: Option<ManagedKind>) -> McpUnavailable {
-        McpUnavailable {
+    fn unavailable(reason: &'static str, kind: Option<ManagedKind>) -> Unavailable {
+        Unavailable {
             url: "http://127.0.0.1:1/".into(),
             pid: 1,
             root_dir: PathBuf::from("/r"),
@@ -1574,7 +1620,7 @@ mod tests {
             }),
         );
 
-        let out = discover_in(&runtime, &child, "0.18.0", Mode::Api { require_mcp: false });
+        let out = discover_in(&runtime, &child, "0.18.0", API);
         let DiscoverOutcome::Attach(s) = out else {
             panic!("expected attach: {out:?}");
         };
@@ -1602,6 +1648,105 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    /// A mock server whose `/` answers `page`: status, then `Content-Type`
+    /// (with any further header lines).
+    fn page_mock(page: (u16, &'static str)) -> MockServer {
+        MockServer::start(move |_method, path, _auth| match path {
+            "/" => (page.0, page.1, String::new()),
+            "/api" | "/api/status" => (200, "application/json", "{}".into()),
+            _ => (404, "text/plain", "not found".into()),
+        })
+    }
+
+    fn advertise(runtime: &Path, name: &str, mock: &MockServer, root: &Path) {
+        write_info_0600(
+            runtime,
+            name,
+            &json!({
+                "url": mock.url(),
+                "pid": std::process::id(),
+                "root_dir": root,
+                "ganymede_version": "0.18.0",
+            }),
+        );
+    }
+
+    const UI: Mode = Mode::Api {
+        require_mcp: false,
+        require_app: true,
+    };
+    const LAB_PAGE: (u16, &str) = (303, "text/plain\r\nLocation: /lab");
+    const APP_PAGE: (u16, &str) = (200, "text/html; charset=utf-8");
+
+    #[test]
+    fn ui_attaches_only_to_a_server_that_shows_a_web_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        for (i, (page, refused)) in [
+            (LAB_PAGE, Some(SHOWS_JUPYTERLAB)),
+            (
+                (302, "text/plain\r\nLocation: /prefix/lab"),
+                Some(SHOWS_JUPYTERLAB),
+            ),
+            (
+                (302, "text/plain\r\nLocation: /login?next=%2F"),
+                Some(NO_WEB_APP),
+            ),
+            ((404, "text/html"), Some(NO_WEB_APP)),
+            ((200, "application/json"), Some(NO_WEB_APP)),
+            (APP_PAGE, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let runtime = tmp.path().join(format!("runtime{i}"));
+            std::fs::create_dir_all(&runtime).unwrap();
+            let mock = page_mock(page);
+            advertise(&runtime, "jpserver-1.json", &mock, &root);
+
+            match (discover_in(&runtime, &root, "0.18.0", UI), refused) {
+                (DiscoverOutcome::Attach(s), None) => assert_eq!(s.url, mock.url()),
+                (DiscoverOutcome::None { unavailable, .. }, Some(reason)) => {
+                    assert_eq!(unavailable.len(), 1, "{page:?}");
+                    assert_eq!(unavailable[0].reason, reason, "{page:?}");
+                }
+                (out, _) => panic!("{page:?}: {out:?}"),
+            }
+            // `serve` doesn't look at `/`.
+            let out = discover_in(&runtime, &root, "0.18.0", API);
+            assert!(
+                matches!(out, DiscoverOutcome::Attach(_)),
+                "{page:?}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ui_passes_over_a_deeper_lab_server_for_a_shallower_app_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runtime = tmp.path().join("runtime");
+        let root = tmp.path().join("root");
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        let app = page_mock(APP_PAGE);
+        let lab = page_mock(LAB_PAGE);
+        advertise(&runtime, "jpserver-app.json", &app, &root);
+        advertise(&runtime, "jpserver-lab.json", &lab, &sub);
+
+        let out = discover_in(&runtime, &sub, "0.18.0", UI);
+        let DiscoverOutcome::Attach(s) = out else {
+            panic!("expected attach: {out:?}");
+        };
+        assert_eq!(s.url, app.url());
+        let out = discover_in(&runtime, &sub, "0.18.0", API);
+        let DiscoverOutcome::Attach(s) = out else {
+            panic!("expected attach: {out:?}");
+        };
+        assert_eq!(s.url, lab.url());
     }
 
     #[test]
@@ -1661,7 +1806,7 @@ mod tests {
 
         // API mode (ganymede serve/ui) does not attach to a multi-root info file without root_dir.
         assert!(matches!(
-            discover_in(&runtime, &work, "0.18.0", Mode::Api { require_mcp: false }),
+            discover_in(&runtime, &work, "0.18.0", API),
             DiscoverOutcome::None { .. }
         ));
     }

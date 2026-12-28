@@ -537,6 +537,15 @@ each is cached on first use (`CacheFirst`). The release is this `dist/` as a
 static site (`ganymede-ui-X.Y.Z.tar.gz` and `.zip`), which `ganymede ui install`
 downloads; see [releasing](../../../docs/releasing.md#the-web-app).
 
+The worker answers page loads with the app only for `/` (and
+`/index.html`), with any query; `/lab`, `/login`, `/files/…` and the other
+pages reach the server. `ganymede ui` and `ganymede lab` share an origin
+when they use the same port, so a JupyterLab server answers `/sw.js` with a
+small worker ([`retire_sw.js`](../../../crates/ganymede-server/src/retire_sw.js))
+that removes the app's registration, including one from an earlier release,
+and reloads the tabs at `/lab`. It keeps Cache Storage, so the app's offline
+downloads are there the next time.
+
 ## Agent
 
 An optional agent (ganymede-ui#123) built on Pi Durable
