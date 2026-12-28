@@ -124,6 +124,11 @@ final class LinkOpener {
         )
     }
 
+    /// A notebook another app asked to open couldn't be (#1409).
+    func failedToOpen(_ error: Error) {
+        fail(error, title: Self.notebookFailureTitle)
+    }
+
     nonisolated static let linkFailureTitle = "Ganymede couldn’t open the link"
     nonisolated static let notebookFailureTitle = "Ganymede couldn’t open the notebook"
 

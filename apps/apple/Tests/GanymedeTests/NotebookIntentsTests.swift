@@ -235,6 +235,8 @@ final class NotebookIntentsTests: XCTestCase {
 
     func testRunNotebookIntentThrowsCellFailedError() async throws {
         let nbURL = try writeNotebookFile("failing.ipynb")
+        var saved: [URL] = []
+        IntentServer.environment.saved = { saved.append($0) }
         stubSessionAndNotebook(path: "failing.ipynb", cells: [
             ["cell_type": "code", "id": "bad", "source": "1/0", "metadata": [:], "outputs": [], "execution_count": NSNull()],
         ])
@@ -263,6 +265,7 @@ final class NotebookIntentsTests: XCTestCase {
             XCTFail("Expected cellFailed error")
         } catch {
             XCTAssertEqual(error as? NotebookActionError, .cellFailed(cell: "bad", name: "ZeroDivisionError", value: "division by zero"))
+            XCTAssertEqual(saved.map(\.lastPathComponent), ["failing.ipynb"], "A failed run saves too (#1409)")
         }
     }
 
@@ -447,11 +450,14 @@ final class NotebookIntentsTests: XCTestCase {
             ],
         ])
 
+        var saved: [URL] = []
+        IntentServer.environment.saved = { saved.append($0) }
         let intent = RunCellIntent()
         intent.notebook = NotebookEntity(url: nbURL)
         intent.cell = "c1"
         intent.timeout = 20
         let result = try await intent.perform()
+        XCTAssertEqual(saved.map(\.lastPathComponent), ["cell.ipynb"])
         let outputs = try XCTUnwrap(result.value)
         XCTAssertEqual(outputs.map(\.text), ["4"])
 

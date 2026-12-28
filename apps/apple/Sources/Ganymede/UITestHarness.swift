@@ -66,6 +66,18 @@ enum UITestHarness {
         /// is dismantled the iPhone's second park of its page runs, in place
         /// of 0.6 s, so a test reopens the notebook before it (#1274).
         var latePark: TimeInterval?
+        /// `--uitest-open-file <path>`: opens that file once at launch, as
+        /// if Files had handed it over (#1409).
+        var openFilePath: String? = nil
+        /// `--uitest-open-file-on-return <path>`: opens that file once, when
+        /// the app comes back from the background (#1409).
+        var openFileOnReturnPath: String? = nil
+        /// `--uitest-ask-crash-reports`: leaves "Send crash reports?"
+        /// unanswered, so the app asks it (#1409).
+        var asksCrashReports = false
+        /// `--uitest-no-opened-file-watch`: doesn't watch opened files'
+        /// copies, so a test sees what the other write-backs do (#1409).
+        var withoutOpenedFileWatchers = false
         let suiteName: String
 
         var configDirectory: URL {
@@ -140,12 +152,22 @@ enum UITestHarness {
             withholdsFocusedMenuValues: arguments.contains("--uitest-no-focused-menu-values"),
             dropsSceneTabs: arguments.contains("--uitest-drop-scene-tabs"),
             latePark: latePark,
+            openFilePath: value(after: "--uitest-open-file"),
+            openFileOnReturnPath: value(after: "--uitest-open-file-on-return"),
+            asksCrashReports: arguments.contains("--uitest-ask-crash-reports"),
+            withoutOpenedFileWatchers: arguments.contains("--uitest-no-opened-file-watch"),
             suiteName: "com.ganymede-server.Ganymede.uitesting.\(digest)"
         )
     }
 
     /// Whether the iPad scene withholds its focused menu values (#1348).
     static var withholdsFocusedMenuValues: Bool { active?.withholdsFocusedMenuValues == true }
+
+    /// Whether the app asks "Send crash reports?" in this test (#1409).
+    static var asksCrashReports: Bool { active?.asksCrashReports == true }
+
+    /// Whether opened files' copies go unwatched in this test (#1409).
+    static var withoutOpenedFileWatchers: Bool { active?.withoutOpenedFileWatchers == true }
 
     /// Whether the iPad scene ignores its own saved tabs (#1225).
     static var dropsSceneTabs: Bool { active?.dropsSceneTabs == true }
@@ -287,6 +309,9 @@ enum UITestHarness {
         private let lock = NSLock()
         private var consumedInitialOpen = false
         private var consumedInitialWindowSize = false
+        private var consumedOpenFile = false
+        private var wentToBackground = false
+        private var consumedOpenFileOnReturn = false
 
         init(config: Config) {
             self.config = config
@@ -319,6 +344,29 @@ enum UITestHarness {
             }
             consumedInitialOpen = true
             return openPath
+        }
+
+        func takeOpenFilePath() -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !consumedOpenFile, let path = config.openFilePath else { return nil }
+            consumedOpenFile = true
+            return path
+        }
+
+        func noteBackground() {
+            lock.lock()
+            defer { lock.unlock() }
+            wentToBackground = true
+        }
+
+        func takeOpenFileOnReturnPath() -> String? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard wentToBackground, !consumedOpenFileOnReturn, let path = config.openFileOnReturnPath
+            else { return nil }
+            consumedOpenFileOnReturn = true
+            return path
         }
 
         func takeInitialWindowSize() -> CGSize? {
@@ -464,6 +512,18 @@ enum UITestHarness {
         runtime?.takeInitialWindowSize()
     }
 
+    static func takeOpenFileURL() -> URL? {
+        runtime?.takeOpenFilePath().map { URL(fileURLWithPath: $0, isDirectory: false) }
+    }
+
+    static func noteBackground() {
+        runtime?.noteBackground()
+    }
+
+    static func takeOpenFileOnReturnURL() -> URL? {
+        runtime?.takeOpenFileOnReturnPath().map { URL(fileURLWithPath: $0, isDirectory: false) }
+    }
+
     @MainActor
     static func applyAppearance() {
         guard let appearance = active?.appearance else { return }
@@ -565,7 +625,9 @@ enum UITestHarness {
         )
         // Skip first-launch crash reporting modal and automatic Examples copy
         // unless explicitly kept or requested.
-        if defaults.object(forKey: "crashReports") == nil {
+        if config.asksCrashReports {
+            defaults.removeObject(forKey: "crashReports")
+        } else if defaults.object(forKey: "crashReports") == nil {
             defaults.set(false, forKey: "crashReports")
         }
         if !config.includeExamples {
@@ -626,6 +688,9 @@ enum UITestHarness {
     static func takeInitialOpenURL() -> URL? { nil }
     static func takeInitialOpenRelativePath() -> String? { nil }
     static func takeInitialWindowSize() -> CGSize? { nil }
+    static func takeOpenFileURL() -> URL? { nil }
+    static func noteBackground() {}
+    static func takeOpenFileOnReturnURL() -> URL? { nil }
     @MainActor static func applyAppearance() {}
     static let hardwareKeyboard = false
     static let phoneAppCommands = false

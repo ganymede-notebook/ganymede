@@ -210,6 +210,60 @@ only: no other platform has an app to answer it. In a browser, the
 notebook page answers a few methods that need no permission; see
 [In a browser](ganymede-ui/device.md#in-a-browser).
 
+#### Opening notebooks from Files and Mail
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+On the iPad and iPhone, tapping an `.ipynb` file in Files opens it in
+Ganymede, and an attachment in Mail can be opened there. If another app
+opens your notebooks, hold one in Files, tap **Get Info**, and pick
+Ganymede under **Always Open With**. What happens depends on where the
+file is:
+
+- **In the Ganymede folder or a folder in the sidebar:** it opens there.
+- **Handed over as a copy** (as some apps do) **or one that can't be
+  changed:** Ganymede moves or copies it to its own folder and opens that.
+  For a file that can't be changed, it says so.
+- **Anywhere else** (iCloud Drive, another app's folder, a server):
+  Ganymede opens a working copy and writes each save back to the
+  original. Opening the same file again uses the same copy.
+
+When you open several files at once, the last one asked for shows; open
+another from Files again to see it.
+
+If the original changed somewhere else and the copy changed too, neither
+is lost: your edits are saved in the Ganymede folder as
+`<name> (edited in Ganymede).ipynb`, the opened notebook takes the
+original's version, and Ganymede tells you both places. A save made while
+that happens, which can't be put in the Ganymede folder, stays in the
+working copy, or else Ganymede holds it, says so, and syncs that notebook
+again once it has put it there. A Shortcut that runs a notebook's cells in
+the background writes a working copy back before it finishes.
+
+If the original can't be reached or written, or is in Recently Deleted,
+Ganymede keeps your edits, tells you, and tries again when the notebook is
+next saved or opened, or the app comes back to the front. A change made to
+the original elsewhere shows up when the notebook does.
+
+Renaming the notebook in Ganymede renames only the working copy. The
+original keeps its name. Delete the working copy, or move it out of
+Opened Files (the private folder that holds the copies), and nothing more
+is written to the original; opening the original again starts a new copy.
+If Ganymede can't tell which notebook is its copy, and another notebook
+beside it has edits, it copies that one to the Ganymede folder and tells
+you.
+
+Ganymede may use only the file you opened, so a cell can't read other
+files next to the original. To do that, add their folder with **Add
+Folder…** and open the notebook from there. A cell can write to the
+working copies, though, as to any notebook in a folder Ganymede serves:
+one that changes another opened file's copy changes that file's original
+too. A working copy you haven't opened from Files or Mail for 30 days is
+removed if its original, read then, holds the same bytes, unless it is in
+your recents or would be reopened in the window you used last.
+
 ### Kernels on another machine
 
 All three apps can run kernels on another Jupyter or Ganymede server

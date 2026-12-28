@@ -2170,7 +2170,7 @@ final class SSHTunnelTests: XCTestCase {
             "AppModel.runBackgroundSave must release its UIBackgroundTask"
         )
         XCTAssertTrue(
-            runBackgroundSaveFunc.contains("save: save"),
+            runBackgroundSaveFunc.contains("save: {\n                await save()\n"),
             "AppModel.runBackgroundSave must forward the save closure"
         )
 

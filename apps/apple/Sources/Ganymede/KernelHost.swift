@@ -32,6 +32,18 @@ final class KernelHost: NSObject {
     /// uses `WidgetNotebooks.shared()`.
     private let widgetCopies: WidgetNotebooks?
     private weak var ui: WKWebView?
+    /// Told of the page's renames and deletes, as local paths, so opened
+    /// files' copies are followed (#1409). Replaced in tests.
+    var fileMoved: @MainActor (String, String) -> Void
+    var fileDeleted: @MainActor (String) -> Void
+    /// The app's opened files; the Mac has none.
+    private static var appOpenedFiles: OpenedFiles? {
+        #if os(iOS)
+        OpenedFiles.shared
+        #else
+        nil
+        #endif
+    }
     private var pageURL: URL?
     /// The permission ledger's prompt (#383); the bridge holds it weakly.
     let prompter: AppLedgerPrompter
@@ -66,11 +78,15 @@ final class KernelHost: NSObject {
     /// `device` is the bridge the page's remote calls reach (the system's
     /// when nil); tests pass one with a fake presenter, `prompts`, a
     /// presenter for the ledger's prompts, `folders`, the grants that
-    /// bridge was given, and `kernels`, the app's kernels.
+    /// bridge was given, `kernels`, the app's kernels, and `openedFiles`
+    /// (the app's when nil).
     init(
         device: DeviceBridge? = nil, prompts: DialogPresenter? = nil, folders: FolderGrants? = nil,
-        secrets: SharedSecrets? = nil, kernels: AppKernels? = nil, widgetCopies: WidgetNotebooks? = nil
+        secrets: SharedSecrets? = nil, kernels: AppKernels? = nil, widgetCopies: WidgetNotebooks? = nil,
+        openedFiles: OpenedFiles? = nil
     ) {
+        fileMoved = { (openedFiles ?? Self.appOpenedFiles)?.moved(from: $0, to: $1) }
+        fileDeleted = { (openedFiles ?? Self.appOpenedFiles)?.deleted($0) }
         // Every window's bridge keeps its answers in one store, which
         // Settings reads too (ganymede-device#86).
         let folders = folders ?? FolderGrants()
@@ -382,6 +398,7 @@ final class KernelHost: NSObject {
         }
         WidgetCleanup.copiesMoved(from: old, to: new, copies: widgetCopies)
         kernels.moved(from: old, to: new)
+        fileMoved(old, new)
     }
 
     /// A file or folder was deleted: drop its published widgets and any
@@ -397,6 +414,7 @@ final class KernelHost: NSObject {
         device.notebookDeleted(resolved)
         WidgetCleanup.copiesDeleted(path: resolved, copies: widgetCopies)
         kernels.deleted(resolved)
+        fileDeleted(resolved)
     }
 
     static func isMutablePath(_ resolved: String, notebookRoot: URL?, mountTable: MountTable? = nil) -> Bool {
