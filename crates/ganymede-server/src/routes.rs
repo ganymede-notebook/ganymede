@@ -1396,11 +1396,12 @@ async fn get_contents(
                     },
                 )
                 .await?;
-            // A notebook whose room another server owns can only be read
-            // here (#272): JupyterLab shows it as read-only.
+            // A notebook whose room another server owns, or whose room here
+            // is still read-only, can only be read here (#272, #1406):
+            // JupyterLab shows it as read-only.
             if model.writable
                 && model.kind == ContentType::Notebook
-                && s.collab.owned_elsewhere(&model.path)
+                && s.collab.read_only_here(&model.path)
             {
                 model.writable = false;
             }

@@ -1,17 +1,60 @@
+import CoreLocation
 import DeviceBridge
 import XCTest
+
+/// Location that is granted, without Core Location: reading the real status
+/// waits for the simulator's location service, which hung a run for 120 s
+/// (#1431). Counts how often a run asked for it.
+@MainActor
+private final class GrantedLocation: LocationProvider {
+    private final class NoFixes: StreamSource {
+        func stop() {}
+    }
+
+    private(set) var statusReads = 0
+
+    var status: PermissionStatus {
+        statusReads += 1
+        return .authorized
+    }
+
+    func request(_ done: @escaping @MainActor (PermissionStatus) -> Void) { done(.authorized) }
+
+    func current(
+        _ accuracy: LocationAccuracy, done: @escaping @MainActor (Result<CLLocation, DeviceCallError>) -> Void
+    ) -> () -> Void {
+        {}
+    }
+
+    func watch(
+        _ accuracy: LocationAccuracy, update: @escaping @MainActor (CLLocation) -> Void,
+        failed: @escaping @MainActor (DeviceCallError) -> Void
+    ) -> StreamSource {
+        NoFixes()
+    }
+
+    func geocode(
+        _ address: String, done: @escaping @MainActor (Result<[GeoPlace], DeviceCallError>) -> Void
+    ) -> () -> Void {
+        {}
+    }
+
+    func reverseGeocode(
+        latitude: Double, longitude: Double, done: @escaping @MainActor (Result<[GeoPlace], DeviceCallError>) -> Void
+    ) -> () -> Void {
+        {}
+    }
+}
 
 // Opt-in widget background refresh, App Group copy store, Darwin canonical
 // path normalization, and deleted/renamed notebook cleanup (#494).
 @MainActor
 final class WidgetRefreshTests: XCTestCase {
-    /// Generous `ScriptRunner` time limit for non-timeout tests so cold
-    /// JavaScriptCore startup under iOS Simulator CI CPU spikes does not
-    /// trip the 10-second production `WidgetRefresher.timeLimit` (#1045).
-    /// 30 s still tripped with several iOS jobs on one busy runner (#1423);
-    /// these tests check what a run publishes, not how fast it is, and the
-    /// timeout test sets its own limit.
-    private static let testTimeLimit: TimeInterval = 120
+    /// Longer than the 10-second production `WidgetRefresher.timeLimit`:
+    /// JavaScriptCore can start slowly on a busy simulator (#1045), and
+    /// these tests check what a run publishes, not how fast it is. A run
+    /// that gets here hangs; a longer limit only hides it (#1431).
+    private static let testTimeLimit: TimeInterval = 30
 
     private var folder: URL!
 
@@ -678,6 +721,7 @@ final class WidgetRefreshTests: XCTestCase {
         let ledger = PermissionLedger(store: ledgerStore)
         ledger.record(.always, notebook: varPath, capability: "location")
         let bundled = try engine()
+        let location = GrantedLocation()
         let outcome = await WidgetRefresher.resolveTimeline(
             defaults: defaults,
             selection: selection,
@@ -685,11 +729,13 @@ final class WidgetRefreshTests: XCTestCase {
             interval: .hourly,
             notebooks: copies,
             ledgerStore: ledgerStore,
+            location: location,
             timeLimit: Self.testTimeLimit,
             engine: { bundled }
         )
         XCTAssertTrue(outcome.ranBackgroundRefresh)
         XCTAssertNil(outcome.refreshError)
+        XCTAssertGreaterThan(location.statusReads, 0, "the run must find the grant kept under varPath")
         XCTAssertEqual(store.load().count, 1, "must update existing widget, not create duplicate under /private/var")
         XCTAssertEqual(store.load().first?.notebook, varPath)
         guard case let .shown(updated) = outcome.state else {

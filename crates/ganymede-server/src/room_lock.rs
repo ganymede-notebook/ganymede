@@ -29,7 +29,7 @@
 //! waiter at most a second before the next retry writes it again.
 
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -39,8 +39,8 @@ use std::time::{Duration, SystemTime};
 pub(crate) enum Acquire {
     /// This room owns the file while it holds this.
     Held(RoomLock),
-    /// Another process owns it.
-    Elsewhere,
+    /// Another process owns it. The room keeps this while it is read-only.
+    Elsewhere(Waiting),
     /// Another room of this server holds it. A retiring room releases its
     /// lock before a new room can open, so this means two file ids for one
     /// file (a symlinked directory, a hard link, a case-insensitive name),
@@ -59,6 +59,44 @@ pub(crate) enum Acquire {
 pub(crate) struct Locks {
     dir: Option<PathBuf>,
     held: Arc<Mutex<HashSet<PathBuf>>>,
+    /// How many of this server's rooms are read-only on a file.
+    waiting: Arc<Mutex<HashMap<PathBuf, usize>>>,
+}
+
+/// What a room has on its file: its lock, or its place in waiting for it.
+pub(crate) enum Claim {
+    Held(#[allow(dead_code)] RoomLock),
+    Waiting(#[allow(dead_code)] Waiting),
+}
+
+/// A room is read-only on a file until this drops, whoever has the lock
+/// meanwhile ([`Locks::read_only_here`]).
+pub(crate) struct Waiting {
+    path: PathBuf,
+    waiting: Arc<Mutex<HashMap<PathBuf, usize>>>,
+}
+
+impl Waiting {
+    fn new(path: PathBuf, waiting: Arc<Mutex<HashMap<PathBuf, usize>>>) -> Self {
+        *waiting
+            .lock()
+            .expect("waiting rooms")
+            .entry(path.clone())
+            .or_default() += 1;
+        Waiting { path, waiting }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let mut waiting = self.waiting.lock().expect("waiting rooms");
+        if let Some(rooms) = waiting.get_mut(&self.path) {
+            *rooms -= 1;
+            if *rooms == 0 {
+                waiting.remove(&self.path);
+            }
+        }
+    }
 }
 
 /// A held lock; dropping it releases the file.
@@ -87,6 +125,7 @@ impl Locks {
         Locks {
             dir,
             held: Arc::default(),
+            waiting: Arc::default(),
         }
     }
 
@@ -99,7 +138,7 @@ impl Locks {
             return Acquire::Unavailable;
         };
         // Held through the `try_lock`, so it never overlaps a probe of
-        // this server's (`owned_elsewhere`): flock locks belong to the open
+        // this server's (`read_only_here`): flock locks belong to the open
         // file, so the probe's lock would turn this room away as if
         // another process owned the file.
         let mut held = self.held.lock().expect("held locks");
@@ -126,7 +165,9 @@ impl Locks {
                     held: self.held.clone(),
                 })
             }
-            Err(TryLockError::WouldBlock) => Acquire::Elsewhere,
+            Err(TryLockError::WouldBlock) => {
+                Acquire::Elsewhere(Waiting::new(canonical, self.waiting.clone()))
+            }
             Err(TryLockError::Error(e)) => {
                 tracing::warn!("cannot lock a room lock in {}: {e}", dir.display());
                 Acquire::Unavailable
@@ -177,14 +218,18 @@ impl Locks {
             .map_or(true, |age| age <= within)
     }
 
-    /// Whether another process owns `file`, for the contents API's
-    /// `writable`. Takes and drops the lock to find out, holding this
-    /// server's held set throughout, so a room of this server opening at
-    /// the same moment waits rather than being turned away. While the
-    /// probe holds it, another server's room opening on the file finds it
-    /// owned and starts read-only; it takes the lock on its next retry,
-    /// within a second.
-    pub(crate) fn owned_elsewhere(&self, file: &Path) -> bool {
+    /// Whether `file` can only be read here, for the contents API's
+    /// `writable`: another process owns it, or a room of this server on it is
+    /// still read-only. The owner lets go up to a second before that room's
+    /// next retry, and until then the room undoes the edits it is sent, so a
+    /// client told it may write would lose what it typed (#1406).
+    ///
+    /// Takes and drops the lock to find out, holding this server's held set
+    /// throughout, so a room of this server opening at the same moment waits
+    /// rather than being turned away. While the probe holds it, another
+    /// server's room opening on the file finds it owned and starts
+    /// read-only; it takes the lock on its next retry, within a second.
+    pub(crate) fn read_only_here(&self, file: &Path) -> bool {
         let Some(dir) = &self.dir else {
             return false;
         };
@@ -192,6 +237,16 @@ impl Locks {
             return false;
         };
         let held = self.held.lock().expect("held locks");
+        // Before the held set: another room of this server may have the lock
+        // while this one waits (two file ids for one file).
+        if self
+            .waiting
+            .lock()
+            .expect("waiting rooms")
+            .contains_key(&canonical)
+        {
+            return true;
+        }
         if held.contains(&canonical) {
             return false;
         }
@@ -235,17 +290,46 @@ mod tests {
         let Acquire::Held(held) = one.acquire(&nb) else {
             panic!("the first server owns it")
         };
-        assert!(matches!(two.acquire(&nb), Acquire::Elsewhere));
-        assert!(two.owned_elsewhere(&nb));
+        assert!(matches!(two.acquire(&nb), Acquire::Elsewhere(_)));
+        assert!(two.read_only_here(&nb));
         // Its own lock is not "elsewhere" to the owner.
-        assert!(!one.owned_elsewhere(&nb));
+        assert!(!one.read_only_here(&nb));
         // The same file however it is spelled.
         let spelled = dir.path().join(".").join("a.ipynb");
-        assert!(matches!(two.acquire(&spelled), Acquire::Elsewhere));
+        assert!(matches!(two.acquire(&spelled), Acquire::Elsewhere(_)));
 
         drop(held);
-        assert!(!two.owned_elsewhere(&nb));
+        assert!(!two.read_only_here(&nb));
         assert!(matches!(two.acquire(&nb), Acquire::Held(_)));
+    }
+
+    /// The owner let go, but this server's room has yet to take the lock and
+    /// still undoes edits (#1406).
+    #[test]
+    fn a_file_stays_read_only_until_the_waiting_room_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let nb = dir.path().join("a.ipynb");
+        std::fs::write(&nb, "{}").unwrap();
+        let locks_dir = Some(dir.path().join("locks"));
+        let one = Locks::new(locks_dir.clone());
+        let two = Locks::new(locks_dir);
+        let Acquire::Held(held) = one.acquire(&nb) else {
+            panic!("the first server owns it")
+        };
+        // Two rooms wait, under two file ids.
+        let (Acquire::Elsewhere(first), Acquire::Elsewhere(second)) =
+            (two.acquire(&nb), two.acquire(&nb))
+        else {
+            panic!("the second server waits")
+        };
+        drop(held);
+        assert!(two.read_only_here(&nb));
+        drop(first);
+        assert!(two.read_only_here(&nb), "the other room still waits");
+        // A room that closes without the lock no longer counts.
+        drop(second);
+        assert!(!two.read_only_here(&nb));
+        assert!(two.waiting.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -259,14 +343,14 @@ mod tests {
             let (locks, stop, nb) = (locks.clone(), stop.clone(), nb.clone());
             std::thread::spawn(move || {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    assert!(!locks.owned_elsewhere(&nb));
+                    assert!(!locks.read_only_here(&nb));
                 }
             })
         };
         for _ in 0..2000 {
             match locks.acquire(&nb) {
                 Acquire::Held(lock) => drop(lock),
-                Acquire::Elsewhere => panic!("this server's probe turned its room away"),
+                Acquire::Elsewhere(_) => panic!("this server's probe turned its room away"),
                 _ => panic!("no locking"),
             }
         }
