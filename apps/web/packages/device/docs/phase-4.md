@@ -47,7 +47,7 @@ host-function transport in Node with a fake bridge, and on an iPad with
 JavaScriptCore.
 
 As built: `src/host.ts` (`hostFunctionTransport`, `installHostDevice`,
-exported as `@tlockney/ganymede-device/host`) and Swift's
+exported as `@ganymede-notebook/device/host`) and Swift's
 `EngineDevice` (`bridge.engineDevice()`, `install(in: JSContext)`).
 test/host-transport.test.ts runs test/device.test.ts again through the
 host function. Swift maps each context's ids to bridge-wide ones rather

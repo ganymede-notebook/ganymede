@@ -28,7 +28,7 @@ checks for it first (`device?.clipboard.readText()`, or
 For editor types, add this line once to a cell or a project file:
 
 ```ts
-/// <reference types="@tlockney/ganymede-device/globals" />
+/// <reference types="@ganymede-notebook/device/globals" />
 ```
 
 Every method takes a last `options` argument with a `signal`

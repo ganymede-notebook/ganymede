@@ -154,7 +154,7 @@ import {
 } from '../lib/device-remote';
 import { deviceHost } from '../lib/device-mute';
 import { attachSqlFiles } from '../lib/sql-files';
-import { canAnswer } from '@tlockney/ganymede-device/frontend';
+import { canAnswer } from '@ganymede-notebook/device/frontend';
 import { declareDevice } from '../lib/kernel-relay';
 import { guardReload, reloadPage } from '../lib/reload';
 import { DeviceDialog } from './DeviceDialog';

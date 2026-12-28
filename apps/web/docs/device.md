@@ -59,7 +59,7 @@ if (device?.has('clipboard.readText')) {
 For editor types, add this line once to a cell or a project file:
 
 ```ts
-/// <reference types="@tlockney/ganymede-device/globals" />
+/// <reference types="@ganymede-notebook/device/globals" />
 ```
 
 ## From a server kernel
@@ -198,14 +198,16 @@ cd apps/web
 npm ci                                   # builds packages/device, which it bundles
 cd packages/jupyterlab-device
 npm ci && npm run build                  # writes labextension/
-dir="$HOME/.local/share/ganymede/labextensions/@tlockney"   # on Linux
-mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-ganymede-device"
+dir="$HOME/.local/share/ganymede/labextensions/@ganymede-notebook"   # on Linux
+mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-device"
 ```
 
 For Jupyter Server, copy it to
-`$(jupyter --data-dir)/labextensions/@tlockney/jupyterlab-ganymede-device`
+`$(jupyter --data-dir)/labextensions/@ganymede-notebook/jupyterlab-device`
 instead. Reload JupyterLab, and the Extension Manager lists it; delete
-the folder to remove it. Its
+the folder to remove it. A copy installed before
+December 28, 2026 is in `@tlockney/jupyterlab-ganymede-device`: delete
+that folder too, or JupyterLab loads both. Its
 [README](../packages/jupyterlab-device/README.md)
 has the details.
 

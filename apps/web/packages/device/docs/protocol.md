@@ -846,8 +846,8 @@ apps answered `Z` in every zone, so read a `Z` in your own zone. `value`,
 ## Over a Jupyter comm (remote kernels)
 
 Both ends are in this package: the kernel's, `connectDevice` in
-`src/comm.ts` (`@tlockney/ganymede-device/remote`), and the app's,
-`answerDevice` in `src/frontend.ts` (`@tlockney/ganymede-device/frontend`),
+`src/comm.ts` (`@ganymede-notebook/device/remote`), and the app's,
+`answerDevice` in `src/frontend.ts` (`@ganymede-notebook/device/frontend`),
 which the notebook page runs for each kernel connection and which posts
 to the bridge's remote handler (below). Python has its own kernel end,
 `ganymede.device()` in
@@ -862,7 +862,7 @@ A kernel that isn't in the app, such as cdp-kernel on Node behind
 Ganymede, reaches the app through the notebook page that shows it:
 
 ```ts
-import { connectDevice } from "@tlockney/ganymede-device/remote";
+import { connectDevice } from "@ganymede-notebook/device/remote";
 const device = await connectDevice(jupyter.comm);
 ```
 
@@ -1060,7 +1060,7 @@ own, which changes nothing:
 A notebook page in a browser has no Swift bridge, so it passes
 `answerDevice` a `forward` that answers with web APIs:
 `browserForward({ click, dialog })` from `src/browser.ts`
-(`@tlockney/ganymede-device/browser`). Its `hello` says
+(`@ganymede-notebook/device/browser`). Its `hello` says
 `platform: "browser"` and lists what the browser has, within the remote
 subset (the browser column of `src/support.ts`; a test checks the two
 agree).
@@ -1127,7 +1127,7 @@ __ganymedeDevice(message: string): Promise<string>
 
 It takes one of the messages above as JSON text and resolves with the
 reply as JSON text; `installHostDevice(globalThis.__ganymedeDevice)` from
-`src/host.ts` (`@tlockney/ganymede-device/host`) is the engine's preload,
+`src/host.ts` (`@ganymede-notebook/device/host`) is the engine's preload,
 and `hostFunctionTransport(post)` the transport under it. On the Swift
 side, `bridge.engineDevice(host:)` makes an `EngineDevice` for one
 context, `install(in:)` defines the function in a `JSContext`, and

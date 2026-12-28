@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { DialogRequest } from '@tlockney/ganymede-device/browser';
+import type { DialogRequest } from '@ganymede-notebook/device/browser';
 import type { DeviceDialogState } from '../lib/device-remote';
 import { DeviceDialog } from './DeviceDialog';
 

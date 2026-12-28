@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { DateMode } from '@tlockney/ganymede-device';
+import type { DateMode } from '@ganymede-notebook/device';
 import {
   askMessage,
   clampDate,
@@ -15,7 +15,7 @@ import {
   muteLabel,
   parseDateInput,
 } from '../lib/device-remote';
-import { dateInputBounds, dateInputType } from '@tlockney/ganymede-device/browser';
+import { dateInputBounds, dateInputType } from '@ganymede-notebook/device/browser';
 import { useModalFocus } from '../lib/modal-focus';
 
 function defaultPickerTitle(mode: DateMode): string {

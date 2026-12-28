@@ -24,7 +24,7 @@ final class ReferenceIndexTests: XCTestCase {
               "id": "device",
               "label": "device",
               "title": "device reference",
-              "packageName": "@tlockney/ganymede-device",
+              "packageName": "@ganymede-notebook/device",
               "packageVersion": "0.0.0",
               "entries": [
                 { "title": "device", "anchor": "device", "level": 2 },
@@ -72,7 +72,7 @@ final class ReferenceIndexTests: XCTestCase {
         let device = index.pages[0]
         XCTAssertEqual(device.label, "device")
         XCTAssertEqual(device.title, "device reference")
-        XCTAssertEqual(device.packageName, "@tlockney/ganymede-device")
+        XCTAssertEqual(device.packageName, "@ganymede-notebook/device")
         XCTAssertEqual(device.packageVersion, "0.0.0")
         XCTAssertEqual(device.entries.map(\.title), [
             "device", "device.info(options?)", "host.notebooks.run", "Café display",

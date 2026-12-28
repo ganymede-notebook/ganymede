@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { SUPPORT } from '@tlockney/ganymede-device';
+import { SUPPORT } from '@ganymede-notebook/device';
 import { slugify as referenceSlugify } from '../packages/device/scripts/reference.ts';
 import {
   END_MARKER,

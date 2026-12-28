@@ -30,7 +30,7 @@ test.afterEach(async () => {
 });
 
 // The kernel imports the package's built remote module from this checkout.
-const REMOTE = pathToFileURL(resolve('node_modules/@tlockney/ganymede-device/dist/remote.js')).href;
+const REMOTE = pathToFileURL(resolve('node_modules/@ganymede-notebook/device/dist/remote.js')).href;
 
 /** The app's remote handler, as DeviceBridge answers: records each message. */
 function fakeApp() {

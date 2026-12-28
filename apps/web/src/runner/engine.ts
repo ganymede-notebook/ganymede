@@ -9,7 +9,7 @@
 // JSON text: `{ ok: true, value? }` or `{ ok: false, error }`.
 
 import { transform } from 'sucrase';
-import { installHostDevice, type HostPost } from '@tlockney/ganymede-device/host';
+import { installHostDevice, type HostPost } from '@ganymede-notebook/device/host';
 import { installPolyfills } from './polyfills';
 
 export interface RunJob {

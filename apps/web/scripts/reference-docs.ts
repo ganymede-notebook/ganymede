@@ -71,7 +71,7 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     id: 'device',
     label: 'device',
     title: 'device reference',
-    packageName: '@tlockney/ganymede-device',
+    packageName: '@ganymede-notebook/device',
     file: 'docs/reference.md',
     repo: 'ganymede-notebook/ganymede',
     docsDir: 'apps/web/packages/device/docs/',

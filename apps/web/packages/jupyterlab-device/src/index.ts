@@ -10,8 +10,8 @@
  */
 import type { JupyterFrontEnd, JupyterFrontEndPlugin } from '@jupyterlab/application';
 import { INotebookTracker, type NotebookPanel } from '@jupyterlab/notebook';
-import { browserForward } from '@tlockney/ganymede-device/browser';
-import { answerDevice } from '@tlockney/ganymede-device/frontend';
+import { browserForward } from '@ganymede-notebook/device/browser';
+import { answerDevice } from '@ganymede-notebook/device/frontend';
 import { shareDevice } from './attach.ts';
 import { clickPrompt, dialogPrompt } from './dialogs.ts';
 import { watchAll } from './track.ts';
@@ -34,7 +34,7 @@ function watch(panel: NotebookPanel): void {
 }
 
 const plugin: JupyterFrontEndPlugin<void> = {
-  id: '@tlockney/jupyterlab-ganymede-device:plugin',
+  id: '@ganymede-notebook/jupyterlab-device:plugin',
   description: 'Answers device calls from cdp-kernel cells with web APIs.',
   autoStart: true,
   requires: [INotebookTracker],

@@ -36,7 +36,8 @@ itself carries your IP address and the app's version, in its User-Agent,
 as any download does. An update downloads only when you install it,
 unless you turn on automatic installs. Settings > General in the app
 turns the check off. Versions through 0.23 read the same feeds from
-`github.com/tlockney/ganymede-ui`.
+`github.com/tlockney/ganymede-ui`, and 0.24 and 0.25 from
+`github.com/tlockney/ganymede`, which redirects to the address above.
 
 ## What crash reporting is for
 

@@ -81,7 +81,7 @@ const KERNELS: &[Fixture] = &[Fixture {
     table_small: "jupyter.table([{ name: 'a', n: 1, ok: true }, { name: 'b', n: 2, ok: false }, { name: 'c', n: 3, ok: true }])",
     table_paged: "jupyter.table(Array.from({ length: 25 }, (_, id) => ({ id, label: 'row' + id })), { limit: 10 })",
     host_probe: "const h = await jupyter.host();\nconst list = await h!.call('notebooks.list', {}).then(() => 'ok', (e) => e.code);\nconst run = await h!.call('notebooks.run', { path: 'other.ipynb' }).then(() => 'ok', (e) => e.code);\nconsole.log('HOST ' + JSON.stringify({ protocol: h!.protocol, server: h!.server, notebook: h!.notebook, methods: h!.methods, list, run }))",
-    // cdp-kernel's client is `@tlockney/ganymede-device/remote`, which has
+    // cdp-kernel's client is `@ganymede-notebook/device/remote`, which has
     // its own tests and e2e.
     device_probe: None,
     needs: None,

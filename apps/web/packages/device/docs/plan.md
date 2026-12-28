@@ -164,7 +164,7 @@ JupyterLab closes a kernel-opened comm whose target it doesn't know
   any picker it showed.
 - **Getting the module.** A remote kernel is a plain Node or Deno
   cdp-kernel. The package is published to npm/jsr and imported
-  (`import { device } from "npm:@tlockney/ganymede-device"`), or Ganymede passes a
+  (`import { device } from "npm:@ganymede-notebook/device"`), or Ganymede passes a
   preload when it launches kernels for the app.
 
 ### The remote subset
@@ -295,7 +295,7 @@ A `device` global, installed like `jupyter` by the on-device host, plus an
 importable module for types. Everything is async; errors are typed.
 
 ```ts
-/// <reference types="@tlockney/ganymede-device/globals" />
+/// <reference types="@ganymede-notebook/device/globals" />
 
 const info = await device.info();
 // { platform: "ipados"|"macos", model, osVersion, isPad, screen: { width, height, scale },
@@ -405,13 +405,13 @@ side has one dispatcher:
 
 | Piece | Repo | Contents |
 | --- | --- | --- |
-| `@tlockney/ganymede-device` | ganymede-notebook/ganymede (`apps/web/packages/device/src/`) | The `device` object over a `DeviceTransport`, types, `DeviceError`, the Worker preload and the page's `webkitHost()`. Pure TS, no Node imports. |
+| `@ganymede-notebook/device` | ganymede-notebook/ganymede (`apps/web/packages/device/src/`) | The `device` object over a `DeviceTransport`, types, `DeviceError`, the Worker preload and the page's `webkitHost()`. Pure TS, no Node imports. |
 | cdp-kernel | ganymede-notebook/cdp-kernel | Generic only: a **preload** hook (code a host installs in the cell realm before the first cell), `capabilities` in `kernel_info_reply`, and a way for the Worker driver (`runtime/browser-worker.mjs`) to pass non-kernel messages to its owner page. |
 | Kernel host page | ganymede-notebook/ganymede (`apps/web/src/kernel-host.ts`, `kernel.html`) | The hidden kernel WebView's page: starts the Worker kernels, relays Jupyter messages to Swift, passes the preload and `webkitHost()`. |
 | Swift `DeviceBridge` | ganymede-notebook/ganymede (`apps/web/packages/device/Package.swift`, `packages/device/swift/`) | The dispatcher, one handler type per capability, the permission ledger, macOS/iPadOS conditionals. A local Swift package the apps in `apps/apple/` depend on. |
 | `device-bridge` plugin (remote only) | ganymede-notebook/ganymede (`apps/web/`) | Registers the `ganymede.device.v1` comm target, matches the session, enforces the remote subset. Forwards to Swift inside the app; uses the web implementation in a browser. |
-| Web implementation | `@tlockney/ganymede-device` (shared with the plugin) | The browser-fallback handlers and the inline click-through prompts. Reused by a later JupyterLab labextension. |
-| Support matrix | `@tlockney/ganymede-device` | One table of every method × (on-device, remote in app, browser), the source for both `has()` defaults and the docs. |
+| Web implementation | `@ganymede-notebook/device` (shared with the plugin) | The browser-fallback handlers and the inline click-through prompts. Reused by a later JupyterLab labextension. |
+| Support matrix | `@ganymede-notebook/device` | One table of every method × (on-device, remote in app, browser), the source for both `has()` defaults and the docs. |
 
 For on-device kernels ganymede-ui needs nothing; it can show a badge from
 `capabilities.device`. Ganymede's only part in the remote case is passing
@@ -536,7 +536,8 @@ Settled 2026-10-18: remote kernels stop at features that need no
 permission; browsers get a web-API subset where it fits.
 
 Settled by 2026-11-01: the package lives in its own repo,
-`tlockney/ganymede-device`, as `@tlockney/ganymede-device`, with the
+`tlockney/ganymede-device`, as `@tlockney/ganymede-device` (renamed
+`@ganymede-notebook/device` with the move to the organization), with the
 Swift `DeviceBridge` beside it; and `device` is a global, installed by
 cdp-kernel's `preload` hook (cdp-kernel#384).
 

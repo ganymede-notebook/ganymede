@@ -39,7 +39,7 @@ describe('reference-docs', () => {
     const loaded = loadReferenceDocs();
     const device = loaded.pages.find(p => p.id === 'device');
     expect(device).toBeDefined();
-    expect(device.packageName).toBe('@tlockney/ganymede-device');
+    expect(device.packageName).toBe('@ganymede-notebook/device');
     expect(device.markdown).toContain('# `device` reference');
     expect(device.markdown).toContain('#device-info-options');
     // Currently installed cdp-kernel may or may not ship docs/; either way no broken pages appear.
@@ -58,13 +58,13 @@ describe('reference-docs', () => {
     );
     writePkgFile(
       root,
-      '@tlockney/ganymede-device',
+      '@ganymede-notebook/device',
       'package.json',
-      JSON.stringify({ name: '@tlockney/ganymede-device', version: '0.1.0' }),
+      JSON.stringify({ name: '@ganymede-notebook/device', version: '0.1.0' }),
     );
     writePkgFile(
       root,
-      '@tlockney/ganymede-device',
+      '@ganymede-notebook/device',
       'docs/reference.md',
       '# `device` reference\n\n## `device`\n\n### `device.info(options?)`\n',
     );
@@ -122,11 +122,11 @@ describe('reference-docs', () => {
     writePkgFile(root, '@tlockney/cdp-kernel', 'docs/images/widgets/.DS_Store', 'ignore me');
     writePkgFile(
       root,
-      '@tlockney/ganymede-device',
+      '@ganymede-notebook/device',
       'package.json',
-      JSON.stringify({ name: '@tlockney/ganymede-device', version: '0.0.0' }),
+      JSON.stringify({ name: '@ganymede-notebook/device', version: '0.0.0' }),
     );
-    writePkgFile(root, '@tlockney/ganymede-device', 'docs/reference.md', '# `device` reference\n');
+    writePkgFile(root, '@ganymede-notebook/device', 'docs/reference.md', '# `device` reference\n');
 
     const loaded = loadReferenceDocs({ rootDir: root, base: '/app/' });
     expect(loaded.pages.map(p => p.id)).toEqual(['jupyter', 'widgets', 'device']);
@@ -326,7 +326,7 @@ describe('reference-docs', () => {
         id: 'device',
         label: 'device',
         title: 'device reference',
-        packageName: '@tlockney/ganymede-device',
+        packageName: '@ganymede-notebook/device',
         packageVersion: '0.0.0',
         markdown: [
           '---',
@@ -358,7 +358,7 @@ describe('reference-docs', () => {
       id: 'device',
       label: 'device',
       title: 'device reference',
-      packageName: '@tlockney/ganymede-device',
+      packageName: '@ganymede-notebook/device',
       packageVersion: '0.0.0',
     });
     expect(index.pages[0].entries).toEqual([

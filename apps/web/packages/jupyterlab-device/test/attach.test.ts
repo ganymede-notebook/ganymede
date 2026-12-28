@@ -3,7 +3,7 @@
 // shareDevice gives every view of one notebook that one attachment.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { DeviceAnswerer, KernelConnectionLike } from '@tlockney/ganymede-device/frontend';
+import type { DeviceAnswerer, KernelConnectionLike } from '@ganymede-notebook/device/frontend';
 import { attachDevice, shareDevice, type SessionContextLike } from '../src/attach.ts';
 
 function fakeKernel(clientId: string): KernelConnectionLike {

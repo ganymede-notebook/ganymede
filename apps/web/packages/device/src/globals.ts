@@ -1,7 +1,7 @@
 /**
  * Ambient types for notebook cells in the Mac and iPad apps: the `device`
  * global the preload module installs. Load it once per project, for example
- * with `/// <reference types="@tlockney/ganymede-device/globals" />`.
+ * with `/// <reference types="@ganymede-notebook/device/globals" />`.
  *
  * `device` is undefined on kernels the app doesn't host.
  *

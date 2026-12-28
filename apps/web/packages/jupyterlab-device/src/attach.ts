@@ -14,7 +14,7 @@
  *
  * Typed against the few members it uses, so the tests need no JupyterLab.
  */
-import type { DeviceAnswerer, KernelConnectionLike } from '@tlockney/ganymede-device/frontend';
+import type { DeviceAnswerer, KernelConnectionLike } from '@ganymede-notebook/device/frontend';
 
 /** A JupyterLab `ISignal`, as far as this uses it. */
 interface SignalLike {
