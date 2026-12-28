@@ -1,5 +1,6 @@
 // node --test scripts/clippy-baseline.test.mjs
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,11 +92,13 @@ test('a sleep that paces a poll does not count, a fixed wait does', () => {
   for (const source of [
     'fn a() {\n    sleep(d);\n}',
     'fn a() {\n    while busy() {\n        step();\n    }\n    sleep(d);\n}',
+    'fn a() {\n    while busy() {\n        step();\n    }\n    if b() {\n        sleep(d);\n    }\n}',
     'for case in cases {\n    sleep(d);\n}',
     'for _ in 0..3 {\n    spawn(async move {\n        sleep(d).await;\n    });\n}',
     'for _ in 0..3 {\n    spawn(move || {\n        sleep(d);\n    });\n}',
     'if a()\n    && b()\n{\n    sleep(d);\n}',
     'sleep(d); // allow-sleep:',
+    'sleep(d); // allow-sleep: too short',
   ]) {
     assert.equal(at(source), false, source);
   }
@@ -144,6 +147,19 @@ test('unreachable counts in the parsing crates', () => {
   assert.deepEqual(counted([diagnostic('unreachable', server, 'unreachable!()')]), {
     [server]: { unreachable: 1 },
   });
+});
+
+test('every panic lint counts in every parsing crate, and says what to do', () => {
+  const crates = 'protocol nbformat lsp documents gateway contents kernel-host server'.split(' ');
+  const lints = 'indexing_slicing string_slice unwrap_used expect_used panic unreachable'.split(' ');
+  const lines = crates.flatMap(name =>
+    lints.map(lint => diagnostic(lint, `crates/ganymede-${name}/src/a.rs`, 'x'))
+  );
+  lines.push(diagnostic('let_underscore_must_use', 'crates/ganymede-cli/src/a.rs', 'let _ = f();'));
+  const sites = countedSites(output(...lines), output(...lines));
+  assert.equal(sites.length, crates.length * lints.length + 1);
+  // Without a hint of its own, a site would repeat clippy's message.
+  for (const { lint, hint } of sites) assert.doesNotMatch(hint, /^about /, lint);
 });
 
 test('a lint that is not in LINTS is ignored', () => {
@@ -276,4 +292,59 @@ test('the lints are forced, so an #[allow] cannot hide a site', t => {
     assert.equal(args[args.indexOf('clippy::expect_used') - 1], '--force-warn');
     assert.ok(!args.includes('-W'));
   }
+});
+
+test('run as a script, its exit status fails CI', { skip: process.platform !== 'linux' }, t => {
+  const { dir, file } = root(t, {});
+  const script = path.join(dir, 'scripts/clippy-baseline.mjs');
+  fs.copyFileSync(path.join(import.meta.dirname, 'clippy-baseline.mjs'), script);
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  const run = cargo => {
+    fs.writeFileSync(path.join(bin, 'cargo'), `#!/bin/sh\n${cargo}\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    return spawnSync(process.execPath, [script], { encoding: 'utf8', env });
+  };
+  fs.writeFileSync(path.join(dir, 'out'), output(unwrap(server)));
+  const cat = `cat '${path.join(dir, 'out')}'`;
+  const over = run(cat);
+  assert.equal(over.status, 1, over.stderr);
+  assert.match(over.stdout, /src\/a\.rs: unwrap_used: 1 found, the baseline allows 0/);
+  fs.writeFileSync(file, JSON.stringify({ [server]: { unwrap_used: 1 } }));
+  assert.equal(run(cat).status, 0);
+  // It runs clippy in the root, with the methods to refuse, and reads the source there.
+  assert.equal(run(`[ "$PWD" = '${fs.realpathSync(dir)}' ] || exit 9; ${cat}`).status, 0);
+  assert.equal(run(`[ -n "$CLIPPY_CONF_DIR" ] || exit 9; ${cat}`).status, 0);
+  const failed = run('exit 101');
+  assert.equal(failed.status, 2);
+  assert.match(failed.stderr, /cargo clippy failed/);
+});
+
+test('main reads the source, and writes the baseline only with --update', t => {
+  const { dir, file } = root(t, {});
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const src = path.join(dir, path.dirname(server));
+  fs.mkdirSync(src, { recursive: true });
+  const sleep = diagnostic('disallowed_methods', server, 'sleep(d)', {
+    method: 'std::thread::sleep',
+  });
+  // Only `--all-targets` compiles it: test code.
+  const spawn = (_, args) => ({
+    status: 0,
+    stdout: args.includes('--all-targets') ? output(sleep) : output(),
+  });
+  const run = (...argv) => main(argv, { platform: 'linux', root: dir, spawn });
+  fs.writeFileSync(path.join(dir, server), 'fn a() {\n    while busy() {\n        sleep(d);\n');
+  assert.equal(run(), 0);
+  fs.writeFileSync(path.join(dir, server), 'fn a() {\n    x();\n    sleep(d);\n');
+  assert.equal(run(), 1);
+  assert.equal(run('--update'), 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+  assert.equal(run('--update', '--allow-new'), 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
+    [server]: { 'disallowed_methods(std::thread::sleep)': 1 },
+  });
+  assert.equal(run(), 0);
+  assert.equal(run('--oops'), 2);
 });

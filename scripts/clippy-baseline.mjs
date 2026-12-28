@@ -132,7 +132,8 @@ const indent = line => line.length - line.trimStart().length;
  * the enclosing blocks are the lines above with ever less indentation.
  */
 export function paced(lines, at) {
-  if (/\/\/ allow-sleep: *\S/.test(lines[at])) return true;
+  // The same reason the Swift check asks for (apps/apple/scripts/check-sources.mjs).
+  if (/\/\/\s*allow-sleep:\s*\S.{8,}\S/.test(lines[at])) return true;
   let depth = indent(lines[at]);
   for (let i = at - 1; i >= 0 && depth > 0; i--) {
     let line = lines[i].trim();
