@@ -169,6 +169,7 @@ grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes: $(c
 touch "$work/npm/old"
 old_kernel "--prefix" "$try"
 [ -e "$work/npm/old" ] || fail "removed the old kernel with no new one"
+grep -q "other runtimes too" "$work/out" || fail "no word on other runtimes beside the commands: $(cat "$work/out")"
 grep -q "npm $remove" "$work/out" || fail "no command to remove the old kernel: $(cat "$work/out")"
 # The new package fails after the old one is gone: the word on other
 # runtimes is still there.
