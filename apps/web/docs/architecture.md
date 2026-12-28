@@ -320,10 +320,11 @@ already running for the file but starts none on open: reading a notebook
 shouldn't start a kernel. The first run (toolbar, Shift+Enter, any run
 command), or the first Tab or Shift+Tab in a code cell, starts the kernel
 the file names, or the default when it names none; until then the status
-line under the title shows no kernel state, and picking another kernel only changes which one that is. A kernel the
-file names that isn't installed here (a Python notebook with no Python) is
-not swapped for another: the status line shows it as not installed, and a run
-asks for a kernel to be picked. It loads and saves nbformat
+line under the title shows no kernel state, and picking another kernel only
+changes which one that is. A kernel the file names that isn't installed here
+(a Python notebook with no Python) is not swapped for another: the status
+line shows it as not installed, and a run asks for a kernel to be picked. It
+loads and saves nbformat
 through the backend's contents API and gives the toolbar a
 `NotebookController` (run, interrupt, restart, restart and run all,
 change kernel, save, download, trust). A failed action shows its error in the pane.
@@ -438,9 +439,10 @@ MIME extensions (Markdown, MathJax, JSON, JavaScript), the notebook
 commands with JupyterLab's default shortcuts, and `attachEditing`, which
 adds kernel completion (Tab), inspection tooltips (Shift+Tab), find and
 the cell toolbar. With no kernel, Tab and Shift+Tab in a code cell start
-one and wait for it to answer; Tab at a line's start is left to the
+one and wait for it to answer; plain Tab at a line's start is left to the
 editor, which indents. Every binding is listed once in `shortcuts.ts`,
-which also drives the shortcuts sheet and stores custom keys in `localStorage`.
+which also drives the shortcuts sheet and stores custom keys in
+`localStorage`.
 
 ipywidgets load with the first notebook, as their own chunk
 (`widgets.ts`). JupyterLab's widget plugin needs the application and a

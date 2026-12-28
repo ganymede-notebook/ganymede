@@ -987,8 +987,9 @@ export function NotebookPane({
       // session already running for this file (on the server or in this
       // page), but starts none: opening a notebook to read it shouldn't
       // start a kernel. The first run, or Tab or Shift+Tab in a code cell,
-      // starts the one the file names, or the default when it names none. A kernel it names that isn't installed
-      // here (a Python notebook with no Python) is not swapped for another.
+      // starts the one the file names, or the default when it names none. A
+      // kernel it names that isn't installed here (a Python notebook with no
+      // Python) is not swapped for another.
       const specs = services.kernelspecs.specs;
       const wanted = content.metadata?.kernelspec;
       setIntended(intendedKernel(specs, wanted));

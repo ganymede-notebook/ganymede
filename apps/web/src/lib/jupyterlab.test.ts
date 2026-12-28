@@ -24,6 +24,7 @@ const { attachEditing, createCommands, createNotebook, createRendermime } = jupy
 const { NotebookModel } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 const { CompletionProviderManager } = await import('@jupyterlab/completer');
+const { resetKeys, setKeys } = await import('./shortcuts');
 
 const CONTENT: nbformat.INotebookContent = {
   nbformat: 4,
@@ -235,6 +236,8 @@ describe('Tab and Shift+Tab with no kernel', () => {
     info,
     status: 'starting',
     statusChanged: new Signal<object, string>(owner),
+    isDisposed: false,
+    disposed: new Signal<object, void>(owner),
   });
   let next: ReturnType<typeof booting>;
 
@@ -305,8 +308,21 @@ describe('Tab and Shift+Tab with no kernel', () => {
   });
 
   const changes: [string, () => void][] = [
-    ['the text', () => notebook.activeCell!.model.sharedModel.setSource('moons = 5\nprint')],
-    ['the cursor', () => notebook.activeCell!.editor!.setCursorPosition({ line: 0, column: 1 })],
+    [
+      'only the text',
+      () => {
+        notebook.activeCell!.model.sharedModel.setSource('moons = 5\nprint');
+        notebook.activeCell!.editor!.setCursorPosition({ line: 1, column: 5 });
+      },
+    ],
+    [
+      'only the cursor’s line',
+      () => notebook.activeCell!.editor!.setCursorPosition({ line: 0, column: 5 }),
+    ],
+    [
+      'only the cursor’s column',
+      () => notebook.activeCell!.editor!.setCursorPosition({ line: 1, column: 3 }),
+    ],
     ['the cell', () => (notebook.activeCellIndex = 1)],
     ['the mode', () => (notebook.mode = 'edit')],
   ];
@@ -348,6 +364,82 @@ describe('Tab and Shift+Tab with no kernel', () => {
     finish();
     await pressed;
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('does nothing if the cell changed while the completer was updated', async () => {
+    const pressed = tab();
+    update.mockImplementationOnce(async () => {
+      notebook.activeCellIndex = 1;
+    });
+    finish();
+    await pressed;
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('does nothing if the notebook closed while the kernel started', async () => {
+    const pressed = tab();
+    const updates = update.mock.calls.length;
+    notebook.dispose();
+    finish();
+    await pressed;
+    expect(update.mock.calls.length).toBe(updates);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('keeps plain Tab, and no other key, from completing at a line’s start', () => {
+    const selectors = () =>
+      Object.fromEntries(binding('completer:invoke').map(b => [b.keys.join(), b.selector]));
+    const enabled = `#${notebook.id}.jp-mod-editMode .jp-mod-completer-enabled`;
+    const notAtStart = `${enabled}:not(.jp-mod-at-line-beginning)`;
+    expect(selectors()).toEqual({ Tab: notAtStart });
+    setKeys('completer:invoke', [['Ctrl Space']]);
+    expect(selectors()).toEqual({ 'Ctrl Space': enabled });
+    setKeys('completer:invoke', [['Ctrl Space'], ['Tab']]);
+    expect(selectors()).toEqual({ 'Ctrl Space': enabled, Tab: notAtStart });
+    resetKeys('completer:invoke');
+    expect(selectors()).toEqual({ Tab: notAtStart });
+  });
+
+  it.each([
+    ['is swapped', () => next.disposed.emit()],
+    ['was already disposed', () => {}],
+  ])('lets Tab work at once after a booting kernel %s', async (name, swap) => {
+    next = booting(new Promise(() => {}));
+    next.isDisposed = name === 'was already disposed';
+    const pressed = tab();
+    finish();
+    await new Promise(r => setTimeout(r, 0));
+    started = { kernel: booting() };
+    swap();
+    await pressed;
+    invoke.mockClear();
+    const again = tab();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await again;
+    notebook.activeCellIndex = 1;
+    const inMarkdown = tab();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await inMarkdown;
+  });
+
+  it.each([
+    ['had died', () => (next.status = 'dead')],
+    [
+      'dies while booting',
+      () =>
+        setTimeout(() => {
+          next.status = 'dead';
+          next.statusChanged.emit('dead');
+        }),
+    ],
+  ])('shows no tooltip when the kernel %s', async (_, die) => {
+    next = booting(new Promise(() => {}));
+    die();
+    const pressed = shiftTab();
+    finish();
+    await pressed;
+    expect(next.requestInspect).not.toHaveBeenCalled();
+    expect(tooltip()).toBeNull();
   });
 
   it('starts nothing in a Markdown cell or a notebook that may not be edited', async () => {

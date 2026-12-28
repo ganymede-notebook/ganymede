@@ -1460,11 +1460,18 @@ describe('NotebookPane', () => {
   });
 
   it('says why when the kernel Tab asked for fails to start', async () => {
-    const { latest } = setup();
+    const get = vi.fn(async () => ({
+      path: 'moons/Io.ipynb',
+      content: structuredClone(NOTEBOOK),
+    }));
+    const { latest } = setup(get);
     await waitFor(() => expect(latest()).toBeDefined());
     const session = fakes.sessions[0] as { changeKernel: ReturnType<typeof vi.fn> };
     session.changeKernel.mockRejectedValueOnce(new Error('spawn node ENOENT'));
+    const reads = get.mock.calls.length;
     await act(async () => expect(await tabEnsureKernel()()).toBe(false));
+    // And looks again at whether the file may still be written, as a run does.
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
     expect(screen.getByRole('alert')).toHaveTextContent('start the kernel');
     expect(screen.getByRole('alert')).toHaveTextContent('spawn node ENOENT');
   });

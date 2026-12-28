@@ -482,18 +482,23 @@ export type EditingOptions = {
 
 /**
  * Whether a kernel that is starting gets as far as answering `kernel_info`.
- * False when it dies first, which leaves `info` pending for good.
+ * False when it dies or is disposed (swapped for another) first, either of
+ * which leaves `info` pending for good.
  */
 function answers(kernel: Kernel.IKernelConnection): Promise<boolean> {
   return new Promise(resolve => {
     const done = (ok: boolean) => {
       kernel.statusChanged.disconnect(onStatus);
+      kernel.disposed.disconnect(onDisposed);
       resolve(ok);
     };
     const onStatus = () => {
       if (kernel.status === 'dead') done(false);
     };
+    const onDisposed = () => done(false);
+    if (kernel.isDisposed) return done(false);
     kernel.statusChanged.connect(onStatus);
+    kernel.disposed.connect(onDisposed);
     kernel.info.then(
       () => done(true),
       () => done(false),
@@ -600,7 +605,7 @@ export function attachEditing(
     const mode = notebook.mode;
     const focused = editor.hasFocus();
     const unchanged = () => {
-      if (press !== presses || notebook.isDisposed) return false;
+      if (press !== presses) return false;
       const now = editor.getCursorPosition();
       return (
         notebook.activeCell?.editor === editor &&
@@ -613,10 +618,10 @@ export function attachEditing(
     };
     starting++;
     try {
-      const started = await options.ensureKernel!();
+      await options.ensureKernel!();
       const kernel = session.session?.kernel;
       // Wait for it to boot: the completer gives the kernel only a second.
-      const ready = started && !!kernel && (await answers(kernel));
+      const ready = !!kernel && (await answers(kernel));
       return { ready, unchanged };
     } finally {
       starting--;
@@ -624,7 +629,7 @@ export function attachEditing(
   };
   const completeAfterStart = async () => {
     const started = await startKernel();
-    if (!started?.unchanged()) return;
+    if (!started) return;
     // So the providers see the new session. With no kernel, the cell's own
     // words still complete.
     await updateCompleter();
@@ -766,7 +771,16 @@ export function attachEditing(
   const all = [`#${id}`, searchBar];
   disposables.add(
     bindShortcuts(commands, [
-      ['completer:invoke', [`${edit} .jp-mod-completer-enabled:not(.jp-mod-at-line-beginning)`]],
+      [
+        'completer:invoke',
+        [
+          // Plain Tab indents at a line's start; a key that types nothing
+          // completes there too.
+          keys =>
+            `${edit} .jp-mod-completer-enabled` +
+            (keys.join() === 'Tab' ? ':not(.jp-mod-at-line-beginning)' : ''),
+        ],
+      ],
       [
         'tooltip:launch',
         [
