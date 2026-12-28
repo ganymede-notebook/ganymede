@@ -655,6 +655,24 @@ Code in the panel (code blocks, inline code, language labels, and what tool,
 approval and edit cards show) is in the code font, with its style and
 ligatures. Its size follows the agent text, not the code font's size.
 
+### Sidebar text
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Sidebar, also in Settings > Appearance, sets the size of the text and symbols
+in the window's sidebar, from 8 to 32 points of body text (13 is standard).
+Open windows change at once. Rows, section headers, the name at the top, the
+folder line at the foot, the place menu and the Find and Filter fields follow
+it. The tab strip's symbols and name stop growing at 15 points, and a name
+that doesn't fit its row is cut short. A size also picks the sidebar's row
+size (small below 12 points, large from 15). Use Default Size goes back to the
+sidebar's own fonts, and Sidebar icon size in System Settings > Appearance
+applies again, as it does while no size is set. The agent panel keeps its own
+size, and the inspectors don't follow this one. ⌘+, ⌘− and ⌘0 change the code
+font only. iPad and iPhone have no such setting.
+
 Ganymede > Agent Settings… (⌥⌘,) and Kernel > Manage Remotes… open those
 Settings tabs, as do the command palette's Settings… and Connect to a
 Server…. Help > Keyboard Shortcuts and the palette's Keyboard Shortcuts (⌥⌘/)

@@ -1,0 +1,181 @@
+import SwiftUI
+
+/// The interface's text size (#1451, `CodeFontSetting.interfaceSize`): the
+/// size of body text, which every other text and symbol scales with. The Mac
+/// window's sidebar follows it. Unset, views keep the system's own fonts.
+struct InterfaceFonts: Equatable {
+    /// Points for body text; nil keeps the system's own fonts.
+    var size: Double?
+
+    /// The standard body size: what a size is measured against, and where the
+    /// Settings stepper starts from.
+    static var defaultSize: Double { AgentFonts.standardPoints(.body) }
+
+    /// How far text is from its standard size; 1 when unset.
+    var scale: Double { size.map { $0 / Self.defaultSize } ?? 1 }
+
+    /// A text style's size in points: its standard size, scaled.
+    func points(_ style: Font.TextStyle) -> Double {
+        AgentFonts.standardPoints(style) * scale
+    }
+
+    /// A text style's font. Give `weight` here, as with `AgentFonts`.
+    func font(_ style: Font.TextStyle, design: Font.Design = .default, weight: Font.Weight? = nil) -> Font {
+        let font: Font
+        var weight = weight
+        if size == nil {
+            font = design == .default ? Self.systemFont(style) : .system(style, design: design)
+        } else {
+            font = .system(size: points(style), design: design)
+            // A sized font has no weight of its own.
+            if weight == nil, style == .headline { weight = AgentFonts.headlineWeight }
+        }
+        guard let weight else { return font }
+        return font.weight(weight)
+    }
+
+    /// A fixed frame, spacing or padding, scaled with the text and rounded to
+    /// half points; as given when unset.
+    func length(_ value: CGFloat) -> CGFloat {
+        guard size != nil else { return value }
+        return (value * CGFloat(scale) * 2).rounded() / 2
+    }
+
+    /// These fonts, no larger than `points` of body text, for what has no
+    /// room to grow further.
+    func capped(at points: Double) -> InterfaceFonts {
+        InterfaceFonts(size: size.map { min($0, points) })
+    }
+
+    /// The sidebar rows' size for this text, which sets their height and
+    /// icons; nil keeps the one chosen in System Settings.
+    var rowSize: SidebarRowSize? {
+        guard let size else { return nil }
+        if size < 12 { return .small }
+        return size < 15 ? .medium : .large
+    }
+
+    private static func systemFont(_ style: Font.TextStyle) -> Font {
+        switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption
+        case .caption2: .caption2
+        default: .body
+        }
+    }
+}
+
+extension InterfaceFonts {
+    init(setting: CodeFontSetting) {
+        self.init(size: setting.interfaceSize)
+    }
+}
+
+extension EnvironmentValues {
+    /// The interface's fonts. Unset unless a view follows the setting
+    /// (`followingInterfaceSize`), so views shared with iPad and iPhone keep
+    /// their fonts there.
+    @Entry var interfaceFonts = InterfaceFonts()
+}
+
+/// A `Label` whose symbol takes the interface's size too, on one line while a
+/// size is set.
+struct InterfaceLabel: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage)
+                .interfaceText()
+        }
+        .interfaceRow()
+    }
+}
+
+extension View {
+    /// The interface's font for `style`. Nothing while no size is set: the
+    /// view keeps the font it inherits.
+    func interfaceText(_ style: Font.TextStyle = .body, weight: Font.Weight? = nil) -> some View {
+        modifier(InterfaceText(style: style, weight: weight, singleLine: false))
+    }
+
+    /// A list row's text, on one line while a size is set.
+    func interfaceRow() -> some View {
+        modifier(InterfaceText(style: .body, weight: nil, singleLine: true))
+    }
+
+    /// A list section's header.
+    func interfaceHeader() -> some View {
+        modifier(InterfaceText(style: .subheadline, weight: .semibold, singleLine: true))
+    }
+
+    /// Larger controls for larger text, for what AppKit draws.
+    func interfaceControlSize() -> some View {
+        modifier(InterfaceControlSize())
+    }
+
+    /// Gives this view and those in it the setting's size, and keeps
+    /// `fonts` at it while the view shows.
+    func followingInterfaceSize(_ fonts: Binding<InterfaceFonts>) -> some View {
+        modifier(FollowingInterfaceSize(fonts: fonts))
+    }
+}
+
+private struct InterfaceText: ViewModifier {
+    let style: Font.TextStyle
+    let weight: Font.Weight?
+    let singleLine: Bool
+    @Environment(\.interfaceFonts) private var fonts
+
+    // `transformEnvironment` rather than a branch, so setting a size doesn't
+    // remake the view and lose its state.
+    func body(content: Content) -> some View {
+        let fonts = self.fonts
+        return content
+            .transformEnvironment(\.font) { font in
+                if fonts.size != nil { font = fonts.font(style, weight: weight) }
+            }
+            .transformEnvironment(\.lineLimit) { limit in
+                if singleLine, fonts.size != nil { limit = 1 }
+            }
+    }
+}
+
+private struct InterfaceControlSize: ViewModifier {
+    @Environment(\.interfaceFonts) private var fonts
+
+    func body(content: Content) -> some View {
+        let fonts = self.fonts
+        return content.transformEnvironment(\.controlSize) { size in
+            if fonts.size != nil { size = AgentFonts.controlSize(size, scale: fonts.scale) }
+        }
+    }
+}
+
+private struct FollowingInterfaceSize: ViewModifier {
+    @Binding var fonts: InterfaceFonts
+
+    func body(content: Content) -> some View {
+        let rowSize = fonts.rowSize
+        return content
+            .interfaceText()
+            .transformEnvironment(\.sidebarRowSize) { size in
+                if let rowSize { size = rowSize }
+            }
+            .environment(\.interfaceFonts, fonts)
+            .onReceive(NotificationCenter.default.publisher(for: .codeFontChanged)) { _ in
+                let current = InterfaceFonts(setting: CodeFont.setting)
+                if current != fonts { fonts = current }
+            }
+    }
+}

@@ -15,7 +15,7 @@ struct FolderRowLabel: View {
     var select: () -> Void = {}
 
     var body: some View {
-        Label(name, systemImage: "folder")
+        InterfaceLabel(title: name, systemImage: "folder")
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .simultaneousGesture(

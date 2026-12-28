@@ -12,6 +12,7 @@ struct PlaceMenu: View {
     let current: Place
     let reachability: PlaceReachability
     let pick: (Place) -> Void
+    @Environment(\.interfaceFonts) private var fonts
 
     private var currentTitle: String {
         entries.first { $0.place == current }?.title ?? Places.deviceName
@@ -27,20 +28,22 @@ struct PlaceMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: fonts.length(6)) {
                 Text(currentTitle).fontWeight(.semibold).lineLimit(1)
                 if current.isThisMac && current.machineID != ThisMacServers.backgroundMountID {
                     ThisMacBadge()
                 }
                 Circle()
                     .fill(reachability.isReachable(current) ? AnyShapeStyle(ThemeColor(.ready)) : AnyShapeStyle(Color.red))
-                    .frame(width: 7, height: 7)
+                    .frame(width: fonts.length(7), height: fonts.length(7))
                     .accessibilityHidden(true)
-                Image(systemName: "chevron.down").font(.caption2)
+                Image(systemName: "chevron.down").font(fonts.font(.caption2))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
+        .interfaceText()
+        .interfaceControlSize()
         .accessibilityIdentifier("place-menu")
         .accessibilityLabel(
             "Place: \(currentTitle)\(current.isThisMac ? ", this Mac's own server" : ""), "
@@ -63,11 +66,13 @@ struct PlaceMenu: View {
 
 /// The badge a machine that is this Mac's own server wears (#883).
 struct ThisMacBadge: View {
+    @Environment(\.interfaceFonts) private var fonts
+
     var body: some View {
         Text("This Mac")
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
+            .font(fonts.font(.caption2, weight: .semibold))
+            .padding(.horizontal, fonts.length(5))
+            .padding(.vertical, fonts.length(1))
             .background(Capsule().fill(Color.primary.opacity(0.1)))
             .foregroundStyle(SidebarCaption())
     }
@@ -157,22 +162,23 @@ struct FilesSectionHeader: View {
 struct StartFolderNoticeRow: View {
     let message: String
     let dismiss: () -> Void
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: fonts.length(6)) {
             Image(systemName: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.caption)
+                .font(fonts.font(.caption))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            Spacer(minLength: fonts.length(4))
             Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
+                    .font(fonts.font(.caption2, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .contentShape(Rectangle())
             }
@@ -180,6 +186,6 @@ struct StartFolderNoticeRow: View {
             .help("Dismiss")
             .accessibilityLabel("Dismiss start folder notice")
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, fonts.length(2))
     }
 }

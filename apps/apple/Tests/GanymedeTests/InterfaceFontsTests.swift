@@ -1,0 +1,173 @@
+import SwiftUI
+import XCTest
+#if os(macOS)
+import AppKit
+#endif
+
+/// The interface's text size (#1451): its fonts and lengths, and on the Mac
+/// hosted rows and the Find field, as the sidebar has them.
+@MainActor
+final class InterfaceFontsTests: XCTestCase {
+    func testUnsetKeepsTheSystemsFonts() {
+        let fonts = InterfaceFonts()
+        XCTAssertEqual(fonts.scale, 1)
+        XCTAssertEqual(fonts.font(.body), .body)
+        XCTAssertEqual(fonts.font(.callout), .callout)
+        XCTAssertEqual(fonts.font(.caption), .caption)
+        XCTAssertEqual(fonts.font(.caption2), .caption2)
+        XCTAssertEqual(fonts.font(.headline), .headline)
+        XCTAssertEqual(fonts.font(.title3, weight: .bold), Font.title3.weight(.bold))
+        XCTAssertEqual(fonts.font(.caption, weight: .semibold), Font.caption.weight(.semibold))
+        XCTAssertEqual(fonts.font(.caption, design: .monospaced), Font.system(.caption, design: .monospaced))
+        XCTAssertEqual(fonts.length(7.3), 7.3)
+        XCTAssertNil(fonts.rowSize)
+    }
+
+    func testASizeScalesEveryStyle() {
+        let standard = InterfaceFonts()
+        let doubled = InterfaceFonts(size: InterfaceFonts.defaultSize * 2)
+        XCTAssertEqual(doubled.points(.body), InterfaceFonts.defaultSize * 2, accuracy: 0.001)
+        for style: Font.TextStyle in [.caption, .callout, .body, .title3] {
+            XCTAssertEqual(doubled.points(style), standard.points(style) * 2, accuracy: 0.001)
+        }
+        XCTAssertLessThan(doubled.points(.caption), doubled.points(.callout))
+        XCTAssertLessThan(doubled.points(.callout), doubled.points(.body))
+        XCTAssertLessThan(doubled.points(.body), doubled.points(.title3))
+        XCTAssertNotEqual(doubled.font(.caption), .caption)
+    }
+
+    func testLengthsScaleToHalfPoints() {
+        XCTAssertEqual(InterfaceFonts(size: InterfaceFonts.defaultSize * 2).length(24), 48)
+        XCTAssertEqual(InterfaceFonts(size: InterfaceFonts.defaultSize * 1.1).length(7), 7.5)
+    }
+
+    func testCappingStopsGrowthOnly() {
+        XCTAssertEqual(InterfaceFonts(size: 32).capped(at: 15).size, 15)
+        XCTAssertEqual(InterfaceFonts(size: 8).capped(at: 15).size, 8)
+        XCTAssertNil(InterfaceFonts().capped(at: 15).size)
+    }
+
+    func testRowSizeFollowsTheText() {
+        XCTAssertEqual(InterfaceFonts(size: 11).rowSize, .small)
+        XCTAssertEqual(InterfaceFonts(size: 13).rowSize, .medium)
+        XCTAssertEqual(InterfaceFonts(size: 24).rowSize, .large)
+    }
+
+    func testReadsItsOwnSetting() {
+        let setting = CodeFontSetting(agentSize: 20, interfaceSize: 18)
+        XCTAssertEqual(InterfaceFonts(setting: setting).size, 18)
+        XCTAssertNil(InterfaceFonts(setting: CodeFontSetting(agentSize: 20)).size)
+    }
+
+    #if os(macOS)
+    /// Rows and the Find field follow a change while their window shows, and
+    /// at the largest size stay inside the sidebar's narrowest width.
+    func testAChangeAppliesWhileShowing() {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        setSize(nil)
+        let window = open()
+        defer { window.close() }
+
+        XCTAssertTrue(pump(window) { rowHeight(in: window) > 0 && field(in: window) != nil })
+        let height = rowHeight(in: window)
+        XCTAssertEqual(field(in: window)?.font?.pointSize, NSFont.systemFontSize)
+        let fieldHeight = field(in: window)?.frame.height ?? 0
+
+        setSize(CodeFont.maxSize)
+        XCTAssertTrue(
+            pump(window) {
+                rowHeight(in: window) > height * 1.3
+                    && field(in: window)?.font?.pointSize == CGFloat(CodeFont.maxSize)
+                    && (field(in: window)?.frame.height ?? 0) > fieldHeight
+            },
+            "kept the standard size: row \(rowHeight(in: window)) of \(height)"
+        )
+        let rows = descendants(NSTableRowView.self, of: window.contentView).map { $0.convert($0.bounds, to: nil) }
+        XCTAssertFalse(rows.isEmpty)
+        XCTAssertGreaterThanOrEqual(rows.map(\.minX).min() ?? -1, -0.5)
+        XCTAssertLessThanOrEqual(rows.map(\.maxX).max() ?? .infinity, Self.width + 0.5)
+        XCTAssertEqual(window.frame.width, Self.width, accuracy: 0.5, "content widened the window")
+
+        setSize(nil)
+        XCTAssertTrue(
+            pump(window) {
+                abs(rowHeight(in: window) - height) < 1
+                    && field(in: window)?.font?.pointSize == NSFont.systemFontSize
+            },
+            "kept the large size: row \(rowHeight(in: window)) of \(height)"
+        )
+    }
+
+    /// The sidebar's narrowest width.
+    private static let width: CGFloat = 180
+
+    private struct Rows: View {
+        @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
+
+        var body: some View {
+            VStack {
+                FindField(prompt: "Find", text: .constant(""), focusRequest: .constant(FindFocusRequest()))
+                List {
+                    // Short, so its height is one line's at either size.
+                    FolderRowLabel(name: "Data", isExpanded: .constant(false))
+                    FolderRowLabel(
+                        name: "A folder whose name is far too long for the sidebar",
+                        isExpanded: .constant(false)
+                    )
+                }
+                .listStyle(.sidebar)
+            }
+            .followingInterfaceSize($fonts)
+        }
+    }
+
+    private func setSize(_ size: Double?) {
+        var setting = CodeFont.setting
+        setting.interfaceSize = size
+        CodeFont.setting = setting
+    }
+
+    private func open() -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 520),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Rows())
+        window.setContentSize(NSSize(width: Self.width, height: 520))
+        window.orderFront(nil)
+        return window
+    }
+
+    /// Runs the run loop until `done`, for five seconds at most.
+    private func pump(_ window: NSWindow, until done: () -> Bool) -> Bool {
+        let limit = Date().addingTimeInterval(5)
+        repeat {
+            window.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            if done() { return true }
+        } while Date() < limit
+        return false
+    }
+
+    private func rowHeight(in window: NSWindow) -> CGFloat {
+        guard let table = descendants(NSTableView.self, of: window.contentView).first,
+              table.numberOfRows > 0
+        else { return 0 }
+        return table.rect(ofRow: 0).height
+    }
+
+    private func field(in window: NSWindow) -> FindNSTextField? {
+        descendants(FindNSTextField.self, of: window.contentView).first
+    }
+
+    private func descendants<Found: NSView>(_ type: Found.Type, of view: NSView?) -> [Found] {
+        guard let view else { return [] }
+        let own = (view as? Found).map { [$0] } ?? []
+        return own + view.subviews.flatMap { descendants(type, of: $0) }
+    }
+    #endif
+}

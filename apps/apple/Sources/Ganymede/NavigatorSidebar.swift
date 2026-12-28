@@ -45,6 +45,8 @@ struct NavigatorSidebar: View {
     @SceneStorage("navigator.tab") private var tab: NavigatorTab = .files
     /// ⌘⇧F's request that Find's field take the keyboard.
     @State private var findFocus = FindFocusRequest()
+    /// The sidebar's text size (#1451).
+    @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
     private let terminals = OpenTerminals.shared
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -70,15 +72,16 @@ struct NavigatorSidebar: View {
             // The app's mark and name (#873): the window's own header, above
             // its navigators, as a Mac app's sidebar has. The icon is the
             // app's, so only the name is read.
-            HStack(spacing: 8) {
+            HStack(spacing: fonts.length(8)) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 24, height: 24)
+                    .frame(width: fonts.length(24), height: fonts.length(24))
                     .accessibilityHidden(true)
                 Text("Ganymede")
-                    .font(.title3.weight(.bold))
+                    .font(fonts.font(.title3, weight: .bold))
                     .foregroundStyle(SidebarBrand())
+                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
@@ -136,6 +139,7 @@ struct NavigatorSidebar: View {
                 showsInFinder: place.isThisDevice,
                 panel: panel)
         }
+        .followingInterfaceSize($fonts)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("navigator-sidebar")
         .background {
@@ -175,6 +179,8 @@ struct NavigatorSidebar: View {
     /// name on a raised fill and takes the width the others leave; the rest
     /// draw the symbol alone. No segment's width depends on the Running
     /// badge — it is an overlay — so nothing moves as kernels come and go.
+    /// Its symbols and name stop growing at `capsuleMaxPoints`: six tabs
+    /// have no more room in the sidebar's narrowest width.
     private var capsule: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { item in
@@ -204,6 +210,8 @@ struct NavigatorSidebar: View {
                 }
             }
         }
+        .interfaceText()
+        .environment(\.interfaceFonts, capsuleFonts)
         // One tab group to VoiceOver (#873): each segment is a tab in it,
         // with its name and whether it is shown.
         .accessibilityElement(children: .contain)
@@ -223,6 +231,11 @@ struct NavigatorSidebar: View {
         .padding(.bottom, 6)
     }
 
+    private var capsuleFonts: InterfaceFonts { fonts.capped(at: Self.capsuleMaxPoints) }
+
+    /// The largest body size the tab strip follows, in points.
+    private static let capsuleMaxPoints = 15.0
+
     @ViewBuilder
     private func segment(_ item: NavigatorTab) -> some View {
         if shownTab == item {
@@ -241,9 +254,9 @@ struct NavigatorSidebar: View {
                 Image(systemName: item.symbol)
                     .symbolVariant(.fill)
             }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 22)
+            .font(capsuleFonts.font(.caption, weight: .semibold))
+            .padding(.horizontal, fonts.size == nil ? 6 : 2)
+            .frame(maxWidth: .infinity, minHeight: capsuleFonts.length(22))
             .background(
                 RoundedRectangle(cornerRadius: 5)
                     .fill(colorScheme == .dark ? Color.primary.opacity(0.1) : Color.white.opacity(0.82))
@@ -251,7 +264,7 @@ struct NavigatorSidebar: View {
             .contentShape(Rectangle())
         } else {
             Image(systemName: item.symbol)
-                .frame(width: 24, height: 22)
+                .frame(width: 24, height: capsuleFonts.length(22))
                 .contentShape(Rectangle())
         }
     }
@@ -261,8 +274,8 @@ struct NavigatorSidebar: View {
     private func badge(_ item: NavigatorTab) -> some View {
         if item == .running, running > 0 {
             Text("\(running)")
-                .font(.system(size: 9, weight: .semibold))
-                .padding(.horizontal, 3)
+                .font(.system(size: capsuleFonts.length(9), weight: .semibold))
+                .padding(.horizontal, capsuleFonts.length(3))
                 .background(Capsule().fill(ThemeColor(.accentFill)))
                 .foregroundStyle(ThemeColor(.onAccent))
                 .offset(x: 2, y: -2)
@@ -313,6 +326,7 @@ private struct FindNavigator: View {
     @State private var searching = false
     @State private var trackedPage: PageModel?
     @State private var lastQueryPageID: ObjectIdentifier?
+    @Environment(\.interfaceFonts) private var fonts
 
     private var pageKey: String {
         page.map { String(UInt(bitPattern: ObjectIdentifier($0))) } ?? ""
@@ -354,14 +368,15 @@ private struct FindNavigator: View {
     }
 
     private var field: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: fonts.length(6)) {
             FindField(prompt: "Find", text: $query, focusRequest: $focusRequest) {
                 query = ""
             }
             .accessibilityIdentifier("find-field")
             Toggle("Contents", isOn: $contents)
                 .toggleStyle(.checkbox)
-                .font(.callout)
+                .font(fonts.font(.callout))
+                .interfaceControlSize()
                 .accessibilityIdentifier("find-contents-toggle")
                 .help("Search the text of the notebooks, not only their names")
         }
@@ -401,21 +416,21 @@ private struct FindNavigator: View {
 
     /// The notebook's matches, under the heading above each one (#879).
     private var notebookSection: some View {
-        Section("In this notebook") {
+        Section {
             ForEach(found?.matches ?? []) { match in
                 Button {
                     page?.run("go-to-cell", arg: String(match.cell))
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: fonts.length(2)) {
                         if let heading = match.heading {
                             Text(heading)
-                                .font(.caption)
+                                .font(fonts.font(.caption))
                                 .foregroundStyle(SidebarCaption())
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
                         Text(match.snippet)
-                            .font(.system(.caption, design: .monospaced))
+                            .font(fonts.font(.caption, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -427,9 +442,11 @@ private struct FindNavigator: View {
             }
             if let more = found?.more, more > 0 {
                 Text("and \(more) more")
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     .foregroundStyle(SidebarCaption())
             }
+        } header: {
+            Text("In this notebook").interfaceHeader()
         }
     }
 
@@ -437,8 +454,10 @@ private struct FindNavigator: View {
     /// "Contents" is ticked: the old Search tab's rows.
     private var fileSection: some View {
         let matches = results.names + results.contents
-        return Section("In \(folderName)") {
+        return Section {
             ForEach(Array(matches.enumerated()), id: \.offset) { _, match in row(match) }
+        } header: {
+            Text("In \(folderName)").interfaceHeader()
         }
     }
 
@@ -471,15 +490,15 @@ private struct FindNavigator: View {
         Button {
             open(match.entry)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Label(match.entry.title, systemImage: symbol(match.entry))
+            VStack(alignment: .leading, spacing: fonts.length(2)) {
+                InterfaceLabel(title: match.entry.title, systemImage: symbol(match.entry))
                 Text(relativeFolder(match.entry))
-                    .font(.caption)
+                    .font(fonts.font(.caption))
                     .foregroundStyle(SidebarCaption())
                     .lineLimit(1)
                 if let snippet = match.snippet {
                     Text(snippet)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(fonts.font(.caption, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -593,6 +612,7 @@ private struct JournalsNavigator: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var result: Journals.Result?
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
         let journals: [Journals.Journal] = if case .rooms(let rooms)? = result { Journals.journalsOf(rooms) } else { [] }
@@ -602,15 +622,15 @@ private struct JournalsNavigator: View {
                     open(journal)
                 } label: {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label(journal.name, systemImage: "book.pages")
+                        VStack(alignment: .leading, spacing: fonts.length(2)) {
+                            InterfaceLabel(title: journal.name, systemImage: "book.pages")
                                 .lineLimit(1)
                             Text([journal.agent, Journals.status(journal)].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(SidebarCaption()).lineLimit(1)
+                                .font(fonts.font(.caption)).foregroundStyle(SidebarCaption()).lineLimit(1)
                         }
                         Spacer()
                         if journal.running {
-                            Circle().fill(ThemeColor(.ready)).frame(width: 6, height: 6)
+                            Circle().fill(ThemeColor(.ready)).frame(width: fonts.length(6), height: fonts.length(6))
                                 .accessibilityLabel("An agent is in it")
                         }
                     }
@@ -688,6 +708,7 @@ struct OutlineNavigator: View {
     var page: PageModel?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
         let headings = page?.state.headings ?? []
@@ -707,9 +728,10 @@ struct OutlineNavigator: View {
                                 ? AnyShapeStyle(IPadPalette.currentOutlineColor(for: colorScheme, theme: appTheme))
                                 : AnyShapeStyle(Color.primary)
                         )
+                        .interfaceText()
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .padding(.leading, CGFloat(max(0, heading.level - top)) * 12)
+                        .padding(.leading, CGFloat(max(0, heading.level - top)) * fonts.length(12))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -747,6 +769,7 @@ private struct RecentsNavigator: View {
     var onOpenNotebook: (String) -> Void = { _ in }
     private let recents = Recents.shared
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.interfaceFonts) private var fonts
 
     private typealias Entry = RecentEntry
 
@@ -760,10 +783,11 @@ private struct RecentsNavigator: View {
                 Button {
                     open(entry)
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label(entry.url.deletingPathExtension().lastPathComponent, systemImage: "book.closed")
+                    VStack(alignment: .leading, spacing: fonts.length(2)) {
+                        InterfaceLabel(
+                            title: entry.url.deletingPathExtension().lastPathComponent, systemImage: "book.closed")
                         Text(ProjectLineText.abbreviate(entry.url.deletingLastPathComponent().path, home: NSHomeDirectory()))
-                            .font(.caption)
+                            .font(fonts.font(.caption))
                             .foregroundStyle(SidebarCaption())
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -790,7 +814,9 @@ private struct RecentsNavigator: View {
             if !entries.isEmpty {
                 Button("Clear Recents") { recents.clear() }
                     .buttonStyle(.borderless)
-                    .padding(8)
+                    .interfaceText()
+                    .interfaceControlSize()
+                    .padding(fonts.length(8))
             }
         }
     }
