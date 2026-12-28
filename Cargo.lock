@@ -1250,6 +1250,7 @@ dependencies = [
  "futures",
  "ganymede-engine",
  "ganymede-kernel-host",
+ "ganymede-lsp",
  "ganymede-protocol",
  "ganymede-server",
  "reqwest",

@@ -106,7 +106,10 @@ fn percent_decode(s: &str) -> Option<String> {
 /// code on the machine through this mount adds nothing by setting what its
 /// notebooks may reach (#972). And `api/runs` and `api/runs/{id}`, the
 /// machine's run records (#1303): that page already runs notebooks and reads
-/// files there. Nothing else, `mcp` and the rest of
+/// files there. And `lsp/status` and `lsp/ws/{name}`, the machine's
+/// language servers: a server's command comes only from the machine's
+/// config, and a page that may call the mount already runs code there.
+/// Nothing else, `mcp` and the rest of
 /// `api/host` (the cells' own host API) included.
 pub fn route(rest: &str) -> Result<Kind, Refused> {
     let mut segments = Vec::new();
@@ -142,6 +145,9 @@ pub fn route(rest: &str) -> Result<Kind, Refused> {
         // The run records, and one of them (#1303).
         | ["api", "runs"]
         | ["api", "runs", _]
+        // The machine's language servers.
+        | ["lsp", "status"]
+        | ["lsp", "ws", _]
         | ["kernelspecs", _, _] => Kind::Other,
         _ => return Err(Refused::NotAllowed),
     };
@@ -966,6 +972,11 @@ mod tests {
             "api/events/subscribe",
             "api/nbconvert",
             "nbconvert/html/a.ipynb",
+            "lsp/status",
+            "lsp/ws/pyright",
+            "lsp/ws/my%20server",
+            // A trailing slash is dropped, as for a terminal's socket.
+            "lsp/ws/a/",
             "kernelspecs/python3/logo-64x64.png",
             "kernelspecs/a/b%20c.svg",
             "kernelspecs/a/b/",
@@ -1002,7 +1013,16 @@ mod tests {
             "terminals/websocket",
             "terminals/websocket/1/2",
             "lab",
-            "lsp/status",
+            "lsp",
+            "lsp/",
+            "lsp/ws",
+            "lsp/ws/",
+            "lsp/status/x",
+            "lsp/ws/a/b",
+            "lsp/x",
+            "LSP/status",
+            "lsp/Status",
+            "lsp/WS/a",
             "login",
             "File",
             "Files/x",
@@ -1030,6 +1050,9 @@ mod tests {
         assert_eq!(route("api/host/grants/a/b%20c.ipynb"), Ok(Kind::Other));
         assert_eq!(route("api/host/grants/.."), Err(Refused::Malformed));
         assert_eq!(route("api/host/grants/%2e%2e"), Err(Refused::Malformed));
+        assert_eq!(route("lsp/ws/a"), Ok(Kind::Other));
+        assert_eq!(route("lsp/ws/a%2Fb"), Err(Refused::Malformed));
+        assert_eq!(route("lsp/ws/%2e%2e"), Err(Refused::Malformed));
     }
 
     #[test]

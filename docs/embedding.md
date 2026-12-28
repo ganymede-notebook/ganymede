@@ -529,10 +529,13 @@ or a NUL is a 400:
   (`GET` to show it, `PUT` to set it, `DELETE` to remove it)
 - `api/runs` and `api/runs/{id}`: the machine's
   [run records](api.md#list-past-runs)
+- `lsp/status`, and `lsp/ws/{name}`, a language server's socket: the
+  machine's [language servers](frontends.md#language-servers)
 
 > [!NOTE]
-> **Unreleased.** Forwarding `api/runs` and `api/runs/{id}` is available
-> only from a build of `main` (HEAD), not in the latest release.
+> **Unreleased.** Forwarding `api/runs`, `api/runs/{id}`, `lsp/status` and
+> `lsp/ws/{name}` is available only from a build of `main` (HEAD), not in
+> the latest release.
 
 `mcp`, the rest of `api/host` and everything else on the machine are never
 reachable this way. The rest of `api/host` is the cells' own host API, which

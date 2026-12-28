@@ -136,7 +136,8 @@ pub struct LspConfig {
     pub root_dir: PathBuf,
 }
 
-/// A `file://` URI for a path, as the lab page config's `rootUri`.
+/// A `file://` URI for a path, as the `rootUri` of the lab page config and
+/// of `/lsp/status`.
 /// Percent-encoded as Python's `Path.as_uri()` does, so a root with a
 /// space (iCloud's `Mobile Documents`), `#`, `?`, or `%` gives a valid URI.
 /// A Windows verbatim path (`\\?\C:\...`, what `canonicalize` returns)
@@ -173,7 +174,7 @@ fn file_uri_str(path: &str) -> String {
     }
 }
 
-/// `virtualDocumentsUri` for the page config.
+/// `virtualDocumentsUri` for the page config and `/lsp/status`.
 pub fn virtual_documents_uri(root_dir: &Path) -> String {
     file_uri(&root_dir.join(VIRTUAL_DOCUMENTS_DIR))
 }
@@ -226,7 +227,11 @@ impl LspManager {
         self.sessions.is_empty()
     }
 
-    /// `GET /lsp/status`: `{"version", "sessions", "specs"}`.
+    /// `GET /lsp/status`: `{"version", "sessions", "specs", "rootUri",
+    /// "virtualDocumentsUri"}`. The first three are `jupyter-lsp`'s. The
+    /// URIs are those the lab page config has, for a client that doesn't
+    /// load that page: the root's `file://` URI, and that of
+    /// [`VIRTUAL_DOCUMENTS_DIR`] under it.
     pub fn status(&self) -> Value {
         let sessions: Map<String, Value> = self
             .sessions
@@ -238,7 +243,13 @@ impl LspManager {
             .iter()
             .map(|(name, s)| (name.clone(), s.spec.censored()))
             .collect();
-        json!({"version": SPEC_VERSION, "sessions": sessions, "specs": specs})
+        json!({
+            "version": SPEC_VERSION,
+            "sessions": sessions,
+            "specs": specs,
+            "rootUri": file_uri(&self.root_dir),
+            "virtualDocumentsUri": virtual_documents_uri(&self.root_dir),
+        })
     }
 
     /// Attaches a client to a server, starting the server if no client
