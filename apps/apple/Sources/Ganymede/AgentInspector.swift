@@ -805,8 +805,7 @@ struct AgentInspectorView: View {
                 AgentHighlightedCodeView(
                     code: toolCode.code,
                     language: toolCode.language,
-                    font: fonts.font(.caption, design: .monospaced),
-                    faces: fonts.codeFaces(.caption)
+                    style: .caption
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
@@ -1090,8 +1089,7 @@ private struct AgentToolCallRow: View {
                     AgentHighlightedCodeView(
                         code: toolCode.code,
                         language: toolCode.language,
-                        font: fonts.font(.caption2, design: .monospaced),
-                        faces: fonts.codeFaces(.caption2)
+                        style: .caption2
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(6)

@@ -1353,8 +1353,7 @@ private struct AgentMarkdownCodeBlockView: View {
                 AgentHighlightedCodeView(
                     code: code,
                     language: language,
-                    font: fonts.font(.caption, design: .monospaced),
-                    faces: fonts.codeFaces(.caption)
+                    style: .caption
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(7)

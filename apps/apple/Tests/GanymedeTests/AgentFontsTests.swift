@@ -209,6 +209,30 @@ final class AgentFontsTests: XCTestCase {
         }
     }
 
+    /// What fences, approval cards and tool cards show.
+    func testHighlightedCodeTakesItsWeightsFromThePanel() throws {
+        try CodeFont.useCheckoutCatalog()
+        let palette = NotebookSyntaxPalette.light(editorNumber: SidebarRGB(red: 1, green: 2, blue: 3))
+        let runFont = { (word: String, fonts: AgentFonts) throws -> Font? in
+            let text = try XCTUnwrap(
+                AgentHighlightedCodeView.highlighted(
+                    "return 1  # why", language: "python", fonts: fonts, style: .caption, palette: palette),
+                "Python didn't highlight")
+            return try XCTUnwrap(text.runs.first { String(text[$0.range].characters) == word }, word).font
+        }
+        let chosen = AgentFonts(setting: CodeFontSetting(font: "jetbrains-mono", agentSize: 18))
+        let bold = try XCTUnwrap(chosen.codeFont(.caption, weight: .bold))
+        let italic = try XCTUnwrap(chosen.codeFont(.caption, italic: true))
+        XCTAssertNotEqual(bold, italic)
+        XCTAssertEqual(try runFont("return", chosen), Font(bold as CTFont))
+        XCTAssertEqual(try runFont("# why", chosen), Font(italic as CTFont))
+        // The system's: a weight of the panel's font, and an italic intent.
+        let system = AgentFonts(size: 18)
+        XCTAssertEqual(
+            try runFont("return", system), system.font(.caption, design: .monospaced).weight(.bold))
+        XCTAssertNil(try runFont("# why", system))
+    }
+
     #if os(iOS)
     func testCodeFollowsDynamicTypeWhileNoSizeIsSet() throws {
         try CodeFont.useCheckoutCatalog()
@@ -258,8 +282,8 @@ final class AgentFontsTests: XCTestCase {
                 window.layoutIfNeeded()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
-            func heights(_ view: UIView) -> [CGFloat] {
-                ((view as? UIScrollView).map { [$0.contentSize.height] } ?? []) + view.subviews.flatMap(heights)
+            @MainActor func heights(_ view: UIView) -> [CGFloat] {
+                ((view as? UIScrollView).map { [$0.contentSize.height] } ?? []) + view.subviews.flatMap { heights($0) }
             }
             return heights(window).max() ?? 0
         }

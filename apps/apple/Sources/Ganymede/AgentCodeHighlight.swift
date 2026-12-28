@@ -685,32 +685,43 @@ struct AgentHighlightedCodeView: View {
     let code: String
     /// A fence info word or kernel language: `ts`, `typescript`, `python`, ...
     let language: String?
-    let font: Font
-    /// Bold and italic runs' fonts when `font` is a chosen code face, which
-    /// SwiftUI doesn't vary (#1450).
-    var faces: AgentCodeFaces? = nil
+    /// The code's text style, in the panel's code font (`AgentFonts`).
+    let style: Font.TextStyle
 
+    @Environment(\.agentFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
-            if let language, let editorLanguage = TextLanguage(fenceInfo: language),
-               let highlighted = AgentCodeHighlighter.highlight(
-                   code,
-                   language: editorLanguage,
-                   palette: NotebookSyntaxPalette.palette(for: colorScheme, theme: appTheme),
-                   boldFont: font.weight(.bold),
-                   faces: faces
-               )
-            {
+            if let highlighted = Self.highlighted(
+                code, language: language, fonts: fonts, style: style,
+                palette: NotebookSyntaxPalette.palette(for: colorScheme, theme: appTheme)
+            ) {
                 Text(highlighted)
             } else {
                 Text(code)
             }
         }
-        .font(font)
+        .font(fonts.font(style, design: .monospaced))
         .textSelection(.enabled)
+    }
+
+    /// The colored code, its bold and italic runs in the panel's code font; nil
+    /// when it stays plain. A chosen face brings its own bold and italic, which
+    /// SwiftUI doesn't make from it (#1450).
+    static func highlighted(
+        _ code: String, language: String?, fonts: AgentFonts, style: Font.TextStyle,
+        palette: NotebookSyntaxPalette
+    ) -> AttributedString? {
+        guard let language, let editorLanguage = TextLanguage(fenceInfo: language) else { return nil }
+        return AgentCodeHighlighter.highlight(
+            code,
+            language: editorLanguage,
+            palette: palette,
+            boldFont: fonts.font(style, design: .monospaced).weight(.bold),
+            faces: fonts.codeFaces(style)
+        )
     }
 }
 
