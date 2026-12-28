@@ -24,6 +24,11 @@ const CASES: [string, string, string][] = [
   ['help before a dotted name', '?a.b', '...#'],
   ['a command assigned to an item', 'x[0] = !ls', 'x[0] = []#'],
   ['a magic assigned to an item of an attribute', 'x.y[0] = %magic', 'x.y[0] = {}[0]#'],
+  ['a command assigned to a nested item', 'x[f(a)[0]] = !ls', 'x[f(a)[0]] = []#'],
+  ['a command assigned under a key with a bracket', 'x["a]"] = !ls', 'x["a]"] = []#'],
+  ['help on a nested item’s attribute', 'a.b[c[0]].d?', '...#########'],
+  ['help on an item keyed by a quoted bracket', "a['\\']'].d?", '...########'],
+  ['a timed call of `match` before a block', '%time match(a)\nif x:', '0;    match(a)\nif x:'],
   ['a command after a comment with a bracket', 'x = 1  # (\n!ls', 'x = 1  # (\n...'],
   ['a command after a quote left open', 's = "abc\n!ls', 's = "abc\n...'],
   ['a timed block', '%time for i in x: pass', '...###################'],
@@ -172,6 +177,27 @@ describe('maskPython', () => {
       expect(ignored(source, 'match', UNUSED), source).toBe(false);
     }
   });
+
+  it('reads strings while looking for the `:` of `match`', () => {
+    // A value: the `:` isn't the last thing.
+    expect(ignored('match: "T"', 'match', UNUSED)).toBe(true);
+    // Blocks, whose strings hold a quote.
+    for (const source of ['match x.split("\\""):', 'match """a"b""":', "match '''it's''':"]) {
+      expect(ignored(source, 'match', UNUSED), source).toBe(false);
+    }
+  });
+
+  it.each(['x[[[[', 'a.a.a.', 'a,a,a,', 'x["', "x['\\"])(
+    'reads a long line of %j without backtracking',
+    piece => {
+      const line = piece.repeat(Math.ceil(10_000 / piece.length));
+      const started = performance.now();
+      maskPython(line);
+      maskPython(`${line}?`);
+      // Far above what it takes, and far below what backtracking would.
+      expect(performance.now() - started).toBeLessThan(500);
+    },
+  );
 
   it('looks past a comment after `;` for the last statement', () => {
     expect(ignored('x;  # done', 'x', UNUSED)).toBe(true);

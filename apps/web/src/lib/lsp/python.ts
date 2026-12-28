@@ -13,11 +13,19 @@ const COMPOUND = /^(async|def|class|if|elif|else|for|while|with|try|except|final
 /** `match` and `case` start one only when the line ends in `:`; else they are names. */
 const SOFT = /^(match|case)\b/;
 const FUNCTION = /^(async\s+def|def|class)\b/;
+/** A string on one line. */
+const STRING = String.raw`"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'`;
+/** Text in an item's brackets that opens no other. Each part starts its own way, so none backtracks. */
+const PLAIN = String.raw`[^\[\]"'\r\n]|${STRING}`;
+/** `[...]`, holding strings and at most one level of brackets. */
+const ITEM = String.raw`\[(?:${PLAIN}|\[(?:${PLAIN})*\])*\]`;
 /** `name?`, `name??`, `?name`, `*wild*?`, `a.b[0].c?`. */
-const HELP =
-  /^(\?{1,2}\s*%{0,2}[\p{L}_*][\p{L}\p{N}_.*]*|%{0,2}[\p{L}_*][\p{L}\p{N}_.*]*(\[[^\]]*\][\p{L}\p{N}_.*]*)*\?{1,2})$/u;
+const HELP = new RegExp(
+  String.raw`^(\?{1,2}\s*%{0,2}[\p{L}_*][\p{L}\p{N}_.*]*|%{0,2}[\p{L}_*][\p{L}\p{N}_.*]*(?:${ITEM}[\p{L}\p{N}_.*]*)*\?{1,2})$`,
+  'u',
+);
 /** A name, attribute or item assigned to. */
-const TARGET = String.raw`[\p{L}_][\p{L}\p{N}_.]*(?:\[[^\]]*\][\p{L}\p{N}_.]*)*`;
+const TARGET = String.raw`[\p{L}_][\p{L}\p{N}_.]*(?:${ITEM}[\p{L}\p{N}_.]*)*`;
 /** `x = !command` and `a, b[0] = %magic`: the group is all before the `!` or `%`. */
 const ASSIGNED = new RegExp(String.raw`^(\s*${TARGET}(?:\s*,\s*${TARGET})*\s*=\s*)[!%](?!=)`, 'u');
 

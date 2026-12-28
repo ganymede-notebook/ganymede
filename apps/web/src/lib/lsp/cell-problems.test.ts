@@ -376,14 +376,19 @@ describe('attachCellProblems', () => {
     ],
   ])('hears edits to a cell after it is %s', async (_, change, at) => {
     open([code('a', 'x'), code('b', 'y')]);
+    const before = source(1);
+    const connect = vi.spyOn(before.changed, 'connect');
     attach();
     await start('pyright', 'ruff');
-    const before = source(1);
+    const listener = connect.mock.lastCall![0];
+    const disconnect = vi.spyOn(before.changed, 'disconnect');
     change();
     await pause();
     // The same id over another shared model.
     expect(notebook.model!.cells.get(at).id).toBe('b');
     expect(source(at)).not.toBe(before);
+    // The old model isn't listened to any more.
+    expect(disconnect.mock.calls.map(c => c[0])).toContain(listener);
     type(at, 'yz');
     await pause();
     expect(FakeSocket.of('pyright').of('textDocument/didChange').at(-1).contentChanges).toEqual([

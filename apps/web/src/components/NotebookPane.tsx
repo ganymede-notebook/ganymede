@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SessionContext } from '@jupyterlab/apputils';
 import type * as nbformat from '@jupyterlab/nbformat';
-import {
-  type INotebookModel,
-  type Notebook,
-  NotebookActions,
-  NotebookModel,
-} from '@jupyterlab/notebook';
+import { type Notebook, NotebookActions, NotebookModel } from '@jupyterlab/notebook';
 import type { ISharedNotebook, NotebookChange, YNotebook } from '@jupyter/ydoc';
 import type { Contents, Kernel, KernelSpec } from '@jupyterlab/services';
 import type { IDisposable } from '@lumino/disposable';
@@ -145,7 +140,7 @@ import { useSignals } from '../lib/useSignal';
 import { hasUntrustedOutputs } from '../lib/trust';
 import { hostWants } from '../lib/host-grants';
 import { rejoinLines } from '../lib/rejoin-lines';
-import { seedLanguage } from '../lib/language';
+import { seedLanguage, withLanguage } from '../lib/language';
 import { handOff, handedOff, notFound, renameFile, renamedPath, shownHandoff } from '../lib/rename';
 import type { NotebookWidgets } from '../lib/widgets';
 import { type OutlineItem, outlineOf } from '../lib/outline';
@@ -505,6 +500,8 @@ type Open = {
   initialReadOnly: boolean;
   /** Settles once the session has rejoined the file's kernel, if any. */
   joining: Promise<unknown>;
+  /** The `language_info` the running kernel reported, if one has. */
+  kernelLanguage(): nbformat.ILanguageInfoMetadata | undefined;
   /**
    * `p`, a kernel start or change on `session`, kept until it settles: the
    * session is disposed only after every such call has (#461).
@@ -600,14 +597,13 @@ function intendedKernel(
  * The cells' language from the file, or else from the kernel it would start,
  * for a notebook that doesn't say (#352).
  */
-function seedFromFile(
-  model: INotebookModel,
+function languageFromFile(
   specs: KernelSpec.ISpecModels | null | undefined,
   wanted: nbformat.IKernelspecMetadata | undefined,
   intended: string | undefined,
-): void {
+): string | undefined {
   const named = typeof wanted?.language === 'string' ? wanted.language : undefined;
-  seedLanguage(model, named ?? (intended ? specs?.kernelspecs[intended]?.language : undefined));
+  return named ?? (intended ? specs?.kernelspecs[intended]?.language : undefined);
 }
 
 /**
@@ -1026,7 +1022,7 @@ export function NotebookPane({
       quietKernelErrors(session);
       // The cells' language until the kernel starts and reports its own, so
       // they highlight while editing before the first run (#352).
-      seedFromFile(model, specs, wanted, intendedRef.current.name);
+      seedLanguage(model, languageFromFile(specs, wanted, intendedRef.current.name));
       // Before the notebook gets its model, so saved widget outputs render
       // from the file's widget state.
       // A room that is reconnecting (#701, #702), or another Ganymede server
@@ -1052,10 +1048,14 @@ export function NotebookPane({
       // Without JupyterLab's NotebookPanel, keep its habit of copying the
       // kernel's language_info into the notebook: the editors take their
       // language (and highlighting) from it.
+      let reported: { kernel: object; info: nbformat.ILanguageInfoMetadata } | undefined;
+      const kernelLanguage = () =>
+        reported && reported.kernel === session.session?.kernel ? reported.info : undefined;
       const syncLanguage = async () => {
         const kernel = session.session?.kernel;
         const info = kernel && (await kernel.info);
         if (!info || model.isDisposed) return;
+        reported = { kernel, info: info.language_info };
         const before = model.getMetadata('language_info');
         if (JSON.stringify(before) === JSON.stringify(info.language_info)) return;
         const wasDirty = model.dirty;
@@ -1276,6 +1276,7 @@ export function NotebookPane({
         cellProposals,
         initialReadOnly,
         joining,
+        kernelLanguage,
         track,
         busy,
         device,
@@ -2338,7 +2339,6 @@ export function NotebookPane({
       const top = scroller.scrollTop;
       const active = notebook.activeCellIndex;
       const content = file.content as nbformat.INotebookContent;
-      model.fromJSON(rejoinLines(content));
       // As a fresh open does: the kernel the new version names, and its
       // declared device capabilities, which the app asks about if it has
       // no answer yet. Grants are the person's answers, kept per notebook;
@@ -2347,7 +2347,8 @@ export function NotebookPane({
       const intended = intendedKernel(specs, content.metadata?.kernelspec);
       setIntended(intended);
       // The version from disk may not name the cells' language (#352).
-      seedFromFile(model, specs, content.metadata?.kernelspec, intended.name);
+      const seed = languageFromFile(specs, content.metadata?.kernelspec, intended.name);
+      model.fromJSON(rejoinLines(withLanguage(content, open.kernelLanguage(), seed)));
       declareDevice(saver.path, content.metadata);
       notebook.activeCellIndex = Math.min(active, model.cells.length - 1);
       scroller.scrollTop = top;

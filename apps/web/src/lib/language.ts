@@ -1,3 +1,4 @@
+import type * as nbformat from '@jupyterlab/nbformat';
 import type { INotebookModel } from '@jupyterlab/notebook';
 
 /**
@@ -26,4 +27,21 @@ export function seedLanguage(
   const wasDirty = model.dirty;
   model.setMetadata('language_info', { name: language });
   model.dirty = wasDirty;
+}
+
+/**
+ * `content` naming the cells' language, for a model about to read a file in
+ * place of what it holds: the file's own, or else what the running `kernel`
+ * reported, or else `{ name: seed }` as `seedLanguage` gives a file just
+ * opened. Read without it, a model has no language for a moment, and what
+ * follows the language (the language servers) starts over.
+ */
+export function withLanguage(
+  content: nbformat.INotebookContent,
+  kernel: nbformat.ILanguageInfoMetadata | undefined,
+  seed: string | undefined,
+): nbformat.INotebookContent {
+  if (content.metadata.language_info?.name) return content;
+  const info = kernel ?? (seed ? { name: seed } : undefined);
+  return info ? { ...content, metadata: { ...content.metadata, language_info: info } } : content;
 }

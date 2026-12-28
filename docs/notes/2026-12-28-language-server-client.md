@@ -35,11 +35,13 @@ refuses a second `initialize`.
   both watchers (problems and type errors) now follow it.
 - Reconnects wait a random part of the backoff, half to all of it.
 - `match` and `case` start a block only when the line ends in `:`; more of
-  IPython's help and assignment forms are masked; a version from disk seeds
-  the cells' language again.
+  IPython's help and assignment forms are masked. A version from disk keeps
+  the servers: the cells' language goes into it before the model reads it.
 - Two tabs on one notebook are covered end to end, and with real ruff and
   pyright: two notebooks opened together on cold servers both get marks
   from one process each.
 - A `pyrightconfig.json` at the root had no effect: pyright read it in a
   direct test only when `initialize` named `workspaceFolders`, and
-  `@codemirror/lsp-client` sends `rootUri` alone. Not changed here.
+  `@codemirror/lsp-client` sends `rootUri` alone. `workspaceFolders` isn't
+  sent: pyright then lists every Python file under the root before its first
+  answer, and the Mac app's server has the root `/`.

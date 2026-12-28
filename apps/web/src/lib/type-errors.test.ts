@@ -593,16 +593,22 @@ describe('attachTypeErrors', () => {
     ],
   ])('checks a cell edited after it is %s', async (_, change, at) => {
     const k = fakeKernel();
-    start(k);
+    const context = start(k, false);
+    const connect = vi.spyOn(cell(0).model.sharedModel.changed, 'connect');
+    attached = attachTypeErrors(notebook, context);
+    const listener = connect.mock.lastCall![0];
     await settle();
     // Put the code cell second, so a move changes its place.
     notebook.model!.sharedModel.insertCell(0, { cell_type: 'markdown', source: 'first' });
     await pause();
     const before = cell(1).model.sharedModel;
+    const disconnect = vi.spyOn(before.changed, 'disconnect');
     change();
     await pause();
     expect(cell(at).model.id).toBe('a');
     expect(cell(at).model.sharedModel).not.toBe(before);
+    // The old model isn't listened to any more.
+    expect(disconnect.mock.calls.map(c => c[0])).toContain(listener);
     setSource(at, 'let m = 2');
     await pause();
     expect(k.comms[0]!.sent.at(-1)!.code).toBe('let m = 2');
