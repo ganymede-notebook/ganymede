@@ -206,7 +206,8 @@ prompt on known diffs and scores what it catches (on each change to
   `apple-testflight.yml` uploads the iPad and iPhone app to TestFlight by
   hand, without a release
   ([TestFlight builds](releasing.md#testflight-builds-without-a-release));
-  `web-e2e-webkit.yml` runs the WebKit e2e projects nightly on macOS;
+  `web-e2e-webkit.yml` runs the WebKit e2e projects nightly on
+  Linux and weekly on macOS (by hand, `runner` picks one, #1398);
   `web-e2e-repeat.yml` repeats one Chromium spec by hand (a flake fix's
   proof); `web-e2e-cdp-kernel-main.yml` runs the e2e suite weekly against
   cdp-kernel's `main`; `web-examples.yml` runs the example notebooks on

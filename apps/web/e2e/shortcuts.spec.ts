@@ -86,7 +86,7 @@ test('the overlay opens and closes on its key, in a cell editor too', async ({ p
   await openWithToken(page);
   await openNotebook(page, FIXTURE);
   const overlay = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
-  // Accel is ⌘ on a Mac and Ctrl elsewhere (#1256): the nightly WebKit run is on macOS.
+  // Accel is ⌘ on a Mac and Ctrl elsewhere (#1256): the weekly WebKit run is on macOS.
   const key = 'ControlOrMeta+Alt+/';
 
   await selectCell(page, 0);

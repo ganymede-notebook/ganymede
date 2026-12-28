@@ -7,7 +7,7 @@ import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { FIXTURE, ROOT_DIR } from './env';
-import { openNotebook, openWithToken, removeFromServer, statusLine } from './helpers';
+import { downloadName, openNotebook, openWithToken, removeFromServer, statusLine } from './helpers';
 
 const FILE = 'Switch with edits.ipynb';
 const onDisk = () => readFileSync(join(ROOT_DIR, FILE), 'utf8');
@@ -150,7 +150,7 @@ test('with the server gone, a copy keeps the edit and the switch goes ahead with
   const download = page.waitForEvent('download');
   await alert.getByRole('button', { name: 'Download a Copy' }).click();
   const copy = await download;
-  expect(copy.suggestedFilename()).toBe(FILE);
+  expect(copy.suggestedFilename()).toBe(downloadName(page, FILE));
   const saved = readFileSync((await copy.path())!, 'utf8');
   expect(
     JSON.parse(saved)

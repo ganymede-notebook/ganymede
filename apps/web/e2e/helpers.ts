@@ -8,6 +8,16 @@ import { GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
  * notebook pane is built. */
 
 /**
+ * The name the browser gives a download the page calls `name`. Playwright's
+ * WebKit on Linux replaces the spaces with underscores; on macOS, as in
+ * Safari, they stay.
+ */
+export function downloadName(page: Page, name: string): string {
+  const webkit = page.context().browser()?.browserType().name() === 'webkit';
+  return webkit && process.platform === 'linux' ? name.replaceAll(' ', '_') : name;
+}
+
+/**
  * Wait until the server has finished closing rooms for `paths`, because
  * `DELETE /api/contents` triggers `Cmd::Removed` asynchronously on the room
  * actor, which writes any `file_gone` recovery copy right before removing

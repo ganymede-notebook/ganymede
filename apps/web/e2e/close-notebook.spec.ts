@@ -6,7 +6,14 @@ import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { FIXTURE, ROOT_DIR } from './env';
-import { openNotebook, openWithToken, removeFromServer, sidebarItem, statusLine } from './helpers';
+import {
+  downloadName,
+  openNotebook,
+  openWithToken,
+  removeFromServer,
+  sidebarItem,
+  statusLine,
+} from './helpers';
 
 const FIRST = 'Close with edits.ipynb';
 const SECOND = 'Close target.ipynb';
@@ -72,7 +79,7 @@ test('a save that fails stops closing with Keep Editing, Download a Copy, and Sw
   const downloadPromise = page.waitForEvent('download');
   await alert.getByRole('button', { name: 'Download a Copy' }).click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toBe(FIRST);
+  expect(download.suggestedFilename()).toBe(downloadName(page, FIRST));
   await expect(alert).toBeVisible();
 
   await alert.getByRole('button', { name: 'Switch Without Saving' }).click();

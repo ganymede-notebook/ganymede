@@ -167,10 +167,16 @@ test('an aspect-ratio box and a full-width image just past the cap scroll to the
         { message: name },
       )
       .toBe(true);
-    // The last line is inside the frame's own box, wherever the page scrolled to.
-    const lastBox = (await frame.contentFrame().locator('#last').boundingBox())!;
-    const frameBox = (await frame.boundingBox())!;
-    expect(lastBox.y, name).toBeGreaterThanOrEqual(frameBox.y);
-    expect(lastBox.y + lastBox.height, name).toBeLessThanOrEqual(frameBox.y + frameBox.height + 1);
+    // The last line is inside the frame's own box, wherever the page scrolled
+    // to. Retried: WebKit on Linux animates a wheel scroll, so the page can
+    // still move between the two readings.
+    await expect(async () => {
+      const lastBox = (await frame.contentFrame().locator('#last').boundingBox())!;
+      const frameBox = (await frame.boundingBox())!;
+      expect(lastBox.y, name).toBeGreaterThanOrEqual(frameBox.y);
+      expect(lastBox.y + lastBox.height, name).toBeLessThanOrEqual(
+        frameBox.y + frameBox.height + 1,
+      );
+    }).toPass({ timeout: 10_000 });
   }
 });

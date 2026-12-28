@@ -6,7 +6,13 @@ import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { FIXTURE, GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
-import { openNotebook, openWithToken, removeFromServer, toolbarMenu } from './helpers';
+import {
+  downloadName,
+  openNotebook,
+  openWithToken,
+  removeFromServer,
+  toolbarMenu,
+} from './helpers';
 
 test('publishes the open notebook as one web page', async ({ page }) => {
   // Whether the server under test takes the options: its page names the mode.
@@ -39,7 +45,9 @@ test('publishes the open notebook as one web page', async ({ page }) => {
     sheet.getByRole('button', { name: 'Publish' }).click(),
   ]);
   await expect(sheet).toBeHidden();
-  expect(download.suggestedFilename()).toBe(FIXTURE.replace(/\.ipynb$/, '.html'));
+  expect(download.suggestedFilename()).toBe(
+    downloadName(page, FIXTURE.replace(/\.ipynb$/, '.html')),
+  );
   const html = readFileSync(await download.path(), 'utf8');
   expect(html).toContain('<meta name="ganymede-code" content="hidden">');
   expect(html).toContain('For the e2e run');

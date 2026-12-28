@@ -44,9 +44,16 @@ test('a form sends in the browser kernel, and the saved notebook has no credenti
   await expect(page.getByRole('button', { name: /This browser/ })).toBeVisible({
     timeout: 60_000,
   });
-  await press(page.getByRole('button', { name: 'New Notebook' }).first());
+  // The last one is the empty page's: where the window is narrow, the sidebar's is hidden.
+  await press(page.getByRole('button', { name: 'New Notebook' }).last());
   await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
   await waitForReady(page);
+  // On a phone in landscape this note covers the form.
+  await press(
+    page
+      .getByRole('note', { name: 'Where this notebook is saved' })
+      .getByRole('button', { name: 'Dismiss' }),
+  );
 
   await run(
     page,

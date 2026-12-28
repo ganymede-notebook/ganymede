@@ -61,7 +61,9 @@ specs fail, not skip, on a plain `npm run build`.
 It also writes light and dark screenshots to `test-results/screenshots/`,
 the source of the images in `screenshots/`. `npm run e2e:webkit` runs the
 WebKit desktop, iPad and iPhone viewport projects (`.github/workflows/web-e2e-webkit.yml`
-runs it nightly on macOS, #918). To prove a flake fix, dispatch `web-e2e-repeat.yml` by
+runs it nightly on Linux and weekly on macOS, #918, #1398; dispatch it with
+`runner: macos-latest` for a change to fonts, media, scrolling or downloads).
+To prove a flake fix, dispatch `web-e2e-repeat.yml` by
 hand on the branch with a spec, a test title for `grep` and a repeat count
 (default 20); pass `grep`, as a whole spec times 20 may overrun the global
 timeout (30 min). It runs in Chromium and is not part of PR CI (#1431). GitHub
