@@ -45,6 +45,8 @@ const passes = (...args) => {
 const fails = (...args) => {
   const r = run(...args)
   assert.equal(r.status, 1, r.stdout + r.stderr)
+  // A crash exits 1 too.
+  assert.match(r.stdout, /^::error::/m, r.stderr)
   return r.stdout
 }
 
@@ -65,6 +67,9 @@ test('any test file changing is enough', () => {
     'apps/web/test/a.test.ts',
     'apps/web/e2e/a.spec.ts',
     'apps/apple/Tests/GanymedeTests/A.swift',
+    'apps/web/src/lib/a.test.ts',
+    'apps/web/src/lib/a.spec.tsx',
+    'scripts/a.test.mjs',
     'scripts/test-a.sh',
     'clients/python/test_a.py',
     'e2e/collab/x.py',
@@ -76,6 +81,8 @@ test('any test file changing is enough', () => {
 test('deleting a test file alone does not count', () => {
   const before = { 'scripts/test-a.sh': 'x\n' }
   fails({ ...code, 'scripts/test-a.sh': null }, { before })
+  // Nor does it need one.
+  passes({ 'scripts/test-a.sh': null }, { before })
 })
 
 test('Rust tests added beside the code count', () => {
@@ -170,6 +177,10 @@ test('lines in a #[cfg(test)] module are test, not code', () => {
   // Removing from the module is neither; nor is a comment in it a test.
   passes({ [file]: rs('one();', '') }, { before })
   fails({ [file]: rs('two();', '// c') }, { before })
+  // An ordinary module is code.
+  for (const attrs of ['', '#[cfg(unix)]\n']) {
+    fails({ [file]: rs('one();', 'two();', attrs) }, { before: { [file]: rs('one();', 'one();', attrs) } })
+  }
   // `mod tests;` and a one-line module don't swallow what follows.
   for (const head of ['#[cfg(test)]\nmod tests;\n', '#[cfg(test)]\nmod tests {}\n']) {
     fails({ [file]: `${head}fn a() {\n    two();\n}\n` }, { before: { [file]: `${head}fn a() {\n    one();\n}\n` } })

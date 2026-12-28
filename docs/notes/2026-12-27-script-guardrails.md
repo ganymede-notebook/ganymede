@@ -19,5 +19,6 @@ What writing them showed:
 
 Left for later (#1379): "Forget keys" in the iPad and iPhone agent
 settings drops a failed Keychain delete without saying so
-(`SettingsScreen.swift`, `forgetKeys`). It is in the baseline, as is the
-UI test harness seeding a token with `try?` (`UITestHarness.swift`).
+(`SettingsScreen.swift`, `forgetKeys`). It is in the baseline, as are the
+UI test harness seeding a token with `try?` (`UITestHarness.swift`) and
+`dropLegacy` in `Remote.swift`, which drops the error on purpose.

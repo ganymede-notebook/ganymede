@@ -43,7 +43,9 @@ commit_as GitHub 'Outside the apps (#16)' docs/d
 commit_as GitHub 'Release 1.1.0 (#15)' apps/e
 
 fails=0
-pr=https://github.com/tlockney/ganymede/pull
+# The repository's address, as the section's heading links the release. Both
+# files must use it in their pull request links.
+pr=$(sed -n 's|.*(\(https://github.com/[^/]*/ganymede\)/releases/tag/.*|\1/pull|p' "$root/cliff.toml")
 # check NAME CONFIG EXPECTED [git-cliff arguments]: the list items of the
 # new release's section, newest first.
 check() {

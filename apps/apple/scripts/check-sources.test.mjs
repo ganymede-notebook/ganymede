@@ -1,5 +1,6 @@
 // Tests check-sources.mjs: node --test apps/apple/scripts/check-sources.test.mjs
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -19,12 +20,33 @@ test('strip blanks comments and strings, keeps length and interpolations', () =>
     'let t = """',
     '  o "p" \\(q)',
     '  """ + r',
+    '"o \\(f(n) + q) p"',
   ].join('\n')
   const code = strip(source)
   assert.equal(code.length, source.length)
-  assert.equal(code.split('\n').length, 7)
+  assert.equal(code.split('\n').length, 8)
   assert.doesNotMatch(code, /\b[bcdeghjklmop]\b/)
-  for (const kept of ['a', 'f', 'i(', 'n', 'q', '+ r']) assert.ok(code.includes(kept), kept)
+  for (const kept of ['a', 'f', 'i(', 'n', 'q', '+ r', 'f(n) + q']) assert.ok(code.includes(kept), kept)
+})
+
+test('a string left open ends at its line', () => {
+  assert.match(strip('let s = "open\nusleep(5)\nlet t = "x"'), /\nusleep\(5\)\n/)
+})
+
+test('each rule reports the line and what to do', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sources-'))
+  try {
+    mkdirSync(join(root, 'apps/apple/Tests'), { recursive: true })
+    const lines = ['try? Keychain.set(a)', 'usleep(5)', 'XCTAssertTrue(await a())', 'do {} catch {}']
+    writeFileSync(join(root, 'apps/apple/Tests/A.swift'), `\n${lines.join('\n')}\n`)
+    const errors = check(root).join('\n')
+    assert.match(errors, /A\.swift:2: keychain-try: use do\/catch/)
+    assert.match(errors, /A\.swift:3: test-sleep: poll for/)
+    assert.match(errors, /A\.swift:4: assert-await: `await` into a `let`/)
+    assert.match(errors, /A\.swift:5: empty-catch: handle the error/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('try? on a Keychain or secret store write or delete', () => {
@@ -70,6 +92,7 @@ test('a fixed sleep in a test', () => {
     'func testA() {\n  Thread.sleep(forTimeInterval: 1)\n}',
     'func testA() {\n  usleep(5)\n}',
     'func testA() {\n  while x { y() }\n  usleep(5)\n}',
+    'func testA() {\n  while f(x) { y() }\n  if a {\n    usleep(5)\n  }\n}',
     'func testA() {\n  wait(for: [e])\n  if a {\n    usleep(5)\n  }\n}',
     'func testA() {\n  sleep(2)\n}',
     'func testA() async {\n  try await ContinuousClock().sleep(for: .seconds(1))\n}',
@@ -156,6 +179,26 @@ test('the device package is scanned, and build output is not', () => {
     const errors = check(root)
     assert.equal(errors.length, 1, errors.join('\n'))
     assert.match(errors[0], /^apps\/web\/packages\/device\/swift\/A\.swift:1: empty-catch/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('run as a script, it fails CI on an error and passes a clean root', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sources-'))
+  const script = join(import.meta.dirname, 'check-sources.mjs')
+  const run = (text) => {
+    mkdirSync(join(root, 'apps/apple'), { recursive: true })
+    writeFileSync(join(root, 'apps/apple/A.swift'), text)
+    return spawnSync(process.execPath, [script, root], { encoding: 'utf8' })
+  }
+  try {
+    const bad = run('do {} catch {}\n')
+    assert.equal(bad.status, 1, bad.stderr)
+    assert.match(bad.stderr, /^apps\/apple\/A\.swift:1: empty-catch/m)
+    const good = run('a()\n')
+    assert.equal(good.status, 0, good.stderr)
+    assert.match(good.stdout, /: ok$/m)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

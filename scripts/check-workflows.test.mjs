@@ -1,5 +1,6 @@
 // Tests scripts/check-workflows.mjs: node --test scripts/check-workflows.test.mjs
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -112,8 +113,33 @@ test('git clone of another repository', () => {
   fails(run('gh repo clone https://github.com/o/r.git "$D"'), /check out o\/r/)
   passes(run('gh repo clone o/r -- --branch v1.2.3'))
   passes(run('gh repo clone tlockney/ganymede'))
+  passes(run('gh repo clone ganymede-notebook/ganymede'))
+  passes(run('git clone https://github.com/ganymede-notebook/ganymede dir'))
+  passes(checkout('          repository: ganymede-notebook/ganymede\n'))
+  fails(run('gh repo clone ganymede-notebook/cdp-kernel'), /check out ganymede-notebook\/cdp-kernel/)
 })
 
 test('a root with nothing to check fails', () => {
+  assert.match(errors('- uses: a/b@v1\n', '.github/workflows/README.md')[0], /no workflows/)
   assert.match(errors('', 'other/file')[0], /no workflows/)
+})
+
+test('run as a script, it fails CI on an error and passes a clean root', () => {
+  const root = mkdtempSync(join(tmpdir(), 'workflows-'))
+  const script = join(import.meta.dirname, 'check-workflows.mjs')
+  const run = (text) => {
+    mkdirSync(join(root, '.github/workflows'), { recursive: true })
+    writeFileSync(join(root, '.github/workflows/a.yml'), text)
+    return spawnSync(process.execPath, [script, root], { encoding: 'utf8' })
+  }
+  try {
+    const bad = run(workflow('      - uses: a/b@v1\n'))
+    assert.equal(bad.status, 1, bad.stderr)
+    assert.match(bad.stderr, /^\.github\/workflows\/a\.yml:\d+: pin a\/b@v1/m)
+    const good = run(workflow(`      - uses: a/b@${SHA}\n`))
+    assert.equal(good.status, 0, good.stderr)
+    assert.match(good.stdout, /: ok$/m)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

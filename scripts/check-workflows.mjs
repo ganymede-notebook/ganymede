@@ -8,8 +8,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// The repository itself, which needs no ref to check out.
-const SELF = 'tlockney/ganymede'
+// The repository itself, which needs no ref to check out: its name, and the
+// one it had before, which GitHub redirects.
+const SELF = new Set(['ganymede-notebook/ganymede', 'tlockney/ganymede'])
 // On the line that names another repository, to test its branch on purpose.
 const ALLOW = /#\s*workflow-check: allow-branch \S/
 // A release tag or a full commit.
@@ -101,7 +102,7 @@ function checkouts(lines, report) {
     const repoAt = step.findIndex((l) => /^\s*repository:/.test(l))
     if (repoAt < 0) return
     const repo = value(step[repoAt].replace(/^\s*repository:/, ''))
-    if (repo === SELF || /^\$\{\{\s*github\.repository\s*\}\}$/.test(repo)) return
+    if (SELF.has(repo) || /^\$\{\{\s*github\.repository\s*\}\}$/.test(repo)) return
     const refLine = step.find((l) => /^\s*ref:/.test(l)) ?? ''
     if (ALLOW.test(step[repoAt]) || ALLOW.test(refLine)) return
     if (!FIXED_REF.test(value(refLine.replace(/^\s*ref:/, '')))) report(start + repoAt + 1, branchMessage(repo))
@@ -111,7 +112,7 @@ function checkouts(lines, report) {
     const clone =
       /\bgit(?:\s+-[cC]\s+(?:"[^"]*"|'[^']*'|[^\s"'])+)*\s+clone\b.*github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?(?=["'\s]|$)/.exec(text) ??
       /\bgh repo clone\s+["']?(?:\S*github\.com[/:])?([\w.-]+\/[\w.-]+?)(?:\.git)?(?=["'\s]|$)/.exec(text)
-    if (!clone || clone[1] === SELF || ALLOW.test(text)) continue
+    if (!clone || SELF.has(clone[1]) || ALLOW.test(text)) continue
     const ref = /\s(?:--branch|-b)[\s=]+(\S+)/.exec(text)
     if (!ref || !FIXED_REF.test(value(ref[1]))) report(line, branchMessage(clone[1]))
   }
