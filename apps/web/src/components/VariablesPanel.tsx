@@ -25,7 +25,7 @@ import {
 import { fetchVariableCopyText, writeClipboard } from '../lib/variable-copy';
 
 type Props = {
-  /** The notebook's running kernel; none before the first run. */
+  /** The notebook's running kernel; none until one is started. */
   kernel?: DebugKernel;
   /** The kernel's state: the list is read again when it goes idle. */
   status?: string;

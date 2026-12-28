@@ -5,13 +5,13 @@ import type { INotebookModel } from '@jupyterlab/notebook';
  *
  * The editors take their language, and so their highlighting, from
  * `metadata.language_info`, which the kernel's info reply fills in. Kernels
- * start on the first run, so until then a notebook saved without it (or a
- * new one) would edit as plain text. This sets `{ name: language }` from the
+ * start on the first run (or Tab or Shift+Tab), so until then a notebook
+ * saved without it (or a new one) would edit as plain text. This sets `{ name: language }` from the
  * kernelspec instead; the kernel's full `language_info` replaces it once the
  * kernel starts.
  *
  * With `replace`, a known language is overwritten too: for a
- * kernel picked before the first run. Doesn't mark the model dirty.
+ * kernel picked before one has started. Doesn't mark the model dirty.
  */
 export function seedLanguage(
   model: INotebookModel,
