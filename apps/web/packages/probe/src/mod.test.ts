@@ -8,6 +8,18 @@ import * as probe from './mod.ts';
 const DISPLAY = Symbol.for('Jupyter.display');
 /** Room in the time limits for a loaded machine, such as one in CI. */
 const SLOW = process.env.CI ? 4 : 1;
+/**
+ * Starts a clock of this thread's CPU time, in ms: the time a busy machine
+ * gives to others doesn't count. An older Node has only the process's.
+ */
+function cpuClock(): () => number {
+  const usage = (process.threadCpuUsage ?? process.cpuUsage).bind(process);
+  const before = usage();
+  return () => {
+    const { user, system } = usage(before);
+    return (user + system) / 1000;
+  };
+}
 type Displayed = { [DISPLAY](): { 'text/html': string; 'text/plain': string } };
 const shown = (value: unknown) => (value as Displayed)[DISPLAY]();
 const both = (value: unknown) => `${shown(value)['text/html']}\n${shown(value)['text/plain']}`;
@@ -1818,10 +1830,10 @@ describe('a tree shows every key near the top', () => {
 
   test('and takes a text of many letters in no time', () => {
     const long = `${'a'.repeat(2_000_000)} @`;
-    const started = performance.now();
+    const spent = cpuClock();
     text(probe.inspect([long]));
-    expect(performance.now() - started).toBeLessThan(5_000);
-  });
+    expect(spent()).toBeLessThan(5_000);
+  }, 30_000);
 
   test('with 50 long keys at the top', () => {
     const wide = Object.fromEntries(
@@ -1918,38 +1930,57 @@ describe('a secret in a form keeps nothing of itself', () => {
   });
 });
 
+/**
+ * Fails unless reading a text of `length` costs less than 6 times what one a
+ * quarter as long does: one pass costs 2 to 4 times, a pass for each place up
+ * to 16. Under 50 ms the ratio is noise. Another program can only add time, so the
+ * least of each length counts.
+ */
+async function readInOnePass(textOf: (length: number) => string, length: number, what: string) {
+  const cost = async (read: string) => {
+    const fresh = await anew();
+    const spent = cpuClock();
+    text(fresh.inspect(read));
+    return spent();
+  };
+  let short = Infinity;
+  let long = Infinity;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    short = Math.min(short, await cost(textOf(length / 4)));
+    long = Math.min(long, await cost(textOf(length)));
+    if (long < Math.max(50, 6 * short)) return;
+  }
+  expect.fail(`${what}: ${length / 4} characters in ${short} ms, ${length} in ${long} ms`);
+}
+
 describe('a text of any shape is read in one pass', () => {
   const units = [
     ...['.', '?', '&', ';', '#', '=', '"', '\\', "'", '<', '>', ':', '/', '@', '{', '['],
     ...[',', '%', '+', ' ', '\n', '`', '(', '://', '\\/\\/', '\\u0026', '?a=', '&a=', 'a=1&'],
     ...['?sig=', '"a":', '"password":', '"password":{', '?a={', '://a', '\\"'],
   ];
-  test.each(units)('%j, many times', async unit => {
-    for (const [before, after] of [
-      ['x?sig=', 'x'],
-      ['', ''],
-      ['"password":"', ''],
-      ['https://', '@'],
-    ]) {
-      const fresh = await anew();
-      const long = before + unit.repeat(Math.ceil(200_000 / unit.length)) + after;
-      const started = performance.now();
-      text(fresh.inspect(long));
-      expect(performance.now() - started, `${before}…${after}`).toBeLessThan(200 * SLOW);
-    }
-  });
+  test.each(units)(
+    '%j, many times',
+    async unit => {
+      for (const [before, after] of [
+        ['x?sig=', 'x'],
+        ['', ''],
+        ['"password":"', ''],
+        ['https://', '@'],
+      ]) {
+        const textOf = (length: number) =>
+          before + unit.repeat(Math.ceil(length / unit.length)) + after;
+        await readInOnePass(textOf, 200_000, `${before}…${after}`);
+      }
+    },
+    60_000,
+  );
 
   test('of 5 MB', async () => {
-    for (const long of [
-      'see "a": 1 at https://h/p?a=1&b=2\n'.repeat(150_000),
-      `x?sig=${'.'.repeat(5_000_000)}x`,
-    ]) {
-      const fresh = await anew();
-      const started = performance.now();
-      text(fresh.inspect(long));
-      expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
-    }
-  }, 30_000);
+    const line = 'see "a": 1 at https://h/p?a=1&b=2\n';
+    await readInOnePass(n => line.repeat(Math.ceil(n / line.length)), 5_000_000, 'lines');
+    await readInOnePass(n => `x?sig=${'.'.repeat(n)}x`, 5_000_000, 'one long value');
+  }, 120_000);
 
   test('and a long secret is still found where it comes back', () => {
     const secret = `${fresh()}${'ab'.repeat(300)}`;
@@ -2362,10 +2393,10 @@ describe('many secrets', () => {
     const module = await anew();
     const signature = (i: number) => `${i}`.padStart(6, 'x') + 'Zq9'.repeat(230);
     const lines = Array.from({ length: 1000 }, (_, i) => `https://h.example/f?sig=${signature(i)}`);
-    const started = performance.now();
+    const spent = cpuClock();
     const out = both(module.inspect(lines.join('\n')));
     text(module.inspect([`said ${lines.map(line => line.slice(24)).join(' ')}`]));
-    expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    expect(spent()).toBeLessThan(3_000 * SLOW);
     expect(out).not.toContain('Zq9');
   }, 30_000);
 
@@ -2387,9 +2418,9 @@ describe('many secrets', () => {
     }));
     routes.set('/rows', (_, out) => json(out, rows));
     const res = await module.fetch(`${base}/rows`);
-    const started = performance.now();
+    const spent = cpuClock();
     const out = JSON.stringify(res) + both(module.inspect(res, 'file1'));
-    expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    expect(spent()).toBeLessThan(3_000 * SLOW);
     expect(out).toContain('file3999');
     expect(out).not.toMatch(/0a0a|Zq9/);
   }, 30_000);
@@ -2403,9 +2434,9 @@ describe('many secrets', () => {
     );
     text(module.inspect(tokens.map(password => ({ password }))));
     const said = `said ${tokens.join(' ')}`;
-    const started = performance.now();
+    const spent = cpuClock();
     const out = text(module.inspect([said]));
-    expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    expect(spent()).toBeLessThan(3_000 * SLOW);
     expect(out).not.toMatch(/Zq9|Kv7/);
   }, 60_000);
 
@@ -2505,7 +2536,7 @@ test('no secret shows, wherever it goes in and however it comes back', async () 
     s => new Response(JSON.stringify({ a: s }) + '\n{', { headers: { 'content-type': 'x/json' } }),
   ];
 
-  const started = performance.now();
+  const spent = cpuClock();
   let module = probe;
   for (let i = 0; i < 4000; i++) {
     // Forget often, so that one case cannot hide another's failure.
@@ -2531,7 +2562,7 @@ test('no secret shows, wherever it goes in and however it comes back', async () 
     // The end of it, which no encoding changes.
     expect(out(), `case ${i}: ${where}, ${JSON.stringify(secret)}`).not.toContain(`9zTail${count}`);
   }
-  expect(performance.now() - started).toBeLessThan(10_000 * SLOW);
+  expect(spent()).toBeLessThan(10_000 * SLOW);
 
   // The same secrets through what is made of several calls.
   const published: unknown[] = [];
@@ -3213,12 +3244,12 @@ describe('differences', () => {
     const wide = { oneOf: Array.from({ length: 30 }, () => ref('W')) };
     let data: unknown = 'x';
     for (let i = 0; i < 30; i++) data = [data];
-    const started = performance.now();
+    const spent = cpuClock();
     const { made } = await differs(data, ref('W'), { W: { type: 'array', items: wide } });
     expect(
       (await differs(1, ref('S'), { S: { oneOf: [ref('S')], allOf: [ref('S')] } })).rows,
     ).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+    expect(spent()).toBeLessThan(3_000 * SLOW);
     expect(text(made)).toContain('100,000 values');
   }, 30_000);
 
@@ -3478,9 +3509,9 @@ test('one very long secret among many that start alike costs no more', async () 
   tokens.push(`${header}.long`.padEnd(3000, 'Kv7'));
   text(module.inspect(tokens.map(password => ({ password }))));
   const said = `said ${tokens.join(' ')}`;
-  const started = performance.now();
+  const spent = cpuClock();
   const out = text(module.inspect([said]));
-  expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+  expect(spent()).toBeLessThan(3_000 * SLOW);
   expect(out).toContain('said •••• ••••');
   expect(out).not.toMatch(/Zq9|Kv7/);
 }, 200_000);
@@ -3717,9 +3748,9 @@ test('a very long secret in a text that repeats its start is not tried at each p
   const secret = `${unit.repeat(20_000)}end`;
   text(module.inspect({ password: secret }));
   const said = unit.repeat(40_000);
-  const started = performance.now();
+  const spent = cpuClock();
   text(module.inspect([said]));
-  expect(performance.now() - started).toBeLessThan(3_000 * SLOW);
+  expect(spent()).toBeLessThan(3_000 * SLOW);
   expect(text(module.inspect([`<${secret}>`]))).toContain('"<••••>"');
 }, 200_000);
 
@@ -5068,10 +5099,10 @@ describe('the names a description adds, and where a call may go', () => {
     const path = `/r${'{'.repeat(100_000)}`;
     const operation = { get: { responses: {} } };
     const api = await probe.openApi({ ...named('X-Key', 'appid'), paths: { [path]: operation } });
-    const start = performance.now();
+    const spent = cpuClock();
     shownForm(api, `GET ${path}`);
     await api.call(`GET ${path}`).catch(() => {});
-    expect(performance.now() - start).toBeLessThan(1000);
+    expect(spent()).toBeLessThan(1000);
   });
 
   test('of another Api hide, but refuse nothing', async () => {
