@@ -510,7 +510,7 @@ final class AgentMarkdownTests: XCTestCase {
     }
 
     func testInlineMarkdownFormatsRunsNormalizesLineBreaksAndSanitizesLinks() {
-        XCTAssertTrue(AgentMarkdownInline.isSafeLinkURL(URL(string: "https://ganymede-server.com")!))
+        XCTAssertTrue(AgentMarkdownInline.isSafeLinkURL(URL(string: "https://ganymede-notebook.com")!))
         XCTAssertTrue(AgentMarkdownInline.isSafeLinkURL(URL(string: "http://localhost:8888")!))
         XCTAssertTrue(AgentMarkdownInline.isSafeLinkURL(URL(string: "mailto:hi@example.com")!))
 
@@ -529,7 +529,7 @@ final class AgentMarkdownTests: XCTestCase {
             "a\nb\nc\nd and `<br>`"
         )
 
-        let input = "**TypeScript**, *italic*, ~~old~~ on `cdp-kernel` — [Docs](https://ganymede-server.com), [BadApp](ganymede://run?path=evil.ipynb), [BadPath](http:/api/contents), and [EmptyMail](mailto:)"
+        let input = "**TypeScript**, *italic*, ~~old~~ on `cdp-kernel` — [Docs](https://ganymede-notebook.com), [BadApp](ganymede://run?path=evil.ipynb), [BadPath](http:/api/contents), and [EmptyMail](mailto:)"
         let attributed = AgentMarkdownInline.attributedString(from: input)
 
         XCTAssertEqual(
@@ -567,6 +567,6 @@ final class AgentMarkdownTests: XCTestCase {
         }
         XCTAssertEqual(links.count, 1)
         XCTAssertEqual(links.first?.0, "Docs")
-        XCTAssertEqual(links.first?.1.absoluteString, "https://ganymede-server.com")
+        XCTAssertEqual(links.first?.1.absoluteString, "https://ganymede-notebook.com")
     }
 }

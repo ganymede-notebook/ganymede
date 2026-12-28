@@ -1,6 +1,6 @@
 # A host API for kernels
 
-A design note for [#647](https://github.com/tlockney/ganymede/issues/647):
+A design note for [#647](https://github.com/ganymede-notebook/ganymede/issues/647):
 a way for cell code to ask the Ganymede server for things, such as
 reading, searching and running other notebooks, without giving the
 kernel a server token. The design was agreed on 2026-11-10, with the
@@ -39,9 +39,9 @@ The rest of this page is the design.
 ## The problem
 
 A cell can ask the app for things through the
-[`device` API](https://github.com/tlockney/ganymede/tree/main/apps/web/packages/device). It can't
+[`device` API](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/packages/device). It can't
 ask the server for anything. Since
-[#627](https://github.com/tlockney/ganymede/pull/627) a kernel learns its
+[#627](https://github.com/ganymede-notebook/ganymede/pull/627) a kernel learns its
 notebook's path from `JPY_SESSION_NAME`, and that is all it learns. It has
 no server URL and no token.
 
@@ -417,7 +417,7 @@ way to run a notebook. `notebooks.run` and `notebooks.results` depend on
 the last two.
 
 The run contract's first step
-([#650](https://github.com/tlockney/ganymede/issues/650)) passes
+([#650](https://github.com/ganymede-notebook/ganymede/issues/650)) passes
 parameters as a JSON object in `GANYMEDE_PARAMS`, which cdp-kernel
 exposes as `jupyter.params`. Named results are `display_data` outputs
 with the MIME type `application/vnd.ganymede.result+json`, holding `{

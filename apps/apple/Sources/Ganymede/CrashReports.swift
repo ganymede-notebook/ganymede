@@ -8,7 +8,7 @@ import AppKit
 #endif
 
 /// Opt-in crash reports to Sentry's `ganymede-apple` project (#318,
-/// tlockney/ganymede#384). Off until the person says yes: the app asks
+/// ganymede-notebook/ganymede#384). Off until the person says yes: the app asks
 /// once, with "Don't Send" as the default, and Settings changes it. While
 /// off, the SDK isn't started and nothing is sent.
 ///

@@ -92,7 +92,7 @@ export async function openAgent(options: AgentOptions) {
     {
       models: options.models,
       registry,
-      identity: { attribution: { name: 'Ganymede', url: 'https://ganymede-server.com' } },
+      identity: { attribution: { name: 'Ganymede', url: 'https://ganymede-notebook.com' } },
     },
     context,
   );

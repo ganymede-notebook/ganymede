@@ -52,7 +52,7 @@ enum MenuBarKernelFilter {
 
     /// Whether a running kernel should be excluded from the menu bar as an
     /// in-app kernel:
-    /// 1. Explicit `"provider": true` marker on `KernelModel` (tlockney/ganymede#1059).
+    /// 1. Explicit `"provider": true` marker on `KernelModel` (ganymede-notebook/ganymede#1059).
     /// 2. `cdp-browser` unconditionally.
     /// 3. Any kernelspec name identified as in-app from `/api/kernelspecs`
     ///    (e.g. Pyodide `python` with empty/absent `argv`), preserving genuine
@@ -302,7 +302,7 @@ enum MenuBarIconState: Hashable, Sendable {
     case stopped
 }
 
-/// One execution returned by `GET /api/executions` (tlockney/ganymede#1006, #953).
+/// One execution returned by `GET /api/executions` (ganymede-notebook/ganymede#1006, #953).
 struct MenuBarExecution: Equatable, Identifiable, Sendable, Codable {
     enum Status: String, Equatable, Sendable, Codable {
         case running
@@ -428,14 +428,14 @@ struct MenuBarExecution: Equatable, Identifiable, Sendable, Codable {
 
 /// Outcome of fetching `GET /api/executions` across active servers (#953).
 enum MenuBarExecutionsResult: Equatable, Sendable {
-    /// Every queried server returned 404 (predates tlockney/ganymede#1006).
+    /// Every queried server returned 404 (predates ganymede-notebook/ganymede#1006).
     case unsupported
     /// At least one server supports `/api/executions`.
     case loaded([MenuBarExecution])
 }
 
 /// Non-secret `[tailscale]` summary reported by `GET /api/status`
-/// (tlockney/ganymede#1059). Never carries logins or credentials.
+/// (ganymede-notebook/ganymede#1059). Never carries logins or credentials.
 struct MenuBarTailscaleSummary: Equatable, Sendable {
     var enabled: Bool
     var allowCount: Int
@@ -443,7 +443,7 @@ struct MenuBarTailscaleSummary: Equatable, Sendable {
 }
 
 /// Optional live server metadata parsed from `GET /api/status`
-/// (tlockney/ganymede#1059). Older servers omit these keys, in which case the
+/// (ganymede-notebook/ganymede#1059). Older servers omit these keys, in which case the
 /// fields remain `nil` and callers fall back to `ganymede.toml` / LaunchAgent
 /// defaults. Never reads or stores tokens or login identities.
 struct MenuBarLiveServerStatus: Equatable, Sendable {
@@ -535,7 +535,7 @@ struct MenuBarSnapshot: Equatable, Sendable {
 
     /// Builds a snapshot from raw app and LaunchAgent states. When
     /// `backgroundRunning` is true and `liveServerStatus` includes live
-    /// `/api/status` metadata (tlockney/ganymede#1059), live `mcp_mode` and
+    /// `/api/status` metadata (ganymede-notebook/ganymede#1059), live `mcp_mode` and
     /// `tailscale` summary take precedence over the configured fallbacks.
     static func make(
         backgroundStatus: SMAppService.Status,
@@ -1299,7 +1299,7 @@ final class MenuBarController {
     }
 
     /// Queries `GET /api/status` for optional live non-secret server metadata
-    /// (`ganymede_version`, `mcp_mode`, `tailscale`; tlockney/ganymede#1059).
+    /// (`ganymede_version`, `mcp_mode`, `tailscale`; ganymede-notebook/ganymede#1059).
     /// Returns `nil` cleanly on non-2xx, invalid JSON, or transport failures so
     /// older servers and transient errors fall back without surfacing an error.
     nonisolated static func loadServerStatus(

@@ -137,7 +137,7 @@ jobs:
         with:
           node-version: 24
       # Installs ganymede, and cdp-kernel since Node 24 is there.
-      - run: curl -fsSL https://ganymede-server.com/install.sh | sh
+      - run: curl -fsSL https://ganymede-notebook.com/install.sh | sh
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ganymede execute notebooks/*.ipynb
 ```

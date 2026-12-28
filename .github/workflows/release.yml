@@ -576,7 +576,7 @@ jobs:
       # A signed SLSA provenance statement per archive: this repository,
       # workflow, ref (main, or the tag), and commit built it. The
       # checksums only catch a damaged download; `gh attestation verify
-      # <archive> --repo tlockney/ganymede` checks this (docs/install.md).
+      # <archive> --repo ganymede-notebook/ganymede` checks this (docs/install.md).
       # Includes the web zip and tarball, the Mac zip and the Python wheel.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -706,7 +706,7 @@ jobs:
           The latest build of \`main\`, not a release: ganymede $DISPLAY_VERSION, built from $GITHUB_SHA. Each push to main replaces these files.
 
           \`\`\`sh
-          curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --main
+          curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
           \`\`\`
 
           \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, by a push to main that changes the app, so it can be older than the files above (its update feed, \`appcast.xml\`, names its commit). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
@@ -720,7 +720,7 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
 
   # The container image (container/Dockerfile, #203) with the release just
-  # published, pushed to ghcr.io/tlockney/ganymede as the version and, for
+  # published, pushed to ghcr.io/ganymede-notebook/ganymede as the version and, for
   # a release that isn't a prerelease, `latest`, for amd64 and arm64. The
   # amd64 build is smoke-tested before anything is pushed.
   image:
@@ -755,8 +755,8 @@ jobs:
         run: |
           {
             echo "tags<<EOF"
-            echo "ghcr.io/tlockney/ganymede:$VERSION"
-            [[ "$VERSION" == *-* ]] || echo "ghcr.io/tlockney/ganymede:latest"
+            echo "ghcr.io/ganymede-notebook/ganymede:$VERSION"
+            [[ "$VERSION" == *-* ]] || echo "ghcr.io/ganymede-notebook/ganymede:latest"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -774,6 +774,6 @@ jobs:
           cache-from: type=gha
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
-            org.opencontainers.image.source=https://github.com/tlockney/ganymede
+            org.opencontainers.image.source=https://github.com/ganymede-notebook/ganymede
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.licenses=MIT

@@ -405,11 +405,11 @@ side has one dispatcher:
 
 | Piece | Repo | Contents |
 | --- | --- | --- |
-| `@tlockney/ganymede-device` | tlockney/ganymede (`apps/web/packages/device/src/`) | The `device` object over a `DeviceTransport`, types, `DeviceError`, the Worker preload and the page's `webkitHost()`. Pure TS, no Node imports. |
-| cdp-kernel | tlockney/cdp-kernel | Generic only: a **preload** hook (code a host installs in the cell realm before the first cell), `capabilities` in `kernel_info_reply`, and a way for the Worker driver (`runtime/browser-worker.mjs`) to pass non-kernel messages to its owner page. |
-| Kernel host page | tlockney/ganymede (`apps/web/src/kernel-host.ts`, `kernel.html`) | The hidden kernel WebView's page: starts the Worker kernels, relays Jupyter messages to Swift, passes the preload and `webkitHost()`. |
-| Swift `DeviceBridge` | tlockney/ganymede (`apps/web/packages/device/Package.swift`, `packages/device/swift/`) | The dispatcher, one handler type per capability, the permission ledger, macOS/iPadOS conditionals. A local Swift package the apps in `apps/apple/` depend on. |
-| `device-bridge` plugin (remote only) | tlockney/ganymede (`apps/web/`) | Registers the `ganymede.device.v1` comm target, matches the session, enforces the remote subset. Forwards to Swift inside the app; uses the web implementation in a browser. |
+| `@tlockney/ganymede-device` | ganymede-notebook/ganymede (`apps/web/packages/device/src/`) | The `device` object over a `DeviceTransport`, types, `DeviceError`, the Worker preload and the page's `webkitHost()`. Pure TS, no Node imports. |
+| cdp-kernel | ganymede-notebook/cdp-kernel | Generic only: a **preload** hook (code a host installs in the cell realm before the first cell), `capabilities` in `kernel_info_reply`, and a way for the Worker driver (`runtime/browser-worker.mjs`) to pass non-kernel messages to its owner page. |
+| Kernel host page | ganymede-notebook/ganymede (`apps/web/src/kernel-host.ts`, `kernel.html`) | The hidden kernel WebView's page: starts the Worker kernels, relays Jupyter messages to Swift, passes the preload and `webkitHost()`. |
+| Swift `DeviceBridge` | ganymede-notebook/ganymede (`apps/web/packages/device/Package.swift`, `packages/device/swift/`) | The dispatcher, one handler type per capability, the permission ledger, macOS/iPadOS conditionals. A local Swift package the apps in `apps/apple/` depend on. |
+| `device-bridge` plugin (remote only) | ganymede-notebook/ganymede (`apps/web/`) | Registers the `ganymede.device.v1` comm target, matches the session, enforces the remote subset. Forwards to Swift inside the app; uses the web implementation in a browser. |
 | Web implementation | `@tlockney/ganymede-device` (shared with the plugin) | The browser-fallback handlers and the inline click-through prompts. Reused by a later JupyterLab labextension. |
 | Support matrix | `@tlockney/ganymede-device` | One table of every method × (on-device, remote in app, browser), the source for both `has()` defaults and the docs. |
 
@@ -547,7 +547,7 @@ Originally built in `tlockney/ganymede-device`, the package moved into
 (`ganymede-ui#560`): not Ganymede (the Rust core never sees a device call)
 and not cdp-kernel (a general kernel; it only gets generic hooks). Its two
 ends, the TS package and the Swift package, share the message format, the
-support matrix and the tests. On 2026-11-20 (`tlockney/ganymede#646`),
+support matrix and the tests. On 2026-11-20 (`ganymede-notebook/ganymede#646`),
 interactive in-app notebooks were settled on WebKit's Worker (no embedded
 V8), while headless runs (Share Sheet, Shortcuts script runner, Widgets)
 shipped experimentally in `ganymede-ui` on JavaScriptCore.
@@ -660,4 +660,4 @@ Next:
    per-host mute from "Dialogs from a remote host" (`ganymede-ui#1222`);
    left are `preload` modules on cdp-kernel's Node and Deno targets so a
    server kernel gets a `device` global without importing
-   `connectDevice` (tlockney/cdp-kernel#569).
+   `connectDevice` (ganymede-notebook/cdp-kernel#569).

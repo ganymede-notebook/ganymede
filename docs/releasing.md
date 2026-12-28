@@ -139,7 +139,7 @@ the first from this repository alone.
    Release with the changelog section as notes. It then redeploys the
    site from `main`, and builds the container image
    ([`container/Dockerfile`](../container/Dockerfile)) from the release,
-   smoke-tests it, and pushes it to `ghcr.io/tlockney/ganymede` as the
+   smoke-tests it, and pushes it to `ghcr.io/ganymede-notebook/ganymede` as the
    version and `latest`, for amd64 and arm64. The first time the package
    is pushed, GitHub creates it as private: make it public in the
    package's settings.
@@ -153,12 +153,12 @@ and `.sha256`, `ganymede-ui-X.Y.Z.tar.gz` and `.zip` with `.sha256`,
 Then check the result:
 
 ```sh
-gh release view vX.Y.Z --repo tlockney/ganymede
-gh release download vX.Y.Z --repo tlockney/ganymede -p '*x86_64-unknown-linux-gnu.tar.gz'
-gh attestation verify ganymede-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz --repo tlockney/ganymede
-curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --version X.Y.Z --no-kernel
+gh release view vX.Y.Z --repo ganymede-notebook/ganymede
+gh release download vX.Y.Z --repo ganymede-notebook/ganymede -p '*x86_64-unknown-linux-gnu.tar.gz'
+gh attestation verify ganymede-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz --repo ganymede-notebook/ganymede
+curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --version X.Y.Z --no-kernel
 ganymede ui install   # the release's own web app, checked against its compiled-in hash
-docker run --rm ghcr.io/tlockney/ganymede:X.Y.Z ganymede --version
+docker run --rm ghcr.io/ganymede-notebook/ganymede:X.Y.Z ganymede --version
 ```
 
 The landing page's Mac download button finds the newest
@@ -178,7 +178,7 @@ and replaces `main-build`. Run it on a branch to try changes to the
 release, the signing or the secrets:
 
 ```sh
-gh workflow run release.yml --ref <branch> --repo tlockney/ganymede
+gh workflow run release.yml --ref <branch> --repo ganymede-notebook/ganymede
 ```
 
 Pull requests that touch the release tooling build the CLI only; the apps
@@ -215,9 +215,9 @@ data directory and serves it (`ganymede ui`, [the app](app.md)). Check it
 with:
 
 ```sh
-gh release download vX.Y.Z --repo tlockney/ganymede -p 'ganymede-ui-*' -p SHA256SUMS
+gh release download vX.Y.Z --repo ganymede-notebook/ganymede -p 'ganymede-ui-*' -p SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify ganymede-ui-X.Y.Z.tar.gz --repo tlockney/ganymede
+gh attestation verify ganymede-ui-X.Y.Z.tar.gz --repo ganymede-notebook/ganymede
 ```
 
 `apps/web`'s own checks (`npm run check`, `npm test`, the e2e suite) run
@@ -276,7 +276,7 @@ every main build (below), which uses the same environment.
 
 To try the signing without releasing, start `release.yml` by hand on a
 branch: `gh workflow run release.yml --ref <branch> --repo
-tlockney/ganymede`. It builds every artifact the release has, notarizes
+ganymede-notebook/ganymede`. It builds every artifact the release has, notarizes
 the Mac app and uploads the zip as a run artifact, and publishes nothing
 (nothing goes to TestFlight either).
 
@@ -291,10 +291,10 @@ the binary and the reason in the printed log.
 The Mac app updates itself with [Sparkle](https://sparkle-project.org)
 (#411, #966) and checks every hour (`SUScheduledCheckInterval: 3600`). By
 default (**Release channel: Releases**) it reads
-`https://github.com/tlockney/ganymede/releases/latest/download/appcast.xml`,
+`https://github.com/ganymede-notebook/ganymede/releases/latest/download/appcast.xml`,
 the feed attached to the latest release (not a prerelease). When set to
 **Bleeding edge** in Settings › General › Updates, it reads
-`https://github.com/tlockney/ganymede/releases/download/main-build/appcast.xml`
+`https://github.com/ganymede-notebook/ganymede/releases/download/main-build/appcast.xml`
 instead. `release-app.sh` builds both feed URLs and the public key into the
 app's Info.plist (`SUFeedURL`, `GanymedeMainFeedURL`, `SUPublicEDKey`);
 builds without them never update. The app takes an update only if the zip
@@ -309,7 +309,7 @@ curl -LO https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Spa
 mkdir sparkle && tar -xf Sparkle-2.10.1.tar.xz -C sparkle
 sparkle/bin/generate_keys            # keeps the key in the login keychain, prints the public key
 sparkle/bin/generate_keys -x sparkle-private-key   # exports it
-gh secret set SPARKLE_ED_PRIVATE_KEY --env release --repo tlockney/ganymede < sparkle-private-key
+gh secret set SPARKLE_ED_PRIVATE_KEY --env release --repo ganymede-notebook/ganymede < sparkle-private-key
 # then store sparkle-private-key in a password manager, and delete it here
 ```
 
@@ -347,7 +347,7 @@ back and checks them with `apps/apple/scripts/check-main-build-appcast.py`:
 signatures present, this run's build number, and an enclosure that is on the
 prerelease at the length the feed gives. A failure there turns the run red
 after the upload; it doesn't take the build down.
-`https://github.com/tlockney/ganymede/releases/download/main-build/Ganymede-macOS.zip`
+`https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip`
 stays the permanent direct download link, while the per-build enclosure keeps
 clients that read an older feed across a push from hitting a signature
 mismatch. A newer push cancels an older build, not its upload.
@@ -385,7 +385,7 @@ ignores `main-build`.
 A main build made after a release branch is cut can hold commits that
 release lacks; the release's update still replaces it. A failed main
 build changes nothing; the next push or a manual run on `main` (`gh
-workflow run apple-main-build.yml --repo tlockney/ganymede`) replaces it.
+workflow run apple-main-build.yml --repo ganymede-notebook/ganymede`) replaces it.
 Start a manual run rather than re-running an old one: a re-run of an older
 commit stops in the first job, and a re-run of only the failed jobs
 doesn't replace a build whose feed is newer (the publish job compares
@@ -494,9 +494,9 @@ To put the current `main`, or a branch, on TestFlight by itself, run the
 build › Run workflow, or
 
 ```sh
-gh workflow run apple-testflight.yml --repo tlockney/ganymede
-gh workflow run apple-testflight.yml --repo tlockney/ganymede --ref <branch>
-gh workflow run apple-testflight.yml --repo tlockney/ganymede -f upload=false
+gh workflow run apple-testflight.yml --repo ganymede-notebook/ganymede
+gh workflow run apple-testflight.yml --repo ganymede-notebook/ganymede --ref <branch>
+gh workflow run apple-testflight.yml --repo ganymede-notebook/ganymede -f upload=false
 ```
 
 It builds the iPad and iPhone app from that ref as the `ios` job does, but
@@ -573,7 +573,7 @@ run's page, which reuses what the others built, including the web zip
 whose hash the CLIs carry:
 
 ```sh
-gh run rerun <run-id> --failed --repo tlockney/ganymede
+gh run rerun <run-id> --failed --repo ganymede-notebook/ganymede
 ```
 
 The one exception is `ios` after it uploaded: App Store Connect rejects
@@ -590,7 +590,7 @@ release, and starts `release.yml` on the tag. The run on the tag
 builds, signs and uploads everything again with its own run number:
 
 ```sh
-gh workflow run tag-release.yml --ref main --repo tlockney/ganymede
+gh workflow run tag-release.yml --ref main --repo ganymede-notebook/ganymede
 ```
 
 ### The release commit cannot be released
@@ -602,7 +602,7 @@ change the version, so it is a main build; once it is on `main`, run
 `tag-release.yml` with that merge as the commit to tag:
 
 ```sh
-gh workflow run tag-release.yml --ref main -f commit=<merge sha> --repo tlockney/ganymede
+gh workflow run tag-release.yml --ref main -f commit=<merge sha> --repo ganymede-notebook/ganymede
 ```
 
 Anything merged between the release commit and the fix ships in this
@@ -631,7 +631,7 @@ installed, mark it a prerelease, so `releases/latest` (what `install.sh`
 picks, and where the Mac app's feed is) moves back to the one before:
 
 ```sh
-gh release edit vX.Y.Z --prerelease --repo tlockney/ganymede
+gh release edit vX.Y.Z --prerelease --repo ganymede-notebook/ganymede
 ```
 
 ### Publishing failed after the release was created
@@ -642,8 +642,8 @@ the failure, while it is plainly incomplete, delete the release but keep
 the tag, then rerun the job:
 
 ```sh
-gh release delete vX.Y.Z --yes --repo tlockney/ganymede   # no --cleanup-tag
-gh run rerun <run-id> --failed --repo tlockney/ganymede
+gh release delete vX.Y.Z --yes --repo ganymede-notebook/ganymede   # no --cleanup-tag
+gh run rerun <run-id> --failed --repo ganymede-notebook/ganymede
 ```
 
 A rerun of only the failed job reuses the archives the build jobs already

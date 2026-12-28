@@ -29,11 +29,11 @@ The app serves the package itself, so this works offline.
 On a Deno kernel, import the file from GitHub:
 
 ```ts no-run
-import * as probe from 'https://raw.githubusercontent.com/tlockney/ganymede/main/apps/web/packages/probe/src/mod.ts';
+import * as probe from 'https://raw.githubusercontent.com/ganymede-notebook/ganymede/main/apps/web/packages/probe/src/mod.ts';
 ```
 
 On a Node or Bun kernel, save
-[`mod.ts`](https://raw.githubusercontent.com/tlockney/ganymede/main/apps/web/packages/probe/src/mod.ts)
+[`mod.ts`](https://raw.githubusercontent.com/ganymede-notebook/ganymede/main/apps/web/packages/probe/src/mod.ts)
 beside the notebook as `probe.ts`:
 
 ```ts no-run
@@ -215,7 +215,7 @@ address and a number under 16 digits don't look like one.
   `token`, such as one for the next page.
 
 Ganymede will give notebooks their own secrets later
-([#1319](https://github.com/tlockney/ganymede/issues/1319)). Until then, ask
+([#1319](https://github.com/ganymede-notebook/ganymede/issues/1319)). Until then, ask
 for a key when the cell runs:
 
 ```ts no-run

@@ -82,7 +82,7 @@ changed and stop it finishing while the journal has edits it hasn't
 rerun.
 
 ```text
-/plugin marketplace add tlockney/ganymede
+/plugin marketplace add ganymede-notebook/ganymede
 /plugin install ganymede-journal@ganymede
 ```
 
@@ -128,7 +128,7 @@ link](mcp.md#the-app-link)).
 
 ## These docs, for an agent
 
-[llms.txt](https://ganymede-server.com/llms.txt) indexes this site for
+[llms.txt](https://ganymede-notebook.com/llms.txt) indexes this site for
 an agent: every page in sidebar order, with its first sentence, linking
 the page's Markdown. Each page's Markdown is its URL plus `.md`, such as
-[docs/install.md](https://ganymede-server.com/docs/install.md).
+[docs/install.md](https://ganymede-notebook.com/docs/install.md).

@@ -5,12 +5,12 @@ ganymede-ui in a web view. [docs/apps.md](../web/docs/apps.md) starts the
 user guide: install, then a page each on the Mac app, the iPad and iPhone
 apps, connected machines and more. This page covers how the app works and how to build
 it. The iPad and iPhone app is built from the same sources as the Mac's
-(see [tlockney/ganymede#59](https://github.com/tlockney/ganymede/issues/59)).
+(see [ganymede-notebook/ganymede#59](https://github.com/ganymede-notebook/ganymede/issues/59)).
 
 ## How it works
 
 - `GanymedeFFI.xcframework` is
-  [`crates/ganymede-ffi`](https://github.com/tlockney/ganymede/tree/main/crates/ganymede-ffi)
+  [`crates/ganymede-ffi`](https://github.com/ganymede-notebook/ganymede/tree/main/crates/ganymede-ffi)
   built for macOS and iOS: `ganymede_server_start` takes the server
   config as JSON (the keys of `ganymede.toml`) and returns the URL.
 - The app starts the server on `127.0.0.1` with a random token and this
@@ -180,9 +180,9 @@ anywhere) builds it from this repository's `crates/` with
   uses it for its cached build, keyed on a hash of what ganymede-ffi
   compiles.
 - `GANYMEDE_DIR=<checkout>` builds it from another checkout of
-  tlockney/ganymede instead of this tree.
+  ganymede-notebook/ganymede instead of this tree.
 - `GANYMEDE_REF=vX.Y.Z` downloads it from that
-  [tlockney/ganymede](https://github.com/tlockney/ganymede) release
+  [ganymede-notebook/ganymede](https://github.com/ganymede-notebook/ganymede) release
   (`GanymedeFFI.xcframework.zip`) and checks it against the release's
   `.sha256`; a mismatch or a missing asset fails. For linking an older
   release by hand; CI never downloads one.
@@ -210,7 +210,7 @@ ganymede-cli --features crash-reporting --target aarch64-apple-darwin`
   `ganymede-<version>-aarch64-apple-darwin.tar.gz` and checks its
   `.sha256`, for a release later than v0.13.0. Up to v0.13.0, `ganymede
 update` replaces the binary where it runs, which would break the app's
-  signature ([ganymede#883](https://github.com/tlockney/ganymede/issues/883)),
+  signature ([ganymede#883](https://github.com/ganymede-notebook/ganymede/issues/883)),
   so `bootstrap.sh` skips the tool with a message. A build without it
   works; Settings hides the section.
 
@@ -301,7 +301,7 @@ without per-run authentication prompts (`sudo DevToolsSecurity -enable` and
 ## Download
 
 From 0.24.0, each
-[Ganymede release](https://github.com/tlockney/ganymede/releases)
+[Ganymede release](https://github.com/ganymede-notebook/ganymede/releases)
 attaches `Ganymede-macOS-<version>.zip`: an Apple silicon app signed with a
 Developer ID, notarized, and stapled. Unzip it, move `Ganymede.app` to
 Applications, and open it; Gatekeeper opens it without a warning.
@@ -310,8 +310,8 @@ Applications, and open it; Gatekeeper opens it without a warning.
 [ganymede-ui's releases](https://github.com/tlockney/ganymede-ui/releases).
 
 The latest build of `main` is always at
-[`main-build`](https://github.com/tlockney/ganymede/releases/tag/main-build):
-[Ganymede-macOS.zip](https://github.com/tlockney/ganymede/releases/download/main-build/Ganymede-macOS.zip),
+[`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build):
+[Ganymede-macOS.zip](https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip),
 signed and notarized like a release. `apple-main-build.yml` replaces it and its
 signed `appcast.xml` on each push to `main` that changes the app (#539,
 #966, #1191). It is the same app as the release, with the same bundle ID, settings
