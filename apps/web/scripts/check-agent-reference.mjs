@@ -25,7 +25,7 @@ const MARKER_HEADING = 'jupyter.broadcast(';
 const packageDoc = join(
   root,
   'node_modules',
-  '@tlockney',
+  '@ganymede-notebook',
   'cdp-kernel',
   'docs',
   'jupyter-reference.md',

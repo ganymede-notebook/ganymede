@@ -2,7 +2,7 @@ name: Web e2e against cdp-kernel main
 
 # The Linux e2e suite against cdp-kernel's `main` instead of the pinned
 # release (#840), so a kernel change that breaks the app shows up here,
-# not first on a release pull request. It builds `@tlockney/cdp-kernel`
+# not first on a release pull request. It builds `@ganymede-notebook/cdp-kernel`
 # from main, installs it in place of package.json's pin (the browser
 # kernel the page bundles) and as the server's `cdp-node` kernel, and
 # runs `npm run e2e`. Specs that skip on the pinned kernel (such as
@@ -83,7 +83,7 @@ jobs:
           # Stop if npm kept the registry's copy: the run would test the pin.
           # shellcheck disable=SC2016 # the JavaScript's template string
           node -e '
-            const p = require("./node_modules/.package-lock.json").packages["node_modules/@tlockney/cdp-kernel"];
+            const p = require("./node_modules/.package-lock.json").packages["node_modules/@ganymede-notebook/cdp-kernel"];
             console.log(`page bundles cdp-kernel ${p.version} from ${p.resolved}`);
             if (!p.resolved?.startsWith("file:")) process.exit(1);
           '

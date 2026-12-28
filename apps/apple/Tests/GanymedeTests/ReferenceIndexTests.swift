@@ -37,7 +37,7 @@ final class ReferenceIndexTests: XCTestCase {
               "id": "widgets",
               "label": "Widgets & comms",
               "title": "Widgets and comms reference",
-              "packageName": "@tlockney/cdp-kernel",
+              "packageName": "@ganymede-notebook/cdp-kernel",
               "packageVersion": "0.18.0",
               "entries": [
                 { "title": "Comm", "anchor": "comm", "level": 2 },
@@ -48,7 +48,7 @@ final class ReferenceIndexTests: XCTestCase {
               "id": "jupyter",
               "label": "jupyter",
               "title": "jupyter reference",
-              "packageName": "@tlockney/cdp-kernel",
+              "packageName": "@ganymede-notebook/cdp-kernel",
               "packageVersion": "0.18.0",
               "entries": [
                 { "title": "displays", "anchor": "displays", "level": 2 }

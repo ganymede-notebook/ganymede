@@ -67,7 +67,7 @@ export default async function globalSetup() {
     child.kill('SIGTERM');
     throw new Error(
       `kernelspec ${KERNEL} not found (have: ${Object.keys(specs.kernelspecs ?? {}).join(', ')}). ` +
-        'Install cdp-kernel: npm install -g @tlockney/cdp-kernel && cdp-kernel install --runtime node',
+        'Install cdp-kernel: npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install --runtime node',
     );
   }
 

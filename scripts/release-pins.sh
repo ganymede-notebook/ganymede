@@ -4,7 +4,7 @@
 # requests (#673, #1191). scripts/release.sh runs it; it can also run
 # alone.
 #
-#   cdp-kernel   npm's latest @tlockney/cdp-kernel: CDP_KERNEL_VERSION in
+#   cdp-kernel   npm's latest @ganymede-notebook/cdp-kernel: CDP_KERNEL_VERSION in
 #                ci.yml and container/Dockerfile, and the docs that name
 #                the version CI tests; apps/web's package.json and
 #                package-lock.json (the apps bundle it), and the
@@ -69,9 +69,9 @@ replace_in_line() {
 web=apps/web
 apps_ci=.github/workflows/apps.yml
 cdp_pin=$(sed -n "s/^  CDP_KERNEL_VERSION: .* || '\([^']*\)' }}$/\1/p" .github/workflows/ci.yml)
-cdp_web=$(jq -r '.dependencies["@tlockney/cdp-kernel"] // empty' "$web/package.json")
+cdp_web=$(jq -r '.dependencies["@ganymede-notebook/cdp-kernel"] // empty' "$web/package.json")
 cdp_apps_ci=$(sed -n 's/^      CDP_KERNEL_VERSION: \([0-9][^ ]*\)$/\1/p' "$apps_ci")
-cdp_latest=$(curl -fsSL --retry 3 "$npm/@tlockney%2fcdp-kernel/latest" | jq -r .version)
+cdp_latest=$(curl -fsSL --retry 3 "$npm/@ganymede-notebook%2fcdp-kernel/latest" | jq -r .version)
 if [[ -z "$cdp_pin" || -z "$cdp_latest" || "$cdp_latest" == null ]]; then
   echo "error: couldn't read the cdp-kernel pin ($cdp_pin) or npm's latest ($cdp_latest)" >&2
   exit 1
@@ -103,7 +103,7 @@ apply() {
     replace_in_line docs/install.md "\"version\": \"$cdp_pin\"" "\"version\": \"$v\""
     replace_line "$apps_ci" "      CDP_KERNEL_VERSION: " "      CDP_KERNEL_VERSION: $v"
     if ! $check; then
-      (cd "$web" && npm install --quiet --save-exact --ignore-scripts --no-audit --no-fund "@tlockney/cdp-kernel@$v" > /dev/null)
+      (cd "$web" && npm install --quiet --save-exact --ignore-scripts --no-audit --no-fund "@ganymede-notebook/cdp-kernel@$v" > /dev/null)
     fi
   fi
 }

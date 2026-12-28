@@ -19,7 +19,7 @@
 # version what CI tests.
 
 ARG GANYMEDE_SOURCE=release
-ARG CDP_KERNEL_VERSION=0.20.1
+ARG CDP_KERNEL_VERSION=0.21.0
 
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 
@@ -80,7 +80,7 @@ COPY --from=binary /out/ganymede /usr/local/bin/ganymede
 # the home directory, so a volume mounted over it doesn't hide them.
 ENV GANYMEDE_DATA_DIR=/usr/local/share/ganymede
 RUN npm_config_cache=/tmp/npm-cache npm_config_update_notifier=false \
-    npm install -g --no-audit --no-fund "@tlockney/cdp-kernel@${CDP_KERNEL_VERSION}" \
+    npm install -g --no-audit --no-fund "@ganymede-notebook/cdp-kernel@${CDP_KERNEL_VERSION}" \
  && rm -rf /tmp/npm-cache \
  && JUPYTER_DATA_DIR=/usr/local/share/jupyter cdp-kernel install --runtime node \
  && ganymede lab install

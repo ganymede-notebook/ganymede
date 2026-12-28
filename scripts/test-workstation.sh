@@ -158,7 +158,7 @@ ganymede run -k fake 'hello' | tee "$work/fake.out"
 grep -q 'HELLO' "$work/fake.out" || fail "fake kernel"
 
 step "A kernel: Node $(node --version), cdp-kernel ${CDP_KERNEL_VERSION:-latest} from npm"
-npm install -g "@tlockney/cdp-kernel@${CDP_KERNEL_VERSION:-latest}"
+npm install -g "@ganymede-notebook/cdp-kernel@${CDP_KERNEL_VERSION:-latest}"
 cdp-kernel install --runtime node
 ganymede kernelspec list | tee "$work/kernelspecs"
 grep -q '^ *cdp-node ' "$work/kernelspecs" || fail "cdp-node is not in ganymede kernelspec list"
@@ -291,7 +291,7 @@ cdp-kernel uninstall cdp-node
 if ganymede kernelspec list 2>/dev/null | grep -q '^ *cdp-node '; then
 	fail "cdp-node still listed"
 fi
-npm uninstall -g @tlockney/cdp-kernel
+npm uninstall -g @ganymede-notebook/cdp-kernel
 rm ~/.local/bin/ganymede
 hash -r 2>/dev/null || true
 for tool in cdp-kernel ganymede; do

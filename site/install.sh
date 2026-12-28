@@ -119,7 +119,7 @@ install_kernel() { # runtime
 		say ""
 		say "Node.js not found, so cdp-kernel was not installed. For TypeScript"
 		say "notebooks, install Node 22.18 or later, then run:"
-		say "  npm install -g @tlockney/cdp-kernel && cdp-kernel install --runtime $1"
+		say "  npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install --runtime $1"
 		return 0
 	fi
 	# cdp-kernel's own floor, the "engines" in its package.json: 22.18.
@@ -133,13 +133,20 @@ install_kernel() { # runtime
 		say ""
 		say "cdp-kernel needs Node 22.18 or later; found $(node --version). After"
 		say "upgrading Node, run:"
-		say "  npm install -g @tlockney/cdp-kernel && cdp-kernel install --runtime $1"
+		say "  npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install --runtime $1"
 		return 0
 	fi
 	say "Installing cdp-kernel with npm"
-	if ! npm install -g @tlockney/cdp-kernel >/dev/null; then
+	# Through 0.20.1 the package was @tlockney/cdp-kernel. npm won't replace
+	# its cdp-kernel command with the new package's (EEXIST), so it goes
+	# first. If that fails, the install below fails and says why.
+	if npm ls -g @tlockney/cdp-kernel >/dev/null 2>&1; then
+		say "Removing the old package, @tlockney/cdp-kernel"
+		npm uninstall -g @tlockney/cdp-kernel >/dev/null || :
+	fi
+	if ! npm install -g @ganymede-notebook/cdp-kernel >/dev/null; then
 		say ""
-		say "npm install -g @tlockney/cdp-kernel failed (see above). If npm's global"
+		say "npm install -g @ganymede-notebook/cdp-kernel failed (see above). If npm's global"
 		say "directory needs root, fix npm's prefix or rerun that command with sudo,"
 		say "then: cdp-kernel install --runtime $1"
 		return 0

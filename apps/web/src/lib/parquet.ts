@@ -8,7 +8,7 @@
  * `parquetTable` takes an `Engine`, the few calls it needs, so a test can
  * run it against the real package in Node.
  */
-import { SQL_MODULES } from '@tlockney/cdp-kernel/browser';
+import { SQL_MODULES } from '@ganymede-notebook/cdp-kernel/browser';
 import { FILES, loadDuckdbFiles } from './duckdb-files';
 import { MAX_ROWS } from './data-files';
 import type { TableField, TableResource } from './table-output';

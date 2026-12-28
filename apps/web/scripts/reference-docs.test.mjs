@@ -52,9 +52,9 @@ describe('reference-docs', () => {
     const root = makeTempRoot();
     writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'package.json',
-      JSON.stringify({ name: '@tlockney/cdp-kernel', version: '0.17.0' }),
+      JSON.stringify({ name: '@ganymede-notebook/cdp-kernel', version: '0.17.0' }),
     );
     writePkgFile(
       root,
@@ -79,13 +79,13 @@ describe('reference-docs', () => {
     const root = makeTempRoot();
     writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'package.json',
-      JSON.stringify({ name: '@tlockney/cdp-kernel', version: '0.18.0' }),
+      JSON.stringify({ name: '@ganymede-notebook/cdp-kernel', version: '0.18.0' }),
     );
     writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'docs/jupyter-reference.md',
       [
         '# `jupyter` reference',
@@ -103,7 +103,7 @@ describe('reference-docs', () => {
     );
     writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'docs/widgets-reference.md',
       [
         '---',
@@ -118,8 +118,18 @@ describe('reference-docs', () => {
       ].join('\n'),
     );
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    writePkgFile(root, '@tlockney/cdp-kernel', 'docs/images/widgets/counter.png', pngBytes);
-    writePkgFile(root, '@tlockney/cdp-kernel', 'docs/images/widgets/.DS_Store', 'ignore me');
+    writePkgFile(
+      root,
+      '@ganymede-notebook/cdp-kernel',
+      'docs/images/widgets/counter.png',
+      pngBytes,
+    );
+    writePkgFile(
+      root,
+      '@ganymede-notebook/cdp-kernel',
+      'docs/images/widgets/.DS_Store',
+      'ignore me',
+    );
     writePkgFile(
       root,
       '@ganymede-notebook/device',
@@ -175,13 +185,13 @@ describe('reference-docs', () => {
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
     writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'docs/widgets-reference.md',
       '# Widgets\n\n![Counter](images/widgets/counter.png)\n',
     );
     const pngPath = writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'docs/images/widgets/counter.png',
       pngBytes,
     );
@@ -218,7 +228,7 @@ describe('reference-docs', () => {
           id: 'widgets',
           label: 'Widgets & comms',
           title: 'Widgets and comms reference',
-          packageName: '@tlockney/cdp-kernel',
+          packageName: '@ganymede-notebook/cdp-kernel',
           packageVersion: '',
           entries: [],
         },
@@ -272,11 +282,11 @@ describe('reference-docs', () => {
     const svgText = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
     writePkgFile(
       root,
-      '@tlockney/cdp-kernel',
+      '@ganymede-notebook/cdp-kernel',
       'docs/widgets-reference.md',
       '# Widgets\n\n![Diagram](images/widgets/diagram.svg)\n',
     );
-    writePkgFile(root, '@tlockney/cdp-kernel', 'docs/images/widgets/diagram.svg', svgText);
+    writePkgFile(root, '@ganymede-notebook/cdp-kernel', 'docs/images/widgets/diagram.svg', svgText);
 
     const emptyBase = loadReferenceDocs({ rootDir: root, base: '' });
     expect(emptyBase.pages[0].markdown).toContain(`![Diagram](${IMAGES_DIR}/widgets/diagram.svg)`);
@@ -375,7 +385,7 @@ describe('reference-docs', () => {
         id: 'brief',
         label: 'brief',
         title: 'brief reference',
-        packageName: '@tlockney/cdp-kernel',
+        packageName: '@ganymede-notebook/cdp-kernel',
         packageVersion: '0.18.0',
         markdown: '# `brief` reference\n\nJust prose, no sections.\n',
       },
@@ -386,7 +396,7 @@ describe('reference-docs', () => {
         id: 'brief',
         label: 'brief',
         title: 'brief reference',
-        packageName: '@tlockney/cdp-kernel',
+        packageName: '@ganymede-notebook/cdp-kernel',
         packageVersion: '0.18.0',
         entries: [],
       },

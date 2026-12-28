@@ -77,7 +77,7 @@ jobs:
         run: |
           # One pin: apps.yml's web-e2e job, which release-pins.sh bumps.
           CDP_KERNEL_VERSION=$(awk '/^[[:space:]]*CDP_KERNEL_VERSION:/{print $2; exit}' .github/workflows/apps.yml)
-          npm install -g "@tlockney/cdp-kernel@$CDP_KERNEL_VERSION"
+          npm install -g "@ganymede-notebook/cdp-kernel@$CDP_KERNEL_VERSION"
           cdp-kernel install --runtime node
           apps/apple/build/cli/ganymede kernelspec list
 

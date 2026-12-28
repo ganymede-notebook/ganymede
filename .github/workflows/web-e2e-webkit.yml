@@ -46,7 +46,7 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           cp "$CLI" "$HOME/.local/bin/ganymede"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          npm install -g "@tlockney/cdp-kernel@$CDP_KERNEL_VERSION"
+          npm install -g "@ganymede-notebook/cdp-kernel@$CDP_KERNEL_VERSION"
           cdp-kernel install --runtime node
           "$HOME/.local/bin/ganymede" --version
           "$HOME/.local/bin/ganymede" kernelspec list

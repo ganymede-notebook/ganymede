@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SQL_MODULES } from '@tlockney/cdp-kernel/browser';
+import { SQL_MODULES } from '@ganymede-notebook/cdp-kernel/browser';
 import {
   CACHE,
   type DuckdbFilesState,

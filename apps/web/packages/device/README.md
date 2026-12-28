@@ -98,8 +98,8 @@ Publishing the package separately is deferred (ganymede-ui#567).
 ## Using it in a page
 
 ```js
-import { startBrowserKernel } from "@tlockney/cdp-kernel/browser";
-import workerUrl from "@tlockney/cdp-kernel/browser/worker?worker&url";
+import { startBrowserKernel } from "@ganymede-notebook/cdp-kernel/browser";
+import workerUrl from "@ganymede-notebook/cdp-kernel/browser/worker?worker&url";
 import { webkitHost } from "@ganymede-notebook/device/webkit";
 import preloadUrl from "@ganymede-notebook/device/preload.js?url";
 

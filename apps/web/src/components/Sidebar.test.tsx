@@ -1250,7 +1250,7 @@ describe('Sidebar API Reference (#1178)', () => {
         id: 'jupyter',
         label: 'jupyter',
         title: 'jupyter reference',
-        packageName: '@tlockney/cdp-kernel',
+        packageName: '@ganymede-notebook/cdp-kernel',
         packageVersion: '0.18.0',
         entries: [
           { title: 'jupyter', anchor: 'jupyter', level: 2 },
@@ -1261,7 +1261,7 @@ describe('Sidebar API Reference (#1178)', () => {
         id: 'host',
         label: 'Host API',
         title: 'Host API reference',
-        packageName: '@tlockney/host',
+        packageName: '@ganymede-notebook/host',
         packageVersion: '1.0.0',
         entries: [
           { title: 'host.notebooks.run(path)', anchor: 'host-notebooks-run', level: 2 },
@@ -1297,7 +1297,7 @@ describe('Sidebar API Reference (#1178)', () => {
     expect(toggle).toHaveAttribute('aria-controls', 'sidebar-reference-body');
     expect(await screen.findByRole('list', { name: 'API reference pages' })).toBeInTheDocument();
     expect(indexFetches()).toHaveLength(1);
-    expect(screen.getByText('@tlockney/cdp-kernel@0.18.0')).toBeInTheDocument();
+    expect(screen.getByText('@ganymede-notebook/cdp-kernel@0.18.0')).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'jupyter sections' })).toBeInTheDocument();
 
     // Collapsing and opening again doesn't ask again, and keeps the filter.

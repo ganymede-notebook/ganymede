@@ -110,7 +110,7 @@ grep -q "not both" "$work/err" || fail "--main --version message: $(cat "$work/e
 # Without Node the kernel step is skipped with instructions, not an error.
 PATH=/nonexistent:/usr/bin:/bin "$sh" "$script" --version "$version" --bin-dir "$work/bin5" >"$work/out" 2>&1 ||
 	fail "kernel step without node: $(cat "$work/out")"
-grep -q "npm install -g @tlockney/cdp-kernel" "$work/out" || fail "kernel hint: $(cat "$work/out")"
+grep -q "npm install -g @ganymede-notebook/cdp-kernel" "$work/out" || fail "kernel hint: $(cat "$work/out")"
 
 # Stub commands in front of PATH: a cdp-kernel install that fails is
 # reported, but ganymede is installed and the script succeeds; one that
@@ -134,6 +134,23 @@ grep -q "cdp-kernel install failed" "$work/out" || fail "kernel failure message:
 PATH=$work/kok:$PATH "$sh" "$script" --version "$version" --bin-dir "$work/bin8" >"$work/out" 2>&1 ||
 	fail "stub kernel install: $(cat "$work/out")"
 grep -q "Installed cdp-kernel 1.2.3" "$work/out" || fail "kernel version: $(cat "$work/out")"
+
+# The kernel's old package is removed before the new one is installed, and
+# only when it is there.
+# shellcheck disable=SC2016 # expanded by the stub, not here
+stub "$work/kold" npm 'echo "$*" >>"$NPM_LOG"; [ "$1" != ls ] || [ -n "$OLD_KERNEL" ]'
+stub "$work/kold" node 'echo 24'
+stub "$work/kold" cdp-kernel 'echo 1.2.3'
+for old in "" 1; do
+	: >"$work/npm.log"
+	NPM_LOG=$work/npm.log OLD_KERNEL=$old PATH=$work/kold:$PATH \
+		"$sh" "$script" --version "$version" --bin-dir "$work/binkold$old" >"$work/out" 2>&1 ||
+		fail "install with old kernel '$old': $(cat "$work/out")"
+	want="install -g @ganymede-notebook/cdp-kernel"
+	[ -z "$old" ] || want="uninstall -g @tlockney/cdp-kernel
+$want"
+	[ "$(grep -v '^ls ' "$work/npm.log")" = "$want" ] || fail "npm calls with old kernel '$old': $(cat "$work/npm.log")"
+done
 
 # cdp-kernel's floor is Node 22.18: 22.18 and later get the kernel, and
 # anything older gets the upgrade hint and no kernel, without an error.
@@ -186,7 +203,7 @@ if [ "${TEST_KERNEL:-}" = 1 ]; then
 			#!/bin/sh
 			for a do
 				shift
-				[ "\$a" = @tlockney/cdp-kernel ] && a=@tlockney/cdp-kernel@$CDP_KERNEL_VERSION
+				[ "\$a" = @ganymede-notebook/cdp-kernel ] && a=@ganymede-notebook/cdp-kernel@$CDP_KERNEL_VERSION
 				set -- "\$@" "\$a"
 			done
 			exec "$(command -v npm)" "\$@"

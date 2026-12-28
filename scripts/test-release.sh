@@ -79,7 +79,7 @@ new_repo() {
   printf "env:\n  CDP_KERNEL_VERSION: \${{ github.event_name == 'schedule' && 'latest' || '1.0.0' }}\n" \
     > .github/workflows/ci.yml
   printf '      CDP_KERNEL_VERSION: 1.0.0\n' > .github/workflows/apps.yml
-  echo '{"dependencies":{"@tlockney/cdp-kernel":"1.0.0"}}' > apps/web/package.json
+  echo '{"dependencies":{"@ganymede-notebook/cdp-kernel":"1.0.0"}}' > apps/web/package.json
   echo '# Changelog' > CHANGELOG.md
   # A real note, the template in a fence, the words in prose, and the
   # landing page's free form (#491).

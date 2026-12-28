@@ -473,11 +473,8 @@ fn replace(new: tempfile::TempPath, exe: &Path) -> Result<()> {
 /// beside the binary, for the ones that are there.
 fn hints() -> Vec<&'static str> {
     let mut out = Vec::new();
-    if on_path("cdp-kernel") {
-        out.push(
-            "cdp-kernel is updated separately: \
-             npm install -g @tlockney/cdp-kernel && cdp-kernel install",
-        );
+    if let Some(command) = find_on_path("cdp-kernel") {
+        out.push(kernel_hint(&command));
     }
     if ganymede_server::lab::installs_dir()
         .is_some_and(|d| !ganymede_server::lab::installed(&d).is_empty())
@@ -490,15 +487,27 @@ fn hints() -> Vec<&'static str> {
     out
 }
 
-fn on_path(cmd: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|d| {
-        ["", ".cmd", ".exe"]
-            .iter()
-            .any(|ext| d.join(format!("{cmd}{ext}")).is_file())
-    })
+/// How to update cdp-kernel. Through 0.20.1 its package was
+/// `@tlockney/cdp-kernel`, and npm won't replace that one's command with
+/// the new package's, so it has to go first. npm links the command to a
+/// file in the package, which tells the two apart.
+fn kernel_hint(command: &Path) -> &'static str {
+    let old = std::fs::canonicalize(command)
+        .is_ok_and(|p| p.components().any(|c| c.as_os_str() == "@tlockney"));
+    if old {
+        "cdp-kernel is updated separately, and its package has a new name: \
+         npm uninstall -g @tlockney/cdp-kernel && \
+         npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install"
+    } else {
+        "cdp-kernel is updated separately: \
+         npm install -g @ganymede-notebook/cdp-kernel && cdp-kernel install"
+    }
+}
+
+fn find_on_path(cmd: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .flat_map(|d| ["", ".cmd", ".exe"].map(|ext| d.join(format!("{cmd}{ext}"))))
+        .find(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -517,6 +526,26 @@ mod tests {
             tar.append_data(&mut h, name, *body).unwrap();
         }
         tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_kernel_hint_removes_the_old_package_first() {
+        let prefix = tempfile::tempdir().unwrap();
+        for (scope, removes) in [("@tlockney", true), ("@ganymede-notebook", false)] {
+            let dist = prefix
+                .path()
+                .join("lib/node_modules")
+                .join(scope)
+                .join("cdp-kernel/dist");
+            std::fs::create_dir_all(&dist).unwrap();
+            std::fs::write(dist.join("main.js"), "").unwrap();
+            let command = prefix.path().join(format!("cdp-kernel-{removes}"));
+            std::os::unix::fs::symlink(dist.join("main.js"), &command).unwrap();
+            let hint = kernel_hint(&command);
+            assert_eq!(hint.contains("npm uninstall -g @tlockney"), removes);
+            assert!(hint.contains("npm install -g @ganymede-notebook/cdp-kernel"));
+        }
     }
 
     #[test]

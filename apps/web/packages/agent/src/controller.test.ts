@@ -242,7 +242,7 @@ describe('AgentSessionController', () => {
         {
           id: 'jupyter',
           title: 'jupyter reference',
-          packageName: '@tlockney/cdp-kernel',
+          packageName: '@ganymede-notebook/cdp-kernel',
           packageVersion: '0.18.0',
           markdown: '# jupyter\n\n## `jupyter.table(value)`\n\nShow rows and columns.\n',
         },
