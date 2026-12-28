@@ -618,9 +618,11 @@ private struct KernelRow: View {
         )
     }
 
-    /// The path, the kernel's state and its memory.
+    /// The path, the kernel, its state and its memory: a large size may leave
+    /// no room for the last ones in the row.
     private var helpText: String {
         var parts = [session.path]
+        if let kernel = session.kernel { parts.append(kernel) }
         if let state = session.state { parts.append(PageState.statusLabel(state)) }
         if let memory = session.memoryLabel { parts.append(memory) }
         return parts.joined(separator: " · ")

@@ -120,19 +120,20 @@ struct InterfaceLabel: View {
     private var symbolStyle: AnyShapeStyle {
         if prominence == .increased { return AnyShapeStyle(.primary) }
         #if os(macOS)
-        if !appearsActive { return AnyShapeStyle(.secondary) }
+        if !appearsActive { return AnyShapeStyle(.tertiary) }
         #endif
         return AnyShapeStyle(.tint)
     }
 }
 
 /// A list row's symbol and title, with what `trailing` adds at its end. While
-/// a size is set, that shows whole or, when it would leave the title less
+/// a size is set, that shows whole or, when it would cut the title shorter
 /// than `titleRoom`, not at all.
 struct InterfaceTitleRow<Trailing: View>: View {
     let title: String
     let systemImage: String
-    /// The title's lines while no size is set; nil for no limit.
+    /// The title's lines while no size is set; nil for as many as its place
+    /// gives it.
     var lineLimit: Int?
     @ViewBuilder let trailing: Trailing
     @Environment(\.interfaceFonts) private var fonts
@@ -151,6 +152,11 @@ struct InterfaceTitleRow<Trailing: View>: View {
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack {
+                    label
+                    Spacer()
+                    HStack { trailing }.fixedSize()
+                }
+                HStack {
                     label.frame(
                         minWidth: 0, idealWidth: fonts.length(Self.titleRoom), maxWidth: .infinity, alignment: .leading)
                     HStack { trailing }.fixedSize()
@@ -161,7 +167,8 @@ struct InterfaceTitleRow<Trailing: View>: View {
     }
 
     private var label: some View {
-        InterfaceLabel(title: title, systemImage: systemImage).lineLimit(lineLimit)
+        InterfaceLabel(title: title, systemImage: systemImage)
+            .transformEnvironment(\.lineLimit) { [lineLimit] in if let lineLimit { $0 = lineLimit } }
     }
 }
 

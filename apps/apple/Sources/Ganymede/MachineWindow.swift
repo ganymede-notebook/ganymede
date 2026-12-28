@@ -28,16 +28,16 @@ struct PlaceMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: fonts.length(6)) {
-                Text(currentTitle).interfaceText(weight: .semibold).fontWeight(.semibold).lineLimit(1)
-                if current.isThisMac && current.machineID != ThisMacServers.backgroundMountID {
-                    ThisMacBadge()
+            Group {
+                if fonts.size == nil {
+                    title(badge: isOwnServer)
+                } else {
+                    // The badge shows whole or not at all.
+                    ViewThatFits(in: .horizontal) {
+                        title(badge: isOwnServer)
+                        title(badge: false)
+                    }
                 }
-                Circle()
-                    .fill(reachability.isReachable(current) ? AnyShapeStyle(ThemeColor(.ready)) : AnyShapeStyle(Color.red))
-                    .frame(width: fonts.length(7), height: fonts.length(7))
-                    .accessibilityHidden(true)
-                Image(systemName: "chevron.down").font(fonts.font(.caption2))
             }
             .frame(maxWidth: .infinity, alignment: fonts.size == nil ? .leading : .center)
             .contentShape(Rectangle())
@@ -49,6 +49,24 @@ struct PlaceMenu: View {
         .accessibilityLabel(
             "Place: \(currentTitle)\(current.isThisMac ? ", this Mac's own server" : ""), "
                 + "\(reachability.isReachable(current) ? "reachable" : "offline")")
+    }
+
+    private var isOwnServer: Bool {
+        current.isThisMac && current.machineID != ThisMacServers.backgroundMountID
+    }
+
+    /// The current place's name, whether it is this Mac's own server, and a
+    /// dot for whether it answers.
+    private func title(badge: Bool) -> some View {
+        HStack(spacing: fonts.length(6)) {
+            Text(currentTitle).interfaceText(weight: .semibold).fontWeight(.semibold).lineLimit(1)
+            if badge { ThisMacBadge() }
+            Circle()
+                .fill(reachability.isReachable(current) ? AnyShapeStyle(ThemeColor(.ready)) : AnyShapeStyle(Color.red))
+                .frame(width: fonts.length(7), height: fonts.length(7))
+                .accessibilityHidden(true)
+            Image(systemName: "chevron.down").font(fonts.font(.caption2))
+        }
     }
 
     /// One place in the menu: its name, whether it answers, and whether it
@@ -178,7 +196,11 @@ struct FilesSectionHeader: View {
 struct StartFolderNoticeRow: View {
     let message: String
     let dismiss: () -> Void
-    @Environment(\.interfaceFonts) private var fonts
+    @Environment(\.interfaceFonts) private var interfaceFonts
+
+    /// Larger, its words would break and push the files out of a narrow
+    /// sidebar.
+    private var fonts: InterfaceFonts { interfaceFonts.capped(at: 18) }
 
     var body: some View {
         HStack(alignment: .top, spacing: fonts.length(6)) {
@@ -206,5 +228,6 @@ struct StartFolderNoticeRow: View {
             .accessibilityLabel("Dismiss start folder notice")
         }
         .padding(.vertical, fonts.length(2))
+        .environment(\.interfaceFonts, fonts)
     }
 }

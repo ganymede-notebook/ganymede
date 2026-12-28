@@ -12,12 +12,13 @@ import XCTest
 /// `zeta.ipynb` stays closed until a key opens it.
 @MainActor
 final class MacFilesSidebarUITests: GanymedeUITestCase {
-    private func openTree() throws -> XCUIElement {
-        try writeNotebook(relativePath: "top.ipynb", cells: [markdownCell("Top notebook prose")])
+    /// `remoteURL` adds a machine, which needn't answer.
+    private func openTree(remoteURL: String? = nil, top: String = "Top notebook prose") throws -> XCUIElement {
+        try writeNotebook(relativePath: "top.ipynb", cells: [markdownCell(top)])
         try writeNotebook(relativePath: "zeta.ipynb", cells: [markdownCell("Zeta notebook prose")])
         try writeNotebook(relativePath: "Alpha/inner.ipynb", cells: [markdownCell("Inner notebook prose")])
         try writeNotebook(relativePath: "Alpha/Beta/deep.ipynb", cells: [markdownCell("Deep notebook prose")])
-        launchApp(openPath: "top.ipynb", windowSize: "1000x700")
+        launchApp(openPath: "top.ipynb", remoteURL: remoteURL, windowSize: "1000x700")
         waitForNotebookOpen(timeout: 30)
         waitForTextInWebView("Top notebook prose", timeout: 25)
         setSidebarVisible(true)
@@ -171,7 +172,9 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
     /// stops growing early. Use Default Size brings the first sizes back.
     func testTheSidebarFollowsItsTextSize() throws {
         try writeNotebook(relativePath: "A notebook with a very long name.ipynb", cells: [markdownCell("Long name")])
-        let folder = try openTree()
+        // The place menu shows only beside another place, and the Find tab
+        // lists the notebook's headings.
+        let folder = try openTree(remoteURL: "http://127.0.0.1:9", top: "# A heading\n\nTop notebook prose")
         let row = { self.waitFor(self.sidebarRow("top.ipynb", in: folder), timeout: 5).frame.height }
         let rowHeight = row()
         let place = waitFor(element("place-menu"), timeout: 5).frame.height
@@ -216,7 +219,10 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
     /// it. One snapshot a tab: the reference's list is long.
     private func sidebarHeights() throws -> [String: [String: CGFloat]] {
         var heights: [String: [String: CGFloat]] = [:]
-        let lists = ["files": "folder-sidebar", "running": "running-list", "reference": "reference-pages"]
+        let lists = [
+            "files": "folder-sidebar", "find": "outline-navigator", "running": "running-list",
+            "recents": "recents-navigator", "reference": "reference-pages",
+        ]
         for tab in ["files", "find", "running", "journals", "recents", "reference"] {
             waitFor(element("sidebar-tab-\(tab)"), timeout: 5).click()
             if let list = lists[tab] { waitFor(element(list), timeout: 15) }
@@ -232,10 +238,31 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
                     heights[tab, default: [:]][Self.name(text)] = text.frame.height
                 }
             }
+            if tab == "journals" {
+                // None here: what it says instead.
+                for text in Self.all(in: sidebar)
+                where text.elementType == .staticText && Self.name(text).localizedCaseInsensitiveContains("journals") {
+                    heights[tab, default: [:]][Self.name(text)] = text.frame.height
+                }
+            }
             if let field = ["find": "find-field", "reference": "reference-filter"][tab] {
                 heights[tab, default: [:]][field] = waitFor(element(field), timeout: 5).frame.height
             }
         }
+        // The files Find lists, over the headings.
+        element("sidebar-tab-find").click()
+        let find = waitFor(element("find-field"), timeout: 5)
+        find.click()
+        find.typeText("top")
+        let results = waitFor(element("find-results"), timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 10) { self.sidebarRow("top.ipynb", in: results).exists }, "Find lists the file")
+        for text in Self.all(in: try results.snapshot())
+        where text.elementType == .staticText && text.frame.height > 0 && !Self.name(text).isEmpty {
+            heights["results", default: [:]][Self.name(text)] = text.frame.height
+        }
+        find.typeKey("a", modifierFlags: .command)
+        find.typeKey(.delete, modifierFlags: [])
+        waitFor(element("outline-navigator"), timeout: 5)
         return heights
     }
 

@@ -410,6 +410,7 @@ private struct FindNavigator: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .accessibilityIdentifier("find-results")
             .overlay { status }
         }
     }

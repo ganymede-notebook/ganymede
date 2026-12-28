@@ -147,6 +147,39 @@ final class InterfaceFontsTests: XCTestCase {
             width(InterfaceLabel(title: "Data", systemImage: "folder")), symbol + fonts.length(5) + title, accuracy: 1)
     }
 
+    /// A row's symbol has the tint, except where a `Label`'s hasn't: on a
+    /// selected row and in a window that isn't active.
+    func testASymbolHasTheTintUnlessSelectedOrInactive() throws {
+        func hasTint(_ prominence: BackgroundProminence, active: Bool) throws -> Bool {
+            let label = InterfaceLabel(title: "Data", systemImage: "folder.fill")
+                .tint(Color(red: 1, green: 0, blue: 0))
+                .environment(\.interfaceFonts, InterfaceFonts(size: 32))
+                .environment(\.backgroundProminence, prominence)
+                .environment(\.appearsActive, active)
+            let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: label).cgImage))
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if color.alphaComponent > 0.9, color.redComponent > 0.8, color.greenComponent < 0.3 { return true }
+                }
+            }
+            return false
+        }
+        XCTAssertTrue(try hasTint(.standard, active: true))
+        XCTAssertFalse(try hasTint(.increased, active: true))
+        XCTAssertFalse(try hasTint(.standard, active: false))
+    }
+
+    /// While no size is set a row keeps the line limit of its place.
+    func testAnUnsizedRowKeepsItsLineLimit() {
+        func height(_ title: String) -> CGFloat {
+            let row = InterfaceTitleRow(title: title, systemImage: "bolt.fill") { Text("Deno") }
+            return NSHostingView(rootView: row.lineLimit(1).frame(width: Self.width)).fittingSize.height
+        }
+        XCTAssertGreaterThan(height("A"), 0)
+        XCTAssertEqual(height("A notebook with a very long name"), height("A"), accuracy: 0.5)
+    }
+
     /// In the sidebar's narrowest width what stands beside a long title shows
     /// whole or not at all, and stays while no size is set.
     func testARowsEndShowsWholeOrNotAtAll() {
@@ -155,8 +188,8 @@ final class InterfaceFontsTests: XCTestCase {
             func makeNSView(context: Context) -> EndView { EndView() }
             func updateNSView(_ view: EndView, context: Context) {}
         }
-        func endWidth(at size: Double?) -> CGFloat? {
-            let row = InterfaceTitleRow(title: "A notebook with a very long name", systemImage: "bolt.fill") {
+        func endWidth(at size: Double?, title: String = "A notebook with a very long name") -> CGFloat? {
+            let row = InterfaceTitleRow(title: title, systemImage: "bolt.fill") {
                 End().frame(width: 40, height: 10)
             }
             let window = open(row.environment(\.interfaceFonts, InterfaceFonts(size: size)))
@@ -167,6 +200,8 @@ final class InterfaceFontsTests: XCTestCase {
         XCTAssertEqual(endWidth(at: nil) ?? 0, 40, accuracy: 0.5)
         XCTAssertEqual(endWidth(at: 13) ?? 0, 40, accuracy: 0.5)
         XCTAssertNil(endWidth(at: 32))
+        // A short title leaves it room.
+        XCTAssertEqual(endWidth(at: 32, title: "A") ?? 0, 40, accuracy: 0.5)
     }
 
     /// The sidebar's narrowest width.
