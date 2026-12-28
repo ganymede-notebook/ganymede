@@ -1,3 +1,5 @@
+<!-- notebook: notebooks/probe.ipynb -->
+
 # Explore and document an API
 
 > [!NOTE]
@@ -19,12 +21,15 @@ behaves, and for keeping what you found in a notebook. It shows:
 Each one is also plain text, so an agent can read it. The next cell gets
 plain data.
 
+On [the site](https://ganymede-notebook.com/docs/ganymede-ui/probe), what
+each example showed when it last ran is below its code.
+
 ## Import it
 
 In the app's own TypeScript kernel (Mac, iPad and iPhone), and in the browser
 kernel:
 
-```ts no-run
+```ts cell
 import * as probe from 'npm:@ganymede-notebook/probe';
 ```
 
@@ -55,7 +60,7 @@ as `(row: any) => row.name`.
 `probe.fetch` takes what `fetch` takes. It shows the method, URL, status,
 time, size and body. The headers and a `curl` command are folded.
 
-```ts no-run
+```ts cell
 const headers = { 'User-Agent': 'notebook-example' };
 const res = await probe.fetch('https://api.weather.gov/alerts/active?area=OR', { headers });
 res;
@@ -63,14 +68,14 @@ res;
 
 The next line has the data, whole and parsed:
 
-```ts no-run
+```ts cell
 res.data.features.length;
 ```
 
 - `res.status`, `res.ok`, `res.url`, `res.ms` and `res.bytes` are facts about
   the call. An HTTP error status is a card too, not an error.
 - `res.as("curl")`, `res.as("fetch")` and `res.as("python")` give the same
-  request as code.
+  request as code (below).
 - A plain object or array as `body` is sent as JSON. So is an object with a
   `toJSON` method, or a class instance with plain fields. A `Map`, a `Set` or
   a function is an error.
@@ -82,34 +87,39 @@ level, so a large first field doesn't push out the ones after it. Plain text
 has about 4,000 characters, and shortens its lines to fit more of them.
 `res.data` is always whole.
 
+```ts cell
+console.log(res.as('python'));
+```
+
 ## The endpoint card
 
 Give `openApi` the address of an OpenAPI 3 description in JSON:
 
-```ts no-run
+```ts cell
 const weather = await probe.openApi('https://api.weather.gov/openapi.json', { headers });
 weather;
 ```
 
 List its operations, or those that mention a word:
 
-```ts no-run
+```ts cell
 ganymede.table(weather.operations('alert'));
 ```
 
 Show one operation's parameters, request body, answers and the fields of its
 answer. The fields of the body and of the answer are folded:
 
-```ts no-run
-weather.describe('GET /alerts/active');
+```ts cell
+weather.describe('GET /gridpoints/{wfo}/{x},{y}/forecast');
 ```
 
 Call it by its parameters:
 
-```ts no-run
+```ts cell
 const forecast = await weather.call('GET /gridpoints/{wfo}/{x},{y}/forecast', {
   path: { wfo: 'PQR', x: 112, y: 103 },
 });
+forecast;
 ```
 
 `call` takes `path`, `query`, `headers`, `body` and `signal`. Before it
@@ -126,8 +136,8 @@ YAML and Swagger 2.0 descriptions are not supported.
 A description says what may arrive. `shape` shows what did: each field, its
 types, how often it has a value, and an example.
 
-```ts no-run
-probe.shape(res.data.features.map((f: any) => f.properties));
+```ts cell
+probe.shape(forecast.data.properties.periods);
 ```
 
 The rows are in `.fields`, for `ganymede.table` or `ganymede.sql`.
@@ -138,8 +148,8 @@ The rows are in `.fields`, for `ganymede.table` or `ganymede.sql`.
 `inspect` shows a tree that folds. Give it a word or a regular expression to
 get the matching keys and values, each with its path:
 
-```ts no-run
-probe.inspect(res.data, 'flood');
+```ts cell
+probe.inspect(forecast.data, 'windSpeed');
 ```
 
 ## Try several inputs
@@ -147,7 +157,7 @@ probe.inspect(res.data, 'flood');
 A reference seldom says what a bad input gets. `cases` calls one operation
 once for each input, one after the other, and lists what each got:
 
-```ts no-run
+```ts cell
 const tries = await weather.cases('GET /alerts/active', {
   'one state': { query: { area: 'OR' } },
   'no such state': { query: { area: 'ZZ' } },
@@ -173,7 +183,7 @@ all.
 
 `check` runs named tests and shows which passed:
 
-```ts no-run
+```ts cell
 await probe.check('alerts', {
   answers: res.ok,
   'has features': () => Array.isArray(res.data.features),
@@ -203,7 +213,7 @@ ganymede execute weather.ipynb --expect expected.json
 
 `differences` compares an answer with what the description says:
 
-```ts no-run
+```ts cell
 weather.differences(tries.replies['one state']);
 ```
 
@@ -224,7 +234,7 @@ them, it doesn't list fields that aren't described.
 
 ## See what you called
 
-```ts no-run
+```ts cell
 weather.coverage('alert');
 ```
 
@@ -237,12 +247,16 @@ client that got an answer.
 `form` makes a form for one operation. Type the values, press **Send** (or
 Enter), and the reply's card shows below:
 
-```ts no-run
-const alerts = weather.form('GET /alerts/active', { query: { area: ['OR'] } });
-alerts;
+```ts cell
+const place = weather.form('GET /points/{latitude},{longitude}', {
+  path: { latitude: 45.5152, longitude: -122.6784 },
+});
+place;
 ```
 
-The next cell gets the last reply as `alerts.reply`, as `call` would give it.
+<!-- view sends for a press of Send: {"type":"send","seen":0,"values":["45.5152","-122.6784",""],"body":""} -->
+
+The next cell gets the last reply as `place.reply`, as `call` would give it.
 It is `undefined` until a Send gets an answer. The second argument is what
 `call` takes, and fills in the form. `signal` is not used.
 
