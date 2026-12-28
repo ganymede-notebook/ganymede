@@ -385,7 +385,9 @@ by hand. A small fix, such as a broken link, can go straight into
 Markdown in `docs/`, built by VitePress. `$...$` and `$$...$$` are math (TeX) on
 every page but the development log, so put shell variables in code spans, or write `\$`.
 TeX that KaTeX can't read fails the build, except on the cell API pages, where it
-stays as source with a warning. To build the site:
+stays as source with a warning. A notebook output also fails it, naming the notebook,
+when its HTML leaves a tag open or its styles can't be kept to it (a rule for `body`).
+To build the site:
 
 ```sh
 cd docs && npm install

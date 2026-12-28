@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { compileTemplate } from "vue/compiler-sfc";
 import { output, render, slugOf, titleOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
@@ -93,6 +94,120 @@ test("HTML with its own styles is in the page, with no script, and its styles st
     assert.throws(() => show(`<style>@${at} x{}</style><b>x</b>`), new RegExp(`styles use @${at},`));
   }
   assert.throws(() => show("<style>b{}</style><style>i{}<b>x</b>"), /isn't closed/);
+});
+
+const html = (body) => ({ output_type: "display_data", data: { "text/html": body } });
+const shown = (body) => output(html(body), "p", new Map());
+const refused = /which can't be kept to the output$/;
+
+test("only the at-rules that work nested are kept", () => {
+  for (const at of ["@media screen", "@supports (display: grid)", "@container (width > 1px)", "@layer a", "@MEDIA screen"]) {
+    assert.match(shown(`<style>${at} { b{} }</style><b>x</b>`), /<div class="nb-output nb-html /, at);
+  }
+  assert.throws(() => shown("<style>@-webkit-keyframes x { from{} }</style>"), /styles use @-webkit-keyframes,/);
+  assert.throws(() => shown("<style>@media screen { @font-face {} }</style>"), /styles use @font-face,/);
+  assert.throws(() => shown("<style>@layer a, b;</style>"), /styles use @layer with no block,/);
+});
+
+test("a selector for the page's root or body, or a host, stops the build", () => {
+  for (const selector of ["html", "BODY", "html.dark .x", "a, body", "*|body", ":is(html, body) p", ":root", ":ROOT b", ":host", ":host(.a) b",
+    ":host-context(.a)", ":scope > b"]) {
+    for (const css of [`${selector}{}`, `@media screen { ${selector}{} }`, `b { ${selector}{} }`]) {
+      assert.throws(() => shown(`<style>${css}</style><b>x</b>`), refused, css);
+    }
+  }
+  for (const css of [".body{}", "#html{}", ".x-body{}", "tbody{}", "body-x{}", "x_html{}", ".ébody{}", "htmlé{}", '[data-a="html"]{}',
+    "[body]{}", "[data-a=body]{}", '[data-a="]body"]{}', 'p:lang("html"){}', "p:lang('body'){}", ".a\\ body{}", "x::part(body){}",
+    "x:state(html){}", "::highlight(body){}", "body_x{}", "body2{}", "a2body{}", '.a::before{content:"@import :root"}', ".a\\2c body{}", "/* html, body, :root */ b{}", "b /* html */ i{}", ".a:hosted{}"]) {
+    assert.match(shown(`<style>${css}</style><b>x</b>`), /<div class="nb-output nb-html /, css);
+  }
+});
+
+test("a stylesheet that doesn't parse stops the build", () => {
+  assert.throws(() => shown("<style>b{</style><b>x</b>"), /Unclosed block/);
+  assert.throws(() => shown("<style>b{}} i{}</style><b>x</b>"), /Unexpected }/);
+  // Each <style> by itself: two halves don't make a whole.
+  assert.throws(() => shown("<style>b{</style><style>}</style><b>x</b>"), /Unclosed block/);
+});
+
+test("a style's source map comment reads no file", () => {
+  assert.match(shown("<style>b{}\n/*# sourceMappingURL=data:application/json;base64,bm8= */</style><b>x</b>"), /^<style>/);
+});
+
+test("a bracket, string or comment left open in a style stops the build", () => {
+  // postcss takes this one, and a browser would read the rules after it as part of the condition.
+  for (const css of ["@media (a {b{}}", "@media [a) {b{}}"]) assert.throws(() => shown(`<style>${css}</style>`), /isn't closed/, css);
+  // Brackets in strings, escapes and comments are text.
+  for (const css of ['b{content:"("}', "b{content:'\\'['}", "b{content:\"\\\"{\"}", ".a\\({}", "/* it's ( */b{}", "b{x:a(b[c],{d})}"]) {
+    assert.match(shown(`<style>${css}</style>`), /^<style>/, css);
+  }
+});
+
+test("a <style>'s media condition is kept", () => {
+  const css = (tag) => shown(`${tag}b{}</style><b>x</b>`).match(/^<style>\n\.nb-css-\w+ \{\n([\s\S]*)\n\}\n<\/style>/)[1];
+  const wrapped = (media) => `@media ${media} {\nb{}\n}`;
+  assert.equal(css('<style media="print">'), wrapped("print"));
+  assert.equal(css("<style MEDIA = 'print'>"), wrapped("print"));
+  assert.equal(css("<style media=print>"), wrapped("print"));
+  assert.equal(css('<style media="(width > 600px)">'), wrapped("(width > 600px)"));
+  assert.equal(css("<style title='a>b' media=\"print\">"), wrapped("print"));
+  assert.equal(css('<style media="screen and (min-width: 1px) &amp;&lt;&gt;&quot;&quot;&#39;&#39;">'), wrapped("screen and (min-width: 1px) &<>\"\"''"));
+  assert.equal(css('<style media="print" media="screen">'), wrapped("print"));
+  for (const tag of ["<style>", '<style media="">', '<style media=" ">', "<style media>", '<style data-media="print">', "<style title=\"media='print'\">"]) {
+    assert.equal(css(tag), "b{}", tag);
+  }
+  for (const c of ["{", "}", ";", "{}", "(a", "a)", "(a]", "/*", "'", "&quot;"]) {
+    assert.throws(() => shown(`<style media="print ${c}">b{}</style>`), /isn't a media query/, c);
+  }
+  assert.match(shown('<style media="print">b{}</style><style media="screen">i{}</style><style>u{}</style>'),
+    /\{\n@media print \{\nb\{\}\n\}\n@media screen \{\ni\{\}\n\}\nu\{\}\n\}\n<\/style>/);
+});
+
+test("a line break in a pre-wrap element stays, through Vue", () => {
+  const compiled = (markdown) => {
+    const { code, errors } = compileTemplate({ source: markdown.replace(/^<style>[\s\S]*?<\/style>\n\n/, ""), filename: "p.vue", id: "p" });
+    assert.deepEqual(errors, []);
+    return code;
+  };
+  const body = '<div class="a">one\ntwo</div>';
+  for (const out of [shown(`<style>.a{WHITE-SPACE:pre-wrap}</style>${body}`), shown('<div style="white-space: pre-wrap">one\ntwo</div>')]) {
+    assert.match(out, /<pre class="nb-output[^"]*" v-pre>.*one&#10;two<\/div><\/pre>$/);
+    assert.ok(compiled(out).includes('"one\\ntwo"'), compiled(out));
+  }
+  // Without it, the wrapper stays a <div>.
+  assert.match(shown(`<style>.a{}</style>${body}`), /<div class="nb-output nb-html vp-raw nb-css-\w+" v-pre><div class="a">one&#10;two<\/div><\/div>$/);
+  assert.equal(shown(body), `<div class="nb-output" v-pre>\n${body}\n</div>`);
+  assert.equal(shown("<pre>a</pre>"), '<div class="nb-output" v-pre><pre>a</pre></div>');
+});
+
+test("any kind of line break in HTML is one line break", () => {
+  for (const br of ["\r\n", "\r"]) {
+    for (const source of ["<style>.a{white-space:pre}</style><b>one\ntwo</b>", '<b style="white-space:pre">one\ntwo</b>', "<pre>one\ntwo</pre>"]) {
+      assert.equal(shown(source.replaceAll("\n", br)), shown(source));
+      assert.match(shown(source), /one&#10;two/);
+    }
+    // Markdown ends the block at a line with </pre>.
+    assert.doesNotMatch(shown(`<div style="white-space:pre-wrap"><pre>a</pre>${br}${br}**b**</div>`), /[\r\n]/);
+  }
+});
+
+test("HTML that Vue can't compile stops the build, saying where", () => {
+  const table = "<table><tr><td>a<td>b</table>";
+  for (const body of [table, `<style></style>${table}`, `<pre>x</pre>${table}`]) {
+    assert.throws(() => shown(body), /can't go in the page: Element is missing end tag\. Near ".*<td>a/, body);
+  }
+  // A script's frame is the browser's to parse.
+  assert.match(shown(`<script></script>${table}`), /^<iframe /);
+});
+
+test("an output's error names the notebook, once", () => {
+  const cells = [{ cell_type: "code", source: "x", outputs: [html("<p>a<p>b")] }];
+  assert.throws(() => render(nb(cells), "01 A.ipynb"), (e) => {
+    assert.match(e.message, /^01 A\.ipynb: an HTML output can't go in the page: /);
+    assert.equal(e.message.match(/01 A/g).length, 1);
+    assert.match(e.cause.message, /^an HTML output/);
+    return true;
+  });
 });
 
 test("a page has each output stylesheet once", () => {
