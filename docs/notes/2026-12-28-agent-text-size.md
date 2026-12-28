@@ -3,11 +3,13 @@
 The agent panel has its own text size, saved with the code and Markdown
 fonts as `codeFont.agentSize` and clamped to 8 to 32. With none set, the
 panel keeps its own sizes, and iPad and iPhone still follow the system text
-size. The one exception is the browser's meta bar with a session badge.
+size. Two bars change layout at the default size, where they used to
+overflow: the browser's meta bar with a session badge, and the native top bar
+in a narrow inspector with a long mode label.
 
 - Native panel: `AgentFonts` turns a text style into a font, scaled by the
-  size over the style's standard callout size. Button titles grow up to 18
-  points, so the longest fits the narrowest inspector. Their font is on the
+  size over the style's standard callout size. Button titles grow up to 15
+  points, so the longest fits a card in the Mac's narrowest inspector. Their font is on the
   label's text: AppKit ignores one set on the button, but grows the bezel to
   fit its label.
 - Native top bar: one row where it fits, otherwise the model's name over the

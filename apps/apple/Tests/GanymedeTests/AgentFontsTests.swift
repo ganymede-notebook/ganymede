@@ -66,6 +66,14 @@ final class AgentFontsTests: XCTestCase {
     }
     #endif
 
+    func testButtonTextGrowsToALimit() {
+        XCTAssertNil(AgentFonts().buttonPoints())
+        let slightly = AgentFonts(size: AgentFonts.defaultSize + 1)
+        XCTAssertEqual(slightly.buttonPoints(.caption2), slightly.points(.caption2))
+        XCTAssertEqual(AgentFonts(size: 32).buttonPoints(), 15)
+        XCTAssertLessThan(AgentFonts(size: 8).buttonPoints() ?? 0, AgentFonts().points(.subheadline))
+    }
+
     #if os(macOS)
     func testStepperStartsAtTheStandardSize() {
         XCTAssertEqual(AgentFonts.startingSize, 12)

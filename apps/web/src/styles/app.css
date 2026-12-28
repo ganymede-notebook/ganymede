@@ -2742,10 +2742,6 @@ button {
   font-size: calc(10px * var(--agent-scale, 1));
   font-weight: 600;
   cursor: pointer;
-  /* Beside the model's name, wrapping its own text when long, so the bar's
-   * buttons keep to one row below (#1445). */
-  min-width: 0;
-  max-width: calc(100% - 6em);
 }
 
 .agent-session-badge:hover {

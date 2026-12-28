@@ -360,8 +360,8 @@ extension Notification.Name {
 }
 
 /// The face, size, ligatures and style, with a preview, the Markdown font
-/// and the agent panel's text size: the Mac's Settings › Appearance and the iPad and iPhone's
-/// Settings screen.
+/// and the agent panel's text size: the Mac's Settings › Appearance and the
+/// iPad and iPhone's Settings screen.
 struct CodeFontSettings: View {
     @State private var setting = CodeFont.setting
 

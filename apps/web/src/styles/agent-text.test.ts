@@ -26,6 +26,12 @@ describe("the agent panel's text size (#1445)", () => {
     expect(fixed.map(r => r.selector)).toEqual([]);
   });
 
+  it('scales the list indent, and the task item that takes some of it back', () => {
+    const body = (selector: string) => rules.find(r => r.selector === selector)?.body;
+    expect(body('.agent-md-task-item')).toContain('calc(-14px * var(--agent-scale, 1))');
+    expect(body('.agent-md ul,\n.agent-md ol')).toContain('calc(18px * var(--agent-scale, 1))');
+  });
+
   it('scales what the panel shares with the rest of the page', () => {
     for (const shared of ['.push-button', '.link-button', '.inspector-empty']) {
       const scope =

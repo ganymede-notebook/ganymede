@@ -58,15 +58,20 @@ struct AgentFonts: Equatable {
     }
 
     /// A bordered button's label. The font goes on the text: AppKit ignores
-    /// one on the button, but grows the bezel to fit its label. Capped so
-    /// the longest title fits the narrowest inspector.
-    func buttonLabel(_ title: String) -> Text {
-        guard size != nil else { return Text(title) }
-        return Text(title).font(.system(size: min(points(.subheadline), Self.maxButtonPoints)))
+    /// one on the button, but grows the bezel to fit its label.
+    func buttonLabel(_ title: String, _ style: Font.TextStyle = .subheadline) -> Text {
+        guard let points = buttonPoints(style) else { return Text(title) }
+        return Text(title).font(.system(size: points))
     }
 
-    /// The largest button text, in points.
-    static let maxButtonPoints = 18.0
+    /// A button label's size; nil when no size is set, for the control's own.
+    func buttonPoints(_ style: Font.TextStyle = .subheadline) -> Double? {
+        size == nil ? nil : min(points(style), Self.maxButtonPoints)
+    }
+
+    /// The largest button text, in points: the longest title still fits a
+    /// card in the Mac's narrowest inspector (`InspectorController.minWidth`).
+    static let maxButtonPoints = 15.0
 
     /// The style's point size at the platform's standard text size.
     private static func standardPoints(_ style: Font.TextStyle) -> Double {

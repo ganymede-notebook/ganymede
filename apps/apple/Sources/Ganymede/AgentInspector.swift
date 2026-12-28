@@ -608,7 +608,7 @@ struct AgentInspectorView: View {
         Button {
             send(.reset)
         } label: {
-            fonts.buttonLabel("New")
+            fonts.buttonLabel("New", .caption2)
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.mini))
@@ -833,9 +833,15 @@ struct AgentInspectorView: View {
                     }
                 }
             } else {
-                HStack(spacing: 6) {
-                    allowOnceButton(approval)
-                    declineButton(approval)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        allowOnceButton(approval)
+                        declineButton(approval)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        allowOnceButton(approval)
+                        declineButton(approval)
+                    }
                 }
             }
         }
