@@ -12,7 +12,9 @@
 // and cached on first use in `vite.config.ts`), only when a target imports the
 // kernel or `virtual:pyodide-assets` (so Quick Look and Runner emit nothing).
 // Wheels from Pyodide's lockfile and the pinned pure-Python wheels are verified
-// against their SHA-256 digests and cached locally between builds.
+// against their SHA-256 digests and cached locally between builds. The Python
+// client (`import ganymede`) is built from clients/python instead
+// (python-client-wheel.ts), so nothing is downloaded or cached for it.
 
 import { createHash, randomBytes } from 'node:crypto';
 import {
@@ -26,6 +28,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
+import { buildPythonClientWheel, type PythonClientWheel } from './python-client-wheel.ts';
 
 const VIRTUAL = 'virtual:pyodide-assets';
 const RESOLVED = '\0' + VIRTUAL;
@@ -94,6 +97,25 @@ export interface ExtraWheelSpec {
   sha256: string;
   imports: string[];
   depends: string[];
+}
+
+/** A wheel built from this repository: in the lockfile, never downloaded. */
+export interface LocalWheelSpec extends Omit<ExtraWheelSpec, 'url'> {
+  data: Buffer;
+}
+
+/** The Python client's lockfile entry. */
+export function pythonClientSpec(wheel: PythonClientWheel): LocalWheelSpec {
+  return {
+    key: normalizePackageName(wheel.project.name),
+    name: wheel.project.name,
+    version: wheel.version,
+    file_name: wheel.fileName,
+    sha256: wheel.sha256,
+    imports: ['ganymede'],
+    depends: wheel.project.dependencies.map(d => /^[A-Za-z0-9._-]+/.exec(d)![0]),
+    data: wheel.data,
+  };
 }
 
 export interface WheelDownload {
@@ -202,20 +224,21 @@ export function trimPyodideLock(
   pyodideVersion: string,
   roots: readonly string[] = DEFAULT_LOCK_PACKAGES,
   extras: readonly ExtraWheelSpec[] = EXTRA_WHEELS,
+  locals: readonly LocalWheelSpec[] = [],
 ): { lock: PyodideLock; wheels: WheelDownload[] } {
   const lockByNorm = new Map<string, [string, PyodideLockPackage]>();
   for (const [key, pkg] of Object.entries(lock.packages)) {
     lockByNorm.set(normalizePackageName(key), [key, pkg]);
   }
-  const extraByNorm = new Map<string, ExtraWheelSpec>();
-  for (const extra of extras) {
+  const extraByNorm = new Map<string, ExtraWheelSpec | LocalWheelSpec>();
+  for (const extra of [...extras, ...locals]) {
     extraByNorm.set(normalizePackageName(extra.key), extra);
   }
 
   const packages = new Map<string, PyodideLockPackage>();
   const wheels = new Map<string, WheelDownload>();
   const seen = new Set<string>();
-  const queue: string[] = [...roots, ...extras.map(e => e.key)];
+  const queue: string[] = [...roots, ...extras.map(e => e.key), ...locals.map(l => l.key)];
 
   while (queue.length > 0) {
     const raw = queue.shift()!;
@@ -258,12 +281,14 @@ export function trimPyodideLock(
         package_type: 'package',
         unvendored_tests: false,
       });
-      wheels.set(extra.key, {
-        key: extra.key,
-        fileName: extra.file_name,
-        url: extra.url,
-        sha256: extra.sha256.toLowerCase(),
-      });
+      if ('url' in extra) {
+        wheels.set(extra.key, {
+          key: extra.key,
+          fileName: extra.file_name,
+          url: extra.url,
+          sha256: extra.sha256.toLowerCase(),
+        });
+      }
       for (const dep of extra.depends) queue.push(dep);
       continue;
     }
@@ -437,6 +462,8 @@ interface PyodidePlan {
   pypiDiskFiles: Map<string, string>;
   wheelsByPath: Map<string, WheelDownload>;
   wheels: WheelDownload[];
+  /** Wheels built here, by path: served and emitted as they are. */
+  localWheels: Map<string, Buffer>;
   pypiExports: Array<{ exportName: string; fileName: string }>;
 }
 
@@ -455,7 +482,15 @@ export function buildPyodidePlan(): PyodidePlan {
   const rawLock = JSON.parse(
     readFileSync(join(pyodideDir, 'pyodide-lock.json'), 'utf8'),
   ) as PyodideLock;
-  const { lock, wheels } = trimPyodideLock(rawLock, pyodideVersion);
+  const client = pythonClientSpec(buildPythonClientWheel());
+  const { lock, wheels } = trimPyodideLock(
+    rawLock,
+    pyodideVersion,
+    DEFAULT_LOCK_PACKAGES,
+    EXTRA_WHEELS,
+    [client],
+  );
+  const localWheels = new Map([[`${pyodideSubdir}/${client.file_name}`, client.data]]);
   const lockJson = JSON.stringify(lock);
   const lockHash = sha256Hex(Buffer.from(lockJson)).slice(0, 8);
   const cdnIndexJson = JSON.stringify(buildPyodideCdnIndex(rawLock, lock, pyodideVersion));
@@ -515,6 +550,7 @@ export function buildPyodidePlan(): PyodidePlan {
     pypiDiskFiles,
     wheelsByPath,
     wheels,
+    localWheels,
     pypiExports,
   };
 }
@@ -758,6 +794,12 @@ export function pyodideAssets(): Plugin {
           );
           return;
         }
+        const local = p.localWheels.get(rel);
+        if (local) {
+          res.setHeader('Content-Type', contentTypeFor(rel));
+          res.end(local);
+          return;
+        }
         next();
       });
     },
@@ -778,6 +820,9 @@ export function pyodideAssets(): Plugin {
         fileName: `${DIR}/${p.pyodideSubdir}/cdn/all.json`,
         source: p.cdnIndexJson,
       });
+      for (const [rel, data] of p.localWheels) {
+        this.emitFile({ type: 'asset', fileName: `${DIR}/${rel}`, source: data });
+      }
       for (const [rel, disk] of p.pypiDiskFiles) {
         this.emitFile({ type: 'asset', fileName: `${DIR}/${rel}`, source: readFileSync(disk) });
       }

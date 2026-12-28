@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { APP_URL, GANYMEDE_URL, ROOT_DIR, TOKEN } from './env';
-import { openWithToken, outputs, removeFromServer, waitForReady } from './helpers';
+import { openWithToken, outputs, removeFromServer, statusLine, waitForReady } from './helpers';
 
 const notebooks = () => new Set(readdirSync(ROOT_DIR).filter(f => f.endsWith('.ipynb')));
 let before: Set<string>;
@@ -185,6 +185,60 @@ test('a second page on the same kernel is not asked when the first page’s cell
     timeout: 60_000,
   });
   expect(await sent(second)).toEqual([]);
+});
+
+// The Python client's `ganymede.device()` (#1097), from an ipykernel behind the
+// same server. It runs where E2E_PYTHON_KERNEL is the display name of one whose
+// Python can `import ganymede`, as CI's web-e2e job sets.
+test('a server ipykernel reaches the app through the page', async ({ page }) => {
+  const kernel = process.env.E2E_PYTHON_KERNEL;
+  test.skip(!kernel, 'E2E_PYTHON_KERNEL names no ipykernel with the Python client');
+  await page.addInitScript(fakeApp);
+  await newNotebook(page);
+  await statusLine(page).click();
+  await page.getByRole('menuitemradio', { name: kernel! }).click();
+  // The status line names the kernel last.
+  await expect(statusLine(page)).toHaveAccessibleName(
+    new RegExp(`${kernel!.replace(/\W/g, '\\$&')}$`),
+    {
+      timeout: 30_000,
+    },
+  );
+  await waitForReady(page);
+  // One line: `run` compares the editor's text with the code.
+  await run(
+    page,
+    'import asyncio, ganymede; d = await ganymede.device(timeout=30); ' +
+      'text = await d.clipboard.read_text(timeout=30); ' +
+      'r = await asyncio.gather(d.call("sound.player"), return_exceptions=True); ' +
+      'print("python", text, r[0].code)',
+  );
+  await expect(outputs(page).filter({ hasText: 'python from the app unavailable' })).toBeVisible({
+    timeout: 60_000,
+  });
+  const methods = await page.evaluate(() =>
+    (window as unknown as { deviceSent: { method?: string }[] }).deviceSent.map(m => m.method),
+  );
+  expect(methods).toEqual(['hello', 'clipboard.readText']);
+
+  // Reloading the page closes no comm (#1355): the kernel stays, and the
+  // next `device()` finds the old page silent and links to the new one.
+  await page.reload();
+  await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+  await waitForReady(page);
+  await run(
+    page,
+    'd = await ganymede.device(timeout=30); ' +
+      'print("reloaded", await d.clipboard.read_text(timeout=5))',
+  );
+  await expect(outputs(page).filter({ hasText: 'reloaded from the app' })).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { deviceSent: { method?: string }[] }).deviceSent.map(m => m.method),
+    ),
+  ).toEqual(['hello', 'clipboard.readText']);
 });
 
 // #1222: a server kernel that keeps asking can be muted from its dialog.

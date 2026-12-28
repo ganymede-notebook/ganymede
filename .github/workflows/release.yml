@@ -189,6 +189,38 @@ jobs:
             apps/web/pkg/*.sha256
           if-no-files-found: error
 
+  # The Python client's wheel (clients/python, #1096) with its `.sha256`,
+  # for Pythons other than the apps' own; it isn't on PyPI. A job of its
+  # own, so that building it can't touch the finished web archives.
+  # hatchling is pinned in clients/python/pyproject.toml, as CI builds it.
+  python-wheel:
+    if: needs.version.outputs.apps == 'true'
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Build the Python client's wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist ./clients/python
+          cd dist
+          for wheel in ganymede_client-*.whl; do
+            sha256sum "$wheel" > "$wheel.sha256"
+            cat "$wheel.sha256"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-client-${{ needs.version.outputs.version }}
+          path: |
+            dist/*.whl
+            dist/*.sha256
+          if-no-files-found: error
+
   build:
     needs: [version, web]
     # The web job is skipped when the run builds no apps; a failed one
@@ -500,7 +532,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag' || needs.version.outputs.release == 'true'
-    needs: [version, build, xcframework, web, macos, ios]
+    needs: [version, build, xcframework, web, python-wheel, macos, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two release runs of one version (a push landed before the first
@@ -528,8 +560,9 @@ jobs:
           path: dist
           merge-multiple: true
       # One `.sha256` per archive (the CLI's, the web zip and tarball's, the
-      # Mac zip's), and SHA256SUMS with all their lines, which
-      # `ganymede ui install --version` and ganymede-ui's releases read.
+      # Mac zip's) and one for the Python wheel, and SHA256SUMS with all
+      # their lines, which `ganymede ui install --version` and ganymede-ui's
+      # releases read.
       - name: Combine checksums
         working-directory: dist
         env:
@@ -544,12 +577,13 @@ jobs:
       # workflow, ref (main, or the tag), and commit built it. The
       # checksums only catch a damaged download; `gh attestation verify
       # <archive> --repo tlockney/ganymede` checks this (docs/install.md).
-      # Includes the web zip and tarball and the Mac zip.
+      # Includes the web zip and tarball, the Mac zip and the Python wheel.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.whl
       - name: Take the release notes from CHANGELOG.md
         env:
           VERSION: ${{ needs.version.outputs.version }}

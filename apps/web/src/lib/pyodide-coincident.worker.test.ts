@@ -108,9 +108,9 @@ describe('pyodide-coincident.worker prototype hooks (#292, #295, #1119)', () => 
       Atomics.store(buf, 0, 2);
       pyodideBuffer[0] = 0;
       expect(Atomics.load(buf, 0)).toBe(2);
-      // The inspector, the subshell interrupt hook (#1277), the cell hooks
-      // (#1340), then SIGINT.
-      expect(callOrder).toEqual(['runPython', 'runPython', 'runPython', 'setInterruptBuffer']);
+      // The inspector, the subshell interrupt hook (#1277), the messages
+      // (#1096), the cell hooks (#1340), then SIGINT.
+      expect(callOrder).toEqual([...Array<string>(4).fill('runPython'), 'setInterruptBuffer']);
       expect(runPython).toHaveBeenLastCalledWith(PYODIDE_CELL_HOOKS_BOOTSTRAP);
 
       // Debug requests on Worker `message` channel bypass coincident and dispatch to Python.

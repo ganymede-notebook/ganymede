@@ -17,6 +17,7 @@ import { decodeBase64, encodeBase64, MAX_BINARY_BYTES } from "./binary.ts";
 import { REMOTE_METHODS } from "./comm.ts";
 import type { DateMode } from "./device.ts";
 import type { Forward } from "./frontend.ts";
+import { formatPickedDate } from "./prompt.ts";
 import { SUPPORT, type SupportRow } from "./support.ts";
 
 export { askMessage, clampDate, dateInputBounds, dateInputType, formatDateInput, parseDateInput, PREVIEW_LENGTH, previewText } from "./prompt.ts";
@@ -393,12 +394,12 @@ export function browserForward(options: BrowserForwardOptions = {}): Forward {
         if (answer === null || answer === undefined) return null;
         if (answer instanceof Date) {
           if (Number.isNaN(answer.getTime())) throw new Failure("failed", "ui.pickDate answered an invalid date");
-          return answer.toISOString();
+          return formatPickedDate(answer);
         }
         if (typeof answer === "string") {
           const parsed = parseIsoDate(answer);
           if (!parsed) throw new Failure("failed", "ui.pickDate answered an invalid date");
-          return parsed.toISOString();
+          return formatPickedDate(parsed);
         }
         return null;
       }

@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from queue import Empty
 
 import pytest
@@ -35,6 +36,7 @@ def kernel(tmp_path, monkeypatch):
     manager = KernelManager(kernel_name="here", kernel_spec_manager=specs)
     manager.start_kernel()
     client = manager.client()
+    client.manager = manager
     client.start_channels()
     try:
         client.wait_for_ready(timeout=60)
@@ -152,3 +154,59 @@ def test_inspecting_at_a_breakpoint_keeps_nothing(kernel):
     )
     assert count["result"] == "0"
     debugger.ask("continue", threadId=thread)
+
+
+HOST = """
+# As matplotlib's inline backend does, which shows and closes the open figures.
+figures, shown = ["drawn"], []
+get_ipython().events.register("post_execute", lambda: shown.extend(figures))
+h = await ganymede.host(timeout=30)
+print(h.notebook, await h.notebooks.read({"path": "a"}, timeout=30), shown)
+try:
+    await h.notebooks.run({"path": "slow"}TIMEOUT)
+finally:
+    print("stopped")
+"""
+
+
+@pytest.mark.parametrize("timeout", ["", ", timeout=120"], ids=["default", "timeout"])
+def test_a_running_cell_gets_replies_on_a_subshell_and_an_interrupt_cancels(
+    kernel, timeout
+):
+    """This test is the server: it answers on a subshell, as Ganymede does."""
+    session, manager = kernel.session, kernel.manager
+    request = session.msg("create_subshell_request", {})
+    kernel.control_channel.send(request)
+    subshell = kernel.get_control_msg(timeout=30)["content"]["subshell_id"]
+
+    def reply(comm_id, data):
+        message = session.msg("comm_msg", {"comm_id": comm_id, "data": data})
+        message["header"]["subshell_id"] = subshell
+        kernel.shell_channel.send(message)
+
+    cell = kernel.execute(HOST.replace("TIMEOUT", timeout))
+    printed, calls, comm_id = "", [], None
+    while True:
+        message = kernel.get_iopub_msg(timeout=30)
+        kind, content = message["msg_type"], message["content"]
+        if kind == "comm_open" and content["target_name"] == "ganymede.host.v1":
+            comm_id = content["comm_id"]
+            hello = {"protocol": 1, "server": "s", "notebook": "n.ipynb", "methods": []}
+            reply(comm_id, {"hello": hello})
+        elif kind == "comm_msg" and content["comm_id"] == comm_id:
+            data = content["data"]
+            calls.append(data)
+            if data.get("method") == "notebooks.read":
+                reply(comm_id, {"id": data["id"], "result": "read"})
+            elif data.get("method") == "notebooks.run":
+                interrupted = time.monotonic()
+                manager.interrupt_kernel()
+        elif kind == "stream" and message["parent_header"].get("msg_id") == cell:
+            printed += content["text"]
+        elif kind == "status" and content["execution_state"] == "idle":
+            if message["parent_header"].get("msg_id") == cell:
+                break
+    # Long before the call's own timeout: the interrupt woke the loop.
+    assert time.monotonic() - interrupted < 10
+    assert printed == "n.ipynb read []\nstopped\n"
+    assert calls[-1] == {"id": calls[-2]["id"], "cancel": True}

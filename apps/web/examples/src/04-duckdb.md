@@ -21,7 +21,7 @@ await jupyter.sql`select 'Ganymede' as moon, 2634.1 as radius_km, date '1610-01-
 Here, four years of Seattle weather.
 
 ```ts
-await jupyter.sql.load("seattle", "https://raw.githubusercontent.com/vega/vega-datasets/v2.11.0/data/seattle-weather.csv");
+await jupyter.sql.load("seattle", "https://cdn.jsdelivr.net/npm/vega-datasets@2.11.0/data/seattle-weather.csv");
 await jupyter.sql`describe seattle`;
 ```
 

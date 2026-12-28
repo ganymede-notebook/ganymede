@@ -17,11 +17,14 @@
 //! 3. The host API (`docs/host-api.md`): a kernel started by a server gets
 //!    the `ganymede.host.v1` comm with a `hello`, and a call the
 //!    notebook's grant doesn't cover is refused with `denied`.
+//! 4. The device API (`docs/kernel-protocols.md`): a cell announces itself
+//!    on `ganymede.device.v1`, and, with the test as the app, calls over the
+//!    `ganymede.device.v1.calls` comm it opens back.
 //!
 //! The kernel under test is a parameter: add an entry to [`KERNELS`] with
 //! its kernelspec name and the cell source for each scenario, and every
 //! test runs on it. cdp-kernel (TypeScript on Node) is one; ipykernel with
-//! the Python client (`clients/python`) is the other, without the host API.
+//! the Python client (`clients/python`) is the other.
 //! Kernels that aren't installed skip, as in `kernels.rs`, and so does the
 //! Python one when its Python can't import `ganymede`, unless
 //! `GANYMEDE_E2E_KERNELS` names them.
@@ -58,8 +61,14 @@ struct Fixture {
     /// Prints one line `HOST <json>`: `{ protocol, server, notebook,
     /// methods, list, run }` from the host's hello, and `list` and `run`,
     /// the error code of a `notebooks.list` and of a `notebooks.run` call
-    /// (or `ok`). `None` for a kernel with no host API client.
-    host_probe: Option<&'static str>,
+    /// (or `ok`).
+    host_probe: &'static str,
+    /// Connects to the device, reads the clipboard, calls the on-device
+    /// method `location.current` and asks to confirm "Go on?", then prints
+    /// one line `DEVICE <json>`: `{ platform, text, outside, ok }`, `outside`
+    /// the error code of the second call. `None` for a kernel whose device
+    /// client the test doesn't drive.
+    device_probe: Option<&'static str>,
     /// A module the cells import, which the kernel's Python may lack.
     needs: Option<&'static str>,
 }
@@ -71,7 +80,10 @@ const KERNELS: &[Fixture] = &[Fixture {
     publish_result: "jupyter.result('weekday_drop', -0.19)",
     table_small: "jupyter.table([{ name: 'a', n: 1, ok: true }, { name: 'b', n: 2, ok: false }, { name: 'c', n: 3, ok: true }])",
     table_paged: "jupyter.table(Array.from({ length: 25 }, (_, id) => ({ id, label: 'row' + id })), { limit: 10 })",
-    host_probe: Some("const h = await jupyter.host();\nconst list = await h!.call('notebooks.list', {}).then(() => 'ok', (e) => e.code);\nconst run = await h!.call('notebooks.run', { path: 'other.ipynb' }).then(() => 'ok', (e) => e.code);\nconsole.log('HOST ' + JSON.stringify({ protocol: h!.protocol, server: h!.server, notebook: h!.notebook, methods: h!.methods, list, run }))"),
+    host_probe: "const h = await jupyter.host();\nconst list = await h!.call('notebooks.list', {}).then(() => 'ok', (e) => e.code);\nconst run = await h!.call('notebooks.run', { path: 'other.ipynb' }).then(() => 'ok', (e) => e.code);\nconsole.log('HOST ' + JSON.stringify({ protocol: h!.protocol, server: h!.server, notebook: h!.notebook, methods: h!.methods, list, run }))",
+    // cdp-kernel's client is `@tlockney/ganymede-device/remote`, which has
+    // its own tests and e2e.
+    device_probe: None,
     needs: None,
 }, Fixture {
     kernel: "python3",
@@ -80,7 +92,9 @@ const KERNELS: &[Fixture] = &[Fixture {
     publish_result: "import ganymede\nganymede.result('weekday_drop', -0.19)",
     table_small: "import ganymede\nganymede.table([{'name': 'a', 'n': 1, 'ok': True}, {'name': 'b', 'n': 2, 'ok': False}, {'name': 'c', 'n': 3, 'ok': True}])",
     table_paged: "import ganymede\nganymede.table([{'id': i, 'label': f'row{i}'} for i in range(25)], limit=10)",
-    host_probe: None,
+    // A longer wait than the default second: CI runners are slow to start.
+    host_probe: "import json, ganymede\nh = await ganymede.host(timeout=30)\nasync def code(method, params=None):\n    try:\n        await h.call(method, params)\n        return 'ok'\n    except ganymede.HostError as e:\n        return e.code\nlist_, run = await code('notebooks.list'), await code('notebooks.run', {'path': 'other.ipynb'})\nprint('HOST ' + json.dumps({'protocol': h.protocol, 'server': h.server, 'notebook': h.notebook, 'methods': h.methods, 'list': list_, 'run': run}))",
+    device_probe: Some("import json, ganymede\nd = await ganymede.device(timeout=30)\ntext = await d.clipboard.read_text(timeout=30)\ntry:\n    await d.call('location.current')\n    outside = 'ok'\nexcept ganymede.DeviceError as e:\n    outside = e.code\nok = await d.ui.confirm('Go on?', timeout=30)\nprint('DEVICE ' + json.dumps({'platform': d.platform, 'text': text, 'outside': outside, 'ok': ok}))"),
     needs: Some("ganymede"),
 }];
 
@@ -637,11 +651,10 @@ fn isolated_run(f: &Fixture, root: &std::path::Path) -> (std::path::PathBuf, std
 
 #[test]
 fn the_host_comm_says_hello_and_refuses_calls_without_a_grant() {
-    let with_host = fixtures().filter_map(|f| Some((f, f.host_probe?)));
-    for (f, host_probe) in with_host {
+    for f in fixtures() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        std::fs::write(root.join("main.ipynb"), notebook(f, &[host_probe])).unwrap();
+        std::fs::write(root.join("main.ipynb"), notebook(f, &[f.host_probe])).unwrap();
         std::fs::write(root.join("other.ipynb"), notebook(f, &["1 + 1"])).unwrap();
         let (data, config) = isolated_run(f, root);
         let mut cmd = ganymede(&["execute", "main.ipynb", "--output", "-"]);
@@ -698,5 +711,137 @@ fn the_host_comm_says_hello_and_refuses_calls_without_a_grant() {
         // Nothing grants a run, so it isn't offered, and calling it is refused.
         assert!(!methods.contains(&"notebooks.run"), "{}: {hello}", f.kernel);
         assert_eq!(hello["run"], "denied", "{}: {hello}", f.kernel);
+    }
+}
+
+// 4. The device API.
+
+/// The app's end of the device comms, on a kernel subshell as the page's
+/// is: answers the announce with a calls comm, and each call. Returns what
+/// the cell printed and the calls it made, once the cell is done.
+async fn answer_device(
+    k: &Kernel,
+    sub: &mut tokio::sync::broadcast::Receiver<(Channel, Message)>,
+    subshell: &str,
+) -> (String, Vec<Value>) {
+    const CALLS: &str = "000000000000000000000000000000de";
+    let s = k.session();
+    let send = |kind: &str, content: Value| {
+        let mut m = s.message(kind, &content);
+        m.header.subshell_id = Some(subshell.to_string());
+        s.send(Channel::Shell, m)
+    };
+    let (mut printed, mut calls) = (String::new(), Vec::new());
+    let mut announce = None;
+    let mut closed = false;
+    loop {
+        let (ch, m) = sub.recv().await.unwrap();
+        if ch != Channel::IoPub {
+            continue;
+        }
+        match m.msg_type() {
+            "comm_open" if m.content["target_name"] == "ganymede.device.v1" => {
+                // The app answers only an announce from its own session's cell.
+                assert_eq!(
+                    m.parent_header.as_ref().map(|h| h.session.as_str()),
+                    Some(s.session_id())
+                );
+                assert_eq!(m.content["data"], json!({ "protocol": 1 }));
+                announce = Some(m.content["comm_id"].clone());
+                let hello = json!({
+                    "platform": "ipados",
+                    "appVersion": "test",
+                    "capabilities": ["clipboard.readText", "ui.confirm", "location.current"],
+                });
+                send(
+                    "comm_open",
+                    json!({ "comm_id": CALLS, "target_name": "ganymede.device.v1.calls", "data": hello }),
+                )
+                .await
+                .unwrap();
+            }
+            "comm_close" if Some(&m.content["comm_id"]) == announce.as_ref() => closed = true,
+            "comm_msg" if m.content["comm_id"] == CALLS => {
+                let data = m.content["data"].clone();
+                let result = match data["method"].as_str() {
+                    Some("clipboard.readText") => json!("copied"),
+                    Some("ui.confirm") => json!(true),
+                    _ => Value::Null,
+                };
+                let reply = json!({ "id": data["id"], "result": result });
+                calls.push(data);
+                send("comm_msg", json!({ "comm_id": CALLS, "data": reply }))
+                    .await
+                    .unwrap();
+            }
+            "stream" => printed.push_str(m.content["text"].as_str().unwrap_or_default()),
+            // The cell's: it announced, so the idle after its print is it.
+            "status"
+                if m.content["execution_state"] == "idle"
+                    && m.parent_header
+                        .as_ref()
+                        .is_some_and(|h| h.msg_type == "execute_request") =>
+            {
+                assert!(closed, "the announce comm was left open");
+                return (printed, calls);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_cell_calls_the_device_over_the_comm_the_app_opens() {
+    for f in fixtures() {
+        let Some(probe) = f.device_probe else {
+            continue;
+        };
+        rt().block_on(async {
+            let k = Engine::builder()
+                .quiet(true)
+                .build()
+                .start(f.kernel)
+                .await
+                .unwrap();
+            let s = k.session();
+            let request = s.message("create_subshell_request", &json!({}));
+            let reply = s
+                .request(Channel::Control, request, false, Duration::from_secs(30))
+                .await
+                .unwrap()
+                .reply;
+            let subshell = reply.content["subshell_id"].as_str().unwrap().to_string();
+            let mut sub = s.subscribe();
+            let (ran, (printed, calls)) = tokio::time::timeout(Duration::from_secs(90), async {
+                tokio::join!(k.execute(probe), answer_device(&k, &mut sub, &subshell))
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{}: the cell did not finish", f.kernel));
+            let ran = ran.unwrap();
+            assert!(ran.is_ok(), "{}: {:?}", f.kernel, ran.error());
+
+            let line = printed
+                .lines()
+                .find_map(|l| l.strip_prefix("DEVICE "))
+                .unwrap_or_else(|| panic!("{}: no device report in {printed:?}", f.kernel));
+            let report: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(
+                report,
+                json!({ "platform": "ipados", "text": "copied", "outside": "unavailable", "ok": true }),
+                "{}",
+                f.kernel
+            );
+            // The on-device method was refused in the kernel, never sent.
+            assert_eq!(
+                calls,
+                [
+                    json!({ "id": 1, "method": "clipboard.readText", "params": {} }),
+                    json!({ "id": 2, "method": "ui.confirm", "params": { "message": "Go on?", "destructive": false } }),
+                ],
+                "{}",
+                f.kernel
+            );
+            k.shutdown().await.unwrap();
+        });
     }
 }

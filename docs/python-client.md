@@ -2,17 +2,34 @@
 
 `ganymede` is a small Python package for Ganymede's
 [kernel protocols](kernel-protocols.md). It reads a run's parameters,
-publishes named results, and shows tables that page through the kernel.
+publishes named results, shows tables that page through the kernel,
+asks the server for other notebooks, and asks the app for the device's
+features.
 It runs in ipykernel 7, on Python 3.10 or later, and its one dependency is
-`comm`. It is pure Python, but the Ganymede apps' Python kernel doesn't
-include it yet
-([tlockney/ganymede#1096](https://github.com/tlockney/ganymede/issues/1096)
-has that step).
+`comm`. The Ganymede apps' Python kernel
+([Pyodide](https://ganymede-server.com/docs/ganymede-ui/python)) comes with
+it.
 
 ## Install
 
-It is not on PyPI, on purpose. Don't `pip install ganymede-client` by
-name. Install it into the kernel's Python from a checkout:
+> [!NOTE]
+> **Unreleased.** The apps' Python has the client only in a build of `main`
+> (HEAD), and the latest release attaches no wheel. Until the next release,
+> install it from a checkout.
+
+The Ganymede apps' own Python needs no install: `import ganymede` works
+there, offline, at the app's version.
+
+For another Python, it is not on PyPI, on purpose. Don't `pip install
+ganymede-client` by name. Each release attaches its wheel, with a
+`.sha256` beside it. Install it into the kernel's Python by URL, with the
+release's version in place of both `X.Y.Z`:
+
+```sh
+~/.local/share/venvs/python3/bin/pip install https://github.com/tlockney/ganymede/releases/download/vX.Y.Z/ganymede_client-X.Y.Z-py3-none-any.whl
+```
+
+Or install it from a checkout:
 
 ```sh
 git clone https://github.com/tlockney/ganymede
@@ -28,7 +45,7 @@ pip install "ganymede-client @ git+https://github.com/tlockney/ganymede#subdirec
 ```
 
 `pip wheel --no-deps ./clients/python` builds a wheel, and pip installs a
-wheel from a path or a URL. Releases don't attach one.
+wheel from a path or a URL.
 
 ## Parameters
 
@@ -151,8 +168,184 @@ one, over the `ganymede.table.v1` comm
 - Looking at a table in the debugger's variables doesn't keep it. Stopped
   at a breakpoint, you see its HTML and text.
 
+## The host API
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+`await ganymede.host()` is the Ganymede server that runs the kernel, or
+`None` when none answers. Through it a cell lists, reads, searches and
+runs notebooks, and edits its own cells, as far as the notebook's grant
+reaches. [A host API for kernels](host-api.md) lists the methods, their
+parameters and the grants. The names are those of cdp-kernel's
+`jupyter.host()`. Parameters and results are the protocol's JSON, as
+dicts and lists.
+
+```python
+import ganymede
+
+h = await ganymede.host()
+if h is None:
+    raise RuntimeError("no Ganymede server answered")
+print(h.notebook)
+for entry in await h.notebooks.list({"dir": "journal"}):
+    print(entry["path"], entry.get("title"))
+found = await h.notebooks.search({"query": "weekday drop", "dir": "journal"})
+print(found["hits"][0]["path"], found["hits"][0]["excerpt"])
+print(await h.notebooks.results({"path": "journal/fremont.ipynb"}))
+try:
+    await h.notebooks.run({"path": "journal/fremont.ipynb"})
+except ganymede.HostError as e:
+    print(e.code, e)
+```
+
+In `index.ipynb`, beside a `journal` folder, `ganymede execute` prints:
+
+```text
+index.ipynb
+journal/fremont.ipynb Fremont Bridge
+journal/fremont.ipynb The weekday drop was larger after the closure.
+{'weekday_drop': -0.19}
+denied journal/fremont.ipynb is outside this notebook's run grant (`[host] run`, or `ganymede grant NOTEBOOK run=PATH`)
+```
+
+`h.has("notebooks.run")` says whether a call is granted. `h.self.add`,
+`h.self.edit` and `h.self.delete` edit this notebook:
+
+```python
+added = await h.self.add({"cell_type": "markdown", "source": "## Index"})
+```
+
+- A failed call raises `ganymede.HostError`. Its `code` is `unavailable`,
+  `denied`, `cancelled`, `timeout`, `failed` or `disconnected`.
+- Interrupting the cell, or cancelling the task that awaits a call,
+  cancels the call on the server. It raises `asyncio.CancelledError`, as
+  any cancelled task does.
+- Every call takes `timeout=`, in seconds, and raises `HostError` with
+  code `timeout`. There is none by default.
+- `ganymede.host(timeout=1.0)` waits that long for a server. Once a wait
+  goes unanswered, later calls return `None` at once.
+- After `disconnected`, call `ganymede.host()` again.
+- It needs kernel subshells. In ipykernel 6, `ganymede.host()` raises
+  `HostError` with code `unavailable` at once.
+
+A kernel has one host comm, so don't open one yourself as well.
+
+## The device API
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+`await ganymede.device()` is the device that shows the notebook: its
+clipboard, dialogs, pickers, sounds and so on, through the Ganymede app.
+In a browser, the notebook page answers with web APIs.
+[The device API](https://ganymede-server.com/docs/ganymede-ui/device)
+says what the app and a browser do for each method, and what they ask the
+person. It works from a server's ipykernel and from the apps' own Python,
+the same way: the cell announces itself, and the page that ran it answers.
+
+```python
+import ganymede
+
+device = await ganymede.device()
+if device.has("clipboard.readText"):
+    text = await device.clipboard.read_text()
+    if text and await device.ui.confirm(f"Keep {len(text.split())} words?"):
+        ganymede.result("note", text)
+```
+
+`device()` always returns a `Device`. With no app answering within
+`timeout` seconds (5 to begin with), `device.available` is False, `has()`
+is False and every call fails. The wait is shared: a later call that has
+to reconnect waits as long. It changes only when you give `timeout`.
+Given to `device()`, `timeout` also bounds that whole call, ping included.
+
+A reloaded page leaves the kernel's link open with nobody at the other end,
+so the link is pinged before it is used, when no call is in flight: by every
+`device()`, and by a call when the app has been quiet for a second. With no
+answer within a second (or half of what is left of your `timeout`, if that
+is less), the kernel announces again and keeps the old link, unused. A new link replaces it. If none opens and the old one has said
+something meanwhile, as a page that is only slow does, it is still the link;
+otherwise it is dropped, and the call fails.
+
+With no page showing the notebook, as in `ganymede execute`, no app answers:
+
+```python
+device = await ganymede.device()
+print(device.platform, device.available, device.has("clipboard.readText"))
+try:
+    await device.clipboard.read_text()
+except ganymede.DeviceError as e:
+    print(e.code, "-", e)
+```
+
+```text
+none False False
+unavailable - clipboard.readText isn't available on none
+```
+
+`device.platform`, `app_version`, `model`, `os_version` and
+`capabilities` are what the app said. `await device.info()` adds the
+current screen, battery, dark mode and locale, under the protocol's names
+(`darkMode`). `has()` takes a method's name on the wire, such as
+`"openURL"`.
+
+| Call | Returns |
+| --- | --- |
+| `device.clipboard.read_text()`, `write_text(text)` | `str` or None |
+| `device.clipboard.read_image()`, `write_image(data)` | PNG `bytes` or None |
+| `device.haptics.impact(style="medium")`, `notification(type)`, `selection()` | |
+| `device.open_url(url, in_app=False)` | |
+| `device.ui.alert(message, title=)`, `confirm(message, title=, destructive=, ok_label=)` | `confirm`: `bool` |
+| `device.ui.prompt(message, title=, placeholder=, default_value=, secure=)` | `str` or None |
+| `device.ui.action_sheet(title, options, message=, cancel=, destructive=)` | the option's index or None |
+| `device.ui.pick_date(mode="datetime", title=, value=, min=, max=)` | by `mode`, or None |
+| `device.share(text=, url=, files=)` | True when sent |
+| `device.preview(files)` | |
+| `device.files.pick(types=, multiple=False)`, `export(data, name=)` | files; True when saved |
+| `device.photos.pick(limit=1)` | files |
+| `device.sound.play(data, volume=)` | |
+
+- Options are keyword-only, and each call also takes `timeout=`, in
+  seconds. `device.call(method, params)` calls a method by its wire name.
+- Data is `bytes`, `bytearray` or `memoryview` going out and `bytes`
+  coming back, at most 16 MiB a call. A file is a dict
+  `{"name", "type", "data"}`; `share` and `preview` take `name` and
+  `data`.
+- `pick_date` takes and returns a `datetime`, `date` or `time`, by
+  `mode`. A datetime with no time zone is the kernel's local time, and a
+  picked datetime comes back in the kernel's time zone. A picked date or
+  time is the one on the device, wherever the kernel is. An older app
+  doesn't say where it is, so its answer is read in the kernel's zone.
+- `value`, `min` and `max` go to the device as instants, and `min` and
+  `max` are compared as instants. A `date` or `time` you give means that
+  day or time in the kernel's zone, so a device far from it can show
+  another day or hour. A `date` as `max` includes that day.
+- Because the bounds are instants made in the kernel's zone, a device in
+  another zone can give a result outside them: by a day, or by hours in
+  `time` mode.
+- A dismissed dialog or picker is its dismissed answer (None, False or
+  `[]`), not an error.
+- A failed call raises `ganymede.DeviceError`. Its `code` is
+  `unavailable`, `denied`, `cancelled`, `timeout`, `failed` or
+  `disconnected`. After `disconnected`, the next call reconnects. If a
+  call that found no link gets no answer, calls that find none fail at
+  once for 10 s; `ganymede.device()` tries again at once.
+- Interrupting the cell, or cancelling the task that awaits a call,
+  cancels the call in the app.
+- It needs kernel subshells. In ipykernel 6, `ganymede.device()` raises
+  `DeviceError` with code `unavailable` at once.
+
+The app decides what a cell may do, asks the person, and can mute a
+server. The client only sends.
+
 ## What isn't there
 
-The client has no host API and no device API, and the Ganymede apps'
-Python kernel doesn't bundle it.
-[Known gaps](known-gaps.md#kernels) lists both.
+Only the methods that need no permission are offered, on a server and in
+the apps' own Python alike. Streams (such as `location.watch`), handles
+(such as `sound.player`), the permission calls and the other on-device
+namespaces (location, notifications, contacts, camera, calendar,
+Bluetooth and the rest) are not in the client.
+[Known gaps](known-gaps.md#kernels) lists this.

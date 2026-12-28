@@ -53,18 +53,26 @@ covers problems with the install itself.
 - The **in-app Python (Pyodide) kernel** has subshells but only one
   event loop: comm messages, such as a host API reply or a widget's
   callback, reach a cell only while it waits, and a cell run on a subshell
-  queues behind the running one. A cell calls the host API over the comm
-  itself
+  queues behind the running one. A cell calls the host API with
+  `ganymede.host()`
   ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
+
+  > **Unreleased.** `ganymede.host()` is available only from a build of
+  > `main` (HEAD), not in the latest release.
+
 - The **debugger** (`debug_request` on the control channel) is passed
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
   panel itself is untested.
-- [The Python client](python-client.md) has no host API and no device
-  API: a Python cell can't ask the server or the app for anything
-  ([tlockney/ganymede#1097](https://github.com/tlockney/ganymede/issues/1097)).
-  The apps' Python kernel (Pyodide) doesn't bundle the client
-  ([tlockney/ganymede#1096](https://github.com/tlockney/ganymede/issues/1096)).
+- [The Python client's device API](python-client.md#the-device-api) has
+  only the methods that need no permission. Streams, handles, permissions
+  and the other on-device namespaces (location, notifications, contacts
+  and so on) are for TypeScript cells in the apps
+  ([tlockney/ganymede#1325](https://github.com/tlockney/ganymede/issues/1325),
+  on the parked list).
+
+  > **Unreleased.** The device API for Python is available only from a build
+  > of `main` (HEAD), not in the latest release.
 
 ## Notebooks
 

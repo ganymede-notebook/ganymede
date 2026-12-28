@@ -556,6 +556,25 @@ test("a cell that joined an unanswered announce makes its own", async (t) => {
   assert.equal(kernel.announces.length, 3, "shared by the two that joined");
 });
 
+test("a call that joined an unanswered announce and was aborted announces no more", async (t) => {
+  const clock = fakeClock(t);
+  const kernel = fakeKernel({ reply: () => ({ result: "ok" }) });
+  const device = await connectDevice(kernel.api, { timeoutMs: 20 });
+  reload(kernel.calls[0]);
+  clock.advance(1001);
+  kernel.state.answer = false;
+  const first = rejectsWith(device.clipboard.readText(), "disconnected");
+  await tick(25);
+  assert.equal(kernel.announces.length, 2);
+  const aborted = new AbortController();
+  const joined = rejectsWith(device.clipboard.readText({ signal: aborted.signal }), "cancelled");
+  aborted.abort();
+  await joined;
+  await first;
+  await tick(25);
+  assert.equal(kernel.announces.length, 2);
+});
+
 test("a comm that closes under its ping isn't a link, even with a call still encoding", async () => {
   const kernel = fakeKernel({ reply: () => ({ result: 0 }) });
   const device = await connectDevice(kernel.api, { timeoutMs: 20 });

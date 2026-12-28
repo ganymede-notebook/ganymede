@@ -455,9 +455,14 @@ Terminals and text files cover the screen.
 
 - **Notebook Access…** (Kernel menu on the Mac, the ⋯ menu on the iPad
   and iPhone, and the Command Palette) sets what a notebook's cells may
-  ask the server for through `jupyter.host()`: the notebooks they may
-  read, whether they may edit their own cells, and the notebooks they
-  may run. Each follows the server's default until you set it for this
+  ask the server for through `jupyter.host()`, or `ganymede.host()` in
+  Python: the notebooks they may read, whether they may edit their own
+  cells, and the notebooks they may run.
+
+  > **Unreleased.** Python cells ask through `ganymede.host()` only in a
+  > build of `main` (HEAD), not in the latest release.
+
+  Each follows the server's default until you set it for this
   notebook. A notebook that lists what it wants in its metadata
   (`ganymede.host.wants`) shows that at the top; asking grants nothing.
   It needs a Ganymede server with `/api/host/grants`.

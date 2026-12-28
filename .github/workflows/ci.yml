@@ -322,8 +322,9 @@ jobs:
           node scripts/coverage-summary.mjs "$RUNNER_TEMP/cov.json" $changed >> "$GITHUB_STEP_SUMMARY"
 
   # The Python client (clients/python): its tests against the built wheel,
-  # on the oldest Python it supports and a current one. The weekly run
-  # takes the latest releases of what it tests with.
+  # on the oldest Python it supports and a current one, and that wheel
+  # against the one the apps bundle. The weekly run takes the latest
+  # releases of what it tests with.
   python-client:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
@@ -348,6 +349,10 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: .github/workflows/ci.yml
+      # For tests/test_wheel.py, which runs the apps' wheel builder.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Build the wheel
         run: python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dist" ./clients/python
       - name: pytest on the wheel
@@ -355,7 +360,7 @@ jobs:
           # Word splitting is wanted: a list of requirements.
           # shellcheck disable=SC2086
           python -m pip install "$RUNNER_TEMP"/dist/*.whl $PACKAGES
-          python -m pytest clients/python
+          GANYMEDE_HATCH_WHEEL=$(echo "$RUNNER_TEMP"/dist/*.whl) python -m pytest clients/python
 
   # cdp-kernel's main branch instead of a release, weekly and on request,
   # so a change on either side shows up before cdp-kernel releases it:

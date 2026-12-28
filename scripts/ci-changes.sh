@@ -104,13 +104,18 @@ while IFS= read -r f; do
     # The filter is a script ci.yml's install-script job lints and tests, so
     # it is code.
     scripts/apps-ci-changes.sh) code=true ;;
+    # The python-client job runs the apps' wheel builder (#1096).
+    apps/web/scripts/python-client-wheel.ts) code=true ;;
+    # And checks its list of device methods against this one (#1097).
+    apps/web/packages/device/src/support.ts) code=true ;;
     apps/* | .github/workflows/apps.yml | .github/actions/*) ;;
     crates/ganymede-cli/* | crates/ganymede-engine/*) code=true ;;
     # e2e/ is read by ganymede-cli's tests and validation/ is the
     # workstation job's Playwright and nb-cli tests.
     e2e/* | validation/*) code=true ;;
     # The Python client: its own job (python-client) and the conformance
-    # tests in e2e. Nothing of it is in ganymede-ffi or the apps.
+    # tests in e2e. Nothing of it is in ganymede-ffi; the apps bundle it,
+    # which apps-ci-changes.sh covers.
     clients/*) code=true ;;
     # Run by Linux jobs only (the plugin and image jobs).
     evals/* | plugins/* | container/*) code=true ;;
