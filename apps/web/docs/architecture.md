@@ -457,7 +457,10 @@ waiting write is tried again when a lock is lifted, the room is live again,
 the restore ends, or at the next change. One still waiting when the kernel
 restarts or is replaced is lost. A write keeps the saved state of widgets
 that the outputs still show and the kernel no longer has (one cell run again
-after a restart doesn't drop the others'). If a restore fails to load from the
+after a restart doesn't drop the others'). It also keeps the file's entry for a
+widget that hasn't changed in this window since it last wrote, since another
+window on the notebook may have written a newer value the kernel didn't pass
+on. If a restore fails to load from the
 kernel, the file's saved state isn't overwritten; if it is the file's state
 that can't be loaded, the next write replaces it.
 

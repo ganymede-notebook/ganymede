@@ -4869,10 +4869,13 @@ describe('NotebookPane room reconnecting read-only (#702)', () => {
   it('updates the widgets’ Run buttons as the room drops and returns (#1383)', async () => {
     const { setLive } = await joinWithLive();
     const { refresh } = fakes.widgets[0]!;
+    const { canWrite } = await widgetOptions();
     for (const live of [false, true]) {
       refresh.mockClear();
       act(() => setLive(live));
       expect(refresh).toHaveBeenCalled();
+      // An offline copy isn't edited: the write waits for the room.
+      expect(canWrite!()).toBe(live);
     }
   });
 

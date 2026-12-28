@@ -75,6 +75,16 @@ function savedState(model: INotebookModel): SavedState | undefined {
     : undefined;
 }
 
+type LiveState = Record<string, ReadonlyPartialJSONValue> & {
+  state: Record<string, ReadonlyPartialJSONValue>;
+};
+
+/** The live widgets' state, as a file holds it, so the two compare equal. */
+function liveState(manager: LabWidgetManager): LiveState {
+  const live = manager.get_state_sync({ drop_defaults: true }) as object;
+  return parseJson(JSON.stringify({ state: {}, ...live })) as LiveState;
+}
+
 /**
  * A kernel's manager that also builds the notebook's saved models the kernel
  * doesn't have (without comms), as JupyterLab's notebook manager does: after
@@ -108,6 +118,12 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
   private restoredOnce?: boolean;
   /** Models the kernel closed: their saved state isn't kept. */
   readonly closed = new Set<string>();
+  /**
+   * Models this page has newer state for than the file, since it last wrote.
+   * For the others the file's entry stays: another window on the notebook may
+   * have written it, and a kernel needn't tell this one.
+   */
+  readonly newer = new Set<string>();
 
   constructor(
     kernel: Kernel.IKernelConnection,
@@ -120,6 +136,19 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
 
   get restoring(): boolean {
     return this._kernelRestoreInProgress;
+  }
+
+  private changed(id: string): void {
+    this.newer.add(id);
+    this.onChange?.();
+  }
+
+  /** Marks what the kernel holds and the file doesn't, or has otherwise. */
+  private compareWith(saved: SavedState | undefined): void {
+    for (const [id, entry] of Object.entries(liveState(this).state)) {
+      const before = saved?.state[id] as ReadonlyPartialJSONValue | undefined;
+      if (before === undefined || !JSONExt.deepEqual(before, entry)) this.newer.add(id);
+    }
   }
 
   disconnect(): void {
@@ -146,13 +175,13 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
     promise.then(
       model => {
         model.on('change', () => {
-          if (this.restoredOnce) this.onChange?.();
+          if (this.restoredOnce) this.changed(model_id);
         });
         model.once('comm:close', () => {
           this.closed.add(model_id);
           this.onChange?.();
         });
-        if (counts) this.onChange?.();
+        if (counts) this.changed(model_id);
       },
       () => {
         // The manager that asked for the model reports why it isn't there.
@@ -166,7 +195,7 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
     ...args: Parameters<KernelWidgetManager['handle_comm_open']>
   ): Promise<base.WidgetModel> {
     const model = await super.handle_comm_open(...args);
-    this.onChange?.();
+    this.changed(args[0].comm_id);
     return model;
   }
 
@@ -176,6 +205,8 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
       this.failed = this.keepFile = this.badState = false;
       await this._loadFromKernel();
       const state = this.saved();
+      // Not an edit by itself, but the next write takes it along.
+      if (!this.restoredOnce) this.compareWith(state);
       if (state) {
         this.unanswered = false;
         try {
@@ -375,28 +406,30 @@ export function attachWidgets(
     const before = target.getMetadata('widgets') as ReadonlyPartialJSONValue | undefined;
     // After a failure to load from the kernel too.
     if (manager.keepFile && before !== undefined) return;
-    const live = manager.get_state_sync({ drop_defaults: true }) as { state?: object };
-    const state: Record<string, unknown> = { ...live.state };
+    const live = liveState(manager);
+    const state: Record<string, ReadonlyPartialJSONValue> = { ...live.state };
     const saved = manager.badState
       ? undefined
-      : (savedState(target)?.state as Record<string, unknown> | undefined);
+      : (savedState(target)?.state as Record<string, ReadonlyPartialJSONValue> | undefined);
     if (saved) {
+      for (const id of Object.keys(state)) {
+        const before = saved[id];
+        if (before !== undefined && !manager.newer.has(id)) state[id] = before;
+      }
       for (const id of referencedIds(target, saved)) {
-        if (!(id in state) && !manager.closed.has(id)) state[id] = saved[id];
+        if (!(id in state) && !manager.closed.has(id)) state[id] = saved[id]!;
       }
     }
     pending = false;
     cancel();
     if (Object.keys(state).length === 0 && before === undefined) return;
-    // As the file will hold it, so that it compares equal to what was read.
-    const next = parseJson(
-      JSON.stringify({ [WIDGET_STATE_MIMETYPE]: { ...live, state } }),
-    ) as ReadonlyPartialJSONValue;
+    const next = { [WIDGET_STATE_MIMETYPE]: { ...live, state } };
     if (before === undefined || !JSONExt.deepEqual(before, next)) {
       target.setMetadata('widgets', next);
     }
     // Replaced: what it holds now can be carried over.
     manager.badState = false;
+    manager.newer.clear();
   };
   const flush = () => {
     cancel();

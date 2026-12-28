@@ -34,7 +34,7 @@ interface FakeManager {
   restoredStatus: boolean;
   dispose: ReturnType<typeof vi.fn>;
   register_model(id: string, model: Promise<FakeModel>): void;
-  handle_comm_open(model: { id: string }): Promise<unknown>;
+  handle_comm_open(model: { comm_id: string }): Promise<unknown>;
   restoreWidgets(): Promise<void>;
   /** What a restart does; this fake drops its live state. */
   disconnect(): void;
@@ -115,7 +115,7 @@ vi.mock('@jupyter-widgets/jupyterlab-manager/lib/manager', () => {
     register_model(id: string, model: Promise<unknown>) {
       this.models.set(id, model);
     }
-    async handle_comm_open({ id }: { id: string }) {
+    async handle_comm_open({ comm_id: id }: { comm_id: string }) {
       const model = Promise.resolve(fakes.model());
       this.register_model(id, model);
       return model;
@@ -743,10 +743,31 @@ describe('writing the widget state', () => {
   it('keeps the live value over the saved one', async () => {
     const { model, widgets } = await setup({ saved: state({ a: { state: { value: 1 } } }) });
     addOutput(model, 'a');
-    await restored();
+    // What the first restore brings, newer than the file.
     fakes.managers[0]!.state = state({ a: { state: { value: 2 } } });
+    await restored();
     widgets.saveState(model);
     expect(metadata(model)).toEqual(state({ a: { state: { value: 2 } } }));
+  });
+
+  it('keeps what another window wrote for a widget unchanged here', async () => {
+    const { model, manager, change } = await live();
+    const models = (a: number, b?: number) =>
+      state({
+        a: { model_name: 'M', state: { value: a } },
+        ...(b === undefined ? {} : { b: { state: { value: b } } }),
+      });
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    // The other window changed `a`, and the kernel didn't tell this one.
+    model.setMetadata('widgets', { [STATE_KEY]: models(2) });
+    manager.state = models(1, 7);
+    await manager.handle_comm_open({ comm_id: 'b' });
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    expect(metadata(model)).toEqual(models(2, 7));
+    // Changed here, this window's value is the newer one.
+    change(3);
+    await vi.advanceTimersByTimeAsync(WIDGET_STATE_DELAY_MS);
+    expect(metadata(model)).toEqual(models(3));
   });
 
   it('replaces a saved state that can’t be loaded', async () => {
@@ -775,6 +796,24 @@ describe('writing the widget state', () => {
     manager.state = LIVE;
     widgets.saveState(model);
     expect(metadata(model)).toEqual(SAVED);
+    error.mockRestore();
+  });
+
+  it('replaces a bad saved state also after a restore the kernel failed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = state({ broken: { state: {} } });
+    const { model, widgets } = await setup({ saved: bad });
+    const manager = fakes.managers[0]!;
+    manager.commInfoError = new Error('kernel gone');
+    await restored(manager);
+    // A reconnect: the kernel answers now.
+    manager.commInfoError = undefined;
+    const again = manager.restoreWidgets();
+    manager.finishLoad();
+    await again;
+    manager.state = LIVE;
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(LIVE);
     error.mockRestore();
   });
 
@@ -812,7 +851,7 @@ describe('writing the widget state', () => {
     setKernel({ id: 'k2' });
     const next = fakes.managers[2]!;
     next.state = LIVE;
-    await next.handle_comm_open({ id: 'a' });
+    await next.handle_comm_open({ comm_id: 'a' });
     await vi.advanceTimersByTimeAsync(2 * WIDGET_STATE_DELAY_MS);
     expect(writes).not.toHaveBeenCalled();
     next.finishLoad();

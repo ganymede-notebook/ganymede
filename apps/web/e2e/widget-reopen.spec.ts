@@ -189,6 +189,28 @@ test('a widget with no state and no kernel says so, and Run cell brings it back'
   await expect(button(page, 0)).toBeVisible({ timeout: 60_000 });
 });
 
+test('a second window’s newer value isn’t replaced by the first’s older one', async ({
+  page,
+  context,
+}) => {
+  const other = CODE.replace(/counter/g, 'second').replace('count: 0', 'other: 0');
+  writeFileSync(join(ROOT_DIR, FILE), notebook([cell(), { ...cell(), id: 'w2', source: other }]));
+  await makeWidget(page);
+  await expect.poll(savedCount).toBe(1);
+
+  const window2 = await context.newPage();
+  await openWithToken(window2);
+  await openNotebook(window2, FILE);
+  await button(window2, 1).click({ timeout: 60_000 });
+  await expect.poll(savedCount).toBe(2);
+
+  // The first window makes another widget, so it writes the state.
+  await page.locator('.jp-CodeCell .cm-content').last().click();
+  await page.keyboard.press('Shift+Enter');
+  await expect.poll(file, { timeout: 30_000 }).toContain('"other": 0');
+  expect(savedCount()).toBe(2);
+});
+
 test('a change the kernel makes while its socket is down is written once it rejoins', async ({
   page,
 }) => {

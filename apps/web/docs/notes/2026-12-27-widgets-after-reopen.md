@@ -23,6 +23,10 @@ Things that are easy to get wrong:
 - The live state holds only the models with a comm. Writing it automatically
   would have dropped other cells' saved state after a restart, so a write
   keeps the saved entries that the outputs still show.
+- cdp-kernel doesn't tell one window what another changed, so a window's live
+  state can be older than the file's. A write takes only the widgets that
+  changed here since the last one (or that the first restore found different
+  from the file) and leaves the file's entry for the rest.
 - A restart keeps the kernel's manager and marks every comm dead, which
   empties the live state. The pending write goes in `disconnect()`, before
   that.
@@ -36,6 +40,6 @@ Things that are easy to get wrong:
   join has ended.
 
 `e2e/widget-reopen.spec.ts` covers close and reopen, reload with and without
-the kernel, the Run cell button, a change made while the kernel's socket is
+the kernel, the Run cell button, two windows on one notebook, a change made while the kernel's socket is
 down, a restart under a widget that never rests, and that opening alone leaves
 the file's bytes unchanged.
