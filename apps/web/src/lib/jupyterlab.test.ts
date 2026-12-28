@@ -424,6 +424,7 @@ describe('Tab and Shift+Tab with no kernel', () => {
 
   it.each([
     ['had died', () => (next.status = 'dead')],
+    ['rejects its info', () => (next = booting(Promise.reject(new Error('no reply'))))],
     [
       'dies while booting',
       () =>
