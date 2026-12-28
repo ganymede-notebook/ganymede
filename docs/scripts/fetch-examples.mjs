@@ -131,6 +131,20 @@ const attr = (s) =>
 
 const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/**
+ * SVG as a file needs it. An SVG saved from an HTML DOM, as Observable
+ * Plot's is, has no namespace, and an <img> doesn't draw it without one. A
+ * quoted attribute may hold a `>`. Like standalone_svg in crates/ganymede-nbformat/src/html.rs.
+ */
+function standaloneSvg(svg) {
+  return svg.replace(/<svg(?:"[^"]*"|'[^']*'|[^>"'])*/, (tag) => {
+    let add = "";
+    if (!/\sxmlns\s*=/.test(tag)) add += ' xmlns="http://www.w3.org/2000/svg"';
+    if (!/\sxmlns:xlink\s*=/.test(tag) && svg.includes("xlink:")) add += ' xmlns:xlink="http://www.w3.org/1999/xlink"';
+    return `<svg${add}${tag.slice("<svg".length)}`;
+  });
+}
+
 const viewMime = "application/vnd.jupyter.widget-view+json";
 
 /** The widget models a notebook saved with its state, by model id. */
@@ -199,7 +213,7 @@ export function output(o, slug, files, widgets = {}) {
   for (const [mime, ext] of [["image/svg+xml", "svg"], ["image/png", "png"], ["image/jpeg", "jpg"]]) {
     if (!data[mime]) continue;
     const name = `images/${slug}-${files.size + 1}.${ext}`;
-    files.set(name, ext === "svg" ? text(data[mime]) : Buffer.from(text(data[mime]).replace(/\s/g, ""), "base64"));
+    files.set(name, ext === "svg" ? standaloneSvg(text(data[mime])) : Buffer.from(text(data[mime]).replace(/\s/g, ""), "base64"));
     return `<p class="nb-output"><img src="./${name}" alt="Output of the cell above (${mime})"></p>`;
   }
   if (data["text/html"]) {

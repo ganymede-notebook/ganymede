@@ -43,6 +43,7 @@ test("outputs", () => {
   assert.match(markdown, /```text\na\n```/);
   assert.match(markdown, /```text\nE: v\n```/);
   assert.deepEqual([...files.keys()], ["images/02-b-1.svg", "images/02-b-2.png"]);
+  assert.equal(files.get("images/02-b-1.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   assert.equal(files.get("images/02-b-2.png").toString(), "hi");
   assert.match(markdown, /<img src="\.\/images\/02-b-1\.svg"/);
   assert.match(markdown, /<div class="nb-output" v-pre>\n<b>1<\/b>\n<i>2<\/i>\n<\/div>/);
@@ -51,6 +52,24 @@ test("outputs", () => {
   assert.match(markdown, /<div class="nb-output" v-pre><pre>a&#10;&#10;b<\/pre><\/div>/);
   assert.match(markdown, /::: info Widget/);
   assert.match(markdown, /````text\n```\n````/);
+});
+
+test("an SVG file has the namespaces an <img> needs", () => {
+  const file = (svg) => {
+    const files = new Map();
+    output({ output_type: "display_data", data: { "image/svg+xml": svg } }, "p", files);
+    return files.get("images/p-1.svg");
+  };
+  const ns = 'xmlns="http://www.w3.org/2000/svg"';
+  const xlink = 'xmlns:xlink="http://www.w3.org/1999/xlink"';
+  // Only the root gets one.
+  assert.equal(file('<svg width="1"><svg></svg></svg>'), `<svg ${ns} width="1"><svg></svg></svg>`);
+  assert.equal(file('<?xml version="1.0"?>\n<svg\n width="1"/>'), `<?xml version="1.0"?>\n<svg ${ns}\n width="1"/>`);
+  assert.equal(file('<svg><use xlink:href="#a"/></svg>'), `<svg ${ns} ${xlink}><use xlink:href="#a"/></svg>`);
+  assert.equal(file(`<svg ${xlink}><use xlink:href="#a"/></svg>`), `<svg ${ns} ${xlink}><use xlink:href="#a"/></svg>`);
+  // One that has them stays as it is.
+  for (const svg of [`<svg ${ns}/>`, `<svg\n${ns} ${xlink}><use xlink:href="#a"/></svg>`,
+    `<svg aria-label="a > b" ${ns}/>`, `<svg aria-label='a > b' ${ns}/>`]) assert.equal(file(svg), svg);
 });
 
 test("only HTML that can't run anything leaves the frame", () => {
