@@ -71,6 +71,8 @@ test("a TeX output renders as MathML, on one line", () => {
   assert.equal(inline.match(/<math /g).length, 2);
   assert.ok(!/display="block"|<b>|\n/.test(inline));
   assert.throws(() => show("$$\\frac{a$$"), /KaTeX/);
+  assert.match(show("price \\$5 and \\$10"), />price \$5 and \$10<\/div>$/);
+  assert.match(show("$\\$5$ or $$\\$6$$"), /<mi[^>]*>\$<\/mi><mn>5<\/mn>.* or .*display="block".*<mi[^>]*>\$<\/mi><mn>6<\/mn>/);
 });
 
 test("titleOf", () => {

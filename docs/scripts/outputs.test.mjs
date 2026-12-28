@@ -1,9 +1,12 @@
 // Pages in docs/ that show what their examples gave (.vitepress/outputs.ts, #1448).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { outputsPlugin } from "../.vitepress/outputs.ts";
+import config from "../.vitepress/config.mts";
+import { outputsPlugin, pageWithOutputs } from "../.vitepress/outputs.ts";
 
 const docs = fileURLToPath(new URL("../", import.meta.url)).replace(/\/$/, "");
 const page = `${docs}/python-client.md`;
@@ -19,6 +22,22 @@ test("the Python client page shows what its cells gave", () => {
   assert.ok(!/^```python cell|^<!-- notebook:/m.test(out));
   assert.match(out, /^```text\nweekday_drop = -0\.19\n/m);
   assert.match(out, /<caption>Crossings<\/caption>/);
+});
+
+// Without the plugin the site still builds, and shows no outputs.
+test("the site's config runs the plugin, before VitePress reads the page", () => {
+  const plugin = config.vite.plugins.find((p) => p.name === "ganymede:outputs");
+  assert.equal(plugin?.enforce, "pre");
+  assert.match(plugin.transform.call({ addWatchFile() {} }, readFileSync(page, "utf8"), page), /<caption>Crossings<\/caption>/);
+});
+
+test("an image output is refused, as nothing would write its file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "outputs-"));
+  const outputs = [{ output_type: "display_data", metadata: {}, data: { "image/png": "iVBORw0KGgo=" } }];
+  writeFileSync(join(dir, "x.ipynb"), JSON.stringify({ metadata: {}, cells: [{ cell_type: "code", metadata: {}, source: "plot()", outputs }] }));
+  const markdown = "<!-- notebook: x.ipynb -->\n\n# X\n\n```python cell\nplot()\n```\n";
+  assert.throws(() => pageWithOutputs(markdown, join(dir, "x.md")), /can't show an image output yet/);
+  rmSync(dir, { recursive: true });
 });
 
 test("a changed example fails until it is run again", () => {

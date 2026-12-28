@@ -15,5 +15,7 @@ The Python client page and the in-app Python page show the output of their
   anywidgets.
 - The device docs show calls that open a dialog or return a value. None leaves
   a widget or a formatted output in the cell.
+- The build passes without the plugin and shows no outputs, so a test reads the
+  site's config. The Markdown copies for agents get the outputs too.
 - TeX outputs are now drawn as math on the site, as MathML that KaTeX writes
   when the docs are built. cdp-kernel's docs do the same (cdp-kernel#638).

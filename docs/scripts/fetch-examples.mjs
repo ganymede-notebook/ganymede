@@ -33,16 +33,20 @@ const repo = "ganymede-notebook/ganymede";
  * A `text/latex` output as MathML, which browsers draw with no script or
  * stylesheet, as cdp-kernel's docs do (its docs/.vitepress/notebook.ts):
  * each $$...$$ is display math, each $...$ inline math, and the text around
- * them stays text. TeX that KaTeX can't read fails the build.
+ * them stays text, where \$ is a dollar sign. TeX that KaTeX can't read
+ * fails the build.
  */
 function mathHTML(latex) {
-  // split() with two groups gives text, display, inline, text, and so on.
-  const parts = latex.trim().split(/\$\$([\s\S]+?)\$\$|\$([^$]+?)\$/);
+  // split() with two groups gives text, display, inline, text, and so on. A
+  // backslash takes the next character with it, so \$ ends no math; outside
+  // math it matches alone, with both groups undefined.
+  const parts = latex.trim().split(/\\\$|\$\$((?:\\[\s\S]|[^\\])+?)\$\$|\$((?:\\[\s\S]|[^$\\])+?)\$/);
   let out = "";
   for (let i = 0; i < parts.length; i += 3) {
     out += escapeHtml(parts[i]);
     const tex = parts[i + 1] ?? parts[i + 2];
     if (tex !== undefined) out += katex.renderToString(tex, { displayMode: parts[i + 1] !== undefined, output: "mathml" });
+    else if (i + 1 < parts.length) out += "$";
   }
   // On one line: a blank line would end the HTML block.
   return `<div class="nb-output nb-math" v-pre>${out.replace(/\n/g, "&#10;")}</div>`;

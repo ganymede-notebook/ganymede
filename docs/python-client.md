@@ -63,7 +63,7 @@ days = params.get("days", 30)
 print(counter, days)
 ```
 
-With no parameters it prints `Fremont 30`.
+That is with no parameters.
 `ganymede execute report.ipynb -p counter="2nd Ave" -p days=7` prints:
 
 ```text
