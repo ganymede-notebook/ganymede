@@ -1,24 +1,38 @@
 name: Web WebKit e2e
 
-# Nightly + manual WebKit E2E run on macOS covering Desktop Safari, iPad, and
-# iPhone viewports (#918). Kept off PR CI so macOS runners stay focused on the
-# native app builds. Moved here from ganymede-ui (#1191): the server is this
+# Nightly + manual WebKit E2E run covering Desktop Safari, iPad, and iPhone
+# viewports (#918). On Linux, so it takes no macOS runner from the native app
+# builds, of which GitHub runs five at a time (#1398). Playwright's WebKit is
+# the same engine there, but not Apple's port (fonts, media, scrolling,
+# downloads), so it also runs on macOS once a week, or by hand with
+# `runner: macos-latest`. Moved here from ganymede-ui (#1191): the server is this
 # tree's ganymede CLI, the cdp-kernel version is apps.yml's web-e2e pin.
 on:
   schedule:
     - cron: '17 9 * * *'
+    # The weekly macOS run: runs-on below compares this string.
+    - cron: '47 9 * * 0'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Where to run WebKit
+        required: true
+        default: ubuntu-latest
+        type: choice
+        options:
+          - ubuntu-latest
+          - macos-latest
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.schedule || inputs.runner }}
   cancel-in-progress: false
 
 jobs:
   web-e2e-webkit:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || (github.event.schedule == '47 9 * * 0' && 'macos-latest' || 'ubuntu-latest') }}
     timeout-minutes: 75
     defaults:
       run:
@@ -56,20 +70,27 @@ jobs:
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/Library/Caches/ms-playwright
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-webkit
-      - run: npx playwright install webkit
+      # Best effort for the system libraries on Linux, as in apps.yml (#499).
+      - run: |
+          npx playwright install webkit
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            timeout 5m npx playwright install-deps webkit || { sudo pkill -x apt-get || true; echo "::warning::apt failed; using the runner image's libraries"; }
+          fi
       # History: #1198 set a 30 min global timeout in Dec 2026, from an
       # estimated ~21 min run (200 tests). By 2026-12-16 the suite had 259
       # tests, the nightly took 29.1 min, and dispatched runs stopped at
       # 30 min with tests left (#1437), so the budget went to 60 min.
-      # Measured whole runs of the suite step since then: 47.4 min for the
+      # Measured whole runs of the suite step on macOS since then: 47.4 min for the
       # first (dispatched, 49717858401, 2026-12-16), 36-40 min for the
       # 2026-12-16 to 12-18 nightlies and a dispatched run (#1440). The
       # slowest leaves ~13 min of the 60; the slow end is the Pyodide
       # interrupt specs. If runs pass ~50 min, split the Pyodide specs into
       # their own job rather than raising the budget again. The job limit
-      # is 15 min above it: setup (~1.5 min measured) plus the network
+      # is 15 min above it: setup (~1.5 min measured on macOS) plus the network
       # step below (its own server start and two tests with a 180 s timeout,
       # each twice with the CI retry; its global timeout stops it at 10 min),
       # with ~3 min to spare (#1432, #1335).

@@ -596,6 +596,23 @@ const fromEnd = (page: Page) =>
 
 const scrollTop = (page: Page) =>
   page.evaluate(() => document.querySelector('.journal-scroll')!.scrollTop);
+/** `scrollTop` once it has kept one value for 10 frames. */
+const settledScrollTop = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>(resolve => {
+        const scroller = document.querySelector('.journal-scroll')!;
+        let last = scroller.scrollTop;
+        let still = 0;
+        const frame = () => {
+          still = scroller.scrollTop === last ? still + 1 : 0;
+          last = scroller.scrollTop;
+          if (still === 10) resolve(last);
+          else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }),
+  );
 
 /**
  * Wait until the journal's content stops changing height: framed outputs
@@ -715,7 +732,8 @@ test('keeps the end in view while following, and says what is new once paused (#
     await page.locator('.journal-scroll').hover();
     await page.mouse.wheel(0, -1500);
     await expect.poll(() => fromEnd(page)).toBeGreaterThan(500);
-    const held = await scrollTop(page);
+    // WebKit on Linux animates a wheel scroll, so the place is where it stops.
+    const held = await settledScrollTop(page);
     await other.note('Third note from elsewhere');
     await other.note('Fourth note from elsewhere');
     const count = journal.getByRole('button', { name: '2 new · Follow live' });

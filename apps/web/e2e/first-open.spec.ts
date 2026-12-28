@@ -5,7 +5,15 @@
 // server, only the production build.
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { openConnectSheet, outputs, screenshot, tabTo, tryButton, waitForReady } from './helpers';
+import {
+  downloadName,
+  openConnectSheet,
+  outputs,
+  screenshot,
+  tabTo,
+  tryButton,
+  waitForReady,
+} from './helpers';
 
 const RESULT = 'Ganymede is the largest moon in the solar system.';
 const NOTE = 'Saved in this browser. Download a copy to keep it elsewhere.';
@@ -83,7 +91,7 @@ test.describe('on a desktop', () => {
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'Download a Copy' }).click(),
     ]);
-    expect(download.suggestedFilename()).toBe(`${SAMPLE}.ipynb`);
+    expect(download.suggestedFilename()).toBe(downloadName(page, `${SAMPLE}.ipynb`));
     const nb = JSON.parse(readFileSync((await download.path())!, 'utf8'));
     expect(nb.nbformat).toBe(4);
     expect(nb.cells[0].cell_type).toBe('code');

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { FIXTURE } from './env';
-import { openNotebook, openWithToken, toolbarMenu } from './helpers';
+import { downloadName, openNotebook, openWithToken, toolbarMenu } from './helpers';
 
 test('downloads the open notebook', async ({ page }) => {
   await openWithToken(page);
@@ -12,7 +12,7 @@ test('downloads the open notebook', async ({ page }) => {
     page.waitForEvent('download'),
     toolbarMenu(page, 'Share', 'Download Notebook'),
   ]);
-  expect(download.suggestedFilename()).toBe(FIXTURE);
+  expect(download.suggestedFilename()).toBe(downloadName(page, FIXTURE));
   const notebook = JSON.parse(readFileSync(await download.path(), 'utf8'));
   expect(notebook.nbformat).toBe(4);
   expect(notebook.cells.length).toBeGreaterThan(0);

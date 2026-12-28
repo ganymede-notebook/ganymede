@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { FIXTURE } from './env';
-import { openNotebook, openWithToken, screenshot, toolbarMenu } from './helpers';
+import { downloadName, openNotebook, openWithToken, screenshot, toolbarMenu } from './helpers';
 
 for (const [label, extension, text] of [
   ['Export as Script', /\.(ts|js|txt)$/, 'const moons'],
@@ -22,7 +22,7 @@ for (const [label, extension, text] of [
       palette.getByRole('option', { name: new RegExp(label) }).click(),
     ]);
     expect(download.suggestedFilename()).toMatch(extension);
-    expect(download.suggestedFilename()).toContain('Galilean moons');
+    expect(download.suggestedFilename()).toContain(downloadName(page, 'Galilean moons'));
     if (!download.suggestedFilename().endsWith('.zip')) {
       expect(readFileSync(await download.path(), 'utf8')).toContain(text);
     }
