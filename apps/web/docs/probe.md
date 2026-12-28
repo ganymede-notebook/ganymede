@@ -2,10 +2,6 @@
 
 # Explore and document an API
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `probe` is a small TypeScript package for working out how an HTTP API
 behaves, and for keeping what you found in a notebook. It shows:
 

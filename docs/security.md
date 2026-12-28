@@ -87,9 +87,6 @@ only the `ganymede` binary hands the server a way to ask.
   that of `.virtual_documents/` (`virtualDocumentsUri`). It needs the
   same authentication as the JupyterLab page, whose config already has
   both, so it tells no one anything new.
-
-  > **Unreleased.** The two URIs in `/lsp/status` are available only from
-  > a build of `main` (HEAD), not in the latest release.
 - Treat the URL with the token like a password. Anyone who sees it (a
   shared terminal, a screenshot, shell history) can run code as you. A
   token set with `--token` or in the config file stays valid across
@@ -359,10 +356,6 @@ page you visit could then act with your session.
 
 ## Run records
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 The [run ledger](reference.md#run-ledger) keeps each run's parameters,
 named results, checks and error text in plain text on disk, in
 `ganymede_runs.db` in the Jupyter data dir. The file is readable only by
@@ -420,17 +413,10 @@ app's own pages:
   records](#run-records), are on the allowlist: a page that may call the
   mount already runs notebooks and reads files on that machine.
 
-  > [!NOTE]
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
-
 - `lsp/status` and `lsp/ws/{name}`, the machine's [language
   servers](frontends.md#language-servers), are on the allowlist: a
   server's command comes only from the machine's config file, and a page
   that may call the mount can already run code on that machine.
-
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
 
 - The page's `Cookie`, token, `Origin`, `Referer` and `_xsrf` are removed
   before forwarding, so no local credential reaches the machine (and its
@@ -463,10 +449,6 @@ requests carry the cookies and no `Authorization` header, no redirect is
 followed. Of an error the other server answers, only a JSON body's
 `message` is repeated, with the password and cookies taken out of it. A
 password it refuses is not sent again while the server runs.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 The machine's token is held by the server and is never given to the page.
 A page the machine serves can run only in the sandbox; it can't act as the

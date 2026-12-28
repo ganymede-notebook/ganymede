@@ -19,7 +19,7 @@
 # version what CI tests.
 
 ARG GANYMEDE_SOURCE=release
-ARG CDP_KERNEL_VERSION=0.21.0
+ARG CDP_KERNEL_VERSION=0.22.0
 
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 

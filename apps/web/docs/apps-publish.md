@@ -47,11 +47,6 @@ under `runs/` (Ganymede 0.10 or later). Stop (or Esc) ends the run and
 its kernel. It needs a Ganymede server, 0.8 or later; a Jupyter server
 has no such run.
 
-> [!NOTE]
-> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
-> own kernel is available only from a build of `main` (HEAD). In the
-> latest release, write `jupyter`: `jupyter.params` and `jupyter.result`.
-
 ## Exporting a notebook
 
 **Export As › Markdown** and **Script** (File menu and the toolbar's

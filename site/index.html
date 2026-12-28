@@ -262,9 +262,7 @@ ganymede lab</code></pre>
 cargo install --git https://github.com/ganymede-notebook/ganymede ganymede-cli
 ganymede kernelspec list</code></pre>
       <pre data-panel="docker" hidden><code><span class="c"># JupyterLab and cdp-kernel</span>
-docker run --rm -p 8888:8888 ghcr.io/tlockney/ganymede</code></pre>
-      <!-- **Unreleased.** The next release publishes the image as
-           ghcr.io/ganymede-notebook/ganymede: change the address above. -->
+docker run --rm -p 8888:8888 ghcr.io/ganymede-notebook/ganymede</code></pre>
       <p class="platforms">One binary for <code>jupyter server</code>, <code>execute</code>,
         <code>kernel</code> and <code>kernelspec</code>. Linux and macOS are tested end to end;
         Windows binaries are built but not tested. It also builds as a library to embed.

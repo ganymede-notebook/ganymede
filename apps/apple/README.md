@@ -64,10 +64,6 @@ it. The iPad and iPhone app is built from the same sources as the Mac's
 
 ## Notebooks opened from Files and Mail
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 The iPad and iPhone app declares `org.jupyter.ipynb` as its owner, so a
 tap on an `.ipynb` file in Files opens it. To take notebooks over from
 another app, hold one in Files, tap **Get Info**, and pick Ganymede under

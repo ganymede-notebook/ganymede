@@ -99,11 +99,6 @@ Publishing the package separately is deferred (ganymede-ui#567).
   `WKScriptMessageHandlerWithReply` named `device`, and a second one,
   `deviceRemote`, limited to the remote subset (`Remote.swift`).
 
-> [!NOTE]
-> **Unreleased.** `ganymede.device()`, `/remote-preload` and
-> `device.available` are available only from a build of `main` (HEAD),
-> not in the latest release.
-
 ## Using it in a page
 
 ```js

@@ -57,9 +57,6 @@ covers problems with the install itself.
   `ganymede.host()`
   ([Python](https://ganymede-notebook.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
 
-  > **Unreleased.** `ganymede.host()` is available only from a build of
-  > `main` (HEAD), not in the latest release.
-
 - The **debugger** (`debug_request` on the control channel) is passed
   through to the kernel untouched. A conformance test stops at a
   breakpoint on kernels that announce one, but JupyterLab's debugger
@@ -70,9 +67,6 @@ covers problems with the install itself.
   and so on) are for TypeScript cells in the apps
   ([ganymede-notebook/ganymede#1325](https://github.com/ganymede-notebook/ganymede/issues/1325),
   on the parked list).
-
-  > **Unreleased.** The device API for Python is available only from a build
-  > of `main` (HEAD), not in the latest release.
 
 ## Notebooks
 
