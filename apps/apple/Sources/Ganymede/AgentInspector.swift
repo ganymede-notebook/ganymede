@@ -587,7 +587,6 @@ struct AgentInspectorView: View {
                     // Not fixed: the mode's label truncates when it must.
                     modeMenu(snapshot)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        .clipped()
                     newButton
                     agentSettingsButton
                 }
