@@ -273,6 +273,13 @@ first.
   it, so the keyboard stays down (with a hardware keyboard, Return edits
   the cell).
 
+- **Hardware keyboard:** After a tap on a cell, the notebook's
+  command-mode keys work on the iPhone (`A`, `B`, `X`, `J`, `K`, `H` and
+  `?` among them), and `⌘.` is `Esc`. While a cell is edited, keys type.
+
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release.
+
 Terminals and text files cover the screen.
 
 ## On both
@@ -359,8 +366,9 @@ Terminals and text files cover the screen.
   key closes it. It is a menu key, so it works from a cell's editor too;
   the key you give Keyboard Shortcuts in Settings > Shortcuts moves the
   menu's key. In command mode `H` and `?` open the list as well, and the
-  notebook's other command-mode keys work with a hardware keyboard, also
-  right after a notebook opens, with nothing tapped.
+  notebook's other command-mode keys work with a hardware keyboard, on the
+  iPad also right after a notebook opens, with nothing tapped (for the
+  iPhone, see **Hardware keyboard** above).
 
 - **Terminals**: the terminal button opens a shell on a remote, over SSH
   or on its server's terminals. SSH signs in with an ed25519 key the app

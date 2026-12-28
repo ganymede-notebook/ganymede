@@ -5,6 +5,7 @@ import XCTest
 /// no tap first (#1217), and in command mode, where WebKit gives the page no
 /// keydown and the app hands it the press (#1347). `typeKey` on the simulator
 /// sends hardware keyboard events, as a keyboard attached to an iPad does.
+/// The iPhone's are in `IOSPhoneKeyDeliveryUITests`.
 @MainActor
 final class IOSKeyDeliveryUITests: GanymedeUITestCase {
     /// The page's code cell editors: a cell A or B inserts is a code cell.

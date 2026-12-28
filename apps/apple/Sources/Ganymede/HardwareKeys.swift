@@ -2,13 +2,13 @@ import Foundation
 
 /// A hardware key press as the page's `keydown` would describe it (#1347).
 ///
-/// On the iPad, WebKit gives the page a hardware key only while a text input
-/// session is active, so in command mode (focus on a cell, not in an editor)
-/// the page never sees A, B, M, J, K, `?` or H, nor Shift+Enter. The app does
-/// get the press (`PageWebView.pressesBegan`), and hands it to the page as
-/// this, where `startHardwareKeys` (src/lib/hardware-keys.ts) dispatches it.
-/// Lumino matches keys by `keyCode`, so it carries one; `code` and `key` are
-/// what a browser on a US layout would give.
+/// On the iPad and iPhone, WebKit gives the page a hardware key only while a
+/// text input session is active, so in command mode (focus on a cell, not in
+/// an editor) the page never sees A, B, M, J, K, `?` or H, nor Shift+Enter.
+/// The app does get the press (`PageWebView.pressesBegan`), and hands it to
+/// the page as this, where `startHardwareKeys` (src/lib/hardware-keys.ts)
+/// dispatches it. Lumino matches keys by `keyCode`, so it carries one; `code`
+/// and `key` are what a browser on a US layout would give.
 struct HardwareKey: Equatable {
     let key: String
     let code: String
@@ -23,8 +23,8 @@ struct HardwareKey: Equatable {
     /// for a modifier alone (WebKit already gives the page those), and for
     /// a key without a DOM code here.
     ///
-    /// ⌘. is the iPad's Esc (its keyboards have no Esc key): UIKit gives
-    /// it as `UIKeyInputEscape`, and it goes to the page as Esc.
+    /// ⌘. is Esc (an iPad's keyboards have no Esc key): UIKit gives it as
+    /// `UIKeyInputEscape`, and it goes to the page as Esc.
     init?(usage: Int, characters: String, bare: String, shift: Bool, alt: Bool, ctrl: Bool, meta: Bool) {
         if characters == Self.escapeInput || (meta && bare == Self.escapeInput) {
             self.init(key: "Escape", code: "Escape", keyCode: 27, shift: false, alt: false, ctrl: false, meta: false)
