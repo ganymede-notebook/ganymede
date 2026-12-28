@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createNotebookExtension, RUNS_CODE, type NotebookTarget } from './index';
 import { MAX_TEXT } from './output';
@@ -431,6 +431,12 @@ function realDoc(name: string): URL {
   );
 }
 
+/** cdp-kernel's `jupyter` page, under its name before or after the rename. */
+function realJupyterDoc(): URL {
+  const renamed = realDoc('ganymede-reference.md');
+  return existsSync(renamed) ? renamed : realDoc('jupyter-reference.md');
+}
+
 describe('reference_read across pages', () => {
   const A = (...lines: string[]) => page('a', lines);
   const B = (...lines: string[]) => page('b', lines);
@@ -505,10 +511,7 @@ describe('reference_read across pages', () => {
   });
 
   it('reads host and prompt from the real pages, and lists both widget APIs', async () => {
-    const jupyter = page(
-      'jupyter',
-      readFileSync(realDoc('jupyter-reference.md'), 'utf8').split('\n'),
-    );
+    const jupyter = page('jupyter', readFileSync(realJupyterDoc(), 'utf8').split('\n'));
     const widgets = page(
       'widgets',
       readFileSync(realDoc('widgets-reference.md'), 'utf8').split('\n'),
@@ -570,6 +573,7 @@ describe('reference_read under `jupyter` and `ganymede`', () => {
       `${asked}.tab`,
       `${asked} > ${asked}.table`,
       `${asked} > table`,
+      `${asked.toUpperCase()} > table`,
       'table',
     ])('finds %s', async entry => {
       for (const args of [{ page: 'jupyter', entry }, { entry }]) {
@@ -590,6 +594,28 @@ describe('reference_read under `jupyter` and `ganymede`', () => {
         page('jupyter', [`## \`x ${written}.t(\``]),
       ]);
       expect(text).toContain(`Close matches: x ${written}.t(`);
+    });
+
+    it('needs the parent’s whole name', async () => {
+      for (const name of [written, asked]) {
+        const entry = `${name.slice(0, 4)} > table`;
+        expect((await read({ page: 'jupyter', entry }, pages)).error).toBe(true);
+      }
+    });
+
+    it('takes a parent in any case', async () => {
+      const nested = [
+        page('jupyter', [`## \`${written}.table\``, '', '### `Options`', '', 'All.']),
+      ];
+      const entry = `${asked}.TABLE > Options`;
+      const { text, error } = await read({ page: 'jupyter', entry }, nested);
+      expect(error).toBe(false);
+      expect(text).toContain('All.');
+    });
+
+    it('leaves a longer word that starts with the name alone', async () => {
+      const other = [page('jupyter', [`## \`${written}lab\``, '', 'Another thing.'])];
+      expect((await read({ page: 'jupyter', entry: `${asked}lab` }, other)).error).toBe(true);
     });
 
     it('does not reach `device.` entries', async () => {
@@ -673,10 +699,7 @@ describe('reference_read clipped ## entries', () => {
 });
 
 describe('the real bundled jupyter reference', () => {
-  const doc = new URL(
-    '../../../node_modules/@ganymede-notebook/cdp-kernel/docs/jupyter-reference.md',
-    import.meta.url,
-  );
+  const doc = realJupyterDoc();
   const pkg = new URL(
     '../../../node_modules/@ganymede-notebook/cdp-kernel/package.json',
     import.meta.url,

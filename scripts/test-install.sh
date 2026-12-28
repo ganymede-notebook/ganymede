@@ -159,6 +159,9 @@ old_kernel() { # failing-call expected-calls; leaves the output in $work/out
 }
 old_kernel "" "$add"
 if grep -q "other runtimes too" "$work/out"; then fail "a move with no old kernel: $(cat "$work/out")"; fi
+# A first install that fails doesn't mention other runtimes either.
+old_kernel "^install -g @" "$add"
+if grep -q "other runtimes too" "$work/out"; then fail "other runtimes after a failed first install: $(cat "$work/out")"; fi
 touch "$work/npm/old"
 old_kernel "" "$try
 $remove

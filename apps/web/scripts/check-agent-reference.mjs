@@ -19,7 +19,7 @@ const root = dirname(fileURLToPath(new URL('../package.json', import.meta.url)))
 const distDir = join(root, 'dist');
 const assetsDir = join(distDir, 'assets');
 
-/** A heading from the package's jupyter reference that no other page carries. */
+/** A heading of the package's jupyter reference that no other page carries, under either name. */
 const MARKER_HEADINGS = ['ganymede.broadcast(', 'jupyter.broadcast('];
 
 // The page under either name, preferred first, as reference-docs.ts takes it.
