@@ -176,7 +176,7 @@ test('renders dark/light color schemes and Markdown font choices (system, serif,
 
   const setMarkdownFont = async (choice: 'system' | 'serif' | 'mono') => {
     await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByLabel('Markdown font').selectOption(choice);
+    await page.getByLabel('Markdown font', { exact: true }).selectOption(choice);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
   };
 

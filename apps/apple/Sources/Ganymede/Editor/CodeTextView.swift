@@ -332,7 +332,7 @@ private func makeHighlighter(for textView: Neon.TextView, language: TextLanguage
 
 /// Calls `changed` on the main queue when the code font setting changes,
 /// until the returned observer is released. A change that leaves the code
-/// font alone (the Markdown font, the agent text size) reaches only
+/// font alone (the Markdown font and size, the agent text size) reaches only
 /// observers with `pages`.
 @MainActor
 func observeCodeFont(pages: Bool = false, _ changed: @escaping @MainActor () -> Void) -> CodeFontObserver {
