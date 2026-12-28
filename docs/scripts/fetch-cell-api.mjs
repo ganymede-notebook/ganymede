@@ -182,7 +182,8 @@ export function withOutputs(markdown, nb, slug, files) {
   return onceEach(out.join("\n"));
 }
 
-// Run as a script, not imported by the test.
+// Run as a script, not imported by the test. Not `import.meta.main`, which
+// Node before 22.18 lacks.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const tmp = mkdtempSync(join(tmpdir(), "cell-api-"));
   try {

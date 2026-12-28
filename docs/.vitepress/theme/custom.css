@@ -93,8 +93,7 @@ html,
   scrollbar-color: var(--vp-c-divider) transparent;
 }
 
-/* Math, as MathML: a text/latex output (a block), or $...$ in Markdown (a
-   span in the text). */
+/* Math, as MathML: a text/latex output, or $...$ in Markdown (math.ts). */
 .vp-doc .nb-math {
   font-size: 1.15em;
 }

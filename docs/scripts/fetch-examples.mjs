@@ -12,9 +12,8 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are, and TeX, alone or as $...$ in Markdown, as math. HTML renders in
-// place, its own styles kept to it, or, when it has a script, in a sandboxed
-// iframe. A Plotly figure is drawn in the browser from its saved JSON
+// are, and TeX as math. HTML renders in place, its own styles kept
+// to it, or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so. Only pages
 // whose notebook has a widget's state as of its own cell run theirs: the
@@ -26,13 +25,10 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import katex from "katex";
-import { collectMarkdownCodeSkips, findMathRanges } from "../../apps/web/src/lib/markdown-math.ts";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
 const repo = "ganymede-notebook/ganymede";
-
-const mathml = (tex, displayMode) => katex.renderToString(tex, { displayMode, output: "mathml" });
 
 /**
  * A `text/latex` output as MathML, which browsers draw with no script or
@@ -50,46 +46,11 @@ function mathHTML(latex) {
   for (let i = 0; i < parts.length; i += 3) {
     out += escapeHtml(parts[i]);
     const tex = parts[i + 1] ?? parts[i + 2];
-    if (tex !== undefined) out += mathml(tex, parts[i + 1] !== undefined);
+    if (tex !== undefined) out += katex.renderToString(tex, { displayMode: parts[i + 1] !== undefined, output: "mathml" });
     else if (i + 1 < parts.length) out += "$";
   }
   // On one line: a blank line would end the HTML block.
   return `<div class="nb-output nb-math" v-pre>${out.replace(/\n/g, "&#10;")}</div>`;
-}
-
-/**
- * KaTeX's HTML as inline HTML that Markdown leaves alone. The text between
- * inline tags is still Markdown, so its punctuation (_ * | and the rest) and
- * newlines are written as character references.
- */
-const inert = (html) =>
-  html.replace(/(<[^>]*>|&#?\w+;)|[!-\/:-@[-\x60{-~\n]/g, (c, kept) => kept ?? `&#${c.charCodeAt(0)};`);
-
-// A fenced block at any indentation, in a quote or after a list marker, to its
-// closing fence or else the end. The apps' scanner misses some of these.
-const fenced = /^(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*(`{3,}(?![^\n]*`)|~{3,})[\s\S]*?(?:\n[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))/gm;
-
-// The apps take math in these for math too, but put the source back once the
-// Markdown is rendered: HTML code, and an image's description.
-const notMath = /<(pre|code)\b[\s\S]*?<\/\1>|!\[[^\]\n]*\]/gi;
-
-/**
- * `md` with its math drawn (MathML from KaTeX, as for text/latex), and the
- * rest left as written. The apps' own scanner finds the math outside
- * fences, so prices are told apart from it as they are there. TeX that KaTeX
- * can't read fails the build.
- */
-export function withMath(md) {
-  // Blank, with every character in its place.
-  const prose = md.replace(fenced, (block) => block.replace(/[^\n]/g, " "));
-  const skips = [...collectMarkdownCodeSkips(prose), ...[...prose.matchAll(notMath)].map((m) => ({ from: m.index, to: m.index + m[0].length }))];
-  let out = "";
-  let end = 0;
-  for (const m of findMathRanges(prose, skips, 0, prose.length, { allowLatexDelimiters: true, skipInlineMarkup: true })) {
-    out += `${md.slice(end, m.from)}<span class="nb-math">${inert(mathml(m.tex, m.display))}</span>`;
-    end = m.to;
-  }
-  return out + md.slice(end);
 }
 
 /**
@@ -255,7 +216,7 @@ export function output(o, slug, files, widgets = {}) {
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }
   if (data["text/latex"]) return mathHTML(text(data["text/latex"]));
-  if (data["text/markdown"]) return raw(withMath(text(data["text/markdown"])));
+  if (data["text/markdown"]) return raw(text(data["text/markdown"]));
   if (data["application/json"]) return fence(JSON.stringify(data["application/json"], null, 2), "json");
   if (data["text/plain"]) return fence(plain(text(data["text/plain"])), "text");
   return "";
@@ -278,11 +239,11 @@ export function render(nb, file, intro = appIntro(file)) {
       const title = i === 0 ? src.match(/^# .*\n?/m) : null;
       if (title) {
         const at = title.index + title[0].length;
-        parts.push(raw(withMath(src.slice(0, at))));
+        parts.push(raw(src.slice(0, at)));
         parts.push(intro);
-        if (src.slice(at).trim()) parts.push(raw(withMath(src.slice(at))));
+        if (src.slice(at).trim()) parts.push(raw(src.slice(at)));
       } else {
-        parts.push(raw(withMath(src)));
+        parts.push(raw(src));
       }
     } else if (cell.cell_type === "code") {
       if (src.trim()) parts.push(fence(src, lang));
