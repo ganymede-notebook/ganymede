@@ -867,14 +867,14 @@ impl Collab {
         })
     }
 
-    /// Whether a room in another server owns `path`, so this server can
-    /// only read it.
-    pub(crate) fn owned_elsewhere(&self, path: &str) -> bool {
+    /// Whether this server can only read `path`: a room in another server
+    /// owns it, or this server's room has yet to take it over.
+    pub(crate) fn read_only_here(&self, path: &str) -> bool {
         self.resolve_mount(path).is_some_and(|(mount, rel)| {
             mount
                 .root
                 .as_ref()
-                .is_some_and(|root| self.locks.owned_elsewhere(&root.join(rel)))
+                .is_some_and(|root| self.locks.read_only_here(&root.join(rel)))
         })
     }
 
@@ -3274,7 +3274,7 @@ async fn run_room(
                 // short delay never stretches it.
                 let delay = match empty_since {
                     Some(t)
-                        if lock.is_some()
+                        if matches!(lock, Some(crate::room_lock::Claim::Held(_)))
                             && t.elapsed() >= WANTED_CLEANUP_DELAY
                             && collab.wanted(&d.path, WANT_FRESH) =>
                     {
@@ -3368,25 +3368,28 @@ fn take_lock(
     room_id: &str,
     path: &str,
     room: &mut Room,
-    lock: &mut Option<crate::room_lock::RoomLock>,
+    lock: &mut Option<crate::room_lock::Claim>,
 ) -> bool {
-    use crate::room_lock::Acquire;
+    use crate::room_lock::{Acquire, Claim};
     let was = room.is_read_only();
     let retry = match collab.acquire(path) {
         Acquire::Held(held) => {
-            *lock = Some(held);
+            *lock = Some(Claim::Held(held));
             room.set_read_only(false);
             false
         }
-        Acquire::Elsewhere => {
+        Acquire::Elsewhere(waiting) => {
+            *lock = Some(Claim::Waiting(waiting));
             room.set_read_only(true);
             true
         }
         Acquire::HeldHere => {
+            *lock = None;
             room.set_read_only(false);
             true
         }
         Acquire::Unavailable => {
+            *lock = None;
             room.set_read_only(false);
             // A read-only room keeps trying: the file may be missing for a
             // moment while another program replaces it.
@@ -3416,7 +3419,7 @@ fn relock(
     room_id: &str,
     path: &str,
     room: &mut Room,
-    lock: &mut Option<crate::room_lock::RoomLock>,
+    lock: &mut Option<crate::room_lock::Claim>,
     clients: &HashMap<ConnId, ClientTx>,
 ) -> bool {
     let was_read_only = room.is_read_only();
@@ -3514,7 +3517,7 @@ fn retire(
     collab: &Collab,
     room_id: &str,
     rx: &mut mpsc::UnboundedReceiver<Cmd>,
-    lock: &mut Option<crate::room_lock::RoomLock>,
+    lock: &mut Option<crate::room_lock::Claim>,
 ) -> bool {
     let mut rooms = collab.rooms.lock().expect("rooms");
     if !rx.is_empty() {
@@ -4051,7 +4054,74 @@ mod lock_tests {
         // Now another server finds the file owned.
         let other = Collab::new(FileIds::in_memory(), dir.path().canonicalize().ok())
             .with_room_locks(dir.path().join("locks"));
-        assert!(other.owned_elsewhere("a.ipynb"));
+        assert!(other.read_only_here("a.ipynb"));
+    }
+
+    /// Two servers on `a.ipynb`: the first owns it, and the second has two
+    /// rooms, under two file ids, both read-only.
+    struct TwoWaiting {
+        dir: tempfile::TempDir,
+        owners: Option<crate::room_lock::RoomLock>,
+        collab: Collab,
+        rooms: [(Room, Option<crate::room_lock::Claim>); 2],
+    }
+
+    impl TwoWaiting {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("a.ipynb"), "{}").unwrap();
+            let [owner, collab] = [(); 2].map(|()| {
+                Collab::new(FileIds::in_memory(), dir.path().canonicalize().ok())
+                    .with_room_locks(dir.path().join("locks"))
+            });
+            let crate::room_lock::Acquire::Held(owners) = owner.acquire("a.ipynb") else {
+                panic!("the first server owns it")
+            };
+            let mut two = TwoWaiting {
+                dir,
+                owners: Some(owners),
+                collab,
+                rooms: [(); 2].map(|()| (Room::transient(), None)),
+            };
+            assert!(two.retry(0) && two.retry(1));
+            assert!(two.rooms.iter().all(|(room, _)| room.is_read_only()));
+            two
+        }
+
+        fn retry(&mut self, i: usize) -> bool {
+            let (room, lock) = &mut self.rooms[i];
+            take_lock(&self.collab, "r", "a.ipynb", room, lock)
+        }
+    }
+
+    /// One of two waiting rooms takes the lock: the other undoes edits until
+    /// its own retry, so the file isn't writable before that (#1406).
+    #[test]
+    fn a_file_is_read_only_while_a_second_room_here_still_waits() {
+        let mut two = TwoWaiting::new();
+        drop(two.owners.take());
+        assert!(!two.retry(0), "the first room has the lock");
+        assert!(two.rooms[1].0.is_read_only());
+        assert!(two.collab.read_only_here("a.ipynb"));
+        // The second finds it held here, and is writable without it.
+        assert!(two.retry(1));
+        assert!(!two.rooms[1].0.is_read_only());
+        assert!(!two.collab.read_only_here("a.ipynb"));
+    }
+
+    /// A waiting room that finds the file missing turns writable, so it no
+    /// longer counts as read-only once the file is back (#1406).
+    #[test]
+    fn a_waiting_room_whose_file_goes_missing_stops_waiting() {
+        let mut two = TwoWaiting::new();
+        drop(two.owners.take());
+        let nb = two.dir.path().join("a.ipynb");
+        std::fs::remove_file(&nb).unwrap();
+        two.retry(0);
+        two.retry(1);
+        assert!(two.rooms.iter().all(|(room, _)| !room.is_read_only()));
+        std::fs::write(&nb, "{}").unwrap();
+        assert!(!two.collab.read_only_here("a.ipynb"));
     }
 
     /// A read-only room that turns writable checks its stamp as a room
@@ -4221,7 +4291,7 @@ mod lock_tests {
         };
         let (tx, mut rx) = mpsc::unbounded_channel();
         collab.rooms.lock().unwrap().insert("r".into(), tx);
-        let mut lock = Some(held);
+        let mut lock = Some(crate::room_lock::Claim::Held(held));
         assert!(retire(&collab, "r", &mut rx, &mut lock));
         assert!(lock.is_none());
 
@@ -6024,6 +6094,25 @@ mod recovery_tests {
         );
         assert_eq!(p.owner.open_rooms(), 0, "the owner's room retired early");
         assert!(p.marks().is_empty(), "the mark outlived the wait");
+    }
+
+    /// The owner has let go, but the waiter's room undoes edits until its
+    /// next retry takes the lock: the contents API must not call the file
+    /// writable before that, or what a person types is lost (#1406).
+    #[tokio::test(start_paused = true)]
+    async fn a_file_is_not_writable_before_its_waiting_room_is() {
+        let p = Pair::new();
+        let crate::room_lock::Acquire::Held(owners) = p.owner.acquire("a.ipynb") else {
+            panic!("the owner has the lock")
+        };
+        let (wid, _wtx, _w) = Pair::join(&p.waiter, &p.waiter_contents, 2).await;
+        assert!(p.waiter.read_only_here("a.ipynb"));
+        drop(owners);
+        // No time has passed, so the room hasn't tried again.
+        assert!(Pair::read_only(&p.waiter, &p.waiter_contents, &wid).await);
+        assert!(p.waiter.read_only_here("a.ipynb"));
+        assert!(p.writable_within(&wid, 4).await);
+        assert!(!p.waiter.read_only_here("a.ipynb"));
     }
 
     /// Nobody waits: the owner's empty room keeps the lock past the short

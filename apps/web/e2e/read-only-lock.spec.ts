@@ -3,7 +3,7 @@
 // first server lets go: when it stops, or when its page closes the notebook.
 // A second `ganymede serve` runs on the same folder.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -244,6 +244,11 @@ test('when the page that owns the notebook closes it, the other becomes editable
   await reader.keyboard.press('ControlOrMeta+End');
   await reader.keyboard.type('\n"editable after close"');
   await expect(firstCode(reader)).toContainText('editable after close');
+  // A room that is still read-only shows the text, then undoes it, so only
+  // the file says the edit was kept (#1406).
+  await expect
+    .poll(() => readFileSync(join(ROOT_DIR, FILE), 'utf8'))
+    .toContain('editable after close');
 });
 
 test('the order reversed: opened on the second server first, the first server shows it read-only', async ({
