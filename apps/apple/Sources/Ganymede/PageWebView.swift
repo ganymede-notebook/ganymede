@@ -2,15 +2,16 @@
 import UIKit
 import WebKit
 
-/// The page's web view on the iPhone and iPad. On the iPad it hands the page
-/// the hardware keys WebKit doesn't (#1347), and takes the keyboard when a
-/// notebook opens with nothing else holding it (#1217). On the iPhone it does
-/// neither (#1457); there it hides the system's form bar while a cell is edited
+/// The page's web view on the iPhone and iPad. It hands the page the hardware
+/// keys WebKit doesn't (#1347, ganymede#1273). On the iPad it also takes the
+/// keyboard when a notebook opens with nothing else holding it (#1217); the
+/// iPhone's doesn't, so the keys work there after a tap on a cell. On the
+/// iPhone it hides the system's form bar while a cell is edited
 /// (`hidesFormBar`, ganymede#1241).
 final class PageWebView: WKWebView {
-    /// The iPad's: whether it hands the page hardware presses
-    /// (`pressesBegan`) and takes the keyboard on its own
-    /// (`claimKeyboardIfFree`).
+    /// The iPad's: whether it takes the keyboard on its own
+    /// (`claimKeyboardIfFree`). Handing the page hardware presses
+    /// (`takesPresses`) doesn't depend on it.
     var claimsKeyboard = false
 
     /// Whether its iPad tab is the selected one (`PageModel.tabSelected`,
@@ -62,14 +63,22 @@ final class PageWebView: WKWebView {
         return nil
     }
 
+    /// Whether a hardware press that reaches the web view goes to the page:
+    /// not from an unselected iPad tab's or one off screen. The iPhone's page
+    /// is off screen while it waits in the transparent `WebViewStore.parking`
+    /// behind the folder list, where an X typed on the list would cut a cell.
+    var takesPresses: Bool {
+        isSelectedTab && !Self.isOffScreen(self)
+    }
+
     /// Every hardware press that reaches the web view goes to the page as
     /// well (`HardwareKey`, src/lib/hardware-keys.ts). A press gets here
-    /// after UIKit has matched the menus' and scenes' key commands, so ⌥⌘/
-    /// and ⌃⌘Z never do, and WebKit's content view passes on what it doesn't
-    /// use. The page drops a press it got from WebKit itself or that lands
-    /// in a field, where WebKit's text input session has it.
+    /// after UIKit has matched the menus' and scenes' key commands, so the
+    /// iPad menus' ⌥⌘/ and ⌃⌘Z never do. WebKit's content view passes on what
+    /// it doesn't use. The page drops a press it got from WebKit itself or
+    /// that lands in a field, where WebKit's text input session has it.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        for press in presses where claimsKeyboard && isSelectedTab && !Self.isOffScreen(self) {
+        for press in presses where takesPresses {
             guard let key = press.key, let forwarded = Self.hardwareKey(key) else { continue }
             callAsyncJavaScript(
                 "window.__ganymedeHardwareKey && window.__ganymedeHardwareKey(key)",

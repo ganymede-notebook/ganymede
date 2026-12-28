@@ -1,5 +1,5 @@
 /**
- * Hardware keys the iPad app hands the page (#1347).
+ * Hardware keys the iPad and iPhone app hands the page (#1347, ganymede#1273).
  *
  * WebKit on iOS gives the page a hardware key only while a text input session
  * is active, so in command mode (focus on a cell, not in an editor) the
