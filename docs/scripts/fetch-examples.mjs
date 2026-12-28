@@ -12,7 +12,7 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are. HTML renders in place, in a shadow root when it has its own styles,
+// are, and TeX as math. HTML renders in place, in a shadow root when it has its own styles,
 // or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so. Only pages
@@ -23,10 +23,30 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import katex from "katex";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
 const repo = "ganymede-notebook/ganymede";
+
+/**
+ * A `text/latex` output as MathML, which browsers draw with no script or
+ * stylesheet, as cdp-kernel's docs do (its docs/.vitepress/notebook.ts):
+ * each $$...$$ is display math, each $...$ inline math, and the text around
+ * them stays text. TeX that KaTeX can't read fails the build.
+ */
+function mathHTML(latex) {
+  // split() with two groups gives text, display, inline, text, and so on.
+  const parts = latex.trim().split(/\$\$([\s\S]+?)\$\$|\$([^$]+?)\$/);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 3) {
+    out += escapeHtml(parts[i]);
+    const tex = parts[i + 1] ?? parts[i + 2];
+    if (tex !== undefined) out += katex.renderToString(tex, { displayMode: parts[i + 1] !== undefined, output: "mathml" });
+  }
+  // On one line: a blank line would end the HTML block.
+  return `<div class="nb-output nb-math" v-pre>${out.replace(/\n/g, "&#10;")}</div>`;
+}
 
 /**
  * Whether `html` could run a script, load a document or leave the page. A
@@ -162,6 +182,7 @@ export function output(o, slug, files, widgets = {}) {
     // A blank line would end the HTML block and turn the rest into Markdown.
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }
+  if (data["text/latex"]) return mathHTML(text(data["text/latex"]));
   if (data["text/markdown"]) return raw(text(data["text/markdown"]));
   if (data["application/json"]) return fence(JSON.stringify(data["application/json"], null, 2), "json");
   if (data["text/plain"]) return fence(plain(text(data["text/plain"])), "text");

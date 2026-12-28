@@ -399,8 +399,10 @@ The pages under `/docs/ganymede-ui/` are the apps' docs,
 path is the one they had while the apps lived in ganymede-ui, so published
 links keep working. A guide that names a notebook in a comment on its first
 line shows what each of its `ts cell` examples gave: after changing one, run
-`node scripts/examples.mjs --run probe-guide` in `apps/web`. The example notebooks under `/docs/examples/` are
-rendered from `apps/web/examples/` and `examples/journals/` by
+`node scripts/examples.mjs --run probe-guide` in `apps/web`. The Python
+examples marked `python cell`, there and in [The Python client](python-client.md),
+work the same way; [`run-python.py`](scripts/run-python.py) says how to run
+them. The example notebooks under `/docs/examples/` are rendered from `apps/web/examples/` and `examples/journals/` by
 `npm run fetch-examples`.
 
 The pages under `/docs/cell-api/` are the reference pages that

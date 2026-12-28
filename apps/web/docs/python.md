@@ -1,3 +1,4 @@
+<!-- notebook: ../../../docs/notebooks/python.ipynb -->
 # Python (Pyodide)
 
 The Mac, iPad and iPhone apps and the browser web app run Python
@@ -218,15 +219,18 @@ The app comes with the
 [Python client](https://ganymede-notebook.com/docs/python-client), at the
 app's version. It needs no install:
 
-```python
+```python cell
 import ganymede
+import pandas as pd
 
 day = ganymede.params().get("day", "mon")  # the run's parameters, or {}
 ganymede.result("weekday_drop", -0.19)  # a named result
+df = pd.DataFrame({"day": ["Mon", "Tue", "Wed"], "count": [412, 398, 405]})
 ganymede.table(df, title="Crossings")  # a table that sorts and pages
 ```
 
-`df` is a pandas DataFrame, or any other data `table` takes. The client
+`table` also takes a list of dicts, a polars DataFrame and
+[other data](https://ganymede-notebook.com/docs/python-client#tables). The client
 also has `ganymede.host()`
 ([the host API](https://ganymede-notebook.com/docs/python-client#the-host-api))
 and `ganymede.device()`
