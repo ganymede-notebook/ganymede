@@ -139,6 +139,7 @@ grep -q "Installed cdp-kernel 1.2.3" "$work/out" || fail "kernel version: $(cat 
 # when it is there, and only once npm has fetched the new one. The stub's
 # npm logs its calls, keeps the old package in $NPM/old, and fails the
 # calls $NPM_FAIL matches.
+# shellcheck disable=SC2016 # expanded by the stub, not here
 stub "$work/kold" npm '[ "$1" = ls ] || echo "$*" | sed "s|--prefix [^ ]*|--prefix TMP|" >>"$NPM/log"
 [ "$1" != ls ] || { [ -e "$NPM/old" ]; exit; }
 if [ -n "$NPM_FAIL" ] && echo "$*" | grep -q -e "$NPM_FAIL"; then echo "npm broke" >&2; exit 1; fi
