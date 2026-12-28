@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { output, render, slugOf, standaloneSvg, titleOf } from "./fetch-examples.mjs";
+import { output, render, slugOf, titleOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
 
@@ -55,15 +55,21 @@ test("outputs", () => {
 });
 
 test("an SVG file has the namespaces an <img> needs", () => {
+  const file = (svg) => {
+    const files = new Map();
+    output({ output_type: "display_data", data: { "image/svg+xml": svg } }, "p", files);
+    return files.get("images/p-1.svg");
+  };
   const ns = 'xmlns="http://www.w3.org/2000/svg"';
   const xlink = 'xmlns:xlink="http://www.w3.org/1999/xlink"';
   // Only the root gets one.
-  assert.equal(standaloneSvg('<svg width="1"><svg></svg></svg>'), `<svg ${ns} width="1"><svg></svg></svg>`);
-  assert.equal(standaloneSvg('<?xml version="1.0"?>\n<svg\n width="1"/>'), `<?xml version="1.0"?>\n<svg ${ns}\n width="1"/>`);
-  assert.equal(standaloneSvg('<svg><use xlink:href="#a"/></svg>'), `<svg ${ns} ${xlink}><use xlink:href="#a"/></svg>`);
-  assert.equal(standaloneSvg(`<svg ${xlink}><use xlink:href="#a"/></svg>`), `<svg ${ns} ${xlink}><use xlink:href="#a"/></svg>`);
+  assert.equal(file('<svg width="1"><svg></svg></svg>'), `<svg ${ns} width="1"><svg></svg></svg>`);
+  assert.equal(file('<?xml version="1.0"?>\n<svg\n width="1"/>'), `<?xml version="1.0"?>\n<svg ${ns}\n width="1"/>`);
+  assert.equal(file('<svg><use xlink:href="#a"/></svg>'), `<svg ${ns} ${xlink}><use xlink:href="#a"/></svg>`);
+  assert.equal(file(`<svg ${xlink}><use xlink:href="#a"/></svg>`), `<svg ${ns} ${xlink}><use xlink:href="#a"/></svg>`);
   // One that has them stays as it is.
-  for (const svg of [`<svg ${ns}/>`, `<svg\n${ns} ${xlink}><use xlink:href="#a"/></svg>`]) assert.equal(standaloneSvg(svg), svg);
+  for (const svg of [`<svg ${ns}/>`, `<svg\n${ns} ${xlink}><use xlink:href="#a"/></svg>`,
+    `<svg aria-label="a > b" ${ns}/>`, `<svg aria-label='a > b' ${ns}/>`]) assert.equal(file(svg), svg);
 });
 
 test("only HTML that can't run anything leaves the frame", () => {

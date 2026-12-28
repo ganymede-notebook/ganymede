@@ -133,11 +133,11 @@ const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace
 
 /**
  * SVG as a file needs it. An SVG saved from an HTML DOM, as Observable
- * Plot's is, has no namespace, and an <img> doesn't draw it without one. The
- * same as standalone_svg in crates/ganymede-nbformat/src/html.rs.
+ * Plot's is, has no namespace, and an <img> doesn't draw it without one. A
+ * quoted attribute may hold a `>`. Like standalone_svg in crates/ganymede-nbformat/src/html.rs.
  */
-export function standaloneSvg(svg) {
-  return svg.replace(/<svg(?=[\s/>])[^>]*/, (tag) => {
+function standaloneSvg(svg) {
+  return svg.replace(/<svg(?:"[^"]*"|'[^']*'|[^>"'])*/, (tag) => {
     let add = "";
     if (!/\sxmlns\s*=/.test(tag)) add += ' xmlns="http://www.w3.org/2000/svg"';
     if (!/\sxmlns:xlink\s*=/.test(tag) && svg.includes("xlink:")) add += ' xmlns:xlink="http://www.w3.org/1999/xlink"';
