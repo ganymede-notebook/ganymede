@@ -25,7 +25,7 @@ import {
   type DeviceAnswerer,
   type Forward,
   type KernelConnectionLike,
-} from '@tlockney/ganymede-device/frontend';
+} from '@ganymede-notebook/device/frontend';
 import {
   browserForward,
   previewText,
@@ -33,7 +33,7 @@ import {
   type DialogHandler,
   type DialogRequest,
   type DialogResult,
-} from '@tlockney/ganymede-device/browser';
+} from '@ganymede-notebook/device/browser';
 import { type DeviceHost, type DeviceMutes, deviceMutes, mutedMessage } from './device-mute';
 
 // The prompt's text and the date picker's helpers live in the device
@@ -45,7 +45,7 @@ export {
   parseDateInput,
   PREVIEW_LENGTH,
   previewText,
-} from '@tlockney/ganymede-device/browser';
+} from '@ganymede-notebook/device/browser';
 
 export interface AttachDeviceOptions {
   /** Answers nothing: a kernel on another machine gets no `device` of this one. */

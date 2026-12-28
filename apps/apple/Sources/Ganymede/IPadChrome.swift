@@ -32,6 +32,9 @@ struct IPadSidebar: View {
     /// All folders mounted on this device (#465): the app's own `Ganymede`
     /// folder first, followed by each picked folder. Empty for machines.
     var mountedFolders: [FolderMount] = []
+    /// Mounts the server has that the sidebar doesn't list (#1409): their
+    /// files stay out of Find's results.
+    var hiddenFolders: [String] = []
     /// Opens the folder picker to add a folder to the sidebar (#465).
     var onAddFolder: (() -> Void)? = nil
     /// Removes a picked folder from the sidebar and server (#465).
@@ -710,14 +713,15 @@ struct IPadSidebar: View {
     @ViewBuilder
     private func iPadFindResults(sections: [FindLayout.Section]) -> some View {
         let foundNotebook = FindLayout.answer(for: query, in: page.state.notebookFind)
-        let fileSearch = FindLayout.fileAnswer(for: query, in: page.state.search)
+        let search = MountedFolders.listed(page.state.search, hiding: hiddenFolders)
+        let fileSearch = FindLayout.fileAnswer(for: query, in: search)
         let notebookMatches = foundNotebook?.matches ?? []
         let fileMatches = fileSearch?.matches ?? []
         let presentation = FindLayout.resultsPresentation(
             query: query,
             hasNotebook: page.state.hasNotebook,
             notebookFind: page.state.notebookFind,
-            fileSearch: page.state.search
+            fileSearch: search
         )
         ForEach(sections, id: \.self) { section in
             switch section {
@@ -996,14 +1000,15 @@ struct IPadSidebar: View {
         Section {
             Toggle("Search notebook contents", isOn: $searchContents)
             if let search = page.state.search {
-                ForEach(search.matches) { match in
+                let matches = MountedFolders.listedMatches(search.matches, hiding: hiddenFolders)
+                ForEach(matches) { match in
                     fileMatchRow(match, in: search)
                 }
                 if search.searching {
                     searchingRow
                 } else if let error = search.error {
                     Text(error).foregroundStyle(SidebarCaption()).font(.caption)
-                } else if search.matches.isEmpty {
+                } else if matches.isEmpty {
                     Text("No matches").foregroundStyle(SidebarCaption())
                 }
                 if search.truncated {

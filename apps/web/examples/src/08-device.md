@@ -11,7 +11,7 @@ device. Run the cells one at a time: several open a dialog or a picker.
 (cdp-kernel)" (on the Mac, "TypeScript (cdp-kernel, in app)"). Kernels on
 a server can ask for the methods that need no permission. Everywhere else
 it is `undefined`, so each cell checks first. The
-[Device API page](https://github.com/tlockney/ganymede/blob/main/apps/web/docs/device.md)
+[Device API page](https://github.com/ganymede-notebook/ganymede/blob/main/apps/web/docs/device.md)
 lists every method and where it works.
 
 ## What this device offers
@@ -166,7 +166,7 @@ await where("files.export", () => device.files.export(new TextEncoder().encode(r
 The share sheet, and links in Safari or in the app.
 
 ```ts no-run
-await where("share", () => device.share({ text: "Notebooks on my phone, with no server.", url: "https://ganymede-server.com" }));
+await where("share", () => device.share({ text: "Notebooks on my phone, with no server.", url: "https://ganymede-notebook.com" }));
 ```
 
 ```ts no-run

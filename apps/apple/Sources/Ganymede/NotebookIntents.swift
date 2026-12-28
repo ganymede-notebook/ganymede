@@ -392,6 +392,8 @@ enum IntentServer {
         var continueInForeground: @MainActor (IntentDialog, Bool, ForegroundTransition) async throws -> Void
         var isUbiquitous: @Sendable (URL) -> Bool = { LinkFolders.isUbiquitousItem($0) }
         var walkNotebooks: @Sendable ([URL]) -> [URL] = { NotebookFinder.notebooks(under: $0) }
+        /// A run that may have saved this notebook ended (#1409).
+        var saved: @MainActor (URL) async -> Void = { _ in }
     }
 
     #if !GANYMEDE_TESTS
@@ -399,6 +401,19 @@ enum IntentServer {
     #else
     static var environment = Environment.unconfigured
     #endif
+
+    /// `work`, a run that saves `url`, and `saved` after it, also when it
+    /// fails: a failed cell's output is saved too.
+    static func saving<T>(_ url: URL, _ work: @MainActor () async throws -> T) async throws -> T {
+        do {
+            let result = try await work()
+            await environment.saved(url)
+            return result
+        } catch {
+            await environment.saved(url)
+            throw error
+        }
+    }
 
     static func actions() async throws -> NotebookActions {
         try await environment.actions()
@@ -581,6 +596,9 @@ extension IntentServer.Environment {
             if !transitioned && required {
                 throw NotebookActionError.foregroundRequired
             }
+        },
+        saved: { url in
+            await OpenedFiles.shared.writeBack(savedTo: url)
         }
     )
     #endif
@@ -710,7 +728,9 @@ struct RunNotebookIntent: AppIntent {
         try await IntentServer.confirmRun(notebook.url, cell: nil, params: nil, using: self)
         try await IntentServer.prepareRunExecution(for: notebook.url, using: self)
         let actions = try await IntentServer.actions()
-        let cells = try await actions.notebookRunAll(path: path, restart: restart, timeout: timeout)
+        let cells = try await IntentServer.saving(notebook.url) {
+            try await actions.notebookRunAll(path: path, restart: restart, timeout: timeout)
+        }
         return .result(value: CellOutputEntity.of(cells))
     }
 }
@@ -781,7 +801,9 @@ struct RunCellIntent: AppIntent {
         try await IntentServer.confirmRun(notebook.url, cell: cell, params: nil, using: self)
         try await IntentServer.prepareRunExecution(for: notebook.url, using: self)
         let actions = try await IntentServer.actions()
-        let cells = try await actions.cellRun(path: path, cell: cell, timeout: timeout)
+        let cells = try await IntentServer.saving(notebook.url) {
+            try await actions.cellRun(path: path, cell: cell, timeout: timeout)
+        }
         return .result(value: CellOutputEntity.of(cells))
     }
 }

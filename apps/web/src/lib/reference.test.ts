@@ -97,7 +97,7 @@ describe('renderReferenceMarkdown', () => {
         id: 'device',
         label: 'device',
         title: 'device reference',
-        packageName: '@tlockney/ganymede-device',
+        packageName: '@ganymede-notebook/device',
         packageVersion: '0.0.0',
         markdown: DEVICE_REFERENCE_MD,
       },
@@ -244,9 +244,9 @@ describe('renderReferenceMarkdown', () => {
       pageId: 'widgets',
       hash: 'widget-model',
     });
-    expect(classifyReferenceHref('https://ganymede-server.com/docs')).toEqual({
+    expect(classifyReferenceHref('https://ganymede-notebook.com/docs')).toEqual({
       kind: 'external',
-      url: 'https://ganymede-server.com/docs',
+      url: 'https://ganymede-notebook.com/docs',
     });
     expect(classifyReferenceHref('javascript:alert(1)')).toBeNull();
     expect(classifyReferenceHref('//evil.example/a')).toBeNull();
@@ -859,7 +859,7 @@ describe('mountReferenceApp navigation and filtering', () => {
       id: 'device',
       label: 'device',
       title: 'device reference',
-      packageName: '@tlockney/ganymede-device',
+      packageName: '@ganymede-notebook/device',
       packageVersion: '0.0.0',
       markdown: [
         '# `device` reference',

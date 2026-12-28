@@ -583,7 +583,7 @@ final class IPadTabStoreTests: XCTestCase {
         )
         XCTAssertTrue(
             contentViewSource.contains(
-                "places: Set(model.places.map(\\.place)),\n            folders: model.mountedFolders.map(\\.name))"),
+                "places: Set(model.places.map(\\.place)),\n            folders: MountedFolders.restorableFolderNames(model.mountedFolders))"),
             "Initial restore must leave out tabs of remotes and folders removed while the scene was closed"
         )
         XCTAssertTrue(

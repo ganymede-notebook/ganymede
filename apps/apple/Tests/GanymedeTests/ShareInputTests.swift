@@ -257,14 +257,14 @@ final class ShareInputTests: XCTestCase {
         dataFileURLProvider.registerItem(forTypeIdentifier: UTType.fileURL.identifier) { completion, _, _ in
             completion?(Data(localFile.absoluteString.utf8) as NSData, nil)
         }
-        let webProvider = NSItemProvider(object: URL(string: "https://ganymede-server.com")! as NSURL)
+        let webProvider = NSItemProvider(object: URL(string: "https://ganymede-notebook.com")! as NSURL)
         let itemURLProvider = NSItemProvider(item: URL(string: "https://example.com")! as NSURL, typeIdentifier: UTType.url.identifier)
         let textProvider = NSItemProvider(object: "hello world" as NSString)
 
         let items = await ShareInput.load([dataFileURLProvider, webProvider, itemURLProvider, textProvider], budget: 1024)
         XCTAssertEqual(items, [
             .file(name: "note.txt", type: "text/plain", data: Data("from-data-url".utf8)),
-            .link(URL(string: "https://ganymede-server.com")!),
+            .link(URL(string: "https://ganymede-notebook.com")!),
             .link(URL(string: "https://example.com")!),
             .text("hello world"),
         ])

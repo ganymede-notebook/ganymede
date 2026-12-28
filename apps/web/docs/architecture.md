@@ -6,7 +6,7 @@ iPad app that wrap it. This page describes `main`; the latest release may
 not have all of it (see the [changelog](../CHANGELOG.md)).
 
 ganymede-ui is a client of Ganymede's API, as the
-[User interfaces](https://ganymede-server.com/docs/ui) page asks of any UI.
+[User interfaces](https://ganymede-notebook.com/docs/ui) page asks of any UI.
 Nothing here is in Ganymede's Rust core, and the app runs against any
 Jupyter server that speaks the same REST and websocket API.
 
@@ -35,7 +35,7 @@ Jupyter server that speaks the same REST and websocket API.
   `ServiceManager` and doesn't know the difference. This is how the
   browser mode works (see
   [In-page server and kernels](#in-page-server-and-kernels)).
-- **cdp-kernel** ([tlockney/cdp-kernel](https://github.com/tlockney/cdp-kernel))
+- **cdp-kernel** ([ganymede-notebook/cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel))
   is a TypeScript and JavaScript kernel. Its browser build runs the kernel
   in the page with no Node or Deno, and is the default in-page kernel.
 - **React** draws the app around the notebook (sidebar, toolbar, sheets),
@@ -46,16 +46,16 @@ Jupyter server that speaks the same REST and websocket API.
 
 ![The shell and notebook use one ServiceManager, built by one of three backends](images/backends.svg)
 
-| Part                             | Where                                                                                                                                                                                                                  |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backends                         | [`src/lib/backends.ts`](../src/lib/backends.ts)                                                                                                                                                                        |
-| In-page server and kernels       | [`src/lib/lite.ts`](../src/lib/lite.ts), [`src/lib/cdp-kernel.ts`](../src/lib/cdp-kernel.ts), [`src/lib/pyodide-kernel.ts`](../src/lib/pyodide-kernel.ts), [`scripts/pyodide-assets.ts`](../scripts/pyodide-assets.ts) |
-| Service-worker relay             | [`src/lib/lite-sw.ts`](../src/lib/lite-sw.ts), [`public/lite-service-worker.js`](../public/lite-service-worker.js)                                                                                                     |
-| Notebook                         | [`src/components/NotebookPane.tsx`](../src/components/NotebookPane.tsx), [`src/lib/jupyterlab.ts`](../src/lib/jupyterlab.ts), [`src/lib/widgets.ts`](../src/lib/widgets.ts)                                            |
-| Shell                            | [`src/App.tsx`](../src/App.tsx), [`src/components/`](../src/components/), [`src/styles/`](../src/styles/)                                                                                                              |
-| Build and PWA                    | [`vite.config.ts`](../vite.config.ts)                                                                                                                                                                                  |
-| Agent (optional, off by default) | [`packages/agent/`](../packages/agent/), [`src/components/SettingsSheet.tsx`](../src/components/SettingsSheet.tsx)                                                                                                     |
-| Mac and iPad app                 | [`apple/`](../../apple/README.md)                                                                                                                                                                                      |
+| Part                             | Where                                                                                                                                                                                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backends                         | [`src/lib/backends.ts`](../src/lib/backends.ts)                                                                                                                                                                                    |
+| In-page server and kernels       | [`src/lib/lite.ts`](../src/lib/lite.ts), [`src/lib/cdp-kernel.ts`](../src/lib/cdp-kernel.ts), [`src/lib/pyodide-kernel.ts`](../src/lib/pyodide-kernel.ts), [`scripts/pyodide-assets.ts`](../scripts/pyodide-assets.ts)             |
+| Service-worker relay             | [`src/lib/lite-sw.ts`](../src/lib/lite-sw.ts), [`public/lite-service-worker.js`](../public/lite-service-worker.js)                                                                                                                 |
+| Notebook                         | [`src/components/NotebookPane.tsx`](../src/components/NotebookPane.tsx), [`src/lib/jupyterlab.ts`](../src/lib/jupyterlab.ts), [`src/lib/widgets.ts`](../src/lib/widgets.ts), [`src/lib/widget-view.ts`](../src/lib/widget-view.ts) |
+| Shell                            | [`src/App.tsx`](../src/App.tsx), [`src/components/`](../src/components/), [`src/styles/`](../src/styles/)                                                                                                                          |
+| Build and PWA                    | [`vite.config.ts`](../vite.config.ts)                                                                                                                                                                                              |
+| Agent (optional, off by default) | [`packages/agent/`](../packages/agent/), [`src/components/SettingsSheet.tsx`](../src/components/SettingsSheet.tsx)                                                                                                                 |
+| Mac and iPad app                 | [`apple/`](../../apple/README.md)                                                                                                                                                                                                  |
 
 ## Backends
 
@@ -437,18 +437,43 @@ also drives the shortcuts sheet and stores custom keys in `localStorage`.
 ipywidgets load with the first notebook, as their own chunk
 (`widgets.ts`). JupyterLab's widget plugin needs the application and a
 document context, so the app uses `KernelWidgetManager`, the manager
-JupyterLab uses for consoles, one per kernel. Widget state is written to
-the notebook's metadata before each save.
+JupyterLab uses for consoles, one per kernel. The widget-view renderer
+(`widget-view.ts`) is registered once and draws from whichever manager the
+notebook has, so a kernel that joins after the outputs are drawn redraws
+them in place, without editing the document. A view already drawn stays as
+it is when the kernel changes or goes. A kernel that joins after none
+redraws it from its own model, and leaves it where it has none.
+
+A kernel's widget state is written to the notebook's metadata a second after
+it last changed (widgets opened, changed or closed), and 30 seconds after the
+first unwritten change if it hasn't rested by then; also when the page hides
+or reloads or the notebook closes, before each save, and before a kernel
+change or restart, which would lose what isn't written. What a manager's first
+restore loads doesn't count, so opening a notebook doesn't edit it; what a
+later one brings, after a dropped connection, does. A room's server saves the
+file by itself, so waiting for the page to save would lose it. These writes
+wait while the notebook can't be edited or the widgets are being restored; a
+waiting write is tried again when a lock is lifted, the room is live again,
+the restore ends, or at the next change. One still waiting when the kernel
+restarts or is replaced is lost. A write keeps the saved state of widgets
+that the outputs still show and the kernel no longer has (one cell run again
+after a restart doesn't drop the others'). It also keeps the file's entry for a
+widget that hasn't changed in this window since it last wrote, since another
+window on the notebook may have written a newer value the kernel didn't pass
+on. If a restore fails to load from the
+kernel, the file's saved state isn't overwritten; if it is the file's state
+that can't be loaded, the next write replaces it.
 
 Without a kernel, widgets render from that saved state, as nbviewer and VS
 Code show them and JupyterLab doesn't: a manager with no kernel builds the
 models without comms, so a slider moves and `jslink` holds, but nothing
-reaches the kernel. When a kernel starts, its manager renders new outputs
-and also loads the saved models the kernel doesn't have, as JupyterLab's
-notebook manager does, so a save keeps them. Widget outputs drawn from the
-saved state render again then, so a kernel the session rejoins drives them. The widget-view renderer is
-not safe, as in JupyterLab (an HTML widget's value is HTML), so a notebook
-nobody trusted shows its widgets' text until Trust Notebook.
+reaches the kernel. When a kernel starts, its manager also loads the saved
+models the kernel doesn't have, as JupyterLab's notebook manager does. With
+neither a kernel's model nor saved state, an output shows its next richest
+type, or says the widget needs its kernel, with a button that runs the
+cell where one can be run (the journal view has none). The widget-view renderer is not safe, as in JupyterLab (an HTML
+widget's value is HTML), so a notebook nobody trusted shows its widgets'
+text until Trust Notebook.
 
 Trust follows Jupyter's model: the server marks cells trusted when it serves
 a signed notebook, and Trust Notebook in the toolbar calls
@@ -583,7 +608,7 @@ own process and shows this web app in a `WKWebView`:
 ![The app process: SwiftUI, the Ganymede server from GanymedeFFI, and a web view showing ganymede-ui](images/apple-app.svg)
 
 - `GanymedeFFI.xcframework` is
-  [`crates/ganymede-ffi`](https://github.com/tlockney/ganymede/tree/main/crates/ganymede-ffi)
+  [`crates/ganymede-ffi`](https://github.com/ganymede-notebook/ganymede/tree/main/crates/ganymede-ffi)
   built for macOS and iOS. Its C API takes the server config as JSON (the
   keys of `ganymede.toml`), starts the server, and returns its URL with a
   token. `ServerHost.swift` wraps it.
@@ -736,7 +761,7 @@ start.
 ("TypeScript (cdp-kernel, in app)") and `python` ("Python (Pyodide, in
 app)") — with the embedded server through ganymede-ffi's
 `ganymede_kernel_register` (Ganymede's
-[in-app kernel design](https://github.com/tlockney/ganymede/blob/main/docs/in-app-kernel.md),
+[in-app kernel design](https://github.com/ganymede-notebook/ganymede/blob/main/docs/in-app-kernel.md),
 ganymede#266) each time the server starts (and with a verified Mac
 background server over its kernel provider socket). The server then starts,
 messages, interrupts (over the control channel), restarts and stops each
@@ -843,8 +868,9 @@ key row gives Esc, Ctrl, Tab and arrows on the software keyboard.
 editor of its own: its sidebar enables files that aren't notebooks when
 the app has an `openFile` message handler and the page uses the app's own
 server or its mount of a connected machine (#855), and posts the file's
-path there. The app opens an
-`EditorWindow`: a tab on the Mac and iPad, a full-screen cover on iPhone. `EditorDocument` reads and saves the file with
+path there. The app opens an `EditorWindow`: a tab on the Mac and iPad (on
+the Mac, a window of its own when no workspace window is open), a
+full-screen cover on iPhone. `EditorDocument` reads and saves the file with
 `TextFileClient`, through `/api/contents` with `format=text`, and polls
 its `last_modified` every few seconds: a change on disk reloads the file,
 or, with unsaved edits, shows a bar to keep either version. A save sends

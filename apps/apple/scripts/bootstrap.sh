@@ -36,7 +36,7 @@
 #                            is bundled: up to 0.13.0, `ganymede update`
 #                            replaces the binary where it is, which would
 #                            break the app's code signature
-#                            (tlockney/ganymede#883), so for an older tag,
+#                            (ganymede-notebook/ganymede#883), so for an older tag,
 #                            or a tree without the guard, this skips the
 #                            CLI with a message and the app builds without it.
 #   web/                     apps/web's `npm run build`
@@ -61,7 +61,7 @@ if [ -z "$ganymede" ] && [ -z "$ref" ] && [ -z "$prebuilt" ]; then
   ganymede=$root
 fi
 if [ -n "$ganymede" ] && [ ! -f "$ganymede/scripts/build-xcframework.sh" ]; then
-  echo "error: $ganymede is not a checkout of tlockney/ganymede (no scripts/build-xcframework.sh)" >&2
+  echo "error: $ganymede is not a checkout of ganymede-notebook/ganymede (no scripts/build-xcframework.sh)" >&2
   exit 1
 fi
 mkdir -p "$apple/build"
@@ -96,7 +96,7 @@ build_xcframework() {
 # THIRD-PARTY-NOTICES, built by ganymede's release.yml with the same
 # script. A missing asset or a checksum mismatch fails.
 download_xcframework() {
-  local url="https://github.com/tlockney/ganymede/releases/download/$ref/GanymedeFFI.xcframework.zip"
+  local url="https://github.com/ganymede-notebook/ganymede/releases/download/$ref/GanymedeFFI.xcframework.zip"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   echo "Downloading GanymedeFFI.xcframework for $ref"
@@ -156,7 +156,7 @@ install_cli() {
 download_cli() {
   local version=${ref#v}
   local name="ganymede-$version-aarch64-apple-darwin"
-  local url="https://github.com/tlockney/ganymede/releases/download/$ref/$name.tar.gz"
+  local url="https://github.com/ganymede-notebook/ganymede/releases/download/$ref/$name.tar.gz"
   local dl
   dl=$(mktemp -d)
   # Each step removes the temporary folder when it fails; set -e doesn't
@@ -179,7 +179,7 @@ download_cli() {
 }
 
 skip_cli() {
-  echo "note: not bundling the ganymede command line tool. Bundle one with GANYMEDE_CLI=<binary>, a tree with the #883 guard in crates/ganymede-cli/src/update.rs, or a GANYMEDE_REF later than v0.13.0: releases up to 0.13.0 have a \`ganymede update\` that would overwrite the bundled copy and break the app's signature (tlockney/ganymede#883)." >&2
+  echo "note: not bundling the ganymede command line tool. Bundle one with GANYMEDE_CLI=<binary>, a tree with the #883 guard in crates/ganymede-cli/src/update.rs, or a GANYMEDE_REF later than v0.13.0: releases up to 0.13.0 have a \`ganymede update\` that would overwrite the bundled copy and break the app's signature (ganymede-notebook/ganymede#883)." >&2
 }
 
 if [ "${GANYMEDE_CLI:-}" = none ]; then

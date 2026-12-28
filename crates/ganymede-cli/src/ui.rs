@@ -29,7 +29,7 @@ const RELEASE_SHA256: Option<&str> = option_env!("GANYMEDE_UI_SHA256");
 /// Where releases are downloaded from, unless `GANYMEDE_UI_URL` names a
 /// mirror laid out the same way (`<url>/v<version>/<file>`). The web app
 /// is released with Ganymede from 0.24.0 on.
-const DEFAULT_RELEASES: &str = "https://github.com/tlockney/ganymede/releases/download";
+const DEFAULT_RELEASES: &str = "https://github.com/ganymede-notebook/ganymede/releases/download";
 /// Where 0.23.x and older were released, from ganymede-ui.
 const LEGACY_RELEASES: &str = "https://github.com/tlockney/ganymede-ui/releases/download";
 /// Where GitHub redirects release downloads.
@@ -760,7 +760,7 @@ mod tests {
         let url = Releases::at(releases_for("0.24.0")).unwrap();
         assert_eq!(
             url.url("0.24.0", "SHA256SUMS"),
-            "https://github.com/tlockney/ganymede/releases/download/v0.24.0/SHA256SUMS"
+            "https://github.com/ganymede-notebook/ganymede/releases/download/v0.24.0/SHA256SUMS"
         );
     }
 

@@ -1,9 +1,14 @@
 # Contributing
 
-Work is tracked in [GitHub issues](https://github.com/tlockney/ganymede/issues).
+Work is tracked in [GitHub issues](https://github.com/ganymede-notebook/ganymede/issues).
 Each change is a pull request that links the issue it resolves
 (`Closes #N`), passes CI, and adds a short dev-log entry under
 `docs/notes/`.
+
+A pull request that changes code (`crates/`, `apps/`, `clients/`,
+`scripts/`, `plugins/`, apart from docs) also changes a test, or says why
+not on a line of its description: `No test: <reason>`. CI checks it
+(`scripts/check-pr-tests.mjs`).
 
 [Development](docs/development.md) has the build and test commands, the
 project's rules (the host knows no language; the REST and websocket API

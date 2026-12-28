@@ -1,7 +1,7 @@
 # Kernel providers
 
 A design note for the kernel provider channel in
-[#965](https://github.com/tlockney/ganymede/issues/965), section 3: a
+[#965](https://github.com/ganymede-notebook/ganymede/issues/965), section 3: a
 local way for a program of the same user to register a kernelspec with a
 running `ganymede serve` and run its kernels itself. It is new surface
 on the server, so this note comes before any code.
@@ -119,7 +119,7 @@ further than its own kernels.
   name, another can't register it. A name can be reserved for one program
   with `[kernel_providers] reserve = { "cdp-browser" = "<code requirement>" }`:
   the requirement is a `csreq` string, as `codesign -r` takes it, such as
-  `identifier "net.lockney.Ganymede" and anchor apple generic and
+  `identifier "com.ganymede-server.Ganymede" and anchor apple generic and
   certificate leaf[subject.OU] = "ABCDE12345"`. On a connection, the
   server reads the peer's audit token from the socket
   (`LOCAL_PEERTOKEN`, not the pid, which another process can reuse) and

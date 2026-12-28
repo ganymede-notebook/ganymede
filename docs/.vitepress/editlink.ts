@@ -13,12 +13,12 @@ export function editLink({ filePath }: { filePath: string }): string {
   // The pages under ganymede-ui/ are copies of apps/web/docs/
   // (docs/scripts/fetch-app-docs.sh).
   return filePath.startsWith("ganymede-ui/")
-    ? `https://github.com/tlockney/ganymede/edit/main/apps/web/docs/${filePath.slice("ganymede-ui/".length)}`
+    ? `https://github.com/ganymede-notebook/ganymede/edit/main/apps/web/docs/${filePath.slice("ganymede-ui/".length)}`
     : filePath === "cell-api/charts.md"
-      ? "https://github.com/tlockney/cdp-kernel/edit/main/docs/charts.md"
+      ? "https://github.com/ganymede-notebook/cdp-kernel/edit/main/docs/charts.md"
       : filePath === "cell-api/device.md"
-        ? "https://github.com/tlockney/ganymede/blob/main/apps/web/packages/device/src/device.ts"
+        ? "https://github.com/ganymede-notebook/ganymede/blob/main/apps/web/packages/device/src/device.ts"
         : filePath.startsWith("cell-api/")
-          ? "https://github.com/tlockney/cdp-kernel/tree/main/runtime"
-          : `https://github.com/tlockney/ganymede/edit/main/docs/${filePath}`;
+          ? "https://github.com/ganymede-notebook/cdp-kernel/tree/main/runtime"
+          : `https://github.com/ganymede-notebook/ganymede/edit/main/docs/${filePath}`;
 }

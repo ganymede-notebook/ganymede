@@ -1,5 +1,5 @@
 {
-  "name": "@tlockney/ganymede-device",
+  "name": "@ganymede-notebook/device",
   "version": "0.0.0",
   "private": true,
   "description": "The `device` API: native features for TypeScript notebooks in the Ganymede Mac and iPad apps",
@@ -7,7 +7,7 @@
   "author": "Thomas Lockney <thomas@lockney.net>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tlockney/ganymede.git",
+    "url": "git+https://github.com/ganymede-notebook/ganymede.git",
     "directory": "apps/web/packages/device"
   },
   "type": "module",

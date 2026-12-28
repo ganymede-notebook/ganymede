@@ -1,10 +1,10 @@
 # Ganymede's app
 
-[The app](https://github.com/tlockney/ganymede/tree/main/apps) is Ganymede's own
+[The app](https://github.com/ganymede-notebook/ganymede/tree/main/apps) is Ganymede's own
 notebook app: JupyterLab's notebook in a smaller, Mac-style window. It is
 a client of the same API as JupyterLab and VS Code, so it runs against
 Ganymede, against `jupyter_server`, or with no server at all. It is early
-software; its [issues](https://github.com/tlockney/ganymede/issues)
+software; its [issues](https://github.com/ganymede-notebook/ganymede/issues)
 list what doesn't work yet.
 
 There are three ways to run it, and they differ in where notebooks live
@@ -50,11 +50,11 @@ download from ganymede-ui's releases, later ones from Ganymede's.
 
 The app runs Ganymede inside its own process and shows ganymede-ui in a
 web view, so there is nothing else to install or start. It is built from
-the [`apps/apple/`](https://github.com/tlockney/ganymede/tree/main/apps/apple)
+the [`apps/apple/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/apple)
 folder and isn't in the App Store:
 
 - **Mac** (macOS 26 or later, Apple silicon). Each
-  [Ganymede release](https://github.com/tlockney/ganymede/releases/latest)
+  [Ganymede release](https://github.com/ganymede-notebook/ganymede/releases/latest)
   attaches `Ganymede-macOS-<version>.zip`, an app signed with a
   Developer ID and notarized. Unzip it and move `Ganymede.app` to
   Applications. The app checks GitHub for updates every hour; Settings ›
@@ -63,7 +63,7 @@ folder and isn't in the App Store:
 - **iPad and iPhone** (iPadOS and iOS 26 or later). Each release goes to
   TestFlight for a small group of internal testers; it isn't open to
   others yet. Otherwise build it from source with Xcode; the
-  [`apps/apple/` README](https://github.com/tlockney/ganymede/tree/main/apps/apple#build)
+  [`apps/apple/` README](https://github.com/ganymede-notebook/ganymede/tree/main/apps/apple#build)
   has the steps.
 
 ![The Ganymede Mac app in light mode: a warm cream sidebar with Files, Find, Running, Recents, Journals, and Reference tabs, a toolbar with the notebook title, TypeScript kernel button, Notebook and Journal switch, and orange Run capsule, a custom tab strip, a bottom status bar, and the Fremont Bridge bike-commute journal open.](images/apps/mac-light.png)
@@ -219,6 +219,60 @@ only: no other platform has an app to answer it. In a browser, the
 notebook page answers a few methods that need no permission; see
 [In a browser](ganymede-ui/device.md#in-a-browser).
 
+#### Opening notebooks from Files and Mail
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+On the iPad and iPhone, tapping an `.ipynb` file in Files opens it in
+Ganymede, and an attachment in Mail can be opened there. If another app
+opens your notebooks, hold one in Files, tap **Get Info**, and pick
+Ganymede under **Always Open With**. What happens depends on where the
+file is:
+
+- **In the Ganymede folder or a folder in the sidebar:** it opens there.
+- **Handed over as a copy** (as some apps do) **or one that can't be
+  changed:** Ganymede moves or copies it to its own folder and opens that.
+  For a file that can't be changed, it says so.
+- **Anywhere else** (iCloud Drive, another app's folder, a server):
+  Ganymede opens a working copy and writes each save back to the
+  original. Opening the same file again uses the same copy.
+
+When you open several files at once, the last one asked for shows; open
+another from Files again to see it.
+
+If the original changed somewhere else and the copy changed too, neither
+is lost: your edits are saved in the Ganymede folder as
+`<name> (edited in Ganymede).ipynb`, the opened notebook takes the
+original's version, and Ganymede tells you both places. A save made while
+that happens, which can't be put in the Ganymede folder, stays in the
+working copy, or else Ganymede holds it, says so, and syncs that notebook
+again once it has put it there. A Shortcut that runs a notebook's cells in
+the background writes a working copy back before it finishes.
+
+If the original can't be reached or written, or is in Recently Deleted,
+Ganymede keeps your edits, tells you, and tries again when the notebook is
+next saved or opened, or the app comes back to the front. A change made to
+the original elsewhere shows up when the notebook does.
+
+Renaming the notebook in Ganymede renames only the working copy. The
+original keeps its name. Delete the working copy, or move it out of
+Opened Files (the private folder that holds the copies), and nothing more
+is written to the original; opening the original again starts a new copy.
+If Ganymede can't tell which notebook is its copy, and another notebook
+beside it has edits, it copies that one to the Ganymede folder and tells
+you.
+
+Ganymede may use only the file you opened, so a cell can't read other
+files next to the original. To do that, add their folder with **Add
+Folder…** and open the notebook from there. A cell can write to the
+working copies, though, as to any notebook in a folder Ganymede serves:
+one that changes another opened file's copy changes that file's original
+too. A working copy you haven't opened from Files or Mail for 30 days is
+removed if its original, read then, holds the same bytes, unless it is in
+your recents or would be reopened in the window you used last.
+
 ### Kernels on another machine
 
 All three apps can run kernels on another Jupyter or Ganymede server
@@ -277,11 +331,10 @@ the connect sheet.
 
 - **Shortcuts.** JupyterLab's defaults. ⌥⌘/ (Ctrl+Alt+/ on Windows and
   Linux), the toolbar's ⋯ menu or the command palette opens a read-only
-  list, as do ? or H in command mode (not yet on the iPad,
-  ganymede-ui#1347) and Help › Keyboard Shortcuts on the Mac and iPad. Its
-  Customize… button opens Settings › Shortcuts in the Mac, iPad and iPhone
-  apps, or the shortcuts sheet in a browser, where bindings change; a
-  browser keeps them. ganymede-ui's
+  list, as do ? or H in command mode and Help › Keyboard Shortcuts on the
+  Mac and iPad. Its Customize… button opens Settings › Shortcuts in the
+  Mac, iPad and iPhone apps, or the shortcuts sheet in a browser, where
+  bindings change; a browser keeps them. ganymede-ui's
   [shortcuts page](ganymede-ui/shortcuts.md) has the details.
 
 - **Trust.** Outputs of a notebook you didn't run are sanitized until you

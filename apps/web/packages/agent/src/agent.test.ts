@@ -125,7 +125,7 @@ describe('notebook agent', () => {
         {
           id: 'device',
           title: 'device reference',
-          packageName: '@tlockney/ganymede-device',
+          packageName: '@ganymede-notebook/device',
           packageVersion: '1.0.0',
           markdown: '# device\n\n## `device.share(item)`\n\nOpen the share sheet.\n',
         },

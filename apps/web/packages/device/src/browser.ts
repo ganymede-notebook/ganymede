@@ -2,8 +2,8 @@
 // `answerDevice` (src/frontend.ts) that answers a remote kernel's calls with
 // web APIs, for a notebook page in a browser instead of the app.
 //
-//   import { answerDevice } from "@tlockney/ganymede-device/frontend";
-//   import { browserForward } from "@tlockney/ganymede-device/browser";
+//   import { answerDevice } from "@ganymede-notebook/device/frontend";
+//   import { browserForward } from "@ganymede-notebook/device/browser";
 //   answerDevice(kernel, { forward: browserForward({ click, dialog }) });
 //
 // Most of these APIs need a recent click (user activation), and a message

@@ -1,4 +1,4 @@
-// @tlockney/ganymede-device: the `device` API for TypeScript notebooks in the
+// @ganymede-notebook/device: the `device` API for TypeScript notebooks in the
 // Ganymede Mac and iPad apps. See README.md and docs/protocol.md.
 
 export {

@@ -16,6 +16,9 @@ struct FolderMount: Identifiable, Equatable, Sendable {
     let isAppFolder: Bool
     /// Human-readable reason when a saved folder isn't currently mounted.
     var unavailableReason: String? = nil
+    /// Mounted for the server but not listed or removable: the working
+    /// copies of opened files (`OpenedFiles`, #1409).
+    var isHidden = false
 
     var isAvailable: Bool { url != nil }
 }
@@ -168,6 +171,61 @@ enum MountedFolders {
 
     /// Stable UUID for the app's own folder mount.
     static let appFolderID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+
+    /// The hidden mount of opened files' working copies (#1409).
+    static let openedFilesID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+
+    /// That mount, under a name no other folder in `existing` has.
+    static func openedFilesMount(_ directory: URL, existing: [String]) -> FolderMount {
+        FolderMount(
+            id: openedFilesID,
+            name: uniqueName(from: OpenedFileStore.directoryName, existing: existing),
+            url: directory, isAppFolder: false, isHidden: true)
+    }
+
+    /// What a sidebar of this device, or else of a machine, is given: the
+    /// folders it lists, and the names of those whose files its Find leaves
+    /// out.
+    static func sidebar(_ folders: [FolderMount], thisDevice: Bool) -> (listed: [FolderMount], hidden: [String]) {
+        guard thisDevice else { return ([], []) }
+        return (listed(folders), folders.filter(\.isHidden).map(\.name))
+    }
+
+    /// The folders restored iPad tabs may be in: every mounted one, listed
+    /// or not.
+    static func restorableFolderNames(_ folders: [FolderMount]) -> [String] {
+        folders.map(\.name)
+    }
+
+    /// The folders the sidebar lists and counts.
+    static func listed(_ folders: [FolderMount]) -> [FolderMount] {
+        folders.filter { !$0.isHidden }
+    }
+
+    /// The folder with `id` that the person may remove.
+    static func removable(_ id: UUID, in folders: [FolderMount]) -> FolderMount? {
+        folders.first { $0.id == id && !$0.isAppFolder && !$0.isHidden }
+    }
+
+    /// The folders that can go away while the app runs.
+    static func canVanish(_ folder: FolderMount) -> Bool {
+        !folder.isAppFolder && !folder.isHidden
+    }
+
+    /// `matches` of a search, without those in a hidden folder.
+    static func listedMatches(
+        _ matches: [PageState.Search.Match], hiding names: [String]
+    ) -> [PageState.Search.Match] {
+        matches.filter { match in !names.contains { FolderEntry.path(match.path, isAt: $0) } }
+    }
+
+    /// `search` with only its listed matches, so that what is said about
+    /// the results agrees with the rows.
+    static func listed(_ search: PageState.Search?, hiding names: [String]) -> PageState.Search? {
+        guard var listed = search else { return nil }
+        listed.matches = listedMatches(listed.matches, hiding: names)
+        return listed
+    }
 
     /// Matches `ganymede_contents::validate_mount_name`: non-empty single path
     /// segment, not starting with `.`, no `/`, `\`, `\0`, or `:`.

@@ -2,7 +2,7 @@ import Foundation
 import GanymedeFFI
 
 /// The Ganymede server, running in this process through ganymede-ffi
-/// (crates/ganymede-ffi in tlockney/ganymede). It listens on 127.0.0.1
+/// (crates/ganymede-ffi in ganymede-notebook/ganymede). It listens on 127.0.0.1
 /// with a token; `url` carries the token, which the server turns into a
 /// login cookie on the first load.
 ///

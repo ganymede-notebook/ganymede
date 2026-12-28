@@ -5,7 +5,7 @@ import SwiftUI
 enum HelpLink: CaseIterable {
     case website, docs, apps
 
-    static let site = URL(string: "https://ganymede-server.com")!
+    static let site = URL(string: "https://ganymede-notebook.com")!
 
     var title: String {
         switch self {

@@ -26,7 +26,7 @@ opens on it again on any of these.
 
 On a Mac that has a real Python kernel installed (an ipykernel
 registered as `python3`; see
-[Other kernels](https://ganymede-server.com/docs/kernels)), `python3`
+[Other kernels](https://ganymede-notebook.com/docs/kernels)), `python3`
 stays the default for new Python notebooks, and Pyodide is the one you
 pick by name. A notebook that names `python3` on a device without one,
 such as an iPad, asks which kernel to use and offers **Python (Pyodide,
@@ -204,7 +204,7 @@ the kernel restarts.
 In the Mac, iPad and iPhone apps, when a run passes parameters, the
 kernel sets `GANYMEDE_PARAMS` in `os.environ`, as any kernel does. Read
 it and publish named results the same way as in other Python kernels;
-[Getting started](https://ganymede-server.com/docs/getting-started#parameters-and-named-results)
+[Getting started](https://ganymede-notebook.com/docs/getting-started#parameters-and-named-results)
 shows how, and [the Ganymede client](#the-ganymede-client) does it in one
 call each. The browser web app doesn't offer runs with parameters.
 
@@ -215,7 +215,7 @@ call each. The browser web app doesn't offer runs with parameters.
 > the latest release.
 
 The app comes with the
-[Python client](https://ganymede-server.com/docs/python-client), at the
+[Python client](https://ganymede-notebook.com/docs/python-client), at the
 app's version. It needs no install:
 
 ```python
@@ -228,9 +228,9 @@ ganymede.table(df, title="Crossings")  # a table that sorts and pages
 
 `df` is a pandas DataFrame, or any other data `table` takes. The client
 also has `ganymede.host()`
-([the host API](https://ganymede-server.com/docs/python-client#the-host-api))
+([the host API](https://ganymede-notebook.com/docs/python-client#the-host-api))
 and `ganymede.device()`
-([the device API](https://ganymede-server.com/docs/python-client#the-device-api)).
+([the device API](https://ganymede-notebook.com/docs/python-client#the-device-api)).
 
 The [`device` global](device.md) is for TypeScript cells. A Python cell
 gets the methods that need no permission from `ganymede.device()`:
@@ -266,10 +266,10 @@ await clicked
 > of `main` (HEAD), not in the latest release.
 
 This is also what the server's
-[host API](https://ganymede-server.com/docs/host-api) needs, so in-app
+[host API](https://ganymede-notebook.com/docs/host-api) needs, so in-app
 Python run by a Ganymede server (as in the Mac, iPad and iPhone apps) can
 call it with
-[`ganymede.host()`](https://ganymede-server.com/docs/python-client#the-host-api):
+[`ganymede.host()`](https://ganymede-notebook.com/docs/python-client#the-host-api):
 
 ```python
 import ganymede
@@ -292,7 +292,7 @@ available:
   `Cross-Origin-Embedder-Policy: require-corp` (`npm run dev`,
   `npm run preview`, or `ganymede serve` with those headers set for the
   page's paths under `[static_headers."/path"]` in `ganymede.toml`; see
-  [Static headers](https://ganymede-server.com/docs/reference#static-headers)).
+  [Static headers](https://ganymede-notebook.com/docs/reference#static-headers)).
   Without them, or on an isolated page where the browser has no
   `SharedArrayBuffer`, Interrupt restarts the kernel instead, and a notice
   says the variables are gone.
@@ -330,6 +330,6 @@ Python here runs in a browser sandbox, so some things aren't there:
 
 For anything these rule out, use a Python kernel on a server: on a Mac,
 install ipykernel
-([Other kernels](https://ganymede-server.com/docs/kernels)); on an iPad
+([Other kernels](https://ganymede-notebook.com/docs/kernels)); on an iPad
 or iPhone, connect to a Mac or another server as a remote
 ([Connected machines](apps-machines.md)).

@@ -705,6 +705,26 @@ function scrollTo(top: number) {
 
 const KEY = { server: 'http://s', path: 'Trend.ipynb' };
 
+describe('a widget output in the journal (#1383)', () => {
+  it('gives the renderer the output’s other types to fall back to', () => {
+    const view = 'application/vnd.jupyter.widget-view+json';
+    const given: string[][] = [];
+    show(withOutput({ [view]: '{}', 'text/html': '<b>chart</b>' }), undefined, {
+      rendermime: {
+        createRenderer: () => {
+          const w = new Widget();
+          (w as unknown as { renderModel: unknown }).renderModel = async (m: {
+            data: Record<string, unknown>;
+          }) => void given.push(Object.keys(m.data));
+          return w;
+        },
+        preferredMimeType: () => view,
+      },
+    });
+    expect(given).toContainEqual(expect.arrayContaining([view, 'text/html']));
+  });
+});
+
 describe('where the journal opens (#816)', () => {
   beforeEach(() => {
     forgetPositions();

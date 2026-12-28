@@ -17,7 +17,7 @@ says (from a URL on Deno; from a checkout's `packages/device/dist/remote.js`
 on Node until the package is published):
 
 ```ts
-import { connectDevice } from 'https://raw.githubusercontent.com/tlockney/ganymede/main/apps/web/packages/device/src/comm.ts';
+import { connectDevice } from 'https://raw.githubusercontent.com/ganymede-notebook/ganymede/main/apps/web/packages/device/src/comm.ts';
 const device = await connectDevice(jupyter.comm);
 await device.clipboard.writeText('from JupyterLab'); // JupyterLab asks: "Copy to clipboard"
 await device.ui.confirm('Go on?');
@@ -44,7 +44,7 @@ await device.ui.confirm('Go on?');
 It needs JupyterLab 4.6 or later and cdp-kernel 0.8.0 or later. It is
 tested with JupyterLab served by `ganymede serve`.
 
-Build it from a checkout of [Ganymede](https://github.com/tlockney/ganymede)
+Build it from a checkout of [Ganymede](https://github.com/ganymede-notebook/ganymede)
 (Node 22.18 or later; no Python):
 
 ```sh
@@ -56,32 +56,34 @@ npm run build              # writes labextension/
 ```
 
 Then copy `labextension/` into a `labextensions` folder that the server
-searches, as `@tlockney/jupyterlab-ganymede-device`:
+searches, as `@ganymede-notebook/jupyterlab-device`:
 
 - **Ganymede.** `ganymede info` prints its `labextensions dir`
   (`~/.local/share/ganymede/labextensions` on Linux), which `ganymede
 serve` always searches:
 
   ```sh
-  dir="$HOME/.local/share/ganymede/labextensions/@tlockney"
-  mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-ganymede-device"
+  dir="$HOME/.local/share/ganymede/labextensions/@ganymede-notebook"
+  mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-device"
   ```
 
   Or leave it where it is and start the server with
   `--labextensions-path`, pointing at a folder that holds it as
-  `@tlockney/jupyterlab-ganymede-device`.
+  `@ganymede-notebook/jupyterlab-device`.
 
 - **Jupyter Server.** Copy it to
-  `$(jupyter --data-dir)/labextensions/@tlockney/jupyterlab-ganymede-device`.
+  `$(jupyter --data-dir)/labextensions/@ganymede-notebook/jupyterlab-device`.
 
 Reload JupyterLab; the Extension Manager lists it. To remove it, delete
-that folder.
+that folder. A copy installed before
+December 28, 2026 is in `@tlockney/jupyterlab-ganymede-device`: delete
+that folder too, or JupyterLab loads both.
 
 ## Layout
 
 - `src/index.ts`: the plugin. For each notebook it answers the
   notebook's kernel with `answerDevice` and `browserForward` from
-  `@tlockney/ganymede-device`.
+  `@ganymede-notebook/device`.
 - `src/attach.ts`: follows a notebook's kernel as it changes, once for
   all of the notebook's views (File > New View for Notebook), which
   share one kernel connection.

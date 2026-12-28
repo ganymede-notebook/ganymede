@@ -1,5 +1,5 @@
 {
-  "name": "@tlockney/jupyterlab-ganymede-device",
+  "name": "@ganymede-notebook/jupyterlab-device",
   "version": "0.0.0",
   "private": true,
   "description": "A JupyterLab extension that answers `device` calls from cdp-kernel cells with web APIs",
@@ -12,7 +12,7 @@
   "author": "Thomas Lockney <thomas@lockney.net>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tlockney/ganymede.git",
+    "url": "git+https://github.com/ganymede-notebook/ganymede.git",
     "directory": "apps/web/packages/jupyterlab-device"
   },
   "type": "module",
@@ -33,7 +33,7 @@
     "@jupyter/builder": "1.4.0",
     "@jupyterlab/core-meta": "4.7.0",
     "@playwright/test": "1.66.1",
-    "@tlockney/ganymede-device": "file:../device",
+    "@ganymede-notebook/device": "file:../device",
     "@types/node": "26.6.12",
     "typescript": "6.0.3"
   },

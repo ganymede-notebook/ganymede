@@ -356,6 +356,10 @@ final class AppModel {
         #else
         modelBox.model = self
         loadInitialMounts(appFolder: appFolder)
+        OpenedFiles.shared.filesAdded = { [weak self] in self?.filesImported() }
+        let references = OpenedFiles.references(
+            recents: RecentNotebookStore.shared.urls, lastOpen: LastOpen(defaults: defaults))
+        Task { await OpenedFiles.shared.start(references: references) }
         #endif
         sshTunnels.onEndpointsChanged = { [weak self] in
             self?.syncMachines(refreshTrust: false, syncTunnels: false)
@@ -1258,14 +1262,28 @@ final class AppModel {
             activeEntries.append(MountTable.Entry(name: cleanName, url: resolved))
             loaded.append(FolderMount(id: item.id, name: cleanName, url: resolved, isAppFolder: false))
         }
+        // Opened files' working copies (#1409): served, not listed.
+        let copies = OpenedFiles.shared.store.directory
+        do {
+            try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+            loaded.append(MountedFolders.openedFilesMount(copies, existing: loaded.map(\.name)))
+        } catch {
+            folderError = "Ganymede couldn’t make its folder for opened files: \(error.localizedDescription)"
+        }
         mountedFolders = loaded
+    }
+
+    /// Files were added to the app's folder: every sidebar lists again, as
+    /// after the examples.
+    private func filesImported() {
+        examplesCopied += 1
     }
 
     /// Re-verifies that picked folders still exist on disk before starting the
     /// server so a vanished iCloud/external folder never blocks startup.
     private func refreshPickedFolderAvailability() {
         var changed = false
-        for index in mountedFolders.indices where !mountedFolders[index].isAppFolder {
+        for index in mountedFolders.indices where MountedFolders.canVanish(mountedFolders[index]) {
             guard let folder = mountedFolders[index].url else { continue }
             var isDir: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir) && isDir.boolValue
@@ -1391,7 +1409,7 @@ final class AppModel {
         openTextFiles: [String]? = nil,
         afterDismiss: Bool = false
     ) async -> Bool {
-        guard let initialMount = mountedFolders.first(where: { $0.id == id && !$0.isAppFolder }) else {
+        guard let initialMount = MountedFolders.removable(id, in: mountedFolders) else {
             return false
         }
         guard initialMount.url != nil else {
@@ -2002,7 +2020,12 @@ final class AppModel {
                     }
                 }
             },
-            save: save
+            save: {
+                await save()
+                // An editor's save of an opened file's copy goes to its
+                // original while the task is still held (#1409).
+                await OpenedFiles.shared.writeBack(open: [])
+            }
         )
     }
 

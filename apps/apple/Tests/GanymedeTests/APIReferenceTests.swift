@@ -428,7 +428,7 @@ final class APIReferenceTests: XCTestCase {
 
     func testNavigationPolicyOpensClickedExternalLinksAndRejectsUnsafeSchemes() throws {
         let external = [
-            "https://ganymede-server.com/docs/cell-api/",
+            "https://ganymede-notebook.com/docs/cell-api/",
             "https://github.com/tlockney/ganymede-ui",
             "http://example.com/guide",
             "mailto:support@ganymede-server.com",
@@ -494,7 +494,7 @@ final class APIReferenceTests: XCTestCase {
             .cancel
         )
 
-        let docs = URL(string: "https://ganymede-server.com/docs/")!
+        let docs = URL(string: "https://ganymede-notebook.com/docs/")!
         XCTAssertEqual(
             APIReferenceResources.newWindowDecision(for: docs, isLinkActivated: true),
             .openExternally(docs)
@@ -528,8 +528,8 @@ final class APIReferenceTests: XCTestCase {
         <html>
         <head><title>Ref</title></head>
         <body>
-          <a id="ext-same" href="https://ganymede-server.com/docs/">Docs</a>
-          <a id="ext-blank" href="https://ganymede-server.com/docs/blank" target="_blank">Blank</a>
+          <a id="ext-same" href="https://ganymede-notebook.com/docs/">Docs</a>
+          <a id="ext-blank" href="https://ganymede-notebook.com/docs/blank" target="_blank">Blank</a>
           <a id="ref-blank" href="/reference.html?page=widgets" target="_blank">Widgets</a>
           <a id="blocked-index" href="/index.html">Index</a>
           <a id="blocked-file" href="file:///etc/passwd" target="_blank">File</a>
@@ -570,7 +570,7 @@ final class APIReferenceTests: XCTestCase {
         while Date() < extSameDeadline, openedExternally.count < 1 {
             try await Task.sleep(nanoseconds: 30_000_000)
         }
-        XCTAssertEqual(openedExternally, [URL(string: "https://ganymede-server.com/docs/")!])
+        XCTAssertEqual(openedExternally, [URL(string: "https://ganymede-notebook.com/docs/")!])
         XCTAssertEqual(webView.url?.path, APIReferenceResources.pagePath)
 
         // 3. Clicking a target="_blank" external https:// link opens externally without navigating away.
@@ -582,8 +582,8 @@ final class APIReferenceTests: XCTestCase {
         XCTAssertEqual(
             openedExternally,
             [
-                URL(string: "https://ganymede-server.com/docs/")!,
-                URL(string: "https://ganymede-server.com/docs/blank")!,
+                URL(string: "https://ganymede-notebook.com/docs/")!,
+                URL(string: "https://ganymede-notebook.com/docs/blank")!,
             ]
         )
 

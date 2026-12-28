@@ -265,10 +265,11 @@ final class IPadOpenFiles {
 
     /// Saves the kept documents with edits that no screen shows, whose
     /// editors can't save them when the app goes to the background.
-    func saveHidden() {
-        for (request, document) in documents where document.dirty && !stack.contains(request) {
-            Task { await document.save() }
-        }
+    @discardableResult
+    func saveHidden() -> [Task<Void, Never>] {
+        documents
+            .filter { request, document in document.dirty && !stack.contains(request) }
+            .map { _, document in Task { _ = await document.save() } }
     }
 
     /// Back to the notebook. Files with edits are saved on the way, as

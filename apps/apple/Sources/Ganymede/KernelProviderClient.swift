@@ -8,7 +8,7 @@ import Security
 
 /// Builds the `[kernel_providers]` config patch and macOS `csreq` code
 /// requirement that reserves the in-app TypeScript kernel name
-/// (`cdp-browser`) to this signed app (#941, tlockney/ganymede#986).
+/// (`cdp-browser`) to this signed app (#941, ganymede-notebook/ganymede#986).
 enum KernelProviderReservation {
     /// The running app's Developer ID identity: bundle identifier and Apple
     /// Developer team ID (shared with `EmbeddedKernelBridge` via `CodeSigningIdentity`).
@@ -127,7 +127,7 @@ enum KernelProviderReservation {
     }
 }
 
-// MARK: - Wire Framing (tlockney/ganymede docs/kernel-provider.md)
+// MARK: - Wire Framing (ganymede-notebook/ganymede docs/kernel-provider.md)
 
 /// A frame sent by `ganymede serve` over the kernel provider Unix socket.
 enum KernelProviderServerFrame: Equatable, Sendable {

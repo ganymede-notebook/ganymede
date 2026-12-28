@@ -1,6 +1,6 @@
 # Contributing
 
-Work is tracked in [GitHub issues](https://github.com/tlockney/ganymede/issues).
+Work is tracked in [GitHub issues](https://github.com/ganymede-notebook/ganymede/issues).
 Each change is a pull request that links the issue it resolves
 (`Closes #N`), passes CI, and adds a short dev-log entry under
 `docs/notes/`, as [docs/notes.md](docs/notes.md) describes.
@@ -38,7 +38,8 @@ outside `parseJson` (`src/lib/parse-json.ts`), and browser storage outside
 the modules listed in `scripts/eslint-rules.mjs`. In `e2e/`, floating
 promises and `waitForTimeout` are refused. A new package's `src/` is covered without being listed;
 `packages/jupyterlab-device/src` is covered too (its types resolve from this install). `packages/device/src` gets the
-promise, throw, switch, sort and empty-`catch` rules only. What was there
+promise, throw, switch, sort and empty-`catch` rules only. `packages/probe/src` may call
+`JSON.parse` itself, because notebooks import it without the app. What was there
 when the rules came is counted per file and rule in
 `eslint-suppressions.json`; a new violation fails. So does a count higher
 than what is left: after fixing one, run `npx eslint . --prune-suppressions`
@@ -122,7 +123,7 @@ rules, including those for `spike` PRs.
 
 [docs/architecture.md](docs/architecture.md) describes how the app is put
 together; the Ganymede site renders `docs/*.md` (all but `notes.md`) under
-[ganymede-server.com/docs/ganymede-ui](https://ganymede-server.com/docs/ganymede-ui/).
+[ganymede-notebook.com/docs/ganymede-ui](https://ganymede-notebook.com/docs/ganymede-ui/).
 
 The app is a client of Ganymede's REST and websocket API, which matches
 `jupyter_server`. Changes the app needs from the server are made in

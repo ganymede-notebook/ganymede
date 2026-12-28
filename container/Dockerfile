@@ -21,11 +21,11 @@
 ARG GANYMEDE_SOURCE=release
 ARG CDP_KERNEL_VERSION=0.20.1
 
-FROM node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS node
+FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
 
 # The binary, from the release or from the checkout. Only the stage that
 # GANYMEDE_SOURCE names is built.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS binary-release
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS binary-release
 ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -39,7 +39,7 @@ RUN set -e; \
     esac; \
     version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' /tmp/Cargo.toml); \
     name="ganymede-$version-$target"; \
-    base="https://github.com/tlockney/ganymede/releases/download/v$version"; \
+    base="https://github.com/ganymede-notebook/ganymede/releases/download/v$version"; \
     cd /tmp; \
     curl -fsSLO "$base/$name.tar.gz"; \
     curl -fsSLO "$base/$name.tar.gz.sha256"; \
@@ -56,12 +56,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p ganymede-cli \
  && mkdir /out && cp target/release/ganymede /out/
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS binary-local
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS binary-local
 COPY container/bin/ganymede /out/ganymede
 
 FROM binary-${GANYMEDE_SOURCE} AS binary
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 ARG CDP_KERNEL_VERSION
 
 # ca-certificates: `ganymede lab install` and other HTTPS downloads use

@@ -258,6 +258,7 @@ const Rendered = memo(function Rendered({
   rendermime,
   mime,
   data,
+  bundle,
   metadata,
   trusted,
   attachments,
@@ -265,13 +266,22 @@ const Rendered = memo(function Rendered({
   rendermime: IRenderMimeRegistry;
   mime: string;
   data: unknown;
+  /** The output's other types, for a renderer that can fall back to them. */
+  bundle?: Record<string, unknown>;
   metadata?: ReadonlyJSONObject;
   trusted: boolean;
   /** The cell's attachments, for `attachment:` images in Markdown. */
   attachments?: unknown;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const key = JSON.stringify([mime, data, metadata ?? null, trusted, attachments ?? null]);
+  const key = JSON.stringify([
+    mime,
+    data,
+    bundle ?? null,
+    metadata ?? null,
+    trusted,
+    attachments ?? null,
+  ]);
   // A layout effect: its cleanup runs before React removes the node, which
   // Lumino's detach needs.
   useLayoutEffect(() => {
@@ -280,7 +290,7 @@ const Rendered = memo(function Rendered({
     const registry = withAttachments(rendermime, attachments);
     const renderer = registry.createRenderer(mime);
     const model = new MimeModel({
-      data: { [mime]: data } as never,
+      data: { ...bundle, [mime]: data } as never,
       metadata: metadata ?? {},
       trusted,
     });
@@ -366,6 +376,8 @@ function Output({
         rendermime={rendermime}
         mime={mime}
         data={data[mime]}
+        // A widget with no model shows one of these instead.
+        bundle={mime === 'application/vnd.jupyter.widget-view+json' ? data : undefined}
         metadata={(output.metadata as ReadonlyJSONObject | undefined)?.[mime] as ReadonlyJSONObject}
         trusted={trusted}
       />

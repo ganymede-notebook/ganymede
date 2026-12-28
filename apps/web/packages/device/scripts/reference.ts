@@ -244,7 +244,7 @@ const ERRORS = "src/errors.ts";
 
 const intro = `Every method of the \`device\` global, with its arguments, return value,
 errors, where it works, and an example. The
-[Device API guide](https://ganymede-server.com/docs/ganymede-ui/device)
+[Device API guide](https://ganymede-notebook.com/docs/ganymede-ui/device)
 explains where \`device\` exists and how to call it from a server kernel
 or a browser.
 
@@ -254,7 +254,7 @@ or a browser.
 > iOS 26). There is no host for Windows, Linux or Android. A notebook
 > page in any browser can answer a few methods that need no permission
 > with web APIs
-> ([In a browser](https://ganymede-server.com/docs/ganymede-ui/device#in-a-browser));
+> ([In a browser](https://ganymede-notebook.com/docs/ganymede-ui/device#in-a-browser));
 > everything else needs one of the apps.
 
 \`device\` is \`undefined\` on kernels the app doesn't host, so a cell
@@ -268,7 +268,7 @@ checks for it first (\`device?.clipboard.readText()\`, or
 For editor types, add this line once to a cell or a project file:
 
 \`\`\`ts
-/// <reference types="@tlockney/ganymede-device/globals" />
+/// <reference types="@ganymede-notebook/device/globals" />
 \`\`\`
 
 Every method takes a last \`options\` argument with a \`signal\`
@@ -276,9 +276,9 @@ Every method takes a last \`options\` argument with a \`signal\`
 [\`DeviceError\`](#errors). **Availability** says where each method
 works: in the app (a kernel the Mac, iPad or iPhone app runs itself),
 the system permission it needs there, from a [remote
-kernel](https://ganymede-server.com/docs/ganymede-ui/device#from-a-server-kernel)
+kernel](https://ganymede-notebook.com/docs/ganymede-ui/device#from-a-server-kernel)
 in the app, and from a kernel driven from a
-[browser](https://ganymede-server.com/docs/ganymede-ui/device#in-a-browser).
+[browser](https://ganymede-notebook.com/docs/ganymede-ui/device#in-a-browser).
 "planned" means it doesn't yet but will; "no" means the platform has no
 such API.`;
 

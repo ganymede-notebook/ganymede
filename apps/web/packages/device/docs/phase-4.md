@@ -3,7 +3,7 @@
 Tracking issue: #69 (`ganymede-ui#571`). Design context:
 [plan.md](plan.md) ("Phases", "Permissions") and the iPadOS TypeScript
 design note (ts-on-ipados tiers 2 and 3). Interactive in-app notebooks
-remain on WebKit's Worker (`tlockney/ganymede#646`, 2026-11-20; no
+remain on WebKit's Worker (`ganymede-notebook/ganymede#646`, 2026-11-20; no
 embedded V8), while Share Sheet, Shortcuts (`Run Script on Device`), and
 Widgets shipped experimentally in `ganymede-ui` on JavaScriptCore
 ([docs/apps-ipad-iphone.md](../../../docs/apps-ipad-iphone.md)). Builds on Phase 2's ledger (#57).
@@ -47,7 +47,7 @@ host-function transport in Node with a fake bridge, and on an iPad with
 JavaScriptCore.
 
 As built: `src/host.ts` (`hostFunctionTransport`, `installHostDevice`,
-exported as `@tlockney/ganymede-device/host`) and Swift's
+exported as `@ganymede-notebook/device/host`) and Swift's
 `EngineDevice` (`bridge.engineDevice()`, `install(in: JSContext)`).
 test/host-transport.test.ts runs test/device.test.ts again through the
 host function. Swift maps each context's ids to bridge-wide ones rather

@@ -79,12 +79,26 @@ jobs:
       - run: node scripts/check-no-e2e-hooks.mjs
       # The bundled API reference stays out of the page's start-up chunks (#1158).
       - run: npm run check:agent-reference
+      # The Apple simulator scripts, with stubs for xcrun and xcodebuild: a
+      # Simulator that doesn't boot fails the run (ganymede-ui#1341, #1344).
+      - name: Simulator script tests
+        working-directory: .
+        run: |
+          shellcheck apps/apple/scripts/test-run-uitests.sh
+          apps/apple/scripts/test-run-uitests.sh
+      # Swift source checks that need no Mac: ignored Keychain failures,
+      # fixed sleeps in tests, `await` in an XCTAssert, empty catches.
+      - name: Swift source checks
+        working-directory: .
+        run: |
+          node --test apps/apple/scripts/check-sources.test.mjs
+          node apps/apple/scripts/check-sources.mjs
 
   # The `device` package in apps/web/packages/device (#560): its type check,
   # unit tests and build, then its preload in a real Worker under
   # cdp-kernel's browser target in headless Chromium. cdp-kernel is a
   # checkout pinned to the release the package targets (its preload and host
-  # options, tlockney/cdp-kernel#384); bump it with the package. The browser
+  # options, ganymede-notebook/cdp-kernel#384); bump it with the package. The browser
   # test fails, not skips, when CDPK_DIR is set but unusable.
   web-device:
     needs: changes
@@ -101,7 +115,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: tlockney/cdp-kernel
+          repository: ganymede-notebook/cdp-kernel
           ref: v0.9.0
           path: cdp-kernel
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -329,6 +343,9 @@ jobs:
       # The feed check apple-main-build.yml runs after an upload.
       - name: Test the main-build feed check
         run: apps/apple/scripts/test-check-main-build-appcast.sh
+      # The warning release-app.sh and release-ios.sh give (#1382).
+      - name: Test the dSYM line table check
+        run: apps/apple/scripts/test-sentry-dsyms.sh
       # GanymedeFFI.xcframework and the CLI from this tree, npm ci, xcodegen
       # and bootstrap.sh, with caches (.github/actions/apple-setup, #547).
       - uses: ./.github/actions/apple-setup

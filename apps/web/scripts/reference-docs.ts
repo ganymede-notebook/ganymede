@@ -52,7 +52,7 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     title: 'jupyter reference',
     packageName: '@tlockney/cdp-kernel',
     file: 'docs/jupyter-reference.md',
-    repo: 'tlockney/cdp-kernel',
+    repo: 'ganymede-notebook/cdp-kernel',
     docsDir: 'docs/',
     site: 'https://cdp-kernel.org/docs/',
   },
@@ -62,7 +62,7 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     title: 'Widgets and comms reference',
     packageName: '@tlockney/cdp-kernel',
     file: 'docs/widgets-reference.md',
-    repo: 'tlockney/cdp-kernel',
+    repo: 'ganymede-notebook/cdp-kernel',
     docsDir: 'docs/',
     site: 'https://cdp-kernel.org/docs/',
     images: { from: 'docs/images/widgets', to: 'widgets' },
@@ -71,9 +71,9 @@ export const REFERENCE_SOURCES: readonly ReferenceSource[] = [
     id: 'device',
     label: 'device',
     title: 'device reference',
-    packageName: '@tlockney/ganymede-device',
+    packageName: '@ganymede-notebook/device',
     file: 'docs/reference.md',
-    repo: 'tlockney/ganymede',
+    repo: 'ganymede-notebook/ganymede',
     docsDir: 'apps/web/packages/device/docs/',
   },
 ];
@@ -215,7 +215,7 @@ function relinkSegment(
       // Root-relative links such as `/docs/...`: rewrite to an absolute URL so they never 404 offline.
       if (href.startsWith('/')) {
         if (href.startsWith('/docs/')) {
-          const siteBase = source.site ?? 'https://ganymede-server.com/docs/';
+          const siteBase = source.site ?? 'https://ganymede-notebook.com/docs/';
           return `](${siteBase}${href.slice('/docs/'.length)}${title})`;
         }
         return `](https://github.com/${source.repo}/blob/main${href}${title})`;

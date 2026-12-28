@@ -55,7 +55,11 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
-          npx playwright install --with-deps webkit
+          npx playwright install webkit
+          # Linux only: macOS needs no system packages and has no `timeout`.
+          if [ "$RUNNER_OS" = Linux ]; then
+            timeout 5m npx playwright install-deps webkit || { sudo pkill -x apt-get || true; echo "::warning::apt failed; using the runner image's libraries"; }
+          fi
       - name: Tests
         run: cargo test --release --locked
       # Five runs of each, so the tables are medians, not one noisy run.

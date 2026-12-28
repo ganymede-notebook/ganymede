@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 /**
  * A remote the server runs kernels on, as its `/api/kernelspecs` says
- * (tlockney/ganymede#969, #832). `reachable` false with no `error` is before
+ * (ganymede-notebook/ganymede#969, #832). `reachable` false with no `error` is before
  * the server's first check: nothing to say yet. False with one is not
  * answering.
  */

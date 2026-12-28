@@ -20,7 +20,7 @@ module](https://juno.sh/docs/python/juno/). A cell calls
 > the apps.
 
 ```ts
-/// <reference types="@tlockney/ganymede-device/globals" />
+/// <reference types="@ganymede-notebook/device/globals" />
 if (device?.has("clipboard.readText")) {
   const text = await device.clipboard.readText();
 }
@@ -40,7 +40,7 @@ Phase 4 bridge (`hostFunctionTransport`, headless runs, `device.input` /
 `device.output`, `device.widget.update`) are built on both sides. The
 TypeScript side runs in cdp-kernel's browser Worker through its `preload`
 and `host` options
-([tlockney/cdp-kernel#384](https://github.com/tlockney/cdp-kernel/issues/384))
+([ganymede-notebook/cdp-kernel#384](https://github.com/ganymede-notebook/cdp-kernel/issues/384))
 and in embedded JavaScriptCore contexts via `hostFunctionTransport`, and
 is tested end to end in headless Chromium against a fake Swift bridge. The
 Swift `DeviceBridge` answers the same methods; the Mac, iPad and iPhone
@@ -100,8 +100,8 @@ Publishing the package separately is deferred (ganymede-ui#567).
 ```js
 import { startBrowserKernel } from "@tlockney/cdp-kernel/browser";
 import workerUrl from "@tlockney/cdp-kernel/browser/worker?worker&url";
-import { webkitHost } from "@tlockney/ganymede-device/webkit";
-import preloadUrl from "@tlockney/ganymede-device/preload.js?url";
+import { webkitHost } from "@ganymede-notebook/device/webkit";
+import preloadUrl from "@ganymede-notebook/device/preload.js?url";
 
 startBrowserKernel({
   createWorker: () => new Worker(workerUrl, { type: "module" }),
@@ -114,7 +114,7 @@ startBrowserKernel({
 ```
 
 Set these options only when `findMessageHandler()` (from
-`@tlockney/ganymede-device/webkit`) finds the app's handler, as
+`@ganymede-notebook/device/webkit`) finds the app's handler, as
 ganymede-ui's kernel page does. If the handler is there but `hello`
 fails, the kernel starts without `device` and prints one line on stderr
 saying why.
@@ -122,7 +122,7 @@ saying why.
 ## Installing
 
 The package isn't published yet (ganymede-ui#567). In this
-repository it is an npm workspace, `@tlockney/ganymede-device`, and
+repository it is an npm workspace, `@ganymede-notebook/device`, and
 `npm ci` in `apps/web` runs its `prepare` script, which builds `dist/`.
 
 Every export resolves to built JavaScript in `dist/` with a `.d.ts`
@@ -142,12 +142,14 @@ cd apps/web
 npm ci                                   # builds this package
 cd packages/jupyterlab-device
 npm ci && npm run build                  # writes labextension/
-dir="$HOME/.local/share/ganymede/labextensions/@tlockney"   # Ganymede on Linux; `ganymede info` prints it
-mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-ganymede-device"
+dir="$HOME/.local/share/ganymede/labextensions/@ganymede-notebook"   # Ganymede on Linux; `ganymede info` prints it
+mkdir -p "$dir" && cp -R labextension "$dir/jupyterlab-device"
 ```
 
-For Jupyter Server, copy it to `$(jupyter --data-dir)/labextensions/`
-instead. Its README has the details and its tests.
+For Jupyter Server, copy it to
+`$(jupyter --data-dir)/labextensions/@ganymede-notebook/jupyterlab-device`
+instead. Its README has the details, its tests, and the old folder to
+delete if you installed it before December 28, 2026.
 
 ## Using it in an app
 
@@ -169,7 +171,7 @@ From this directory, after `npm ci` in `apps/web`:
 npm run check   # type check
 npm test        # unit tests; the browser test skips without CDPK_DIR
 # The browser test, as CI runs it, against cdp-kernel v0.9.0:
-git clone --branch v0.9.0 https://github.com/tlockney/cdp-kernel ../cdp-kernel
+git clone --branch v0.9.0 https://github.com/ganymede-notebook/cdp-kernel ../cdp-kernel
 (cd ../cdp-kernel && npm ci)
 npx playwright install --with-deps chromium
 CDPK_DIR=../cdp-kernel node --test test/browser.test.ts

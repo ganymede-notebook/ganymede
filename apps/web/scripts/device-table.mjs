@@ -5,14 +5,14 @@
 // linked to its entry on the site's `device` reference, formatted with
 // Prettier. `npm run check` fails when they differ; after changing
 // packages/device/src/support.ts, rebuild the workspace first
-// (`npm --workspace @tlockney/ganymede-device run build`) before running
+// (`npm --workspace @ganymede-notebook/device run build`) before running
 // `node scripts/device-table.mjs --write`.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SUPPORT, supportTable } from '@tlockney/ganymede-device';
+import { SUPPORT, supportTable } from '@ganymede-notebook/device';
 import prettier from 'prettier';
 
-export const REFERENCE_URL = 'https://ganymede-server.com/docs/cell-api/device';
+export const REFERENCE_URL = 'https://ganymede-notebook.com/docs/cell-api/device';
 export const START_MARKER =
   '<!-- device-table:start (generated: node scripts/device-table.mjs --write) -->';
 export const END_MARKER = '<!-- device-table:end -->';
@@ -120,7 +120,7 @@ async function main() {
     console.log('docs/device.md: method table updated');
   } else {
     console.error(
-      "docs/device.md: the method table differs from ganymede-device's SUPPORT or reference.md; run npm --workspace @tlockney/ganymede-device run build (if packages/device changed) and node scripts/device-table.mjs --write",
+      "docs/device.md: the method table differs from ganymede-device's SUPPORT or reference.md; run npm --workspace @ganymede-notebook/device run build (if packages/device changed) and node scripts/device-table.mjs --write",
     );
     process.exit(1);
   }

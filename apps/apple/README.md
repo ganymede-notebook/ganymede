@@ -5,12 +5,12 @@ ganymede-ui in a web view. [docs/apps.md](../web/docs/apps.md) starts the
 user guide: install, then a page each on the Mac app, the iPad and iPhone
 apps, connected machines and more. This page covers how the app works and how to build
 it. The iPad and iPhone app is built from the same sources as the Mac's
-(see [tlockney/ganymede#59](https://github.com/tlockney/ganymede/issues/59)).
+(see [ganymede-notebook/ganymede#59](https://github.com/ganymede-notebook/ganymede/issues/59)).
 
 ## How it works
 
 - `GanymedeFFI.xcframework` is
-  [`crates/ganymede-ffi`](https://github.com/tlockney/ganymede/tree/main/crates/ganymede-ffi)
+  [`crates/ganymede-ffi`](https://github.com/ganymede-notebook/ganymede/tree/main/crates/ganymede-ffi)
   built for macOS and iOS: `ganymede_server_start` takes the server
   config as JSON (the keys of `ganymede.toml`) and returns the URL.
 - The app starts the server on `127.0.0.1` with a random token and this
@@ -61,6 +61,58 @@ it. The iPad and iPhone app is built from the same sources as the Mac's
 - On iPadOS, iOS may close the server's socket while the app is in the
   background; back in the foreground the app restarts the server if it
   stopped answering, on the same port.
+
+## Notebooks opened from Files and Mail
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+The iPad and iPhone app declares `org.jupyter.ipynb` as its owner, so a
+tap on an `.ipynb` file in Files opens it. To take notebooks over from
+another app, hold one in Files, tap **Get Info**, and pick Ganymede under
+**Always Open With**. There are three cases:
+
+- A file in the app's folder or a sidebar folder opens there.
+- A copy handed over in `Documents/Inbox` is moved, and a file that can't
+  be written is copied, to the app's folder.
+- Any other file opens as a working copy in
+  `Application Support/Opened Files`, a mount the server has and the
+  sidebar doesn't list.
+  `OpenedFiles.swift` writes each save back to the original with a file
+  coordinator.
+
+A copy syncs when its directory changes, when it is opened or a page or
+editor comes to show it, and, if it is shown or differs from its
+original's last known bytes, when the app becomes active or goes to the
+background (after the pages' and editors' saves). At launch only those
+that differ sync. At most four sync at once, one sync of a record runs
+with at most one waiting behind it, and the Shortcuts that run a
+notebook's cells write a copy back before they return.
+
+The copy is followed on evidence: its path, its inode (which a rename
+keeps) and the page's reports of renames and deletes, which `KernelHost`
+passes on. A copy that can't be found that way is detached: nothing more
+is written to its original until that is opened again. Another notebook
+beside it is never taken to be the copy.
+
+The bytes of a write to an original are kept in `Opened Files Pending`,
+beside the index, until the write is recorded, so a cut write is
+finished and not taken for someone else's change. When both sides
+changed, the copy's content is saved in the app's folder as
+`<name> (edited in Ganymede).ipynb` and the original's replaces the copy,
+swapped in atomically so a save made meanwhile is kept too. Renaming in
+the app renames only the copy. A cell can't read files
+next to the original, since iOS grants only the one file; add its folder
+with **Add Folder…** for that. The [app's guide](../../docs/app.md#opening-notebooks-from-files-and-mail)
+has what a person sees.
+
+`-UITesting --uitest-open-file <path>` hands the app a file once at
+launch, as Files does, and `--uitest-open-file-on-return <path>` when it
+comes back from the background. `--uitest-ask-crash-reports` leaves the
+crash report question unanswered, so the app asks it, and
+`--uitest-no-opened-file-watch` leaves the copies unwatched, so only the
+other write-backs run.
 
 ## Crash reports
 
@@ -131,9 +183,9 @@ anywhere) builds it from this repository's `crates/` with
   uses it for its cached build, keyed on a hash of what ganymede-ffi
   compiles.
 - `GANYMEDE_DIR=<checkout>` builds it from another checkout of
-  tlockney/ganymede instead of this tree.
+  ganymede-notebook/ganymede instead of this tree.
 - `GANYMEDE_REF=vX.Y.Z` downloads it from that
-  [tlockney/ganymede](https://github.com/tlockney/ganymede) release
+  [ganymede-notebook/ganymede](https://github.com/ganymede-notebook/ganymede) release
   (`GanymedeFFI.xcframework.zip`) and checks it against the release's
   `.sha256`; a mismatch or a missing asset fails. For linking an older
   release by hand; CI never downloads one.
@@ -161,7 +213,7 @@ ganymede-cli --features crash-reporting --target aarch64-apple-darwin`
   `ganymede-<version>-aarch64-apple-darwin.tar.gz` and checks its
   `.sha256`, for a release later than v0.13.0. Up to v0.13.0, `ganymede
 update` replaces the binary where it runs, which would break the app's
-  signature ([ganymede#883](https://github.com/tlockney/ganymede/issues/883)),
+  signature ([ganymede#883](https://github.com/ganymede-notebook/ganymede/issues/883)),
   so `bootstrap.sh` skips the tool with a message. A build without it
   works; Settings hides the section.
 
@@ -252,7 +304,7 @@ without per-run authentication prompts (`sudo DevToolsSecurity -enable` and
 ## Download
 
 From 0.24.0, each
-[Ganymede release](https://github.com/tlockney/ganymede/releases)
+[Ganymede release](https://github.com/ganymede-notebook/ganymede/releases)
 attaches `Ganymede-macOS-<version>.zip`: an Apple silicon app signed with a
 Developer ID, notarized, and stapled. Unzip it, move `Ganymede.app` to
 Applications, and open it; Gatekeeper opens it without a warning.
@@ -261,8 +313,8 @@ Applications, and open it; Gatekeeper opens it without a warning.
 [ganymede-ui's releases](https://github.com/tlockney/ganymede-ui/releases).
 
 The latest build of `main` is always at
-[`main-build`](https://github.com/tlockney/ganymede/releases/tag/main-build):
-[Ganymede-macOS.zip](https://github.com/tlockney/ganymede/releases/download/main-build/Ganymede-macOS.zip),
+[`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build):
+[Ganymede-macOS.zip](https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip),
 signed and notarized like a release. `apple-main-build.yml` replaces it and its
 signed `appcast.xml` on each push to `main` that changes the app (#539,
 #966, #1191). It is the same app as the release, with the same bundle ID, settings

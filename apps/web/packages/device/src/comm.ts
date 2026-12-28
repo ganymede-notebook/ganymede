@@ -11,7 +11,7 @@
 // to the kernel. Only the app knows that comm; calls and replies go over
 // it.
 //
-//   import { connectDevice } from "@tlockney/ganymede-device/remote";
+//   import { connectDevice } from "@ganymede-notebook/device/remote";
 //   const device = await connectDevice(jupyter.comm);
 
 import { decodeBinary, encodeBinary } from "./binary.ts";

@@ -68,6 +68,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 apple="$repo/apps/apple"
 out_arg=${1:-"$repo/docs/images/apps"}
+# Before the apps moved here, the argument was a ganymede-ui checkout.
+if [ -e "$out_arg/.git" ]; then
+  echo "error: $out_arg is a git checkout; the argument is the folder for the screenshots" >&2
+  exit 2
+fi
 mkdir -p "$out_arg"
 out=$(cd "$out_arg" && pwd)
 work=${WORK:-"$here/work"}
