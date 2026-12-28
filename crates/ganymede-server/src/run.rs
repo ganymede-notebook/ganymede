@@ -350,7 +350,7 @@ pub(crate) async fn run_notebook_as(
         message: format!("cannot read {path} as a notebook"),
     };
     // Where the path leads before the notebook is read, to compare below.
-    let before = state.collab.leads_to(path);
+    let before = state.collab.led(path).await;
     let (mut nb, room_led) = crate::mcp::notebook_with_led(state, path)
         .await
         .ok_or_else(not_found)?;
@@ -392,7 +392,7 @@ pub(crate) async fn run_notebook_as(
     // since: then what was read may not be what the path leads to now, and
     // only a grant of everything covers the record.
     let led = room_led.unwrap_or(before);
-    let leads_to = match state.collab.leads_to(path) {
+    let leads_to = match state.collab.led(path).await {
         now if now == led => now,
         _ => Some(OUTSIDE_ROOT.to_string()),
     };

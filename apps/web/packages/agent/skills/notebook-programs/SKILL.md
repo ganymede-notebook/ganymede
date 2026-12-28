@@ -56,6 +56,12 @@ per notebook, so a script can pipe it to `jq`. Add `-o out.ipynb` or
 fails the job, so a folder of notebooks can be a test suite or a
 scheduled report.
 
+Add `--record` to keep a run's parameters, results and error, and read
+them back with `ganymede runs [notebook or folder]` (`--json` for one
+record per line, `--status error` for failures). Runs over HTTP and from
+other notebooks are recorded already. If `ganymede runs` isn't a command,
+the installed `ganymede` is older than these.
+
 ## Over HTTP
 
 A running server takes the same run as a request, with its token:

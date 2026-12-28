@@ -1565,45 +1565,16 @@ impl Collab {
             .await;
     }
 
-    /// Where `path` leads, when a symlink under its root makes that another path
-    /// than the one asked for: relative to the root, or [`OUTSIDE_ROOT`] when it
-    /// leads out of it or can't be followed.
+    /// Where `path` leads, when a symlink under its root makes that another
+    /// path than the one asked for: relative to the root, or
+    /// [`OUTSIDE_ROOT`] when it leads out of it or can't be followed.
     pub(crate) fn leads_to(&self, path: &str) -> Option<String> {
         let (mount, rel) = self.resolve_mount(path)?;
-        let root = mount.root.as_deref()?;
-        let rel = ganymede_contents::normalize_api_path(&rel);
-        // A case-insensitive disk also answers another spelling of a name, so
-        // only a link counts: not the root's own, nor a path that merely
-        // resolves to other letters.
-        let mut at = root.to_path_buf();
-        let linked = rel.split('/').any(|part| {
-            at.push(part);
-            // What can't be looked at is followed below, and can't be.
-            !matches!(at.symlink_metadata(), Ok(m) if !m.is_symlink())
-        });
-        if !linked {
-            return None;
-        }
-        let followed = || {
-            let root = std::fs::canonicalize(root).ok()?;
-            let real = std::fs::canonicalize(root.join(&rel)).ok()?;
-            let parts: Option<Vec<&str>> = real
-                .strip_prefix(&root)
-                .ok()?
-                .components()
-                .map(|c| c.as_os_str().to_str())
-                .collect();
-            Some(parts?.join("/"))
-        };
-        match followed() {
-            Some(real) if real == rel => None,
-            Some(real) => Some(real),
-            None => Some(OUTSIDE_ROOT.to_string()),
-        }
+        leads_to_under(mount.root.as_deref()?, &rel)
     }
 
     /// [`Collab::leads_to`] off the async workers.
-    async fn led(self: &Arc<Self>, path: &str) -> Option<String> {
+    pub(crate) async fn led(self: &Arc<Self>, path: &str) -> Option<String> {
         let (collab, path) = (self.clone(), path.to_string());
         tokio::task::spawn_blocking(move || collab.leads_to(&path))
             .await
@@ -2598,6 +2569,39 @@ fn msg_len(msg: &WsMessage) -> usize {
 /// [`WRITE_TIMEOUT`], plus a second for every [`MIN_WRITE_RATE`] bytes.
 fn write_timeout(len: usize) -> Duration {
     WRITE_TIMEOUT + Duration::from_secs(len as u64 / MIN_WRITE_RATE)
+}
+
+/// As [`Collab::leads_to`], for `rel` under the folder `root`.
+pub(crate) fn leads_to_under(root: &std::path::Path, rel: &str) -> Option<String> {
+    let rel = ganymede_contents::normalize_api_path(rel);
+    // A case-insensitive disk also answers another spelling of a name, so
+    // only a link counts: not the root's own, nor a path that merely
+    // resolves to other letters.
+    let mut at = root.to_path_buf();
+    let linked = rel.split('/').any(|part| {
+        at.push(part);
+        // What can't be looked at is followed below, and can't be.
+        !matches!(at.symlink_metadata(), Ok(m) if !m.is_symlink())
+    });
+    if !linked {
+        return None;
+    }
+    let followed = || {
+        let root = std::fs::canonicalize(root).ok()?;
+        let real = std::fs::canonicalize(root.join(&rel)).ok()?;
+        let parts: Option<Vec<&str>> = real
+            .strip_prefix(&root)
+            .ok()?
+            .components()
+            .map(|c| c.as_os_str().to_str())
+            .collect();
+        Some(parts?.join("/"))
+    };
+    match followed() {
+        Some(real) if real == rel => None,
+        Some(real) => Some(real),
+        None => Some(OUTSIDE_ROOT.to_string()),
+    }
 }
 
 /// What [`Cmd::Read`] answers.
@@ -7988,8 +7992,8 @@ mod leads_to_tests {
     }
 
     /// Where a room's path led is not known when it changed while the file
-    /// was read, at a load or at either read of a reload; after a save it is
-    /// where the path leads then.
+    /// was read, at a load, at either read of a reload or after a rename;
+    /// after a save it is where the path leads then.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_room_takes_where_its_path_led_at_each_read_and_save() {
@@ -8034,5 +8038,14 @@ mod leads_to_tests {
         point(&link, "a.ipynb");
         save_room(&contents, &mut room, &mut disk, &clients, true).await;
         assert_eq!(disk.led.as_deref(), Some("a.ipynb"), "after a save");
+
+        // After a rename. Both targets hold what the room saved, so only the
+        // change of the link tells them apart.
+        std::fs::copy(dir.path().join("a.ipynb"), dir.path().join("same.ipynb")).unwrap();
+        *contents.next.lock().unwrap() = Some(("same.ipynb", false));
+        disk.moved(&contents).await;
+        assert_eq!(disk.led.as_deref(), unknown, "changed after a rename");
+        disk.moved(&contents).await;
+        assert_eq!(disk.led.as_deref(), Some("same.ipynb"));
     }
 }

@@ -462,6 +462,9 @@ Terminals and text files cover the screen.
   > **Unreleased.** Python cells ask through `ganymede.host()` only in a
   > build of `main` (HEAD), not in the latest release.
 
+  > **Unreleased.** In a build of `main` (HEAD), the notebooks they may
+  > read also give their past runs, parameters included.
+
   Each follows the server's default until you set it for this
   notebook. A notebook that lists what it wants in its metadata
   (`ganymede.host.wants`) shows that at the top; asking grants nothing.

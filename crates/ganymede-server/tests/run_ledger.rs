@@ -190,6 +190,29 @@ async fn a_server_stopped_during_a_run_records_it_as_cancelled() {
     request.abort();
 }
 
+/// Ask the host API for a run of `inner.ipynb`, once, as soon as the kernel
+/// has it. The cell ends at once, before the run does.
+async fn run_inner(session: &KernelSession) {
+    let timeout = Duration::from_secs(10);
+    for _ in 0..500 {
+        // The host comm opens once the kernel has said hello.
+        let hello = ExecuteRequest::new("host-hello");
+        let hello = session.execute(hello, timeout).await.expect("executed");
+        if hello.outputs.iter().any(|m| {
+            m.content["text"]
+                .as_str()
+                .is_some_and(|text| text != "no host\n")
+        }) {
+            let call = r#"host notebooks.run {"path": "inner.ipynb"}"#;
+            let call = ExecuteRequest::new(call);
+            session.execute(call, timeout).await.expect("executed");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the kernel never got the host API");
+}
+
 /// `LocalHost` (`ganymede execute`) records a nested `notebooks.run`.
 #[tokio::test]
 async fn a_local_hosts_nested_run_is_recorded() {
@@ -211,25 +234,16 @@ async fn a_local_hosts_nested_run_is_recorded() {
     // As `ganymede execute`: the kernel answers before the host attaches.
     session.nudge(Duration::from_secs(10)).await.unwrap();
     let _link = host.attach(&session, Some("outer.ipynb".into()));
-    let call = r#"host notebooks.run {"path": "inner.ipynb"}"#;
-    for _ in 0..500 {
-        // The host comm opens once the kernel has said hello.
-        let request = ExecuteRequest::new(call);
-        session
-            .execute(request, Duration::from_secs(10))
-            .await
-            .expect("executed");
+    run_inner(&session).await;
+    for _ in 0..1000 {
         if records(data.path()).iter().any(|r| r.0 != "running") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let records = records(data.path());
-    assert_eq!(
-        records.first().map(|r| r.0.as_str()),
-        Some("error"),
-        "{records:?}"
-    );
+    let statuses: Vec<_> = records.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(statuses, ["error"], "{records:?}");
     host.shutdown().await;
 }
 
@@ -262,18 +276,8 @@ async fn a_local_host_shut_down_during_a_nested_run_records_it_first() {
     let session = KernelSession::start(transport, None);
     session.nudge(Duration::from_secs(10)).await.unwrap();
     let link = host.attach(&session, Some("outer.ipynb".into()));
-    for _ in 0..500 {
-        // Answered at once until the host comm opens; then only when the
-        // run ends.
-        let session = session.clone();
-        let call = tokio::spawn(async move {
-            let call = r#"host notebooks.run {"path": "inner.ipynb"}"#;
-            let request = ExecuteRequest::new(call);
-            session.execute(request, Duration::from_secs(60)).await
-        });
-        while records(data.path()).is_empty() && !call.is_finished() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    run_inner(&session).await;
+    for _ in 0..1000 {
         if !records(data.path()).is_empty() {
             break;
         }

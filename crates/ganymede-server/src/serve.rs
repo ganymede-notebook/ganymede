@@ -954,7 +954,7 @@ pub fn runs_db() -> Option<std::path::PathBuf> {
 }
 
 /// The ledger kept in [`runs_db`]; off without a Jupyter data dir.
-fn run_ledger() -> Arc<crate::ledger::Ledger> {
+pub(crate) fn run_ledger() -> Arc<crate::ledger::Ledger> {
     Arc::new(runs_db().map(crate::ledger::Ledger::at).unwrap_or_default())
 }
 

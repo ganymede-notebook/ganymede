@@ -14,6 +14,7 @@ mod mcp;
 mod reference;
 mod render;
 mod restart;
+mod runs;
 mod ui;
 mod update;
 
@@ -24,6 +25,7 @@ use ganymede_engine::host::kernelspec as ks;
 use ganymede_engine::host::testing::{FakeKernel, ReplyOrder};
 use ganymede_engine::nbformat::{Cell, Notebook};
 use ganymede_engine::{Engine, ExecuteOptions, Kernel, StartOptions};
+use ganymede_server::ledger::cli::{Ended, Record, Recorder};
 use render::Terminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -137,6 +139,13 @@ enum Cmd {
     /// is not saved, which checks that the notebook runs.
     #[command(alias = "exec")]
     Execute(ExecuteArgs),
+    /// List the recorded runs of notebooks.
+    ///
+    /// What `execute --record`, `POST /api/notebooks/run` and
+    /// `notebooks.run` recorded, newest first, read from the database in the
+    /// Jupyter data dir; no server is needed. A notebook's runs are listed
+    /// whatever root recorded them.
+    Runs(runs::RunsArgs),
     /// Start a kernel for other clients, as jupyter kernel does.
     ///
     /// The kernel keeps running until Ctrl-C. Other clients attach to it by
@@ -528,6 +537,11 @@ struct ExecuteArgs {
     /// of it.
     #[arg(long = "grant", value_name = "KEY=PATH")]
     grants: Vec<String>,
+    /// Record each notebook's run in the run ledger, which `ganymede runs`
+    /// lists: its parameters, named results, checks and error. An
+    /// `--expect-from` reference isn't recorded.
+    #[arg(long)]
+    record: bool,
 }
 
 /// The host API grants for `ganymede execute`: `base`, the config file's
@@ -930,12 +944,15 @@ async fn dispatch(
                 cli.startup_timeout,
                 cli.quiet,
             )?;
-            let r = execute(&engine, args, verbose, host.as_ref()).await;
+            let recorder = args.record.then(Recorder::new);
+            // A refused end gets its last try when the recorder drops.
+            let r = execute(&engine, args, verbose, host.as_ref(), recorder.as_ref()).await;
             if let Some(h) = &host {
                 h.shutdown().await;
             }
             r
         }
+        Cmd::Runs(args) => runs::run(args),
         Cmd::Kernel { kernel, cwd } => standalone_kernel(&engine, &kernel, cwd).await,
         Cmd::Attach {
             connection_file,
@@ -1443,6 +1460,7 @@ async fn execute(
     args: ExecuteArgs,
     verbose: bool,
     host: Option<&ganymede_server::serve::LocalHost>,
+    recorder: Option<&Recorder>,
 ) -> Result<ExitCode> {
     if args.notebooks.len() > 1 {
         if let Some(o) = &args.dest.output {
@@ -1527,6 +1545,7 @@ async fn execute(
                     target,
                     None,
                     Some(&anyhow::anyhow!("stopped by a signal")),
+                    None,
                 );
                 return Ok(exit_on_signal(sig));
             }
@@ -1534,11 +1553,14 @@ async fn execute(
                 // Reported as any failed run is; the target never runs.
                 let e = e.context(format!("reference {}", reference.display()));
                 eprintln!("ganymede: {}", error_chain(&e));
-                print_results(print, None, target, None, Some(&e));
+                print_results(print, None, target, None, Some(&e), None);
                 return Ok(ExitCode::FAILURE);
             }
         }
     }
+    // An unusable ledger is said once for each reason; the runs go on
+    // without records.
+    let mut warned = std::collections::HashSet::new();
     // Like a failing notebook, one that can't be read or started is
     // reported and the rest still run; the exit status says so.
     for path in &args.notebooks {
@@ -1548,11 +1570,13 @@ async fn execute(
             Ok(nb) => nb,
             Err(e) => {
                 eprintln!("ganymede: {}", error_chain(&e));
-                print_results(print, expect.as_ref(), path, None, Some(&e));
+                print_results(print, expect.as_ref(), path, None, Some(&e), None);
                 status = ExitCode::FAILURE;
                 continue;
             }
         };
+        // Before the parameters go into the notebook.
+        let source_hash = recorder.map(|_| ganymede_server::ledger::cli::fingerprint(&nb));
         ganymede_engine::nbformat::record_params(&mut nb, params.as_ref());
         let name = match &args.kernel {
             Some(k) => k.clone(),
@@ -1564,7 +1588,7 @@ async fn execute(
                         path.display()
                     );
                     eprintln!("ganymede: {e}");
-                    print_results(print, expect.as_ref(), path, None, Some(&e));
+                    print_results(print, expect.as_ref(), path, None, Some(&e), None);
                     status = ExitCode::FAILURE;
                     continue;
                 }
@@ -1581,11 +1605,31 @@ async fn execute(
             env: env.clone(),
         };
         eprintln!("executing {}", path.display());
+        // The row is made just before the kernel starts.
+        let mut record = None;
+        if let (Some(recorder), Some(source_hash)) = (recorder, source_hash) {
+            let kernel = target.kernel.clone().unwrap_or_default();
+            match begin_record(recorder, path, source_hash, kernel, params.clone()).await {
+                Ok(r) => record = Some(r),
+                Err(e) => {
+                    if warned.insert(e.clone()) {
+                        let path = path.display();
+                        eprintln!("ganymede: {path}: this run isn't recorded: {e}");
+                    }
+                }
+            }
+        }
+        let root = record.as_ref().map(|(_, root)| root.clone());
+        let mut record = record.map(|(record, _)| record);
+        let run_id = record.as_ref().map(|r| r.id().to_string());
+        let run_id = run_id.as_deref();
         let kernel = match open(engine, &target, verbose).await {
             Ok(k) => Arc::new(k),
             Err(e) => {
                 eprintln!("  {}", error_chain(&e));
-                print_results(print, expect.as_ref(), path, None, Some(&e));
+                let ended = Ended::Failed(error_chain(&e));
+                finish_record(record.take(), ended, expect.as_ref(), None, None).await;
+                print_results(print, expect.as_ref(), path, None, Some(&e), run_id);
                 status = ExitCode::FAILURE;
                 continue;
             }
@@ -1611,15 +1655,39 @@ async fn execute(
             }
         };
         let result = tokio::select! {
-            r = kernel.run_notebook_with(&mut nb, &opts, &mut on_event) => r,
-            sig = stop.recv() => {
+            r = kernel.run_notebook_with(&mut nb, &opts, &mut on_event) => Ok(r),
+            sig = stop.recv() => Err(sig),
+        };
+        let result = match result {
+            Ok(result) => result,
+            Err(sig) => {
+                // Written first: a stopper may not wait for the kernel.
+                let record = record.take();
+                finish_record(
+                    record,
+                    Ended::Signalled,
+                    expect.as_ref(),
+                    Some((&nb, &ran)),
+                    None,
+                )
+                .await;
                 stop_kernel(&kernel, &target).await;
-                print_results(print, expect.as_ref(), path, None, Some(&anyhow::anyhow!("stopped by a signal")));
+                let e = anyhow::anyhow!("stopped by a signal");
+                print_results(print, expect.as_ref(), path, None, Some(&e), run_id);
                 return Ok(exit_on_signal(sig));
             }
         };
         if let Err(e) = close(&kernel, &target).await {
-            print_results(print, expect.as_ref(), path, None, Some(&e));
+            let ended = Ended::Failed(error_chain(&e));
+            finish_record(
+                record.take(),
+                ended,
+                expect.as_ref(),
+                Some((&nb, &ran)),
+                None,
+            )
+            .await;
+            print_results(print, expect.as_ref(), path, None, Some(&e), run_id);
             return Err(e);
         }
         // Like nbclient, a failed run is not saved: the notebook would
@@ -1631,15 +1699,24 @@ async fn execute(
                     report.executed,
                     report.errored.len()
                 );
+                let mut copy = None;
                 if let Some(dest) = args.dest.resolve(path) {
                     if let Err(e) = write_notebook(&nb, dest.as_deref()) {
-                        print_results(print, expect.as_ref(), path, Some((&nb, &ran)), Some(&e));
+                        let ran = Some((&nb, &ran));
+                        let ended = Ended::Failed(error_chain(&e));
+                        finish_record(record.take(), ended, expect.as_ref(), ran, None).await;
+                        print_results(print, expect.as_ref(), path, ran, Some(&e), run_id);
                         return Err(e);
                     }
+                    if let (Some(root), Some(dest), false) = (&root, &dest, args.dest.inplace) {
+                        copy = record_copy(root, path, dest);
+                    }
                 }
+                let ran = Some((&nb, &ran));
+                finish_record(record.take(), Ended::Ok, expect.as_ref(), ran, copy).await;
                 // A failed check fails the run's exit status, not its line's
                 // `status`: the notebook itself ran.
-                if !print_results(print, expect.as_ref(), path, Some((&nb, &ran)), None) {
+                if !print_results(print, expect.as_ref(), path, ran, None, run_id) {
                     status = ExitCode::FAILURE;
                 }
             }
@@ -1647,18 +1724,98 @@ async fn execute(
                 eprintln!("  {e}");
                 print_cell_traceback(&nb, &e);
                 // The results published before the failure still count.
-                print_results(
-                    print,
-                    expect.as_ref(),
-                    path,
-                    Some((&nb, &ran)),
-                    Some(&anyhow::Error::from(e)),
-                );
+                let ran = Some((&nb, &ran));
+                let timed_out = matches!(e, ganymede_engine::exec::Error::CellTimeout { .. });
+                let e = anyhow::Error::from(e);
+                let ended = if timed_out {
+                    Ended::TimedOut(error_chain(&e))
+                } else {
+                    Ended::Failed(error_chain(&e))
+                };
+                finish_record(record.take(), ended, expect.as_ref(), ran, None).await;
+                print_results(print, expect.as_ref(), path, ran, Some(&e), run_id);
                 status = ExitCode::FAILURE;
             }
         }
     }
     Ok(status)
+}
+
+/// `execute --record`'s row for the notebook at `path`, and the folder it
+/// is filed under: the current directory, or for a notebook outside it, the
+/// notebook's own.
+async fn begin_record(
+    recorder: &Recorder,
+    path: &Path,
+    source_hash: String,
+    kernel: String,
+    params: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<(Record, PathBuf), String> {
+    let place = || -> Result<(PathBuf, String)> {
+        let cwd = std::env::current_dir()?.canonicalize()?;
+        if let Ok(rel) = grant::api_path(&cwd, path) {
+            return Ok((cwd, rel));
+        }
+        let dir = match path.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
+        let dir = dir.canonicalize()?;
+        let name = path.file_name().context("no file name")?;
+        let rel = grant::api_path(&dir, &dir.join(name))?;
+        Ok((dir, rel))
+    };
+    let (root, rel) = place().map_err(|e| error_chain(&e))?;
+    let record = recorder
+        .begin(ganymede_server::ledger::cli::Start {
+            root: root.clone(),
+            path: rel,
+            source_hash,
+            kernel,
+            params: params.unwrap_or_default(),
+        })
+        .await?;
+    Ok((record, root))
+}
+
+/// A record's `copy`: `dest`, the file `--output` wrote, relative to `root`,
+/// when it is under it and isn't the notebook itself.
+fn record_copy(root: &Path, notebook: &Path, dest: &Path) -> Option<String> {
+    if let (Ok(a), Ok(b)) = (notebook.canonicalize(), dest.canonicalize()) {
+        if a == b {
+            return None;
+        }
+    }
+    grant::api_path(root, dest).ok()
+}
+
+/// End the record, if there is one, with what `run` published.
+async fn finish_record(
+    record: Option<Record>,
+    ended: Ended,
+    expect: Option<&ganymede_engine::nbformat::Expectation>,
+    run: Option<(&Notebook, &std::collections::BTreeSet<usize>)>,
+    copy: Option<String>,
+) {
+    let Some(record) = record else { return };
+    let results = run_results(run);
+    let checks = expect.map(|e| ganymede_engine::nbformat::check_results(&results, e).json);
+    record.finish(ended, results, checks, copy).await;
+}
+
+/// The named results of the cells `run` ran.
+fn run_results(
+    run: Option<(&Notebook, &std::collections::BTreeSet<usize>)>,
+) -> serde_json::Map<String, serde_json::Value> {
+    run.map(|(nb, ran)| {
+        ganymede_engine::nbformat::named_results_of(ran.iter().flat_map(
+            |&i| match nb.cells.get(i) {
+                Some(Cell::Code(c)) => c.outputs.as_slice(),
+                _ => &[],
+            },
+        ))
+    })
+    .unwrap_or_default()
 }
 
 /// The failed cell's traceback, ANSI-stripped, on stderr.
@@ -1986,20 +2143,12 @@ fn print_results(
     path: &Path,
     run: Option<(&Notebook, &std::collections::BTreeSet<usize>)>,
     error: Option<&anyhow::Error>,
+    run_id: Option<&str>,
 ) -> bool {
     if !on {
         return true;
     }
-    let results = run
-        .map(|(nb, ran)| {
-            ganymede_engine::nbformat::named_results_of(ran.iter().flat_map(|&i| {
-                match nb.cells.get(i) {
-                    Some(Cell::Code(c)) => c.outputs.as_slice(),
-                    _ => &[],
-                }
-            }))
-        })
-        .unwrap_or_default();
+    let results = run_results(run);
     let checks = expect.map(|e| ganymede_engine::nbformat::check_results(&results, e));
     let mut line = serde_json::json!({
         "path": path.to_string_lossy(),
@@ -2008,6 +2157,9 @@ fn print_results(
     });
     if let Some(e) = error {
         line["error"] = error_chain(e).into();
+    }
+    if let Some(id) = run_id {
+        line["run_id"] = id.into();
     }
     let passed = checks.as_ref().is_none_or(|c| c.passed);
     if let Some(c) = checks {
