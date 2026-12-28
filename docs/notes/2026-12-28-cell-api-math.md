@@ -5,3 +5,6 @@
   no change here.
 - On `cell-api/` pages, math KaTeX can't read now stays as source and the build
   warns, naming the page. Every other page still fails the build.
+- VitePress renders a `:::` container's title on its own, with an env that
+  doesn't name the page, so the math rules remember the page being rendered.
+  This log's own container titles stay as written for the same reason.

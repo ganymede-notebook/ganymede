@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import katex from "katex";
 import postcss from "postcss";
 import { createMarkdownRenderer } from "vitepress";
 import { math } from "../.vitepress/math.ts";
@@ -105,13 +106,14 @@ test("code, links, HTML, escapes and prices are not math", () => {
 });
 
 test("the development log stays as written", () => {
-  assert.doesNotMatch(html("$a$\n\n$$\nb\n$$", "notes.md"), /<math/);
+  assert.doesNotMatch(html("$a$\n\n$$\nb\n$$\n\n::: tip $a$\nb\n:::", "notes.md"), /<math/);
 });
 
 test("TeX that KaTeX can't read fails", () => {
   for (const page of ["p.md", "x/cell-api/p.md", "cell-api.md"]) {
     assert.throws(() => html("$\\nope$", page), /KaTeX parse error/, page);
     assert.throws(() => html("$$\n\\nope\n$$", page), /KaTeX parse error/, page);
+    assert.throws(() => html("::: tip $\\nope$\na\n:::", page), /KaTeX parse error/, page);
   }
   assert.throws(() => md.render("$\\nope$", {}), /KaTeX parse error/);
 });
@@ -128,6 +130,21 @@ test("on a cell API page, TeX that KaTeX can't read stays as source, with one wa
   const warnings = warn.mock.calls.map((call) => call.arguments.join(" "));
   assert.equal(warnings.length, 2);
   for (const warning of warnings) assert.match(warning, /^cell-api\/widgets\.md: .*KaTeX parse error/);
+});
+
+test("a container's title on a cell API page keeps bad TeX as source too, and names its page", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const page of ["cell-api/widgets.md", "cell-api/charts.md"]) {
+    assert.match(html("::: details Names $_ and y_$\na\n:::", page), /<summary>Names <span v-pre>\$_ and y_\$<\/span><\/summary>/);
+    assert.match(warn.mock.calls.at(-1).arguments[0], new RegExp(`^${page}: `));
+  }
+  assert.equal(warn.mock.callCount(), 2);
+  // The page isn't remembered after its render, also when that fails.
+  assert.throws(() => md.render("$\\nope$", {}), /KaTeX parse error/);
+  t.mock.method(katex, "renderToString", () => { throw new TypeError("not TeX"); });
+  assert.throws(() => html("$x$", "cell-api/widgets.md"), /not TeX/);
+  t.mock.restoreAll();
+  assert.throws(() => md.render("$\\nope$", {}), /KaTeX parse error/);
 });
 
 test("math left as source is text to the browser and to Vue", (t) => {

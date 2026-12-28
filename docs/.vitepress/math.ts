@@ -50,16 +50,30 @@ function open(text: string): boolean {
   return false;
 }
 
-// The development log quotes dollar signs from bug reports, so it stays as
-// written.
-const skip = (env: { relativePath?: string }) => env.relativePath === "notes.md";
-
 /**
  * Adds math to `md`. TeX that KaTeX can't read fails the build, except on the
  * cell-api/ pages, which are copied at each build, some from another
  * repository: there it stays as source, with a warning.
  */
 export function math(md: MarkdownRenderer): void {
+  // The page being rendered. VitePress renders a ::: container's title on its
+  // own, with an env that doesn't name the page.
+  let rendering: string | undefined;
+  const pageOf = (env: { relativePath?: string }) => env.relativePath ?? rendering;
+  const render = md.renderer.render;
+  md.renderer.render = function (tokens, options, env) {
+    const outer = rendering;
+    rendering = pageOf(env);
+    try {
+      return render.call(this, tokens, options, env);
+    } finally {
+      rendering = outer;
+    }
+  };
+  // The development log quotes dollar signs from bug reports, so it stays as
+  // written.
+  const skip = (env: { relativePath?: string }) => pageOf(env) === "notes.md";
+
   md.inline.ruler.before("escape", "math_inline", (state, silent) => {
     const { src, pos } = state;
     if (src[pos] !== "$" || skip(state.env)) return false;
@@ -117,7 +131,7 @@ export function math(md: MarkdownRenderer): void {
     try {
       return `<${tag} class="nb-math" v-pre>${katex.renderToString(content, { displayMode: markup === "$$", output: "mathml" })}</${tag}>`;
     } catch (error) {
-      const page: string | undefined = env.relativePath;
+      const page = pageOf(env);
       if (!(error instanceof katex.ParseError) || !page?.startsWith("cell-api/")) throw error;
       const source = markup + content + markup;
       const key = `${page}\n${source}`;
