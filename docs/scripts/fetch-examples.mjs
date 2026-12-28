@@ -13,7 +13,8 @@
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
 // are, and TeX as math. HTML renders in place, its own styles kept
-// to it, or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
+// to it, or, when it has a script, in a sandboxed iframe. HTML that
+// can't be shown in place as it is stops the build. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so. Only pages
 // whose notebook has a widget's state as of its own cell run theirs: the
@@ -25,6 +26,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import katex from "katex";
+import postcss from "postcss";
+import { compileTemplate } from "vue/compiler-sfc";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
@@ -75,6 +78,74 @@ export function canRun(html) {
 const oneLine = (html) => html.replace(/(<[^>]*>)|\n/g, (_, tag) => (tag ? tag.replace(/\n/g, " ") : "&#10;"));
 
 /**
+ * `html` as it goes in the page, once it compiles as VitePress will compile
+ * it. Vue's parser doesn't close optional end tags (`<td>a<td>b`), and its
+ * own error says neither which output nor where.
+ */
+function inPage(html) {
+  const [error] = compileTemplate({ source: html, filename: "output.vue", id: "output" }).errors;
+  if (!error) return html;
+  const at = error.loc?.start.offset ?? 0;
+  throw new Error(`an HTML output can't go in the page: ${error.message ?? error} Near ${JSON.stringify(html.slice(Math.max(0, at - 40), at + 40))}`);
+}
+
+// Vue keeps the whitespace only inside <pre>, so an output that may keep its
+// line breaks (white-space: pre-wrap) is wrapped in one; custom.css makes it
+// look like the <div>.
+const spaced = (html) => /white-space/i.test(html);
+
+/**
+ * Whether `selector` names the page's root or body, or a shadow host. Nested
+ * in the output's class, such a rule would match nothing.
+ */
+function pageSelector(selector) {
+  // Without what only looks like a name: escapes, strings, attribute
+  // selectors and the names of parts and states.
+  const names = selector
+    .replace(/\\(?:[0-9a-f]{1,6}\s?|[\s\S])|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/gi, "_")
+    .replace(/\[[^\]]*\]/g, "[]")
+    .replace(/::?(?:part|state|highlight)\([^)]*\)/gi, "");
+  return /:(?:root|host|host-context|scope)(?![-\w])|(?<![-_.#:\p{L}\p{N}])(?:html|body)(?![-_\p{L}\p{N}])/iu.test(names);
+}
+
+// The at-rules that work nested in a class.
+const nestable = ["media", "supports", "container", "layer"];
+
+/** Throws on a stylesheet that can't be nested in a class as it is. */
+function checkStyles(css) {
+  // A syntax error throws: an unclosed block or a stray `}` would escape the
+  // nesting. No source map, which postcss could read from a file.
+  const root = postcss.parse(css, { map: false });
+  // These would be dropped, or do nothing, without a word.
+  const refuse = (what) => {
+    throw new Error(`an HTML output's styles ${what}, which can't be kept to the output`);
+  };
+  root.walkAtRules((at) => {
+    if (!nestable.includes(at.name.toLowerCase())) refuse(`use @${at.name}`);
+    // `@layer a, b;`
+    if (!at.nodes) refuse(`use @${at.name} with no block`);
+  });
+  root.walkRules((rule) => {
+    if (pageSelector(rule.selector)) refuse(`select ${rule.selector}`);
+  });
+}
+
+const entities = { quot: '"', "#39": "'", amp: "&", lt: "<", gt: ">" };
+
+/** The `media` condition in a <style> tag's attributes, or "". */
+function mediaOf(attributes) {
+  // Read in order, so that neither `data-media` nor a value holding `media=`
+  // is taken for it.
+  for (const [, name, double, single, bare] of attributes.matchAll(/([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+    if (name.toLowerCase() !== "media") continue;
+    const media = (double ?? single ?? bare ?? "").replace(/&(quot|#39|amp|lt|gt);/g, (_, entity) => entities[entity]).trim();
+    if (/[{};]/.test(media)) throw new Error(`an HTML output's <style> has media="${media}", which isn't a media query`);
+    return media;
+  }
+  return "";
+}
+
+/**
  * HTML that has its own styles, such as the probe package's cards, in place
  * and with no script. Its rules are nested in a class of their own, which
  * keeps them off the page; vp-raw keeps the page's rules off it
@@ -82,17 +153,23 @@ const oneLine = (html) => html.replace(/(<[^>]*>)|\n/g, (_, tag) => (tag ? tag.r
  * stylesheet, and onceEach drops the repeats.
  */
 function styledHTML(html) {
-  // split() with a group gives body, rules, body, and so on.
-  const parts = html.split(/<style\b[^>]*>([\s\S]*?)<\/style>/i);
-  const body = parts.filter((_, i) => i % 2 === 0).join("").trim();
-  const rules = parts.filter((_, i) => i % 2 === 1).map((css) => css.trim()).join("\n");
+  // split() with two groups gives body, attributes, rules, body, and so on. A
+  // quoted attribute may hold a `>`.
+  const parts = html.split(/<style\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/style>/i);
+  const body = parts.filter((_, i) => i % 3 === 0).join("").trim();
+  const styles = [];
+  for (let i = 1; i < parts.length; i += 3) {
+    const css = parts[i + 1].trim();
+    checkStyles(css);
+    const media = mediaOf(parts[i]);
+    styles.push(media ? `@media ${media} {\n${css}\n}` : css);
+  }
+  const rules = styles.join("\n");
   // One that isn't closed would style the whole page.
   if (/<style/i.test(body)) throw new Error("an HTML output has a <style> that isn't closed");
-  // These can't be nested, so they would be dropped without a word.
-  const at = rules.match(/@(import|keyframes|font-face|charset|namespace|property)\b/i);
-  if (at) throw new Error(`an HTML output's styles use ${at[0]}, which can't be kept to the output`);
   const name = `nb-css-${createHash("sha256").update(rules).digest("hex").slice(0, 8)}`;
-  return `<style>\n.${name} {\n${rules}\n}\n</style>\n\n<div class="nb-output nb-html vp-raw ${name}" v-pre>${oneLine(body)}</div>`;
+  const tag = spaced(html) ? "pre" : "div";
+  return `<style>\n.${name} {\n${rules}\n}\n</style>\n\n${inPage(`<${tag} class="nb-output nb-html vp-raw ${name}" v-pre>${oneLine(body)}</${tag}>`)}`;
 }
 
 /** `markdown` with each output stylesheet (styledHTML) kept once. */
@@ -211,15 +288,27 @@ export function output(o, slug, files, widgets = {}) {
     }
     if (/<style\b/i.test(html)) return styledHTML(html);
     // The rest is plain markup, in the page's own styles.
-    if (/<(pre|textarea)\b/i.test(html)) return `<div class="nb-output" v-pre>${oneLine(html.trim())}</div>`;
+    if (spaced(html) || /<(pre|textarea)\b/i.test(html)) {
+      const tag = spaced(html) ? "pre" : "div";
+      return inPage(`<${tag} class="nb-output" v-pre>${oneLine(html.trim())}</${tag}>`);
+    }
     // A blank line would end the HTML block and turn the rest into Markdown.
-    return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
+    return inPage(`<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`);
   }
   if (data["text/latex"]) return mathHTML(text(data["text/latex"]));
   if (data["text/markdown"]) return raw(text(data["text/markdown"]));
   if (data["application/json"]) return fence(JSON.stringify(data["application/json"], null, 2), "json");
   if (data["text/plain"]) return fence(plain(text(data["text/plain"])), "text");
   return "";
+}
+
+/** What `make` returns. An error it throws names `notebook`. */
+export function inNotebook(notebook, make) {
+  try {
+    return make();
+  } catch (e) {
+    throw new Error(`${notebook}: ${e.message}`, { cause: e });
+  }
 }
 
 /**
@@ -248,7 +337,7 @@ export function render(nb, file, intro = appIntro(file)) {
     } else if (cell.cell_type === "code") {
       if (src.trim()) parts.push(fence(src, lang));
       for (const o of cell.outputs ?? []) {
-        const md = output(o, slug, files, widgets);
+        const md = inNotebook(file, () => output(o, slug, files, widgets));
         if (md) parts.push(md);
       }
     }

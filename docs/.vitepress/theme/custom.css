@@ -116,6 +116,23 @@ html,
   margin: 0 0 16px;
   overflow-x: auto;
 }
+/* An output that mentions white-space is wrapped in a <pre>, not a <div>
+   (fetch-examples.mjs). This undoes what a browser and VitePress give a <pre>,
+   and gives its inline code what it has in a <div>. The output's own styles
+   still win. */
+pre:where(.nb-output) {
+  margin: 0;
+  font: inherit;
+  white-space: inherit;
+}
+.vp-doc pre:where(.nb-output:not(.nb-html)) > code {
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: var(--vp-code-font-size);
+  color: var(--vp-code-color);
+  background-color: var(--vp-code-bg);
+  transition: color 0.25s, background-color 0.5s;
+}
 /* Images, and what runs in a frame, were drawn for a light notebook, so they
    keep a light panel in both themes. */
 .vp-doc :is(p, iframe).nb-output {

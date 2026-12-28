@@ -71,6 +71,16 @@ test("a page's cell blocks get the outputs its notebook saved", async () => {
   assert.throws(() => withOutputs(page, { metadata: {}, cells: [] }, "p", new Map()), /isn't in its notebook/);
 });
 
+test("an output's error names the notebook the page names", async () => {
+  const { withOutputs } = await import("./fetch-cell-api.mjs");
+  const nb = { metadata: {}, cells: [{ cell_type: "code", source: "x", outputs: [{ output_type: "display_data", data: { "text/html": "<p>a<p>b" } }] }] };
+  const cell = "```ts cell\nx\n```\n";
+  assert.throws(() => withOutputs(`<!-- notebook: public/notebooks/n.ipynb -->\n\n${cell}`, nb, "p", new Map()), {
+    message: /^public\/notebooks\/n\.ipynb: an HTML output can't go in the page: /,
+  });
+  assert.throws(() => withOutputs(cell, nb, "p", new Map()), { message: /^p: an HTML output/ });
+});
+
 test("an anywidget saved with its state runs on the page, as of its own cell", async () => {
   const { output } = await import("./fetch-examples.mjs");
   const saved = { "w-1": { model_module: "anywidget", state: { _esm: "export default {}", count: 3, later: true }, buffers: [{ path: ["b"], data: "AA==", encoding: "base64" }] } };
