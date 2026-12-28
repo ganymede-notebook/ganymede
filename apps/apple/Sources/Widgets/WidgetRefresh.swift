@@ -61,17 +61,19 @@ enum WidgetRefresher {
     /// device namespaces including shared named `device.secrets` (#1020), and
     /// `device.widget.update` writing straight to the App Group defaults WITHOUT
     /// reloading timelines (avoiding a recursive timeline reload loop inside
-    /// `timeline(for:in:)`).
+    /// `timeline(for:in:)`). `location` is Core Location when nil; a test
+    /// passes its own.
     static func makeBridge(
         defaults: UserDefaults,
         ledgerStore: LedgerStore? = nil,
         secrets: SharedSecrets? = nil,
+        location: LocationProvider? = nil,
         widgetsKey: String = AppGroup.widgetsKey,
         enabled: (@MainActor () -> Bool)? = nil,
         widgetReloader: (@MainActor () -> Void)? = nil
     ) -> DeviceBridge {
         let bridge = DeviceBridge(ledger: PermissionLedger(store: ledgerStore ?? AppGroup.ledgerStore()))
-        bridge.addLocation()
+        bridge.addLocation(location)
         bridge.addMotion()
         bridge.addContacts()
         bridge.addReminders()
@@ -131,6 +133,7 @@ enum WidgetRefresher {
         notebooks: WidgetNotebooks?,
         ledgerStore: LedgerStore? = nil,
         secrets: SharedSecrets? = nil,
+        location: LocationProvider? = nil,
         now: Date = Date(),
         timeLimit: TimeInterval = timeLimit,
         widgetReloader: (@MainActor () -> Void)? = nil,
@@ -166,6 +169,7 @@ enum WidgetRefresher {
                     defaults: defaults,
                     ledgerStore: ledgerStore ?? AppGroup.ledgerStore(),
                     secrets: secrets,
+                    location: location,
                     enabled: { enabled ?? defaults.bool(forKey: AppGroup.widgetsKey) },
                     widgetReloader: widgetReloader
                 )

@@ -2227,9 +2227,9 @@ export interface Device {
    * names, until it is removed: by calling the function `on` answers, by
    * aborting `options.signal`, or by a kernel restart. Unlike other calls,
    * an interrupt leaves it running, since it outlives the cell that added
-   * it. A handler that runs after its cell finished writes its output
-   * where the kernel sends output with no running cell, so keep handlers
-   * to updating state or a display by id. No permission; in the app only.
+   * it. What a handler prints after its cell finished shows under the
+   * last cell run, which may be another one, so keep handlers to updating
+   * state or a display by id. No permission; in the app only.
    * When the host can't send events, the handler is removed and one line
    * on stderr says why; `has("on")` tells beforehand.
    *

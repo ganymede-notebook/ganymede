@@ -107,7 +107,8 @@ final class MacDeviceInAppUITests: MacMachineUITestCase {
 
     /// #1201 (#399): switching to another app and back reaches the
     /// `background`, then the `foreground`, handler a cell set with
-    /// `device.on`. A second cell prints what they saw.
+    /// `device.on`, and what they print then shows under the cell, which
+    /// has ended (#1266). A second cell prints what they saw.
     func testBackgroundThenForegroundReachTheCellsHandlers() throws {
         try putInApp("events.ipynb", cells: [
             codeCell("""
@@ -125,12 +126,11 @@ final class MacDeviceInAppUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 30) { self.pageShows("listening now") }, "The cell sets its handlers")
 
         leaveAndComeBack()
-        // The handlers' own lines, when they show: they don't on every run.
-        _ = waitUntil(timeout: 5) { self.lines(startingWith: "seen ").contains { $0.hasSuffix("bg>fg") } }
-        XCTContext.runActivity(named: "The handlers printed: \(lines(startingWith: "seen "))") { _ in }
-
         // Every event so far: another app can take the front before the
         // switch, so only the last two count.
+        XCTAssertTrue(waitUntil(timeout: 20) { self.lines(startingWith: "seen ").contains { $0.hasSuffix("bg>fg") } },
+                      "The handlers' own lines show: \(lines(startingWith: "seen "))")
+
         run.click()
         XCTAssertTrue(waitUntil(timeout: 20) { self.lines(startingWith: "saw ").contains { $0.hasSuffix("bg>fg") } },
                       "The handlers saw bg, then fg: \(lines(startingWith: "saw "))")

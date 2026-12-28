@@ -130,8 +130,8 @@ device.on(event: "appearance" | "foreground" | "background" | "battery" | "local
   `UIDevice` battery notifications. A Mac without a battery never sends
   `battery`.
 - A handler that runs after its cell has finished writes its output
-  where cdp-kernel sends output with no running cell (the notebook's
-  last cell's stream, or the kernel log); the docs say to keep handlers
+  under the last cell run (cdp-kernel 0.21.0 on; before, a comm message
+  after that cell could lose it); the docs say to keep handlers
   to state updates and `display` updates by id.
 - Unlike other streams, an interrupt does not close a handler's stream:
   `on()` outlives the cell that registered it, until the kernel restarts
