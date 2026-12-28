@@ -20,7 +20,7 @@ import type {
   SignatureHelp,
   Span,
 } from '../language-service';
-import { LANGUAGE_TIMEOUT_MS } from '../language-service';
+import { LANGUAGE_TIMEOUT_MS, wordAt } from '../language-service';
 import type { LanguageServerConnection, Reply } from './connection';
 import type { DocumentCell, NotebookDocument, Position } from './notebook-document';
 import { sameUri } from './workspace';
@@ -89,6 +89,20 @@ function fileName(uri: string): string {
   } catch {
     return last;
   }
+}
+
+/** A file's name with its folder's: `__init__.pyi` alone says little. */
+function fileAndFolder(uri: string): string {
+  const path = uri.split(/[?#]/)[0]!.replace(/^[a-z][a-z0-9+.-]*:(\/\/[^/]*)?/i, '');
+  const parts = path.split('/').filter(Boolean).slice(-2);
+  return parts.length ? parts.map(fileName).join('/') : uri;
+}
+
+/** The refusal of a rename that would miss or change IPython syntax: the line it is on. */
+function ipython(source: string, offset: number): RenameAnswer {
+  const start = source.slice(0, offset).lastIndexOf('\n') + 1;
+  const line = source.slice(start).split('\n', 1)[0]!.trim();
+  return refusal(`it would change IPython syntax, which the language server doesn’t read: ${line}`);
 }
 
 /** A block of code in Markdown, in a fence its own backticks can't close. */
@@ -172,14 +186,19 @@ export function toDefinition(shown: Shown, raw: unknown): Definition | null {
     const range = link ? (entry.targetSelectionRange ?? entry.targetRange) : entry.range;
     if (typeof uri !== 'string') continue;
     if (!sameUri(uri, shown.uri)) {
-      outside ??= fileName(uri);
+      outside ??= fileAndFolder(uri);
       continue;
     }
     const found = offsets(shown.document, range);
     const at = found && shown.document.locate(found[0]);
     if (!found || !at) continue;
-    const to = Math.min(at.cell.source.length, at.offset + found[1] - found[0]);
-    spots.push({ cell: indexOf(shown.document, at.cell), from: at.offset, to });
+    let from = at.offset;
+    let to = Math.min(at.cell.source.length, from + found[1] - found[0]);
+    // Text written over for the server isn't what it says it is: the line.
+    if (at.cell.masked?.masks(from, to)) {
+      from = to = at.cell.source.slice(0, from).lastIndexOf('\n') + 1;
+    }
+    spots.push({ cell: indexOf(shown.document, at.cell), from, to });
   }
   if (!spots.length && outside === undefined) return null;
   return { spots, ...(outside === undefined ? {} : { outside }) };
@@ -229,7 +248,7 @@ export function toRenameEdits(shown: Shown, raw: unknown): RenameAnswer {
       const at = within(document, found);
       if (!at) return refusal('one of its changes crosses the end of a cell.');
       if (at.cell.masked?.masks(at.from, at.to)) {
-        return refusal('it would change IPython syntax, which the language server doesn’t read.');
+        return ipython(at.cell.source, at.from);
       }
       edits.push({
         cell: indexOf(document, at.cell),
@@ -392,14 +411,21 @@ export function createServerBackend(
       const at = place(query);
       if (!at) return null;
       const { document } = at.shown;
+      const masked = {
+        error: 'it is IPython syntax, which the language server doesn’t read.',
+      };
       const read = (result: unknown): Prepared => {
-        if (!isObject(result) || result.defaultBehavior !== undefined) return null;
+        if (!isObject(result)) return null;
+        // The server leaves it to us: the word at the cursor.
+        if (result.defaultBehavior === true) {
+          if (at.cell.masked?.masks(query.cursor, query.cursor)) return masked;
+          const name = wordAt(at.cell.source, query.cursor);
+          return name ? { name } : null;
+        }
         const found = offsets(document, result.range ?? result);
         const range = found && within(document, found);
         if (!range) return null;
-        if (range.cell.masked?.masks(range.from, range.to)) {
-          return { error: 'it is IPython syntax, which the language server doesn’t read.' };
-        }
+        if (range.cell.masked?.masks(range.from, range.to)) return masked;
         const name =
           typeof result.placeholder === 'string'
             ? result.placeholder
@@ -426,7 +452,18 @@ export function createServerBackend(
       const params = () => ({ ...at.params(), newName: query.newName });
       const read = (result: unknown) => toRenameEdits(at.shown, result);
       const outcome = await first(asked, 'textDocument/rename', params, read);
-      if (outcome.value) return outcome.value;
+      if (outcome.value) {
+        // The server never saw the uses in IPython syntax, so it can't
+        // have changed them.
+        const old = wordAt(query.cells[query.cell]!.source, query.cursor);
+        if (outcome.value.kind === 'edits' && old) {
+          for (const cell of at.shown.document.cells) {
+            const used = cell.masked?.uses(old);
+            if (used !== undefined) return ipython(cell.source, used);
+          }
+        }
+        return outcome.value;
+      }
       if (outcome.error !== undefined) return refusal(outcome.error);
       if (outcome.empty) return refusal('there is nothing here that can be renamed.');
       return 'unanswered';

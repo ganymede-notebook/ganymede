@@ -251,8 +251,11 @@ export function applyEdits(cells: Cell[], edits: CellEdit[]): void {
 export type LanguageHooks = {
   /** The new name for the symbol at the cursor of `cell`, or null when it was cancelled. */
   askName(cell: Cell, current: string): Promise<string | null>;
-  /** A message for the person: a refusal, or that the answer can't be used. */
-  notify(message: string): void;
+  /**
+   * A message for the person: a refusal, or that the answer can't be used;
+   * with `info`, one that reports no failure.
+   */
+  notify(message: string, info?: boolean): void;
 };
 
 export interface LanguageService extends IDisposable {
@@ -275,13 +278,15 @@ export interface LanguageService extends IDisposable {
    * Where the name at code-point `cursor` of `cell` is defined, for the
    * agent's `code_definition` (#1151): code-point positions and indexes
    * into the notebook's code cells. `'unavailable'` when there is no comm
-   * and no ready server; null when there is no answer or no definition.
+   * and no ready server that offers definitions; `'changed'` when the code
+   * cells changed while it looked; null when there is no answer or no
+   * definition.
    */
   definitionAt(
     cell: Cell,
     cursor: number,
     signal?: AbortSignal,
-  ): Promise<DefinitionSpot[] | null | 'unavailable'>;
+  ): Promise<DefinitionSpot[] | null | 'unavailable' | 'changed'>;
   /**
    * Rename the name at the cursor of `cell` (the active cell by default),
    * asking for the new name unless `newName` is given; false when nothing
@@ -492,7 +497,7 @@ export function createLanguageService(
       const found = answer.spots[0];
       if (!found) {
         if (answer.outside !== undefined) {
-          hooks.notify(`Defined in ${answer.outside}, outside this notebook.`);
+          hooks.notify(`Defined in ${answer.outside}, outside this notebook.`, true);
         }
         return false;
       }
@@ -515,14 +520,17 @@ export function createLanguageService(
 
     async definitionAt(cell, cursor, signal) {
       const answering = backend();
-      if (!answering) return 'unavailable';
+      if (!answering || !service.can('definition')) return 'unavailable';
       if (!servable(cell)) return null;
       const code = source(cell);
       if (!Number.isInteger(cursor) || cursor < 0 || cursor > codePointLength(code)) return null;
       const now = read(cell, codePointToOffset(code, cursor));
       if (!now) return null;
       const answer = await answering.definition(now.query, signal);
-      if (!answer || disposed) return null;
+      if (disposed) return null;
+      // The text moved on: the offsets are for what was sent.
+      if (!sameSources(now.cells, now.texts)) return 'changed';
+      if (!answer) return null;
       return answer.spots.map(spot => ({
         cell: spot.cell,
         start: offsetToCodePoint(now.texts[spot.cell]!, spot.from),
@@ -562,10 +570,19 @@ export function createLanguageService(
       }
       name = name.trim();
       if (!name || name === current) return false;
-      // The text may have changed while the name was typed: ask for what is there now.
-      const now = snapshot(snap.target);
-      if (!now || now.head !== snap.head) return false;
-      const answer = await now.answering.rename({ ...now.query, newName: name });
+      if (disposed) return false;
+      // Where the cursor was when it was asked for, wherever it is now; but
+      // only in the text that was there then.
+      if (!sameSources(snap.cells, snap.texts)) {
+        hooks.notify(changed);
+        return false;
+      }
+      const answering = backend();
+      if (!answering) {
+        hooks.notify(unanswered);
+        return false;
+      }
+      const answer = await answering.rename({ ...snap.query, newName: name });
       if (disposed) return false;
       if (answer === 'unanswered') {
         hooks.notify(unanswered);
@@ -579,12 +596,12 @@ export function createLanguageService(
         hooks.notify(`Can’t rename: ${answer.message}`);
         return false;
       }
-      if (!sameSources(now.cells, now.texts)) {
+      if (!sameSources(snap.cells, snap.texts)) {
         hooks.notify(changed);
         return false;
       }
       if (!answer.edits.length) return false;
-      applyEdits(now.cells, answer.edits);
+      applyEdits(snap.cells, answer.edits);
       return true;
     },
 

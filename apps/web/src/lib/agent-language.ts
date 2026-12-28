@@ -35,7 +35,7 @@ export function createAgentLanguageService(
       const index = cells.indexOf(target);
       if (index < 0) return null;
       const answer = await language.definitionAt(target, cursor, signal);
-      if (answer === 'unavailable' || answer === null) return answer;
+      if (!Array.isArray(answer)) return answer;
       // The answer's indexes name the code cells the request sent; map each
       // back to the notebook's own index.
       const spots: DefinitionSpot[] = [];

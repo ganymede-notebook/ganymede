@@ -61,6 +61,8 @@ const CELLS = [
 
 let notebook: Notebook;
 let dispose: (() => void)[] = [];
+/** The notebook's path, which names the document the servers read. */
+let path = 'a b.ipynb';
 
 function open(cells: nbformat.ICell[] = CELLS) {
   notebook = createNotebook(createRendermime('', {} as Contents.IManager));
@@ -102,7 +104,7 @@ async function setup(
   cells = CELLS,
 ) {
   open(cells);
-  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => 'a b.ipynb');
+  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path);
   const session = fakeSession();
   const notify = vi.fn();
   const askName = vi.fn(async () => null as string | null);
@@ -153,6 +155,7 @@ const hover = (value: string) => ({ contents: { kind: 'plaintext', value } });
 beforeEach(() => {
   vi.useFakeTimers();
   FakeSocket.all = [];
+  path = 'a b.ipynb';
   resetTypeErrorsForTests();
 });
 
@@ -211,6 +214,14 @@ describe('hover', () => {
     });
     pyright.answer('textDocument/hover', { ...hover('sqrt'), range: range(2, 19, 23) });
     expect(await asked).toEqual({ markdown: false, text: 'sqrt', from: 19, to: 23 });
+  });
+
+  it('marks only the pointer for a range in another cell', async () => {
+    const { service, pyright } = await setup();
+    const asked = service.hover(cell(2), 21);
+    await flush();
+    pyright.answer('textDocument/hover', { ...hover('math'), range: range(0, 7, 11) });
+    expect(await asked).toMatchObject({ from: 21, to: 21 });
   });
 
   it('says nothing on masked text', async () => {
@@ -430,6 +441,11 @@ describe('signature help', () => {
     if (expected > 1 || expected < 0) expect(signatureParts(found).active).toBe('');
   });
 
+  it('leaves unmarked a label whose offsets run past the signature', () => {
+    const found = toSignatureHelp(sig('f(a)', [{ label: [2, 99] }]))!;
+    expect(found.parameters).toEqual([{ label: '', documentation: '' }]);
+  });
+
   it('takes the first signature when the active one is out of range, and null for none', () => {
     const two = { signatures: [{ label: 'a()' }, { label: 'b()' }] };
     expect(toSignatureHelp({ ...two, activeSignature: 1 })!.label).toBe('b()');
@@ -492,7 +508,93 @@ describe('go to definition', () => {
       { uri: 'file:///lib/typeshed/stdlib/pathlib.pyi', range: range(1, 0, 4) },
     ]);
     expect(went).toBe(false);
-    expect(notify).toHaveBeenCalledWith('Defined in pathlib.pyi, outside this notebook.');
+    expect(notify).toHaveBeenCalledWith(
+      'Defined in stdlib/pathlib.pyi, outside this notebook.',
+      true,
+    );
+  });
+
+  it.each([
+    ['a file at the top', 'file:///x.py', 'x.py'],
+    ['a package', 'file:///lib/math/__init__.pyi', 'math/__init__.pyi'],
+    ['an escaped name', 'file:///my%20lib/a%20b.py', 'my lib/a b.py'],
+  ])('names %s with its folder', async (_, uri, name) => {
+    const { notify } = await go({ uri, range: range(0, 0, 1) });
+    expect(notify).toHaveBeenCalledWith(`Defined in ${name}, outside this notebook.`, true);
+  });
+
+  it('keeps a range that runs on inside its first cell', async () => {
+    const { went } = await go({
+      uri: URI,
+      range: { start: { line: 0, character: 7 }, end: { line: 2, character: 9 } },
+    });
+    expect(went).toBe(true);
+    expect(view(0).state.selection.main).toMatchObject({ from: 7, to: 11 });
+  });
+
+  it('takes a LocationLink’s whole range when it has no selection', async () => {
+    const { went } = await go([{ targetUri: URI, targetRange: range(2, 6, 11) }]);
+    expect(went).toBe(true);
+    expect(view(2).state.selection.main).toMatchObject({ from: 6, to: 11 });
+  });
+
+  it.each([
+    ['the first line', '%%capture out\nprint(1)', 0, 0],
+    ['a later line', 'a = 1\n  files = !ls\nfiles', 6, 16],
+  ])('puts the cursor at the start of masked text’s line: %s', async (_, source, start, at) => {
+    const cells = [code('a', source), code('b', 'out')];
+    const t = await setup(undefined, cells);
+    select(1, 1);
+    const done = t.service.goToDefinition();
+    await flush();
+    const line = source.slice(0, at).split('\n').length - 1;
+    const column = at - start;
+    t.pyright.answer('textDocument/definition', {
+      uri: URI,
+      range: range(line, column, column + 3),
+    });
+    t.ruff.answer('textDocument/definition', null);
+    expect(await done).toBe(true);
+    expect(view(0).state.selection.main).toMatchObject({ from: start, to: start });
+  });
+
+  it('tells the server to stop when the asker does', async () => {
+    const { service, pyright } = await setup();
+    const stop = new AbortController();
+    const done = vi.fn();
+    ignore(service.definitionAt(cell(2), 28, stop.signal).then(done));
+    await flush();
+    stop.abort();
+    await flush();
+    expect(done).toHaveBeenCalledWith(null);
+    expect(pyright.of('$/cancelRequest')).toEqual([
+      { id: pyright.asked('textDocument/definition')[0]!.id },
+    ]);
+  });
+
+  it.each([
+    ['found', { uri: URI, range: range(2, 6, 11) }],
+    ['not found', null],
+  ])('tells the agent the notebook changed while it looked: %s', async (_, result) => {
+    const { service, pyright, ruff } = await setup();
+    const agent = createAgentLanguageService(
+      notebook,
+      { check: async () => 'unavailable' },
+      service,
+    );
+    const found = agent.definition(2, 28);
+    await flush();
+    cell(0).model.sharedModel.setSource('import cmath as math');
+    pyright.answer('textDocument/definition', result);
+    ruff.answer('textDocument/definition', null);
+    expect(await found).toBe('changed');
+  });
+
+  it('is unavailable to the agent where no server offers definitions', async () => {
+    const ruff = { result: { capabilities: { textDocumentSync: 2, hoverProvider: true } } };
+    const { service } = await setup({ ruff });
+    expect(service.available).toBe(true);
+    expect(await service.definitionAt(cell(0), 8)).toBe('unavailable');
   });
 
   it('answers the agent with notebook cells, and nothing for a place outside', async () => {
@@ -579,7 +681,8 @@ describe('rename', () => {
     [
       'masked text',
       changes(URI, [edit(TOTAL[1]!), edit(range(2, 0, 5))]),
-      'it would change IPython syntax, which the language server doesn’t read.',
+      'it would change IPython syntax, which the language server doesn’t read: ' +
+        '%time total = math.sqrt(4)',
     ],
   ])('changes nothing for %s, and says why', async (_, result, reason) => {
     const { done, notify } = await go(result);
@@ -680,6 +783,208 @@ describe('rename', () => {
     );
   });
 
+  describe('a name used in IPython syntax', () => {
+    /** Rename `area`, defined in the first cell, with `source` as the second. */
+    const renaming = async (source: string) => {
+      const t = await setup(undefined, [code('a', 'area = 1\narea'), code('b', source)]);
+      select(0, 2);
+      const done = t.service.rename('size');
+      await flush();
+      t.pyright.answer(
+        'textDocument/rename',
+        changes(URI, [edit(range(0, 0, 4), 'size'), edit(range(1, 0, 4), 'size')]),
+      );
+      t.ruff.answer('textDocument/rename', null);
+      return { ...t, done: await done };
+    };
+
+    it.each([
+      ['a line magic', '%timeit area(2)', '%timeit area(2)'],
+      ['a shell line', 'x = 1\n!echo {area}', '!echo {area}'],
+      ['a shell value', 'x = !echo $area', 'x = !echo $area'],
+      ['a help line', 'area?', 'area?'],
+      ['help before the name', '?area', '?area'],
+      ['a continued command', '!echo \\\n  area', 'area'],
+      ['the first line of `%%timeit`', '%%timeit area(2)\nx = 1', '%%timeit area(2)'],
+      ['the name `%%capture` defines', '%%capture area\nx = 1', '%%capture area'],
+      ['the first line of another language', '%%bash -s "$area"\nls', '%%bash -s "$area"'],
+      ['a variable a magic sets', '%%bash --out area\nls', '%%bash --out area'],
+      ['braces in a `%%sx` body', '%%sx\necho {area + 1}', 'echo {area + 1}'],
+      ['a `$` in a `%%system` body', '%%system\nls\necho $area', 'echo $area'],
+      ['a `%%!` body', '%%!\necho {area}', 'echo {area}'],
+      ['a `%%debug` body', '%%debug\nprint(area)', 'print(area)'],
+    ])('changes nothing for %s, and names the line', async (_, source, line) => {
+      const { done, notify } = await renaming(source);
+      expect(done).toBe(false);
+      expect(notify).toHaveBeenCalledWith(
+        `Can’t rename: it would change IPython syntax, which the language server doesn’t read: ${line}`,
+      );
+      expect(text(0)).toBe('area = 1\narea');
+    });
+
+    it.each([
+      ['a magic without the name', '%matplotlib inline'],
+      ['part of a longer word', '!ls areas surface_area aréarea area2'],
+      ['another language’s body', '%%bash\necho area'],
+      ['braces in a body IPython leaves alone', '%%bash\necho {area} $area'],
+      ['a page', '%%html\n<area>'],
+      ['a plain word in a shell body', '%%sx\necho area'],
+      ['doubled braces', '%%sx\necho {{area}} $$area'],
+    ])('renames past %s', async (_, source) => {
+      const { done, notify } = await renaming(source);
+      expect(notify).not.toHaveBeenCalled();
+      expect(done).toBe(true);
+      expect(text(0)).toBe('size = 1\nsize');
+      expect(text(1)).toBe(source);
+    });
+
+    it('doesn’t take a magic’s own name for a variable', async () => {
+      const t = await setup(undefined, [code('a', 'time = 1'), code('b', '%time len("")')]);
+      select(0, 2);
+      const done = t.service.rename('t');
+      await flush();
+      t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 0, 4), 't')]));
+      t.ruff.answer('textDocument/rename', null);
+      expect(await done).toBe(true);
+    });
+  });
+
+  it('changes nothing for edits that overlap', async () => {
+    const { done } = await go(changes(URI, [edit(range(2, 6, 11)), edit(range(2, 8, 11))]));
+    expect(done).toBe(false);
+    expect(text(2)).toBe('%time total = math.sqrt(4)\ntotal');
+  });
+
+  /** Ask for a rename with `pyright` preparing, and no name given. */
+  const preparing = async (ruff: object = plain) => {
+    const t = await setup({ pyright: prepares, ruff });
+    select(2, 8);
+    const done = t.service.rename();
+    await flush();
+    return { ...t, done };
+  };
+
+  it('says so when preparing gets no answer, and asks for no name', async () => {
+    const t = await preparing();
+    await vi.advanceTimersByTimeAsync(LANGUAGE_TIMEOUT_MS);
+    expect(await t.done).toBe(false);
+    expect(t.notify).toHaveBeenCalledWith(
+      'Nothing was renamed: the language service didn’t answer.',
+    );
+    expect(t.askName).not.toHaveBeenCalled();
+  });
+
+  it('asks for no name when the text changed while the server prepared', async () => {
+    const t = await preparing();
+    cell(0).model.sharedModel.setSource('import math  # edited');
+    t.pyright.answer('textDocument/prepareRename', TOTAL[1]!);
+    expect(await t.done).toBe(false);
+    expect(t.askName).not.toHaveBeenCalled();
+    expect(t.notify).toHaveBeenCalledWith(
+      'The notebook changed while renaming, so nothing was renamed.',
+    );
+  });
+
+  it.each([
+    ['a placeholder', { range: TOTAL[1]!, placeholder: 'Total' }, 'Total'],
+    ['a range with no placeholder', { range: TOTAL[1]! }, 'total'],
+    ['the server’s leave to choose', { defaultBehavior: true }, 'total'],
+  ])('offers the name from %s', async (_, result, name) => {
+    const t = await preparing();
+    t.pyright.answer('textDocument/prepareRename', result);
+    expect(await t.done).toBe(false);
+    expect(t.askName).toHaveBeenCalledWith(cell(2), name);
+  });
+
+  it.each([
+    ['no word there', 0, 'import math', 'there is nothing here that can be renamed.'],
+    [
+      'IPython syntax there',
+      1,
+      '!ls',
+      'it is IPython syntax, which the language server doesn’t read.',
+    ],
+  ])('refuses the server’s leave to choose with %s', async (_, at, source, reason) => {
+    const t = await setup({ pyright: prepares, ruff: plain }, [code('a', source)]);
+    select(0, at === 0 ? source.length : at);
+    if (at === 0) {
+      cell(0).model.sharedModel.setSource('a + ');
+      select(0, 4);
+    }
+    const done = t.service.rename();
+    await flush();
+    t.pyright.answer('textDocument/prepareRename', { defaultBehavior: true });
+    expect(await done).toBe(false);
+    expect(t.notify).toHaveBeenCalledWith(`Can’t rename: ${reason}`);
+  });
+
+  it('asks for a name when a server that isn’t asked first can rename', async () => {
+    const t = await preparing({ result: { capabilities: ALL } });
+    t.pyright.answer('textDocument/prepareRename', null);
+    await t.done;
+    expect(t.ruff.asked('textDocument/prepareRename')).toEqual([]);
+    expect(t.askName).toHaveBeenCalledWith(cell(2), 'total');
+    expect(t.notify).not.toHaveBeenCalled();
+  });
+
+  it('asks for a name when a server that couldn’t say can’t prepare', async () => {
+    const t = await setup({
+      pyright: { error: { code: -32600, message: 'already initialized' } },
+    });
+    select(2, 8);
+    const done = t.service.rename();
+    await flush();
+    t.pyright.fail('textDocument/prepareRename', 'Method not found', -32601);
+    await done;
+    expect(t.askName).toHaveBeenCalledWith(cell(2), 'total');
+    expect(t.notify).not.toHaveBeenCalled();
+  });
+
+  it.each(['the cursor moved', 'the server prepared'])(
+    'renames where it was asked for, though %s',
+    async when => {
+      const t = await setup({ pyright: prepares, ruff: plain });
+      let typed!: (name: string) => void;
+      t.askName.mockReturnValue(new Promise<string | null>(r => (typed = r)));
+      select(2, 16);
+      const done = t.service.rename();
+      await flush();
+      if (when === 'the server prepared') select(0, 2);
+      t.pyright.answer('textDocument/prepareRename', TOTAL[1]!);
+      await flush();
+      if (when === 'the cursor moved') select(0, 2);
+      typed('sum_');
+      await flush();
+      expect(t.pyright.asked('textDocument/rename')[0]!.params).toMatchObject({
+        position: { line: 2, character: 16 },
+      });
+      t.pyright.answer(
+        'textDocument/rename',
+        changes(
+          URI,
+          TOTAL.map(r => edit(r)),
+        ),
+      );
+      expect(await done).toBe(true);
+    },
+  );
+
+  it('says so when the servers went while the name was typed', async () => {
+    const t = await setup();
+    let typed!: (name: string) => void;
+    t.askName.mockReturnValue(new Promise<string | null>(r => (typed = r)));
+    select(2, 8);
+    const done = t.service.rename();
+    await flush();
+    t.pyright.close();
+    t.ruff.close();
+    typed('sum_');
+    expect(await done).toBe(false);
+    expect(t.notify).toHaveBeenCalledWith(
+      'Nothing was renamed: the language service didn’t answer.',
+    );
+  });
+
   it('changes a cell that has no editor yet', async () => {
     const t = await setup();
     select(2, 16);
@@ -689,6 +994,41 @@ describe('rename', () => {
     t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 7, 11), 'm')]));
     expect(await done).toBe(true);
     expect(text(0)).toBe('import m');
+  });
+});
+
+describe('the document a question is about', () => {
+  const asked = (s: FakeSocket) => s.of('textDocument/hover');
+
+  it('is given again when a cell was replaced by one with the same text', async () => {
+    const { service, pyright } = await setup();
+    notebook.model!.sharedModel.transact(() => {
+      notebook.model!.sharedModel.deleteCell(0);
+      notebook.model!.sharedModel.insertCell(0, code('new', 'import math'));
+    });
+    await flush();
+    ignore(service.hover(cell(0), 8));
+    await flush();
+    expect(asked(pyright)).toHaveLength(1);
+  });
+
+  it('is given again when a cell’s end moved and the whole text did not', async () => {
+    const { service, pyright } = await setup(undefined, [code('a', 'a\n\nb'), code('b', 'c')]);
+    cell(0).model.sharedModel.setSource('a');
+    cell(1).model.sharedModel.setSource('b\n\nc');
+    ignore(service.hover(cell(1), 3));
+    await flush();
+    expect(asked(pyright)[0]).toMatchObject({ position: { line: 4, character: 0 } });
+  });
+
+  it('is given again under the notebook’s new name', async () => {
+    const { service, pyright } = await setup();
+    path = 'b.ipynb';
+    ignore(service.hover(cell(0), 8));
+    await flush();
+    const uri = 'file:///root/.virtual_documents/b.ipynb';
+    expect(asked(pyright)[0]).toMatchObject({ textDocument: { uri } });
+    expect(pyright.of('textDocument/didOpen').at(-1).textDocument.uri).toBe(uri);
   });
 });
 

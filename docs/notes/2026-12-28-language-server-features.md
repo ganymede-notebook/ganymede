@@ -24,3 +24,13 @@ rename, over the connections it already holds for problems (#1461).
 - A parameter's label given as offsets is marked by them. An active
   parameter left out is the first; null or out of range marks none, since
   marking the first then would be wrong.
+- A rename is refused when the old name is a whole word in text written
+  over for the server, since the server can't have changed it there. From
+  IPython: line magics, `!` lines and help take the name; a cell magic's
+  own line does; its body only where IPython runs it in the notebook
+  (`%%debug`) or expands `{name}` and `$name` in it (`%%sx`, `%%system`,
+  `%%!`, which hand the body to `getoutput`). `%%bash`, `%%script` and
+  `%%writefile` get their bodies as written.
+- A rename, from the kernel too, is of the cursor's place when it was
+  asked for; a change of text before it is sent drops it with a notice.
+- "Defined in …" is a notice of its own kind, `info`, since nothing failed.

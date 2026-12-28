@@ -23,6 +23,12 @@ export interface MaskedCell {
    * server; an empty range, whether the character at it is.
    */
   masks(from: number, to: number): boolean;
+  /**
+   * Where text the server doesn't read as it is names `name` (a rename
+   * would leave that use behind): the offset of the first use, or
+   * undefined when there is none.
+   */
+  uses(name: string): number | undefined;
 }
 
 export interface DiagnosticFacts {

@@ -112,3 +112,21 @@ describe('ProblemNotice kernel picker where kernels run (#832)', () => {
     ]);
   });
 });
+
+describe('ProblemNotice that reports no failure (#1476)', () => {
+  it.each([
+    ['info', 'status'],
+    ['failed', 'alert'],
+  ] as const)('is a %s notice with role %s', (kind, role) => {
+    render(
+      <ProblemNotice
+        problem={{ kind, message: 'Said.', actions: [] }}
+        specs={SPECS}
+        onAction={vi.fn()}
+        onPickKernel={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole(role)).toHaveClass(`problem-${kind}`);
+  });
+});

@@ -51,7 +51,11 @@ const NO_TYPE_CHECK =
 
 const NO_DEFINITION =
   'Go to definition is not available for this notebook: it needs a TypeScript or JavaScript ' +
-  'cdp-kernel, or a language server for its language.';
+  'cdp-kernel, or a language server for its language that finds definitions.';
+
+const CHANGED =
+  'The notebook changed while looking for the definition, so there is no answer. ' +
+  'Read the cell again, then retry.';
 
 const STOPPED = 'The request was stopped.';
 
@@ -331,6 +335,7 @@ export function createCodeTools(target: CodeToolTarget) {
       const answer = await service.definition(args.cell, cursor, context.abortSignal);
       if (context.abortSignal?.aborted) return fail(STOPPED);
       if (answer === 'unavailable') return fail(NO_DEFINITION);
+      if (answer === 'changed') return fail(CHANGED);
       if (!answer || answer.length === 0) return text('No definition found in the notebook.');
       return text(clip(answer.map(spot => describeSpot(notebook, spot)).join('\n')));
     },

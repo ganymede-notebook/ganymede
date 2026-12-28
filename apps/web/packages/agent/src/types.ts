@@ -173,12 +173,16 @@ export interface DefinitionSpot {
 export interface AgentLanguageService {
   /** Type errors in `code`, checked against the cells that ran (#1151). */
   check(code: string, signal?: AbortSignal): Promise<KernelDiagnostic[] | null | 'unavailable'>;
-  /** Where the name at code-point `cursor` in notebook cell `cell` is defined (#1151). */
+  /**
+   * Where the name at code-point `cursor` in notebook cell `cell` is defined
+   * (#1151). `'unavailable'` also where nothing offers definitions, and
+   * `'changed'` when the cells changed while it looked.
+   */
   definition(
     cell: number,
     cursor: number,
     signal?: AbortSignal,
-  ): Promise<DefinitionSpot[] | null | 'unavailable'>;
+  ): Promise<DefinitionSpot[] | null | 'unavailable' | 'changed'>;
 }
 
 /** One bundled API reference page (#1158), as `virtual:reference-docs` gives it. */

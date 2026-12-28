@@ -26,6 +26,8 @@ export type ProblemKind =
   | 'save-conflict'
   | 'save-failed'
   | 'rename-failed'
+  /** Something to know that isn't a failure: where a definition is. */
+  | 'info'
   /** Anything else the user asked for that failed. */
   | 'failed';
 

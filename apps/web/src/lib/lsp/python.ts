@@ -6,6 +6,35 @@
  */
 import type { DiagnosticFacts, LanguageAdapter, MaskedCell } from './notebook-document';
 
+/**
+ * Cell magics whose body IPython expands `{name}` and `$name` in: it goes
+ * to a shell (`%%sx`, `%%system`, `%%!`). Other bodies reach the magic as
+ * they are written; only the magic's own line is expanded.
+ */
+const EXPANDED_BODY = new Set(['sx', 'system', '!']);
+/** `{...}` and `$name`, as IPython's `var_expand` finds them. */
+const EXPANSIONS = /\{[^{}]*\}|(?<!\$)\$[\p{ID_Continue}.]+/gu;
+/** The first place `name` is a whole word in `text`, or -1. */
+const wordIn = (text: string, name: string) =>
+  text.search(
+    new RegExp(
+      `(?<!\\p{ID_Continue})${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\p{ID_Continue})`,
+      'u',
+    ),
+  );
+/** `text` with a leading magic's own name blanked: it is no variable. */
+const withoutMagic = (text: string) =>
+  text.replace(/^%{1,2}[\p{L}_][\p{L}\p{N}_]*/u, m => ' '.repeat(m.length));
+/** Where an expansion in `text` names `name`, or -1. */
+function expandedIn(text: string, name: string): number {
+  // `{{` and `}}` are plain braces.
+  for (const m of text.replace(/\{\{|\}\}/g, '  ').matchAll(EXPANSIONS)) {
+    const at = wordIn(m[0], name);
+    if (at >= 0) return m.index + at;
+  }
+  return -1;
+}
+
 /** `%%` magics whose body is Python that runs in the notebook. */
 const PYTHON_BODY = new Set(['time', 'timeit', 'capture', 'prun']);
 /** A line starting a block: what follows its `:` is not the cell's value. */
@@ -135,7 +164,22 @@ export function maskPython(source: string): MaskedCell {
         write(from, '#'.repeat(end - from));
         from = nextLine(end);
       }
-      return { text: out.join(''), ignores: () => true, masks: () => true };
+      const header = lineEnd(first);
+      const kind = /^%%(\w+|!)/.exec(source.slice(first))?.[1] ?? '';
+      const uses = (name: string) => {
+        const own = wordIn(withoutMagic(source.slice(first, header)), name);
+        if (own >= 0) return first + own;
+        const body = source.slice(header);
+        // `%%debug` runs its body in the notebook.
+        const at =
+          kind === 'debug'
+            ? wordIn(body, name)
+            : EXPANDED_BODY.has(kind)
+              ? expandedIn(body, name)
+              : -1;
+        return at >= 0 ? header + at : undefined;
+      };
+      return { text: out.join(''), ignores: () => true, masks: () => true, uses };
     }
     const end = lineEnd(first);
     // `%%capture out` defines `out`.
@@ -254,6 +298,13 @@ export function maskPython(source: string): MaskedCell {
   return {
     text: out.join(''),
     masks: (from, to) => masked.some(([a, b]) => from < b && (from === to ? from >= a : to > a)),
+    uses(name) {
+      for (const [a, b] of masked) {
+        const at = wordIn(withoutMagic(source.slice(a, b)), name);
+        if (at >= 0) return a + at;
+      }
+      return undefined;
+    },
     ignores(d: DiagnosticFacts, from: number, to: number): boolean {
       if (masked.some(([a, b]) => from >= a && to <= b)) return true;
       const code = String(d.code ?? '');

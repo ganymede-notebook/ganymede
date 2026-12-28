@@ -1897,6 +1897,11 @@ button {
   border-color: var(--orange);
 }
 
+/* Not a failure: no alarm colour (#1476). */
+.pane-notice.problem-info {
+  border-color: var(--text-3);
+}
+
 @media (max-width: 600px) {
   .pane-notice {
     flex-direction: column;

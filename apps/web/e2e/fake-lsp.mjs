@@ -76,6 +76,14 @@ function language(method, uri, params) {
   }
   const at = wordAt(text, params.position);
   if (!at) return null;
+  // A hover far taller than its box, and a name declared in a library.
+  if (method === 'textDocument/hover' && at.word === 'lsplong') {
+    const value = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n');
+    return { contents: { kind: 'markdown', value } };
+  }
+  if (method === 'textDocument/definition' && at.word === 'lsplib') {
+    return { uri: 'file:///usr/lib/math/__init__.pyi', range: range(0, 0, 1) };
+  }
   if (method === 'textDocument/hover') {
     return {
       contents: { kind: 'markdown', value: `**${at.word}** from fake\n\n<img src=x onerror=a>` },

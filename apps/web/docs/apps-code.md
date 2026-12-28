@@ -111,8 +111,9 @@ browser:
   package or in the runtime, does nothing. In a code cell whose kernel
   answers, ⌘-click (Ctrl-click elsewhere) goes to the definition instead
   of adding a cursor, CodeMirror's usual meaning of it; Alt-drag still
-  makes a rectangular selection. Other cells, and the other mouse
-  buttons, keep the usual clicks.
+  makes a rectangular selection. Cells nothing answers for (a
+  [language server](#with-a-language-server) answers for some), and the
+  other mouse buttons, keep the usual clicks.
 - **Rename symbol.** F2 (by default; you can rebind it in the Shortcuts
   sheet) with the cursor in a name asks for the new name;
   Enter renames it, Esc cancels. The declaration and its uses change in
@@ -130,9 +131,10 @@ Cell menu. They act on the cursor of the active cell.
 From the kernel, these work only against a cdp-kernel that answers, the
 in-app kernel and the kernel in the browser included. For a TypeScript or
 JavaScript kernel that doesn't, such as a cdp-kernel started with
-`--no-language-service`, nothing shows and the keys do nothing. Other
-languages ask [a language server](#with-a-language-server). They need no
-setting: nothing runs until you press a key or click. A kernel that can't tell yet (TypeScript is
+`--no-language-service`, nothing shows and the keys do nothing. The
+kernel's three need no setting: nothing is asked until you type a call,
+press a key or click. Other languages ask
+[a language server](#with-a-language-server). A kernel that can't tell yet (TypeScript is
 still loading, or the kernel's own time budget for the request ran out)
 shows no signature and moves nowhere; a rename then says the service
 can't tell. A kernel that doesn't answer at all within 10 seconds is
@@ -140,6 +142,13 @@ treated as not answering: the request is dropped, and a rename does
 nothing, with no notice. If a cell changes
 while the kernel is answering, the answer is dropped, so a rename never
 lands on text it wasn't made for.
+
+> [!NOTE]
+> **Unreleased.** A rename is of the name the cursor was on when you asked,
+> wherever the cursor is by the time the new name is entered. If a cell
+> changes in between, nothing is renamed and a notice says so. The latest
+> release renames what the cells say by then, and drops the rename
+> without a notice if the cursor moved.
 
 ### With a language server
 
@@ -158,7 +167,9 @@ menus and the built-in agent's definition lookup are the same as above.
 - **Signature help.** As above, with the server's signature.
 - **Go to definition.** Goes to the cell that declares the name. For a
   name declared in another file, such as a library's, a message names the
-  file.
+  file and its folder, such as `math/__init__.pyi`. A name that IPython
+  syntax declares (`%%capture out`) puts the cursor at the start of that
+  line.
 - **Rename symbol.** Renames in every cell, as one change per cell. If the
   rename would also change a file outside the notebook, create, move or
   delete a file, cross from one cell into the next, or change IPython
@@ -166,7 +177,13 @@ menus and the built-in agent's definition lookup are the same as above.
   shown.
 
 IPython syntax is not read, so it has no hover, and a name in it can't be
-renamed; the statement in `%time f(x)` is read as Python. With several
+renamed; the statement in `%time f(x)` is read as Python. A rename also
+changes nothing when the old name is a word in such syntax anywhere in the
+notebook (`%timeit area(2)`, `!echo {area}`, `area?`, a `%%` line), since
+it would be left behind; the notice shows the line. The body of a cell
+magic in another language (`%%bash`, `%%html`) doesn't count, except
+`{name}` and `$name` in `%%sx`, `%%system` and `%%!` cells, which IPython
+fills in; a `%%debug` body, which runs in the notebook, does. With several
 servers, the first one by name that has an answer is used. A server is
 asked only for what it says it can do, so with `ruff` alone there is no
 definition or rename. An answer about text that has changed since is not

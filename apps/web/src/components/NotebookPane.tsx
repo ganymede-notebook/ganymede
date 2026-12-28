@@ -1185,7 +1185,7 @@ export function NotebookPane({
       const language = attachLanguageFeatures(
         notebook,
         session,
-        message => setNotice({ kind: 'failed', message, actions: [] }),
+        (message, info) => setNotice({ kind: info ? 'info' : 'failed', message, actions: [] }),
         () => lsp.servers?.backend(),
       );
       const outputLabels = attachOutputLabels(notebook, {

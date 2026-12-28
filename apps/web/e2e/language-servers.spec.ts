@@ -179,6 +179,48 @@ test('hover, signature help, definition and rename across cells, with no kernel'
   await expect(lines(1)).toHaveText(['%time total = area(2, 3)', 'lspbad = total', 'area(1, 2)']);
 });
 
+test('a long hover scrolls in its box; a definition elsewhere is a plain notice', async ({
+  page,
+}) => {
+  writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['lsplong = lsplib']));
+  await openWithToken(page);
+  await openNotebook(page, NOTEBOOK);
+  const cell = page.locator('.jp-CodeCell');
+  const hover = page.locator('.cm-hover-help');
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await rest(page, cell, 'lsplong');
+    await expect(hover).toContainText('Paragraph 60.', { timeout: 2000 });
+  }).toPass();
+  const box = (await hover.boundingBox())!;
+  expect(box.height).toBeLessThanOrEqual(320);
+  expect(await hover.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(320);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 5000);
+  await expect
+    .poll(() => hover.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(2);
+  await expect(hover.getByText('Paragraph 60.')).toBeInViewport();
+
+  await cell.locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('F12');
+  const notice = page.locator('.pane-notice');
+  await expect(notice).toContainText('Defined in math/__init__.pyi, outside this notebook.');
+  await expect(notice).toHaveRole('status');
+  await expect(notice).toHaveClass(/problem-info/);
+  // Not the colour of a failure.
+  const [border, red] = await notice.evaluate(el => {
+    const probe = document.createElement('div');
+    probe.style.color = 'var(--red)';
+    el.append(probe);
+    const found = [getComputedStyle(el).borderTopColor, getComputedStyle(probe).color];
+    probe.remove();
+    return found;
+  });
+  expect(border).not.toBe(red);
+});
+
 test('the switch hides the marks only', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ganymede-ui:type-errors', 'off'));
   writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['x = lspbad']));

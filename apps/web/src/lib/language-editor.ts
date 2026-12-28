@@ -335,7 +335,7 @@ export interface LanguageFeatures extends IDisposable {
 export function attachLanguageFeatures(
   notebook: Notebook,
   session: ISessionContext,
-  notify: (message: string) => void,
+  notify: LanguageHooks['notify'],
   servers?: () => LanguageBackend | undefined,
 ): LanguageFeatures {
   let prompt: { cancel(): void } | undefined;

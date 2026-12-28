@@ -433,6 +433,12 @@ cdp-kernel; on other kernels, describing or completing a name can
 evaluate attribute lookups, as the editor's tooltip and completer
 already do.
 
+> [!NOTE]
+> **Unreleased.** The agent's definition lookup also works where a
+> [language server](apps-code.md#with-a-language-server) that finds
+> definitions serves the notebook, such as pyright for Python. No cell
+> runs.
+
 On the Mac the inspector is only for a tab that shows a notebook. A DuckDB
 console, a data file and the start screen have no Variables, so they show
 no inspector, no toolbar button, and a disabled View > Show Inspector.
