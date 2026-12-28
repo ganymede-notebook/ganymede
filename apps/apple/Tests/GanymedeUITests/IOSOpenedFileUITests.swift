@@ -5,6 +5,8 @@ import XCTest
 /// it over: it opens in a working copy, and a save reaches the original.
 @MainActor
 final class IOSOpenedFileUITests: GanymedeUITestCase {
+    private static let crashReportQuestion = "Send crash reports to help fix Ganymede?"
+
     func testAnEditReachesTheOriginalOnIPadAndIPhone() throws {
         let elsewhere = FileManager.default.temporaryDirectory
             .appendingPathComponent("ganymede-elsewhere-\(UUID().uuidString)", isDirectory: true)
@@ -126,8 +128,8 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
         let elsewhere = temporaryDirectory("asked")
         let original = try writeNotebook(
             relativePath: "asked.ipynb", in: elsewhere, cells: [codeCell("console.log('asked-cell');")])
-        let question = app.alerts["Send crash reports to help fix Ganymede?"]
         launchApp(extraArguments: ["--uitest-ask-crash-reports"])
+        let question = app.alerts[Self.crashReportQuestion]
         waitFor(question, timeout: 35)
         app.terminate()
 
@@ -138,6 +140,45 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
         question.buttons["Don't Send"].tap()
         waitForNotebookOpen(timeout: 35)
         waitForTextInWebView("asked-cell", timeout: 25)
+    }
+
+    /// The same question over the notebook reopened at launch, also when an
+    /// earlier launch ended with it unanswered.
+    func testAReopenedNotebookShowsAfterTheCrashReportQuestion() throws {
+        let elsewhere = temporaryDirectory("asked-reopen")
+        let original = try writeNotebook(
+            relativePath: "reopened.ipynb", in: elsewhere, cells: [codeCell("console.log('reopened-cell');")])
+        launchApp(extraArguments: ["--uitest-ask-crash-reports", "--uitest-open-file", original.path])
+        for _ in 1...2 {
+            let question = app.alerts[Self.crashReportQuestion]
+            waitFor(question, timeout: 35)
+            // Long enough for the notebook to open behind the question.
+            XCTAssertFalse(waitUntil(timeout: 8) { !question.exists })
+            app.terminate()
+            launchApp(keepState: true, extraArguments: ["--uitest-ask-crash-reports"])
+        }
+        let question = app.alerts[Self.crashReportQuestion]
+        waitFor(question, timeout: 35)
+        question.buttons["Don't Send"].tap()
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("reopened-cell", timeout: 25)
+    }
+
+    /// Privacy… closes the question without an answer: the notebook shows.
+    func testAFileShowsAfterTheCrashReportQuestionsPrivacyPage() throws {
+        let elsewhere = temporaryDirectory("asked-privacy")
+        let original = try writeNotebook(
+            relativePath: "privacy.ipynb", in: elsewhere, cells: [codeCell("console.log('privacy-cell');")])
+        launchApp(extraArguments: ["--uitest-ask-crash-reports", "--uitest-open-file", original.path])
+        let question = app.alerts[Self.crashReportQuestion]
+        waitFor(question, timeout: 35)
+        // Long enough for the file to open behind the question.
+        XCTAssertFalse(waitUntil(timeout: 8) { !question.exists })
+        question.buttons["Privacy…"].tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { app.state != .runningForeground }, "The privacy page never opened")
+        app.activate()
+        waitForNotebookOpen(timeout: 35)
+        waitForTextInWebView("privacy-cell", timeout: 25)
     }
 
     /// Only the app's start at launch says this.

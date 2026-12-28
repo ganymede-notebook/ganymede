@@ -34,6 +34,10 @@ final class CrashReports {
     /// The person's answer; nil until they gave one.
     private(set) var choice: Bool?
 
+    /// Whether the question was closed without an answer: the next launch
+    /// asks again.
+    private(set) var isPutOff = false
+
     var enabled: Bool { choice == true }
 
     init(defaults: UserDefaults = UITestHarness.defaults) {
@@ -47,6 +51,8 @@ final class CrashReports {
         defaults.set(on, forKey: Self.key)
         if on { start() } else { SentrySDK.close() }
     }
+
+    func putOff() { isPutOff = true }
 
     /// At launch: starts reporting when the person said yes.
     func startIfChosen() {
@@ -199,6 +205,14 @@ enum CrashReportsPrompt {
         """
     static let privacy = HelpLink.privacy
 
+    #if os(iOS)
+    /// Whether the question is up: until the person answers or puts it off.
+    @MainActor static func isAsking(_ reports: CrashReports = .shared) -> Bool {
+        (!UITestHarness.isActive || UITestHarness.asksCrashReports)
+            && reports.choice == nil && !reports.isPutOff
+    }
+    #endif
+
     #if os(macOS)
     /// Asks with an alert, "Don't Send" the default button, unless the
     /// person answered before.
@@ -260,11 +274,14 @@ private struct CrashReportsPromptModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(
             CrashReportsPrompt.title,
-            isPresented: Binding(get: { (!UITestHarness.isActive || UITestHarness.asksCrashReports) && reports.choice == nil }, set: { _ in })
+            isPresented: Binding(get: { CrashReportsPrompt.isAsking(reports) }, set: { _ in })
         ) {
             Button("Don't Send", role: .cancel) { reports.set(false) }
             Button("Send Crash Reports") { reports.set(true) }
-            Button("Privacy…") { openURL(CrashReportsPrompt.privacy) }
+            Button("Privacy…") {
+                reports.putOff()
+                openURL(CrashReportsPrompt.privacy)
+            }
         } message: {
             Text(CrashReportsPrompt.message)
         }

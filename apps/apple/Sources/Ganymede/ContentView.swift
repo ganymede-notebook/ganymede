@@ -170,6 +170,8 @@ struct ContentView: View {
     /// The iPhone's screens over the folder list: the notebook, the API
     /// Reference's index and pages, or none.
     @State private var phonePath: [PhoneScreen] = []
+    /// The notebook screen, waiting for "Send crash reports?" to close.
+    @State private var phoneNotebookWaits = false
     /// A reference page's request token: a new value reloads the page even
     /// when the index picks the same one twice.
     @State private var referenceRequest = 0
@@ -1020,6 +1022,9 @@ struct ContentView: View {
         // Another place is another page, and another list (#758).
         .id(place)
         .task { model.startIfNeeded() }
+        .onChange(of: CrashReportsPrompt.isAsking()) { _, asking in
+            if !asking { showWaitingPhoneNotebook() }
+        }
         // Each start too: a quick restart can bring the same URL
         // back without `url` being seen to go nil (#640).
         .task(id: "\(model.serverStart) \(page?.absoluteString ?? "") \(place.mountPath)") {
@@ -1331,7 +1336,7 @@ struct ContentView: View {
                 didApplyInitialOpen = true
                 if let path = UITestHarness.takeInitialOpenRelativePath() {
                     initialOpenPath = path
-                    if isPhone { phonePath = [.notebook] }
+                    if isPhone { showPhoneNotebook() }
                 } else if isPhone, !UITestHarness.shouldSkipTabRestore {
                     reopenPhoneNotebook()
                 }
@@ -2665,6 +2670,7 @@ struct ContentView: View {
         openFiles.showNotebook()
         initialOpenPath = nil
         phonePath = []
+        phoneNotebookWaits = false
         workspaceLayout.restore()
         variablesSync.reset()
         agentSync.reset()
@@ -3013,13 +3019,30 @@ struct ContentView: View {
             break
         case .thisDevice(let path):
             pageModel.openUntilShown(path)
-            phonePath = [.notebook]
+            showPhoneNotebook()
         case .machine(let remote, let path):
             guard let opening = MachineOpening.decide(remote, path: path, tabbed: false) else { return }
             showPlace(opening.place)
             pageModel.openUntilShown(opening.path)
+            showPhoneNotebook()
+        }
+    }
+
+    /// Pushes the notebook screen. A push while the crash report question's
+    /// alert comes up is lost: SwiftUI empties the path again, or keeps it and
+    /// UIKit shows the list (#1409). So it waits until the question closes.
+    private func showPhoneNotebook() {
+        if CrashReportsPrompt.isAsking() {
+            phoneNotebookWaits = true
+        } else {
             phonePath = [.notebook]
         }
+    }
+
+    private func showWaitingPhoneNotebook() {
+        guard phoneNotebookWaits else { return }
+        phoneNotebookWaits = false
+        phonePath = [.notebook]
     }
 
     private var phoneShown: PhoneShown {
@@ -3027,7 +3050,7 @@ struct ContentView: View {
             return PhoneShown(notebook: false, machine: nil, path: nil, asked: nil, ready: false)
         }
         return PhoneShown(
-            notebook: phonePath.contains(.notebook), machine: place.machineID,
+            notebook: phoneNotebookWaits || phonePath.contains(.notebook), machine: place.machineID,
             path: pageModel.state.path, asked: pageModel.askedOpen, ready: pageModel.ready)
     }
 
@@ -3761,7 +3784,7 @@ struct ContentView: View {
                 pageModel.run("open", arg: path)
                 if isPhone {
                     // Behind a cover, if one is up: there when it closes.
-                    phonePath = [.notebook]
+                    showPhoneNotebook()
                 } else if drawsNativeChrome {
                     openFiles.showNotebook()
                     workspaceLayout.noteContentOpened()
@@ -3789,7 +3812,7 @@ struct ContentView: View {
             await switchPlace(machine, then: {
                 pageModel.run("open", arg: opening.path)
                 if isPhone {
-                    phonePath = [.notebook]
+                    showPhoneNotebook()
                 } else if drawsNativeChrome {
                     openFiles.showNotebook()
                     workspaceLayout.noteContentOpened()

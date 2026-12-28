@@ -36,3 +36,9 @@ One sync of a record runs and at most one waits behind it, however many
 triggers there are, so a stalled original holds one thread. The run
 Shortcuts wait a moment for the room's save and write back before they
 return, since iOS may then suspend the app.
+
+On the iPhone the notebook screen waits for "Send crash reports?" to
+close. The question is an alert that comes up at launch, and a push made
+while it does is lost: SwiftUI empties the navigation path again, or keeps
+it and UIKit still shows the list. That also lost the notebook reopened at
+launch (#1225), and its record.
