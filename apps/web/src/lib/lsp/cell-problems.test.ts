@@ -290,25 +290,34 @@ describe('attachCellProblems', () => {
     expect(marks(0).map(m => m[2])).toEqual(['p']);
   });
 
-  it('closes and clears while the switch is off, and reconnects when it is on', async () => {
+  it('hides the marks while the switch is off, and shows them again without an edit', async () => {
+    open([code('a', 'zz')]);
+    attach();
+    await start('pyright', 'ruff');
+    const pyright = FakeSocket.of('pyright');
+    pyright.publish(URI, 0, [diagnostic(0, 0, 2, 'p')]);
+    setTypeErrorsEnabled(false);
+    expect(marks(0)).toEqual([]);
+    expect(live()).toHaveLength(2);
+    // What arrives meanwhile is kept, and not shown.
+    FakeSocket.of('ruff').publish(URI, 0, [diagnostic(0, 0, 1, 'r')]);
+    expect(marks(0)).toEqual([]);
+    setTypeErrorsEnabled(true);
+    expect(marks(0).map(m => m[2])).toEqual(expect.arrayContaining(['p', 'r']));
+    expect(marks(0)).toHaveLength(2);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(pyright.of('textDocument/didChange')).toEqual([]);
+  });
+
+  it('connects with the switch off, and marks nothing until it is on', async () => {
+    setTypeErrorsEnabled(false);
     open([code('a', 'zz')]);
     attach();
     await start('pyright', 'ruff');
     FakeSocket.of('pyright').publish(URI, 0, [diagnostic(0, 0, 2)]);
-    setTypeErrorsEnabled(false);
     expect(marks(0)).toEqual([]);
-    expect(live()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(FakeSocket.all).toHaveLength(2);
     setTypeErrorsEnabled(true);
-    expect(live()).toHaveLength(2);
-  });
-
-  it('doesn’t connect for a switch that is off', () => {
-    setTypeErrorsEnabled(false);
-    open(CELLS());
-    attach();
-    expect(FakeSocket.all).toEqual([]);
+    expect(marks(0).map(m => m[0])).toEqual(['zz']);
   });
 
   it.each(['typescript', 'JavaScript', 'julia', ''])('doesn’t connect for %s', async language => {

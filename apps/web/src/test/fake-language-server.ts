@@ -67,6 +67,20 @@ export class FakeSocket {
     return this.sent.filter(m => m.method === method).map(m => m.params);
   }
 
+  /** The requests of `method`, with their ids. */
+  asked(method: string): Message[] {
+    return this.sent.filter(m => m.method === method && m.id !== undefined);
+  }
+
+  /** Answer the latest request of `method`. */
+  answer(method: string, result: unknown): void {
+    this.receive({ id: this.asked(method).at(-1)!.id, result });
+  }
+
+  fail(method: string, message: string, code = -32000): void {
+    this.receive({ id: this.asked(method).at(-1)!.id, error: { code, message } });
+  }
+
   publish(uri: string, version: number | undefined, diagnostics: unknown[]): void {
     this.receive({
       method: 'textDocument/publishDiagnostics',

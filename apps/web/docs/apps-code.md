@@ -2,8 +2,8 @@
 
 Help the apps give while you write: type errors, signatures, definitions
 and renames for TypeScript, the TypeScript the in-app kernel runs,
-problems from language servers for other languages, and the live Markdown
-preview.
+problems, hover and the rest from language servers for other languages,
+and the live Markdown preview.
 
 ## Type errors
 
@@ -67,14 +67,17 @@ next, whether or not it has run. IPython syntax (`%magic`, `!command`,
 line aren't reported. A lint rule about a file's layout, such as ruff's
 import sorting (`I001`), can still flag a place where two cells meet.
 
-**Show or Hide Type Errors** turns these off too, and closes the
-connections. A server that stops takes its marks with it, and the app
-connects again.
+**Show or Hide Type Errors** hides these marks too. The connections stay,
+so [hover, signature help, go to definition and
+rename](#with-a-language-server) keep working, and the marks come back
+when you turn it on again. A server that stops takes its marks with it,
+and the app connects again.
 
 What isn't available:
 
-- TypeScript and JavaScript cells use the kernel's language service only
-  (above).
+- TypeScript and JavaScript cells use the kernel's language service only,
+  for these and for what follows.
+- Completion comes from the kernel, not from the servers.
 - The in-browser backend has no language servers, and neither does the
   server inside the iPad and iPhone app, which can't start processes. A
   notebook on a connected machine uses that machine's servers.
@@ -124,11 +127,12 @@ browser:
 Palette (the second asks for the name there), and in the Mac's and iPad's
 Cell menu. They act on the cursor of the active cell.
 
-These work only against a cdp-kernel that answers, the in-app kernel and
-the kernel in the browser included; against another kernel, or a
-cdp-kernel started with `--no-language-service`, nothing shows and the
-keys do nothing. They need no setting: nothing runs
-until you press a key or click. A kernel that can't tell yet (TypeScript is
+From the kernel, these work only against a cdp-kernel that answers, the
+in-app kernel and the kernel in the browser included. For a TypeScript or
+JavaScript kernel that doesn't, such as a cdp-kernel started with
+`--no-language-service`, nothing shows and the keys do nothing. Other
+languages ask [a language server](#with-a-language-server). They need no
+setting: nothing runs until you press a key or click. A kernel that can't tell yet (TypeScript is
 still loading, or the kernel's own time budget for the request ran out)
 shows no signature and moves nowhere; a rename then says the service
 can't tell. A kernel that doesn't answer at all within 10 seconds is
@@ -136,6 +140,38 @@ treated as not answering: the request is dropped, and a rename does
 nothing, with no notice. If a cell changes
 while the kernel is answering, the answer is dropped, so a rename never
 lands on text it wasn't made for.
+
+### With a language server
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+In code cells of other languages, such as Python, the
+[language servers](#problems-from-language-servers) that mark problems
+also answer these, before the kernel starts too. The keys, the clicks, the
+menus and the built-in agent's definition lookup are the same as above.
+
+- **Hover.** Rest the pointer on a name to see what the server says about
+  it, such as its type and documentation. Markdown is sanitized as in a
+  Markdown cell. Cells the kernel serves have no hover.
+- **Signature help.** As above, with the server's signature.
+- **Go to definition.** Goes to the cell that declares the name. For a
+  name declared in another file, such as a library's, a message names the
+  file.
+- **Rename symbol.** Renames in every cell, as one change per cell. If the
+  rename would also change a file outside the notebook, create, move or
+  delete a file, cross from one cell into the next, or change IPython
+  syntax, nothing changes and a message says why. A server's refusal is
+  shown.
+
+IPython syntax is not read, so it has no hover, and a name in it can't be
+renamed; the statement in `%time f(x)` is read as Python. With several
+servers, the first one by name that has an answer is used. A server is
+asked only for what it says it can do, so with `ruff` alone there is no
+definition or rename. An answer about text that has changed since is not
+used, and a server that doesn't answer within 10 seconds is treated as
+not answering.
 
 ## TypeScript in the in-app kernel
 

@@ -3983,6 +3983,46 @@ button {
   opacity: 0.8;
 }
 
+/* What a language server says about a name (#1476), shown as signature help is. */
+.cm-hover-help {
+  max-width: min(480px, 90vw);
+  max-height: 320px;
+  overflow: auto;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.cm-hover-help .jp-RenderedMarkdown {
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+.cm-hover-help .jp-RenderedMarkdown > * {
+  margin: 0 0 6px;
+}
+.cm-hover-help .jp-RenderedMarkdown > :last-child {
+  margin-bottom: 0;
+}
+.cm-hover-help :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 13px;
+}
+.cm-hover-help .jp-InternalAnchorLink {
+  display: none;
+}
+.cm-hover-help hr {
+  border: 0;
+  border-top: 1px solid;
+  opacity: 0.3;
+}
+.cm-hover-help pre {
+  white-space: pre-wrap;
+  font-family: var(--jp-code-font-family, monospace);
+}
+.cm-hover-text {
+  white-space: pre-wrap;
+}
+
 /* The input that asks for a symbol's new name (#676). */
 .rename-prompt {
   position: fixed;

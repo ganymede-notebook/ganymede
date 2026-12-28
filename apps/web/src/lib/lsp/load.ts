@@ -5,14 +5,18 @@
 import type { ServerConnection } from '@jupyterlab/services';
 import type { Notebook } from '@jupyterlab/notebook';
 import type { IDisposable } from '@lumino/disposable';
+import type { LanguageBackend } from '../language-service';
 import { fetchLanguageServers } from './status';
 
 export function attachLanguageServers(
   notebook: Notebook,
   settings: ServerConnection.ISettings,
   path: () => string,
-): IDisposable {
-  let attached: IDisposable | undefined;
+): IDisposable & {
+  /** What answers hover and the rest (#1476), once the client has loaded. */
+  backend(): LanguageBackend | undefined;
+} {
+  let attached: (IDisposable & { backend: LanguageBackend }) | undefined;
   let disposed = false;
   void fetchLanguageServers(settings)
     .then(async status => {
@@ -25,6 +29,7 @@ export function attachLanguageServers(
     })
     .catch((e: unknown) => console.warn('Couldn’t start the language servers:', e));
   return {
+    backend: () => (disposed ? undefined : attached?.backend),
     get isDisposed() {
       return disposed;
     },

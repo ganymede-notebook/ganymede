@@ -1,9 +1,10 @@
-// Problems from language servers in cells (#1461): the app, a real
+// Problems from language servers in cells (#1461), and hover, signature help,
+// go to definition and rename from them (#1476): the app, a real
 // `ganymede serve`, and the stand-in server global-setup configures for
 // Python (fake-lsp.mjs), which objects to `lspbad`.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ROOT_DIR } from './env';
 import { openNotebook, openWithToken, pythonNotebook, removeFromServer } from './helpers';
 
@@ -79,4 +80,116 @@ test('marks both of two tabs on their own text', async ({ page, context }) => {
       await expect(lines.nth(line).locator('.cm-lintRange-error')).toHaveText('lspbad');
     }
   }
+});
+
+/** Rest the pointer on the first `word` in `cell`. */
+async function rest(page: Page, cell: Locator, word: string) {
+  const at = await cell.locator('.cm-content').evaluate((content, name) => {
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const from = node.textContent!.indexOf(name);
+      if (from < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, from);
+      range.setEnd(node, from + name.length);
+      const box = range.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    }
+    return null;
+  }, word);
+  await page.mouse.move(at!.x, at!.y);
+}
+
+type Agent = {
+  __ganymedeE2E: Record<
+    string,
+    () => { definition(cell: number, cursor: number): Promise<unknown> } | undefined
+  >;
+};
+
+test('hover, signature help, definition and rename across cells, with no kernel', async ({
+  page,
+}) => {
+  const declared = 'def area(width, height):\n    return width * height';
+  writeFileSync(
+    join(ROOT_DIR, NOTEBOOK),
+    pythonNotebook([declared, '%time total = area(2, 3)\nlspbad = total']),
+  );
+  await openWithToken(page);
+  await openNotebook(page, NOTEBOOK);
+  const cells = page.locator('.jp-CodeCell');
+  const lines = (i: number) => cells.nth(i).locator('.cm-line');
+  const marks = cells.nth(1).locator('.cm-lintRange-error');
+  await expect(marks).toHaveText('lspbad');
+
+  const hover = page.locator('.cm-hover-help');
+  await rest(page, cells.nth(1), 'area');
+  await expect(hover.locator('strong')).toHaveText('area');
+  await expect(hover.locator('img')).toHaveCount(1);
+  await expect(hover.locator('img')).not.toHaveAttribute('onerror');
+  // With a mark in the same place, both show.
+  await page.mouse.move(0, 0);
+  await expect(hover).toHaveCount(0);
+  await rest(page, cells.nth(1), 'lspbad');
+  await expect(page.locator('.cm-tooltip-lint')).toContainText('lspbad is not allowed here');
+  await expect(hover.locator('strong')).toHaveText('lspbad');
+  await page.mouse.move(0, 0);
+
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('\narea(1, ');
+  const signature = page.locator('.cm-signature-help');
+  await expect(signature.locator('.cm-signature-label')).toHaveText('area(width, height)');
+  await expect(signature.locator('.cm-signature-active')).toHaveText('height');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('2)');
+
+  // The built-in agent's lookup: `area` on the last line of the second cell.
+  const found = await page.evaluate(
+    hook => (window as unknown as Agent).__ganymedeE2E[hook]!()?.definition(1, 40),
+    `agentLanguage:${NOTEBOOK}`,
+  );
+  expect(found).toEqual([{ cell: 0, start: 4, end: 8 }]);
+
+  await page.keyboard.press('Home');
+  await page.keyboard.press('F12');
+  await expect(cells.nth(0)).toHaveClass(/jp-mod-active/);
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ''))
+    .toBe('area');
+
+  await page.keyboard.press('F2');
+  const input = page.locator('.rename-prompt input');
+  await expect(input).toHaveValue('area');
+  await input.fill('surface');
+  await input.press('Enter');
+  await expect(lines(0).first()).toHaveText('def surface(width, height):');
+  await expect(lines(1)).toHaveText([
+    '%time total = surface(2, 3)',
+    'lspbad = total',
+    'surface(1, 2)',
+  ]);
+
+  // One change in each cell.
+  await cells.nth(0).locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(lines(0).first()).toHaveText('def area(width, height):');
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(lines(1)).toHaveText(['%time total = area(2, 3)', 'lspbad = total', 'area(1, 2)']);
+});
+
+test('the switch hides the marks only', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('ganymede-ui:type-errors', 'off'));
+  writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['x = lspbad']));
+  await openWithToken(page);
+  await openNotebook(page, NOTEBOOK);
+  const cell = page.locator('.jp-CodeCell');
+  const hover = page.locator('.cm-hover-help strong');
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await rest(page, cell, 'lspbad');
+    await expect(hover).toHaveText('lspbad', { timeout: 2000 });
+  }).toPass();
+  await expect(cell.locator('.cm-lintRange-error')).toHaveCount(0);
 });

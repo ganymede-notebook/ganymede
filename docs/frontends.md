@@ -306,7 +306,10 @@ endpoints are forwarded to a
 [connected machine](embedding.md#connected-machines) below
 `/machines/{id}/`, where the URIs are the machine's. Ganymede's own app
 uses these servers to mark
-[problems in notebook cells](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#problems-from-language-servers).
+[problems in notebook cells](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#problems-from-language-servers)
+and for
+[hover, signature help, go to definition and rename](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#with-a-language-server)
+there.
 
 > [!NOTE]
 > **Unreleased.** Initializing a shared server once, sending diagnostics

@@ -1,5 +1,7 @@
 // A language server for the e2e run (language-servers.spec.ts): JSON-RPC on
-// stdin and stdout, one error on every `lspbad` in an open document.
+// stdin and stdout, one error on every `lspbad` in an open document, and
+// hover, signature help, definition and rename by looking the name up in the
+// text (#1476).
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 
@@ -26,15 +28,90 @@ function check({ uri, version }, text) {
   send({ method: 'textDocument/publishDiagnostics', params: { uri, version, diagnostics } });
 }
 
+const documents = new Map();
+
+/** The word at `position` of `text`, and where it starts. */
+function wordAt(text, { line, character }) {
+  for (const match of (text.split('\n')[line] ?? '').matchAll(/\w+/g)) {
+    if (character >= match.index && character <= match.index + match[0].length) {
+      return { word: match[0], start: match.index, line };
+    }
+  }
+}
+
+const range = (line, from, length) => ({
+  start: { line, character: from },
+  end: { line, character: from + length },
+});
+
+/** Each place `word` is in `text`. */
+const places = (text, word) =>
+  text
+    .split('\n')
+    .flatMap((line, i) =>
+      [...line.matchAll(new RegExp(`\\b${word}\\b`, 'g'))].map(m => range(i, m.index, word.length)),
+    );
+
+/** The `def` of `word`: its line, the name's column and its parameters. */
+function declaration(text, word) {
+  for (const [line, content] of text.split('\n').entries()) {
+    const found = new RegExp(`^def (${word})\\((.*)\\):`).exec(content);
+    if (found) return { line, parameters: found[2].split(',').map(p => p.trim()) };
+  }
+}
+
+function language(method, uri, params) {
+  const text = documents.get(uri) ?? '';
+  if (method === 'textDocument/signatureHelp') {
+    const { line, character } = params.position;
+    const before = (text.split('\n')[line] ?? '').slice(0, character);
+    const call = /(\w+)\(([^()]*)$/.exec(before);
+    const found = call && declaration(text, call[1]);
+    if (!found) return null;
+    const label = `${call[1]}(${found.parameters.join(', ')})`;
+    return {
+      signatures: [{ label, parameters: found.parameters.map(p => ({ label: p })) }],
+      activeParameter: call[2].split(',').length - 1,
+    };
+  }
+  const at = wordAt(text, params.position);
+  if (!at) return null;
+  if (method === 'textDocument/hover') {
+    return {
+      contents: { kind: 'markdown', value: `**${at.word}** from fake\n\n<img src=x onerror=a>` },
+      range: range(at.line, at.start, at.word.length),
+    };
+  }
+  if (method === 'textDocument/definition') {
+    const found = declaration(text, at.word);
+    return found ? { uri, range: range(found.line, 4, at.word.length) } : null;
+  }
+  if (method === 'textDocument/rename') {
+    const edits = places(text, at.word).map(r => ({ range: r, newText: params.newName }));
+    return { changes: { [uri]: edits } };
+  }
+  return null;
+}
+
 function receive({ id, method, params }) {
   if (method === 'initialize') {
-    send({ id, result: { capabilities: { textDocumentSync: 1 } } });
+    const capabilities = {
+      textDocumentSync: 1,
+      hoverProvider: true,
+      signatureHelpProvider: { triggerCharacters: ['(', ','] },
+      definitionProvider: true,
+      renameProvider: true,
+    };
+    send({ id, result: { capabilities } });
   } else if (method === 'textDocument/didOpen') {
+    documents.set(params.textDocument.uri, params.textDocument.text);
     check(params.textDocument, params.textDocument.text);
   } else if (method === 'textDocument/didChange') {
+    documents.set(params.textDocument.uri, params.contentChanges.at(-1).text);
     check(params.textDocument, params.contentChanges.at(-1).text);
   } else if (id !== undefined && method) {
-    send({ id, result: null });
+    const uri = params?.textDocument?.uri;
+    send({ id, result: uri ? language(method, uri, params) : null });
   }
 }
 

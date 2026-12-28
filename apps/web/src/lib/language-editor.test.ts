@@ -565,7 +565,11 @@ describe('Cmd/Ctrl-click and the right button', () => {
     // (CodeMirror skips them for a prevented event), so the guard is tried on
     // a bare editor with the extension.
     const goToDefinition = vi.fn(async () => true);
-    const service = { available: true, goToDefinition } as unknown as LanguageService;
+    const service = {
+      available: true,
+      can: () => true,
+      goToDefinition,
+    } as unknown as LanguageService;
     const host = document.createElement('div');
     document.body.append(host);
     const v = new EditorView({

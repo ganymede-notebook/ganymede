@@ -135,7 +135,7 @@ export function maskPython(source: string): MaskedCell {
         write(from, '#'.repeat(end - from));
         from = nextLine(end);
       }
-      return { text: out.join(''), ignores: () => true };
+      return { text: out.join(''), ignores: () => true, masks: () => true };
     }
     const end = lineEnd(first);
     // `%%capture out` defines `out`.
@@ -253,6 +253,7 @@ export function maskPython(source: string): MaskedCell {
 
   return {
     text: out.join(''),
+    masks: (from, to) => masked.some(([a, b]) => from < b && (from === to ? from >= a : to > a)),
     ignores(d: DiagnosticFacts, from: number, to: number): boolean {
       if (masked.some(([a, b]) => from >= a && to <= b)) return true;
       const code = String(d.code ?? '');

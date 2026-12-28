@@ -1180,8 +1180,13 @@ export function NotebookPane({
         openExpandedSourceRef.current(cell, opener),
       );
       const typeErrors = attachTypeErrors(notebook, session);
-      const language = attachLanguageFeatures(notebook, session, message =>
-        setNotice({ kind: 'failed', message, actions: [] }),
+      // Attached below, once there is a saver to name the document.
+      const lsp: { servers?: ReturnType<typeof attachLanguageServers> } = {};
+      const language = attachLanguageFeatures(
+        notebook,
+        session,
+        message => setNotice({ kind: 'failed', message, actions: [] }),
+        () => lsp.servers?.backend(),
       );
       const outputLabels = attachOutputLabels(notebook, {
         runs: runStatus,
@@ -1210,8 +1215,9 @@ export function NotebookPane({
             onSaving,
             onUnconfirmed,
           });
-      // Problems from language servers (#1461), for the other languages: of
-      // the server the notebook is on. The browser's own backend has none.
+      // Problems from language servers (#1461), and hover and the rest
+      // (#1476), for the other languages: of the server the notebook is on.
+      // The browser's own backend has none.
       const serverSettings =
         backend.config.kind === 'ganymede'
           ? (services.contents?.serverSettings ?? services.serverSettings)
@@ -1219,6 +1225,7 @@ export function NotebookPane({
       const languageServers = serverSettings
         ? attachLanguageServers(notebook, serverSettings, () => saver.path)
         : undefined;
+      lsp.servers = languageServers;
       const onKey = (e: KeyboardEvent) => {
         if ((e.target as Element | null)?.closest('.expanded-view')) return;
         // This listener runs before the notebook's own, so an offline or
@@ -2823,7 +2830,7 @@ export function NotebookPane({
       runAll: reportRun('run all cells', runAll),
       runCells,
       languageService: () =>
-        language && LANGUAGES.test(language)
+        (language && LANGUAGES.test(language)) || open.language.service.available
           ? createAgentLanguageService(notebook, open.typeErrors, open.language.service)
           : undefined,
       restartAndRunCells,

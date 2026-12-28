@@ -44,8 +44,19 @@ export function socketUrl(settings: ServerConnection.ISettings, name: string): s
   return url;
 }
 
+/** The part of the client's capabilities the connection rewrites. */
+interface ClientCapabilities {
+  textDocument?: {
+    signatureHelp?: { signatureInformation?: { documentationFormat?: string[] } };
+  };
+}
+
 /** JSON-RPC's codes for a second `initialize`, which some servers refuse. */
 const ALREADY_INITIALIZED = new Set([-32600, -32601]);
+
+/** How a request ended: `none` when nothing came back. */
+export type Reply =
+  { kind: 'result'; result: unknown } | { kind: 'error'; code?: number; message: string } | null;
 
 interface Session {
   socket: WebSocket;
@@ -53,6 +64,10 @@ interface Session {
   workspace?: NotebookWorkspace;
   ready: boolean;
   since: number;
+  /** The capabilities aren't known: a refusal was taken as initialized. */
+  unknown?: boolean;
+  /** Requests out, each to be told the connection went. */
+  pending: Set<() => void>;
   /** The `initialize` request's id, until it is answered. */
   initialize?: unknown;
   receive?: (message: string) => void;
@@ -85,6 +100,78 @@ export class LanguageServerConnection<T> {
     this.send();
   }
 
+  /** The server has answered `initialize` and the socket is up. */
+  get ready(): boolean {
+    return !!this.session?.ready;
+  }
+
+  /**
+   * Whether the server says it has `provider` (`hoverProvider` and such);
+   * null when it couldn't say.
+   */
+  provides(provider: string): boolean | null {
+    const session = this.session;
+    if (!session?.ready) return false;
+    if (session.unknown) return null;
+    const capabilities = session.client!.serverCapabilities as Record<string, unknown> | null;
+    return !!capabilities?.[provider];
+  }
+
+  /** The `provider` capability's own options, when the server sent any. */
+  capability(provider: string): Record<string, unknown> {
+    const capabilities = this.session?.client?.serverCapabilities as
+      Record<string, unknown> | null | undefined;
+    const value = capabilities?.[provider];
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  }
+
+  /**
+   * Ask the server, after whatever it was last told to read. Null when the
+   * connection isn't ready or goes, `signal` aborts or `timeout` passes;
+   * the last two also tell the server to stop (`$/cancelRequest`).
+   */
+  request(method: string, params: object, timeout: number, signal?: AbortSignal): Promise<Reply> {
+    const session = this.session;
+    if (!session?.ready || signal?.aborted) return Promise.resolve(null);
+    const client = session.client!;
+    return new Promise(resolve => {
+      let over = false;
+      const done = (reply: Reply) => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+        session.pending.delete(lost);
+        resolve(reply);
+      };
+      const lost = () => done(null);
+      const cancel = () => {
+        // After the request itself has gone, which waits its turn.
+        client.initializing.then(
+          () => client.cancelRequest(params),
+          () => {
+            // Safe to drop: the request never started, so there is nothing to stop.
+          },
+        );
+        done(null);
+      };
+      const timer = setTimeout(cancel, timeout);
+      signal?.addEventListener('abort', cancel, { once: true });
+      session.pending.add(lost);
+      client.request(method, params).then(
+        result => done({ kind: 'result', result }),
+        (e: unknown) => {
+          const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+          done({
+            kind: 'error',
+            ...(typeof code === 'number' ? { code } : {}),
+            message: typeof message === 'string' ? message : String(e),
+          });
+        },
+      );
+    });
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -110,7 +197,7 @@ export class LanguageServerConnection<T> {
       this.retry();
       return;
     }
-    const session: Session = { socket, ready: false, since: 0 };
+    const session: Session = { socket, ready: false, since: 0, pending: new Set() };
     this.session = session;
     socket.onopen = () => this.start(session);
     socket.onmessage = event => this.receive(session, event.data);
@@ -121,8 +208,19 @@ export class LanguageServerConnection<T> {
     const { socket } = session;
     const transport: Transport = {
       send: message => {
-        const sent = parseJson(message) as { id?: unknown; method?: unknown } | undefined;
-        if (sent?.method === 'initialize') session.initialize = sent.id;
+        const sent = parseJson(message) as
+          | { id?: unknown; method?: unknown; params?: { capabilities?: ClientCapabilities } }
+          | undefined;
+        if (sent?.method === 'initialize') {
+          session.initialize = sent.id;
+          // The client's own extensions can't narrow a list: they merge
+          // arrays into objects.
+          const info = sent.params?.capabilities?.textDocument?.signatureHelp;
+          if (info?.signatureInformation) {
+            info.signatureInformation.documentationFormat = ['plaintext'];
+            message = JSON.stringify(sent);
+          }
+        }
         if (socket.readyState === socket.OPEN) socket.send(message);
       },
       subscribe: handler => (session.receive = handler),
@@ -143,7 +241,16 @@ export class LanguageServerConnection<T> {
         },
       },
       extensions: [
-        { clientCapabilities: { textDocument: { publishDiagnostics: { versionSupport: true } } } },
+        {
+          clientCapabilities: {
+            textDocument: {
+              publishDiagnostics: { versionSupport: true },
+              definition: { linkSupport: true },
+              rename: { prepareSupport: true },
+            },
+            workspace: { workspaceEdit: { documentChanges: true } },
+          },
+        },
       ],
     });
     session.client = client;
@@ -177,6 +284,7 @@ export class LanguageServerConnection<T> {
       // which passes each one on: once another editor has initialized it,
       // ruff answers with an error, and is ready all the same.
       if (ALREADY_INITIALIZED.has(message.error?.code as number)) {
+        session.unknown = true;
         session.receive?.(
           JSON.stringify({
             jsonrpc: '2.0',
@@ -216,6 +324,7 @@ export class LanguageServerConnection<T> {
     this.session = undefined;
     const { socket } = session;
     socket.onmessage = socket.onclose = null;
+    for (const lost of [...session.pending]) lost();
     // Answer a waiting `initialize`, so its timer goes.
     if (session.initialize !== undefined) {
       session.receive?.(
