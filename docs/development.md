@@ -193,7 +193,7 @@ prompt on known diffs and scores what it catches (on each change to
   only on `main`: a pull request restores `main`'s, and its own copies
   would only push them out of the 10 GB GitHub keeps for a repository, so
   give a new `rust-cache` step the same `save-if`. (`v8-spike.yml` saves its
-  own, as it never runs on `main`.) Both scripts' outputs are
+  own, as it runs on pull requests, not on pushes to `main`.) Both scripts' outputs are
   checked by `scripts/test-ci-changes.sh`; a new platform folder adds its
   jobs and filter cases beside these.
 - **Scheduled and main-build workflows for the apps (#1191).** Not PR

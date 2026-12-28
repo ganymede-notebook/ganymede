@@ -1,8 +1,8 @@
 ## 2026-12-28, CI: app jobs build one library slice, and main saves the large caches (#1397)
 
 Each app job in CI built `GanymedeFFI.xcframework` with all three slices and
-linked one. In `apple-ios` (run 52077275736, 2026-12-27) that step took
-13m41s. `apple-macos`, `apple-ios` and the UI test jobs now pass
+linked one. In `apple-ios` (run 52077275736, 2026-12-27) compiling them
+took 12m41s. `apple-macos`, `apple-ios` and the UI test jobs now pass
 `apple-setup`'s `ffi-targets`, and a UI test job reads the slice the
 `apps.yml` job for its platform cached.
 
@@ -17,7 +17,7 @@ only by that pull request, but count the same. So:
 - `Swatinem/rust-cache` and the Swift packages are saved only on `main`. Pull
   requests restore `main`'s. What is lost is a second push reusing its own
   first build after a `Cargo.lock` or `Package.resolved` change.
-  `v8-spike.yml` keeps its own Rust cache, since it never runs on `main`.
+  `v8-spike.yml` keeps its own Rust cache, since it runs on pull requests, not on pushes to `main`.
 - The CLI's CI build has its own target folder and one Rust cache for every
   job that builds it. The web e2e jobs each had a copy of the same build.
   Sharing `target/` with the XCFramework would compile some dependencies once
