@@ -8,5 +8,9 @@ ends as a failure and not as cancelled.
 With time to finish, it showed one failure: a test of the API reference
 looked for `jupyter.display`, which cdp-kernel's `main` lists as
 `ganymede.display`. That test, three of the agent's and the iPad and
-iPhone UI tests now accept the entry under either name, so moving the pin
-needs no change to them.
+iPhone UI tests now accept the entry under either name. The web tests ran
+with both versions. The iPad and iPhone tests ran only with the pinned
+0.21.0, so the new name is untested there until the pin moves.
+
+The whole suite took 20.5 minutes, and grew from 279 to 316 tests in a
+week.
