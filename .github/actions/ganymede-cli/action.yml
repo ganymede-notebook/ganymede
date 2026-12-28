@@ -24,6 +24,11 @@ inputs:
       build passes 'false', so no cache a pull request could have written
       reaches an app that ships.
     default: 'false'
+  rust-cache:
+    description: >
+      'true' restores and saves target/ with caches. apple-setup passes
+      something else when its own Rust cache already covers it.
+    default: 'true'
 
 outputs:
   path:
@@ -47,10 +52,14 @@ runs:
       with:
         toolchain: stable
         targets: ${{ inputs.target }}
-    - if: ${{ inputs.caches == 'true' && steps.cli.outputs.cache-hit != 'true' }}
+    # One cache for every job that builds this CLI, saved from main only: a
+    # pull request's copy would be read by no other, and fills the 10 GB
+    # GitHub keeps for the repository, so main's are evicted (#1397).
+    - if: ${{ inputs.caches == 'true' && inputs.rust-cache == 'true' && steps.cli.outputs.cache-hit != 'true' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        key: cli-${{ inputs.target }}
+        shared-key: cli-${{ inputs.target || 'host' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - if: ${{ steps.cli.outputs.cache-hit != 'true' }}
       shell: bash
       env:
@@ -62,6 +71,10 @@ runs:
         # tested, never shipped, so a quick one will do.
         if [[ "$FAST" == true ]]; then
           export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          # And what apple-setup's XCFramework build uses, so the two share
+          # their dependencies' builds in target/ (#1397).
+          export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=none
+          if [[ "$RUNNER_OS" == macOS ]]; then export MACOSX_DEPLOYMENT_TARGET=26.0; fi
         fi
         args=(--release --locked -p ganymede-cli)
         [[ -z "$FEATURES" ]] || args+=(--features "$FEATURES")

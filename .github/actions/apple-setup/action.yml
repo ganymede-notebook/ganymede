@@ -57,11 +57,12 @@ runs:
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: stable
-        targets: aarch64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim
+        targets: ${{ inputs.ffi-targets || 'aarch64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim' }}
     - if: ${{ inputs.caches == 'true' && steps.ffi.outputs.cache-hit != 'true' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        key: xcframework
+        shared-key: xcframework-${{ inputs.ffi-targets || 'all' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     # The CLI the Mac app bundles (#686), built from this tree with the
     # features release.yml uses. The iOS app bundles none.
     - id: cli
@@ -71,6 +72,8 @@ runs:
         target: aarch64-apple-darwin
         features: crash-reporting
         caches: ${{ inputs.caches }}
+        # On an XCFramework miss the step above caches this same target/.
+        rust-cache: ${{ steps.ffi.outputs.cache-hit }}
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
@@ -89,10 +92,17 @@ runs:
     - shell: bash
       run: brew install xcodegen
     # A CI build is only tested, never shipped, so a quick one will do (as
-    # in ci.yml's ffi job); a signed build keeps Cargo.toml's profile.
+    # in ci.yml's ffi job); a signed build keeps Cargo.toml's profile. No
+    # line tables either: they are over half of the library, which is cached
+    # (#1397), and a crash in a test still names the Rust functions.
     - if: ${{ inputs.caches == 'true' }}
       shell: bash
-      run: echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV" && echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+      run: |
+        {
+          echo "CARGO_PROFILE_RELEASE_LTO=off"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+          echo "CARGO_PROFILE_RELEASE_DEBUG=0"
+        } >> "$GITHUB_ENV"
     # On a cache miss bootstrap.sh builds the XCFramework in this checkout
     # (scripts/build-xcframework.sh); on a hit it copies the cached one.
     - shell: bash

@@ -63,6 +63,8 @@ jobs:
       - uses: ./.github/actions/apple-setup
         with:
           caches: 'true'
+          # The slice apps.yml's job for the platform builds, so its cache fits.
+          ffi-targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin' || 'aarch64-apple-ios-sim' }}
 
       - name: Enable macOS UI automation mode
         if: ${{ matrix.platform == 'macos' }}
