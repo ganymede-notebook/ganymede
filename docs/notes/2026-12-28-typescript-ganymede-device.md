@@ -6,8 +6,8 @@ has a `ganymede` object with only that call. It resolves to the same object as
 the `device` global, or to a device whose new `available` is `false`. This
 needs no cdp-kernel release: 0.21.0 already passes `ganymede` to a preload.
 0.21.0 has no `device()` of its own, so a kernel with no preload lacks the call
-and the type checker doesn't know the name; ganymede-notebook/cdp-kernel#631
-tracks adding one.
+and the type checker doesn't know the name. cdp-kernel's `main` has one
+(ganymede-notebook/cdp-kernel#631), not released yet.
 
 For a kernel that runs as a process, the device package has
 `src/remote-preload.ts`, for `cdp-kernel install --preload`. It calls
