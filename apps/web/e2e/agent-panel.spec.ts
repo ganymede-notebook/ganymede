@@ -585,6 +585,54 @@ test('keeps the meta bar to two rows with a session badge (#1445)', async ({ pag
   expect(await misfitButtons(panel(page))).toEqual([]);
 });
 
+test('shows code in replies and tool cards in the code font (#1450)', async ({ page }) => {
+  // Not its size, which is for cells and the editor.
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'ganymede-ui:code-font',
+      JSON.stringify({ font: 'fira-code', ligatures: false, size: 30, agentSize: 20 }),
+    ),
+  );
+  const turns: Turn[] = [
+    { tools: [{ name: 'shell_run', args: { command: 'echo faced' } }] },
+    { text: 'Use `echo`:\n\n```bash\necho faced\n```' },
+  ];
+  await useMockModel(page, (_req, n) => turns[n] ?? { text: 'Done.' });
+  await openAgent(page);
+  await ask(page, 'run it');
+  const look = (code: Locator) =>
+    code.evaluate(e => {
+      const style = getComputedStyle(e);
+      return {
+        family: style.fontFamily.split(',')[0]!.replaceAll('"', ''),
+        features: style.fontFeatureSettings,
+        size: style.fontSize,
+      };
+    });
+  const fira = (size: number) => ({
+    family: 'Fira Code',
+    features: expect.stringContaining('"calt" 0'),
+    size: `${(size * 20) / 12.5}px`,
+  });
+  // 11px in a card, scaled; its highlighted `code` inherits.
+  await expect(approval(page)).toBeVisible({ timeout: 60_000 });
+  expect(await look(approval(page).locator('.agent-code-block code').first())).toEqual(fira(11));
+  await approval(page).locator('.push-button').first().click();
+
+  const reply = transcript(page).locator('.agent-md');
+  await expect(reply.locator('.agent-md-pre')).toBeVisible({ timeout: 60_000 });
+  expect(await look(reply.locator('.agent-md-code-lang'))).toEqual(fira(10.5));
+  expect(await look(reply.locator('.agent-md-pre'))).toEqual(fira(11.5));
+  expect(await look(reply.locator('.agent-md-pre code'))).toEqual(fira(11.5));
+  // Inline code is 0.9 of the reply's text.
+  expect(await look(reply.locator('p code'))).toEqual(fira(12.5 * 0.9));
+
+  const tool = transcript(page).locator('.agent-tool');
+  await tool.locator('summary').click();
+  expect(await look(tool.locator('.agent-code-block code').first())).toEqual(fira(11));
+  expect(await look(tool.locator('.agent-code-block').last())).toEqual(fira(11));
+});
+
 test.describe('the agent views outside the panel (#1445)', () => {
   // So the route below can hold the panel's chunk back.
   test.use({ serviceWorkers: 'block' });

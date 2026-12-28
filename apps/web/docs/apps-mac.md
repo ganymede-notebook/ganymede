@@ -612,7 +612,7 @@ status bar) and are saved on this Mac.
 ### Code font
 
 Settings > Appearance sets the code font: notebook cells and text
-outputs, the text editor and the terminal take it at once. Pick the
+outputs, the text editor, and the terminal take it at once. Pick the
 system's monospace font or one of the bundled fonts (JetBrains Mono, Fira
 Code, Cascadia Code, the five Monaspace faces, Iosevka), the size, and,
 for fonts that have them, ligatures and a style: Standard, or a few named
@@ -650,6 +650,10 @@ of most buttons stops at 15 points. Use Default Size goes back to the
 panel's own sizes. ⌘+, ⌘− and ⌘0 change the code font only. In a browser,
 the size for its panel is under Agent text in Settings, and clearing the
 field goes back to the default.
+
+Code in the panel (code blocks, inline code, language labels, and what tool,
+approval and edit cards show) is in the code font, with its style and
+ligatures. Its size follows the agent text, not the code font's size.
 
 Ganymede > Agent Settings… (⌥⌘,) and Kernel > Manage Remotes… open those
 Settings tabs, as do the command palette's Settings… and Connect to a
