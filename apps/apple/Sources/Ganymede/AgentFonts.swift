@@ -15,6 +15,18 @@ struct AgentFonts: Equatable {
     /// The standard callout size: what a size is measured against.
     static var defaultSize: Double { standardPoints(.callout) }
 
+    /// Where the Settings stepper starts from when no size is set: the size
+    /// replies show at, so a first step changes them by one point.
+    #if os(macOS)
+    static var startingSize: Double { defaultSize }
+    #else
+    /// Follows the person's text size, or `traits` when given.
+    static func startingSize(_ traits: UITraitCollection? = nil) -> Double {
+        let points = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits).pointSize
+        return min(CodeFont.maxSize, max(CodeFont.minSize, Double(points).rounded()))
+    }
+    #endif
+
     /// How far the panel's text is from its standard size; 1 when unset.
     var scale: Double { size.map { $0 / Self.defaultSize } ?? 1 }
 

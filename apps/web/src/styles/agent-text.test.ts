@@ -28,7 +28,11 @@ describe("the agent panel's text size (#1445)", () => {
 
   it('scales what the panel shares with the rest of the page', () => {
     for (const shared of ['.push-button', '.link-button', '.inspector-empty']) {
-      const rule = rules.find(r => r.selector === `:where(.agent-panel) ${shared}`);
+      const scope =
+        shared === '.push-button'
+          ? ':where(.agent-panel, .agent-disabled)'
+          : ':where(.agent-panel)';
+      const rule = rules.find(r => r.selector === `${scope} ${shared}`);
       expect(rule?.body, shared).toMatch(
         /font-size:\s*calc\([\d.]+px \* var\(--agent-scale, 1\)\)/,
       );

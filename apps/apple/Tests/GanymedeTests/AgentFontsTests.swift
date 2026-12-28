@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 import SwiftUI
 import XCTest
@@ -46,7 +48,29 @@ final class AgentFontsTests: XCTestCase {
         XCTAssertEqual(at(2).controlSize(.regular), .large)
     }
 
+    #if os(iOS)
+    /// The stepper's first step is from the size on screen, which follows the
+    /// person's text size while none is set.
+    func testStepperStartsAtThePersonsTextSize() {
+        let traits = { (category: UIContentSizeCategory) in
+            UITraitCollection(preferredContentSizeCategory: category)
+        }
+        let accessibility = traits(.accessibilityMedium)
+        let callout = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: accessibility).pointSize
+        XCTAssertGreaterThan(callout, 17)
+        XCTAssertEqual(AgentFonts.startingSize(accessibility), min(32, Double(callout).rounded()))
+        XCTAssertEqual(AgentFonts.startingSize(traits(.large)), standard)
+        XCTAssertEqual(AgentFonts.startingSize(traits(.accessibilityExtraExtraExtraLarge)), 32)
+        // What a size is measured against doesn't move.
+        XCTAssertEqual(AgentFonts.defaultSize, standard)
+    }
+    #endif
+
     #if os(macOS)
+    func testStepperStartsAtTheStandardSize() {
+        XCTAssertEqual(AgentFonts.startingSize, 12)
+    }
+
     func testReplyGrowsWithTheSize() {
         let markdown = """
             ## Plan

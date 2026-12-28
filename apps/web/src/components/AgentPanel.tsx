@@ -283,6 +283,16 @@ export function AgentPanel({
         <span className="agent-model-label" title={snapshot.modelLabel || 'Agent'}>
           {snapshot.modelLabel || 'Agent'}
         </span>
+        {snapshot.sessionScopes.length > 0 && (
+          <button
+            type="button"
+            className="agent-session-badge"
+            title="Click to clear session auto-approvals"
+            onClick={() => onSetApprovalMode?.(snapshot.approvalMode)}
+          >
+            Auto: {snapshot.sessionScopes.map(scopeLabel).join(', ')} ×
+          </button>
+        )}
         <div className="agent-meta-actions">
           <select
             className={`agent-mode-select${
@@ -299,16 +309,6 @@ export function AgentPanel({
               </option>
             ))}
           </select>
-          {snapshot.sessionScopes.length > 0 && (
-            <button
-              type="button"
-              className="agent-session-badge"
-              title="Click to clear session auto-approvals"
-              onClick={() => onSetApprovalMode?.(snapshot.approvalMode)}
-            >
-              Auto: {snapshot.sessionScopes.map(scopeLabel).join(', ')} ×
-            </button>
-          )}
           <button
             type="button"
             className="agent-meta-button"

@@ -561,33 +561,67 @@ struct AgentInspectorView: View {
         }
     }
 
+    /// One row where it fits. A large agent text (#1445) in a narrow panel
+    /// puts the model's name over the controls, so they all stay reachable.
     private func metaBar(_ snapshot: AgentSnapshot) -> some View {
-        HStack(spacing: 6) {
-            Text(snapshot.modelLabel.isEmpty ? "Agent" : snapshot.modelLabel)
-                .font(fonts.font(.caption))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            modeMenu(snapshot)
-            Button("New") {
-                send(.reset)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                // Its ideal width is small, so a long name truncates on this
+                // row rather than moving the controls to a second one.
+                modelLabel(snapshot)
+                    .frame(
+                        minWidth: 0, idealWidth: CGFloat(32 * fonts.scale), maxWidth: .infinity,
+                        alignment: .leading
+                    )
+                    .padding(.trailing, 10)
+                modeMenu(snapshot)
+                    .fixedSize()
+                newButton
+                agentSettingsButton
             }
-            .buttonStyle(.bordered)
-            .controlSize(fonts.controlSize(.mini))
-            .help("Start a new agent conversation")
-            Button {
-                openAgentSettings()
-            } label: {
-                Image(systemName: "gearshape")
+            VStack(alignment: .leading, spacing: 6) {
+                modelLabel(snapshot)
+                HStack(spacing: 6) {
+                    // Not fixed: the mode's label truncates when it must.
+                    modeMenu(snapshot)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .clipped()
+                    newButton
+                    agentSettingsButton
+                }
             }
-            .buttonStyle(.borderless)
-            .controlSize(fonts.controlSize(.small))
-            .help("Agent Settings")
-            .accessibilityLabel("Agent Settings")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    private func modelLabel(_ snapshot: AgentSnapshot) -> some View {
+        Text(snapshot.modelLabel.isEmpty ? "Agent" : snapshot.modelLabel)
+            .font(fonts.font(.caption))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var newButton: some View {
+        Button("New") {
+            send(.reset)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(fonts.controlSize(.mini))
+        .help("Start a new agent conversation")
+    }
+
+    private var agentSettingsButton: some View {
+        Button {
+            openAgentSettings()
+        } label: {
+            Image(systemName: "gearshape")
+        }
+        .buttonStyle(.borderless)
+        .controlSize(fonts.controlSize(.small))
+        .help("Agent Settings")
+        .accessibilityLabel("Agent Settings")
     }
 
     private func modeMenu(_ snapshot: AgentSnapshot) -> some View {
@@ -625,12 +659,12 @@ struct AgentInspectorView: View {
             Text(modeMenuLabel(snapshot))
                 .font(fonts.font(.caption2).weight(snapshot.sessionAllowed ? .semibold : .medium))
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(pillBackground, in: Capsule())
                 .foregroundStyle(pillForeground)
         }
-        .fixedSize()
         .help(modeMenuHelp(snapshot))
         .accessibilityLabel("Approval mode")
         #if os(macOS)

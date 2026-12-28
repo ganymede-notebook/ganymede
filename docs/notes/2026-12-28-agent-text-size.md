@@ -2,12 +2,23 @@
 
 The agent panel has its own text size, saved with the code and Markdown
 fonts as `codeFont.agentSize` and clamped to 8 to 32. With none set, the
-panel looks as before, and iPad and iPhone still follow the system text size.
+panel keeps its own sizes, and iPad and iPhone still follow the system text
+size. The one exception is the browser's meta bar with a session badge.
 
 - Native panel: `AgentFonts` turns a text style into a font, scaled by the
-  size over the style's standard callout size. Buttons grow through their
-  control size, since AppKit bezels have fixed heights.
-- Browser panel: `--agent-scale` on the root multiplies every panel font
-  size in `app.css`.
+  size over the style's standard callout size. Button titles don't scale with
+  it: buttons grow through their control size, in steps up to `large`, since
+  AppKit bezels have fixed heights.
+- Native top bar: one row where it fits, otherwise the model's name over the
+  controls, where the mode's label may truncate.
+- On iPad and iPhone the Settings stepper starts from the callout size at the
+  person's current text size.
+- Browser panel: `--agent-scale` on the root multiplies the panel's pixel font
+  sizes in `app.css`, those of the agent-off and loading views, and the list
+  indent.
+- Browser meta bar: with a session badge it did not fit one row at the default
+  size, which cut off the Settings button. It wraps to two rows: the badge
+  beside the model's name, then the mode, New and Settings. At large sizes it
+  takes more rows.
 - The editor and terminal don't redraw for it. The notification key
   `markdownOnly` is now `codeUnchanged`.

@@ -476,7 +476,13 @@ struct CodeFontSettings: View {
 
     private var agentSizeBinding: Binding<Double> {
         Binding(
-            get: { setting.agentSize ?? AgentFonts.defaultSize },
+            get: {
+                #if os(macOS)
+                setting.agentSize ?? AgentFonts.startingSize
+                #else
+                setting.agentSize ?? AgentFonts.startingSize()
+                #endif
+            },
             set: { setting.agentSize = $0 }
         )
     }

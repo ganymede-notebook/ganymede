@@ -1108,10 +1108,11 @@ button {
   font-weight: 500;
 }
 
-/* In the agent panel (#1445) the button grows with its text. */
-:where(.agent-panel) .push-button {
+/* In the agent views (#1445) the button grows with its text. */
+:where(.agent-panel, .agent-disabled) .push-button {
   height: auto;
   min-height: 28px;
+  padding-block: 2px;
   font-size: calc(13px * var(--agent-scale, 1));
 }
 
@@ -2632,15 +2633,26 @@ button {
   font-size: calc(13px * var(--agent-scale, 1));
 }
 
+/* While the panel's code loads, its note has the panel's size (#1445). */
+.agent-loading {
+  font-size: calc(13px * var(--agent-scale, 1));
+}
+
 /* Built-in Agent panel (#123, #249). */
 .agent-disabled {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* `safe`: a large agent text (#1445) scrolls from the top, not cut off. */
+  justify-content: safe center;
   gap: 10px;
   padding: 24px 18px;
   text-align: center;
+}
+
+/* Scrolls rather than squeezing the button's text out of it. */
+.agent-disabled > * {
+  flex-shrink: 0;
 }
 
 .agent-disabled-title {
@@ -2730,6 +2742,10 @@ button {
   font-size: calc(10px * var(--agent-scale, 1));
   font-weight: 600;
   cursor: pointer;
+  /* Beside the model's name, wrapping its own text when long, so the bar's
+   * buttons keep to one row below (#1445). */
+  min-width: 0;
+  max-width: calc(100% - 6em);
 }
 
 .agent-session-badge:hover {
@@ -2890,7 +2906,8 @@ button {
 .agent-md ul,
 .agent-md ol {
   margin: 0;
-  padding-left: 18px;
+  /* Room for the marker, "10." included, at the text's size (#1445). */
+  padding-left: calc(18px * var(--agent-scale, 1));
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2911,7 +2928,7 @@ button {
 
 .agent-md-task-item {
   list-style: none;
-  margin-left: -14px;
+  margin-left: calc(-14px * var(--agent-scale, 1));
 }
 
 .agent-md-task {
