@@ -97,10 +97,6 @@ fn records(data: &Path) -> Vec<(String, Option<String>)> {
         return Vec::new();
     }
     let db = rusqlite::Connection::open(db).unwrap();
-    // The file is there a moment before its table is.
-    if !db.table_exists(None, "runs").unwrap() {
-        return Vec::new();
-    }
     let mut rows = db.prepare("SELECT status, error FROM runs").unwrap();
     let rows = rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
     rows.map(Result::unwrap).collect()
