@@ -1013,7 +1013,22 @@ export function NotebookPane({
       );
       // Before the notebook gets its model, so saved widget outputs render
       // from the file's widget state.
-      const notebookWidgets = widgets.attachWidgets(session, rendermime, model);
+      // A room that is reconnecting (#701, #702), or another Ganymede server
+      // on this machine owns the notebook (#839): nothing edits or runs.
+      const cantEditNow = () => (!!room && !isRoomLive(room)) || readOnlyRef.current;
+      const notebookWidgets = widgets.attachWidgets(session, rendermime, model, {
+        // Nor while the file is locked, gone or about to be loaded again.
+        canWrite: () => !cantEditNow() && !locked.current && !gone.current && !reloading.current,
+        // The Run button of a widget that needs its kernel.
+        runner: node => {
+          const cell = notebook.widgets.find(c => c.node.contains(node));
+          if (!cell) return undefined;
+          if (cantEditNow()) return null;
+          return () => {
+            runCell(cell).catch(e => setNotice(failed('run the cell', e)));
+          };
+        },
+      });
       // Tables the kernel kept page and sort through it (ganymede#747).
       installTableOutput(rendermime, () => session.session?.kernel);
       notebook.model = model;
@@ -1049,6 +1064,8 @@ export function NotebookPane({
       // Rejoin before anything decides there is no kernel: a run before
       // that would replace the kernel already running for this file.
       const joining = track(session.initialize());
+      const joined = () => notebookWidgets.joined();
+      joining.then(joined, joined);
       const startKernel = async () => {
         const { name, missing } = intendedRef.current;
         if (!name) {
@@ -1073,9 +1090,6 @@ export function NotebookPane({
         starting ??= startKernel().finally(() => (starting = undefined));
         return starting;
       };
-      // A room that is reconnecting (#701, #702), or another Ganymede server
-      // on this machine owns the notebook (#839): nothing edits or runs.
-      const cantEditNow = () => (!!room && !isRoomLive(room)) || readOnlyRef.current;
       const commands = createCommands(
         notebook,
         session,
@@ -1327,6 +1341,8 @@ export function NotebookPane({
       // The pane that opens the file next waits for the save, and shows
       // why it failed (#224).
       const save = () => {
+        // A widget change still waiting to be written.
+        done.widgets.flush();
         if (
           (!done.model.dirty && !done.saver.unconfirmed) ||
           locked.current ||
@@ -1785,7 +1801,11 @@ export function NotebookPane({
         }
       });
     };
-    const onHidden = () => document.visibilityState === 'hidden' && autosave();
+    const onHidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      if (!stale()) open.widgets.flush();
+      autosave();
+    };
     const onUnload = (e: BeforeUnloadEvent) => {
       if ((!model.dirty && !saver.unconfirmed) || readOnlyRef.current) return;
       e.preventDefault();
@@ -1795,6 +1815,7 @@ export function NotebookPane({
     // A reload the page starts saves first: the Apple apps' web view
     // doesn't ask on beforeunload (#375).
     const unguard = guardReload(async () => {
+      if (!stale()) open.widgets.flush();
       if (stale() || (!model.dirty && !saver.unconfirmed) || readOnlyRef.current) return true;
       if (locked.current || gone.current) return false;
       try {
@@ -2348,6 +2369,7 @@ export function NotebookPane({
         setNotice(locked.current);
         throw lockedError();
       }
+      open.widgets.flush();
       if (!model.dirty) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<'late'>(resolve => {
@@ -2723,7 +2745,9 @@ export function NotebookPane({
         clearNotice('save-conflict');
       }),
       download: () => {
-        // Widget state goes in, as on save; that is not an edit.
+        // Widget state goes in, as on save; that is not an edit (what was
+        // already waiting to be written is).
+        open.widgets.flush();
         const wasDirty = model.dirty;
         open.widgets.saveState(model);
         model.dirty = wasDirty;
@@ -3100,6 +3124,7 @@ export function NotebookPane({
   }, [open, services]);
 
   const cantEdit = roomOffline || readOnly;
+  useEffect(() => open?.widgets.refresh(), [open, cantEdit, isLocked]);
   const guardRef = useRef<ReturnType<typeof createReadOnlyGuard>>(undefined);
   useEffect(() => {
     if (!open) return;

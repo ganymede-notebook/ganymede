@@ -119,7 +119,7 @@ further than its own kernels.
   name, another can't register it. A name can be reserved for one program
   with `[kernel_providers] reserve = { "cdp-browser" = "<code requirement>" }`:
   the requirement is a `csreq` string, as `codesign -r` takes it, such as
-  `identifier "net.lockney.Ganymede" and anchor apple generic and
+  `identifier "com.ganymede-server.Ganymede" and anchor apple generic and
   certificate leaf[subject.OU] = "ABCDE12345"`. On a connection, the
   server reads the peer's audit token from the socket
   (`LOCAL_PEERTOKEN`, not the pid, which another process can reuse) and
