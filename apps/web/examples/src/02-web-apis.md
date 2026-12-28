@@ -8,14 +8,14 @@ no key.
 
 ```ts
 async function getJson<T = any>(url: string): Promise<T> {
-  // jupyter.signal aborts when you interrupt the kernel, so a slow request stops too.
-  const response = await fetch(url, { signal: jupyter.signal });
+  // ganymede.signal aborts when you interrupt the kernel, so a slow request stops too.
+  const response = await fetch(url, { signal: ganymede.signal });
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}: ${url}`);
   return response.json();
 }
 
 const page = await getJson("https://en.wikipedia.org/api/rest_v1/page/summary/Ganymede_(moon)");
-jupyter.md`### ${page.title}
+ganymede.md`### ${page.title}
 
 ${page.extract}
 
@@ -39,7 +39,7 @@ const rows: Quake[] = quakes.features.map((f: any) => ({
   lat: f.geometry.coordinates[1],
   depthKm: f.geometry.coordinates[2],
 }));
-jupyter.table([...rows].sort((a, b) => b.magnitude - a.magnitude), {
+ganymede.table([...rows].sort((a, b) => b.magnitude - a.magnitude), {
   title: `${rows.length} earthquakes of magnitude 4.5 or more in the past week`,
   columns: ["magnitude", "place", "time", "depthKm"],
 });
@@ -57,7 +57,7 @@ for (let lon = -180; lon <= 180; lon += 30) grid.push(`<line x1="${x(lon)}" y1="
 for (let lat = -90; lat <= 90; lat += 30) grid.push(`<line x1="0" y1="${y(lat)}" x2="${W}" y2="${y(lat)}"/>`);
 const dots = rows.map(q =>
   `<circle cx="${x(q.lon).toFixed(1)}" cy="${y(q.lat).toFixed(1)}" r="${(2 ** (q.magnitude - 4)).toFixed(1)}"><title>${q.magnitude} ${q.place}</title></circle>`);
-jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="#7a8ca61a"/>
   <g stroke="#88888840">${grid.join("")}</g>
   <g fill="#d9534f" fill-opacity="0.45" stroke="#d9534f">${dots.join("")}</g>
@@ -72,19 +72,19 @@ place as each one finishes.
 ```ts
 const packages = ["react", "vue", "svelte", "preact", "solid-js", "lit"];
 let done = 0;
-await jupyter.display(jupyter.md`Fetching 0 of ${packages.length}…`, { display_id: "npm" });
+await ganymede.display(ganymede.md`Fetching 0 of ${packages.length}…`, { display_id: "npm" });
 const downloads = await Promise.all(
   packages.map(async name => {
     const d = await getJson(`https://api.npmjs.org/downloads/point/last-week/${name}`);
     done++;
-    await jupyter.display(jupyter.md`Fetching ${done} of ${packages.length}…`, { display_id: "npm", update: true });
+    await ganymede.display(ganymede.md`Fetching ${done} of ${packages.length}…`, { display_id: "npm", update: true });
     return { name, downloads: d.downloads as number };
   }),
 );
-await jupyter.display(jupyter.md`Fetched ${packages.length} packages.`, { display_id: "npm", update: true });
+await ganymede.display(ganymede.md`Fetched ${packages.length} packages.`, { display_id: "npm", update: true });
 downloads.sort((a, b) => b.downloads - a.downloads);
 const most = downloads[0].downloads;
-jupyter.html`<table>${downloads
+ganymede.html`<table>${downloads
   .map(d => `<tr><td>${d.name}</td><td style="text-align:right">${d.downloads.toLocaleString("en-US")}</td>
     <td><div style="background:#4f7cac;height:12px;width:${((d.downloads / most) * 260).toFixed(0)}px"></div></td></tr>`)
   .join("")}</table>`;

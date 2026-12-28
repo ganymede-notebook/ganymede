@@ -24,7 +24,7 @@ if (typeof device === "undefined") {
   console.log("No device here: open this notebook in the Ganymede app and pick its TypeScript kernel.");
 } else {
   const info = await device.info();
-  jupyter.md`**${info.platform}** ${info.osVersion}, Ganymede ${info.appVersion}${info.model ? `, ${info.model}` : ""}
+  ganymede.md`**${info.platform}** ${info.osVersion}, Ganymede ${info.appVersion}${info.model ? `, ${info.model}` : ""}
 
 ${info.battery ? `Battery ${Math.round((info.battery.level ?? 0) * 100)}%${info.battery.charging ? ", charging" : ""}. ` : ""}${info.darkMode ? "Dark mode. " : ""}Locale ${info.locale ?? "unknown"}.
 
@@ -137,7 +137,7 @@ text or CSV file's first lines.
 const files = await where("files.pick", () => device.files.pick({ types: ["text/plain", "text/csv"] }));
 if (Array.isArray(files) && files[0]) {
   const lines = (await files[0].text()).split("\n").slice(0, 5);
-  jupyter.md`**${files[0].name}**, ${files[0].size.toLocaleString("en-US")} bytes\n\n\`\`\`\n${lines.join("\n")}\n\`\`\``;
+  ganymede.md`**${files[0].name}**, ${files[0].size.toLocaleString("en-US")} bytes\n\n\`\`\`\n${lines.join("\n")}\n\`\`\``;
 } else files;
 ```
 
@@ -149,7 +149,7 @@ if (Array.isArray(photos) && photos[0]) {
   const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
   canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
-  jupyter.image(new Uint8Array(await blob.arrayBuffer()));
+  ganymede.image(new Uint8Array(await blob.arrayBuffer()));
 } else photos;
 ```
 

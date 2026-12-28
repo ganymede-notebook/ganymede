@@ -151,9 +151,9 @@
     </div>
     <figure class="nb">
       <div class="nb-code"><span class="nb-lang">ts</span>
-      <pre><code><span class="k">const</span> { counter = <span class="s">"Fremont"</span>, days = 30 } = jupyter.params;
+      <pre><code><span class="k">const</span> { counter = <span class="s">"Fremont"</span>, days = 30 } = ganymede.params;
 <span class="c">// ... the analysis ...</span>
-jupyter.result(<span class="s">"weekday_drop"</span>, -0.19);</code></pre></div>
+ganymede.result(<span class="s">"weekday_drop"</span>, -0.19);</code></pre></div>
       <div class="nb-code"><span class="nb-lang">sh</span>
       <pre><code><span class="k">$</span> ganymede execute fremont.ipynb -p counter=<span class="s">"2nd Ave"</span> -p days=7 --results
 {"path":"fremont.ipynb","status":"ok","results":{"weekday_drop":-0.19}}</code></pre></div>
@@ -196,8 +196,8 @@ jupyter.result(<span class="s">"weekday_drop"</span>, -0.19);</code></pre></div>
       <p><a href="https://cdp-kernel.org">cdp-kernel</a> is a TypeScript kernel built
         alongside Ganymede. It runs cells on Node, Deno and other runtimes, in a web page,
         or inside the iPad and iPhone apps. TypeScript, top-level <code>await</code> and
-        <code>npm:</code> imports work, and <code>jupyter.md</code>, <code>jupyter.html</code>,
-        charts and widgets render as rich output.</p>
+        <code>npm:</code> imports work, and Markdown, HTML, charts and
+        widgets render as rich output.</p>
       <p>The install script below sets it up when Node 22.18 or later is there.</p>
       <p><a href="https://cdp-kernel.org">cdp-kernel.org</a> ·
         <a href="docs/in-app-kernel">The kernel inside the apps</a></p>

@@ -14,19 +14,20 @@ This page follows one notebook through each caller. The formats are in
 `fremont.ipynb` counts bikes on a Seattle bridge. Its first cell reads
 two parameters, with defaults so the notebook still runs on its own; a
 later cell publishes one result by name. In TypeScript on
-[cdp-kernel](https://cdp-kernel.org) (0.10.0 or later):
+[cdp-kernel](https://cdp-kernel.org) (0.21.0 or later; before it, write
+`jupyter` for `ganymede`):
 
 ```ts
-const { counter = "Fremont", days = 30 } = jupyter.params as { counter?: string; days?: number };
+const { counter = "Fremont", days = 30 } = ganymede.params as { counter?: string; days?: number };
 ```
 
 ```ts
 // ... the analysis ...
-jupyter.result("weekday_drop", -0.19);
+ganymede.result("weekday_drop", -0.19);
 ```
 
-`jupyter.params` reads the `GANYMEDE_PARAMS` variable the run sets, and
-`jupyter.result` writes an output with the MIME type
+`ganymede.params` reads the `GANYMEDE_PARAMS` variable the run sets, and
+`ganymede.result` writes an output with the MIME type
 `application/vnd.ganymede.result+json`. Neither is specific to
 TypeScript: a Python notebook reads the variable and publishes the same
 MIME type, or uses scrapbook's `glue`, which Ganymede reads too
@@ -174,14 +175,14 @@ A notebook can run another one through the server's
 [host API](host-api.md), if it has been granted that notebook:
 
 ```ts
-const host = await jupyter.host();
+const host = await ganymede.host();
 const run = await host!.notebooks.run({ path: "fremont.ipynb", params: { counter: "2nd Ave" } });
 run.results.weekday_drop;
 ```
 
 `host.notebooks.results` reads the results a notebook saved without
 running it, and `list`, `read` and `search` find notebooks to run. The
-[`jupyter` reference](cell-api/jupyter.md#jupyter-host-options) has each
+[`ganymede` reference](cell-api/jupyter.md#ganymede-host-options) has each
 call.
 
 A notebook can also read [past runs](host-api.md#runs-list-and-runs-get) of

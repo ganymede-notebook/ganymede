@@ -41,11 +41,16 @@ come between statements. An input entered while another still runs waits for it.
 
 The box and the statements above it are highlighted as DuckDB SQL, in
 the notebook's editor colors (light and dark). In a notebook, the text of a
-template string tagged `sql` (`` jupyter.sql`select …` ``, `` sql`…` ``) in a
+template string tagged `sql` (`` ganymede.sql`select …` ``, `` sql`…` ``) in a
 JavaScript or TypeScript cell is highlighted as DuckDB SQL too, with `${…}`
 left as JavaScript, and a Markdown fence marked `duckdb` is highlighted the
-same way. The first argument of ``jupyter.sql.query(`…`)`` is
+same way. The first argument of ``ganymede.sql.query(`…`)`` is
 highlighted as DuckDB SQL too, as a `sql` tag is.
+
+> [!NOTE]
+> **Unreleased.** The name `ganymede` in TypeScript cells on the apps'
+> own kernel is available only from a build of `main` (HEAD). In the
+> latest release, write `jupyter`: ``jupyter.sql`select …` ``.
 
 DuckDB wasm is the build SQL in a notebook uses, in a worker of its own: the
 first console fetches it (36 MB, once, then kept), and later ones run offline.

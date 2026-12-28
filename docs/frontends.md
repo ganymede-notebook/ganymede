@@ -88,7 +88,7 @@ as `jupyter labextension disable` does, and the next page load picks it
 up.
 
 `ganymede lab install` also installs `jupyterlab_widgets` and [`anywidget`](https://github.com/manzt/anywidget),
-so widgets (cdp-kernel's `jupyter.widget`, for one) work out of the box;
+so widgets (cdp-kernel's `ganymede.widget`, for one) work out of the box;
 `--no-default-extensions` skips them.
 
 Those two are pinned to versions and wheel hashes in Ganymede's source,

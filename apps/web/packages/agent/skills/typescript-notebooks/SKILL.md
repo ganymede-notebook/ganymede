@@ -52,7 +52,7 @@ To look at a data file before writing cells that read it, `data_query`
 runs one read-only SQL statement on the app's in-app DuckDB: its columns
 and types (`DESCRIBE 'file.csv'`) and a sample (`SELECT * FROM 'file.csv'
 LIMIT 5`). Each call starts a fresh session and needs no approval. Still
-put the query you keep in a notebook cell with `jupyter.sql`, so the
+put the query you keep in a notebook cell with `ganymede.sql`, so the
 notebook shows the work.
 
 ## Imports
@@ -85,43 +85,45 @@ the top when several cells use it, not in a probe.
 
 ## Output helpers
 
-The global `jupyter` (a port of `Deno.jupyter`) builds rich output:
+The global `ganymede` builds rich output. Older notebooks call it
+`jupyter`, and both names work. cdp-kernel 0.20.1 and earlier have only
+`jupyter`: write that when `typeof ganymede` is `"undefined"`.
 
 ```ts
-jupyter.md`## Results\n\nAverage: **${avg.toFixed(1)}**`; // Markdown
-jupyter.table(rows, { title: 'Weekly failures' }); // a table
-jupyter.chart(spec); // a chart, as SVG
-await jupyter.sql`select …`; // SQL, shown as a table
-jupyter.html`<b>${escapeHTML(text)}</b>`; // HTML, not escaped for you
-jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg">…</svg>`; // SVG; keep the xmlns
-await jupyter.display(value); // show now, mid-cell
-await jupyter.display(v, { display_id: 'p', update: true }); // update in place
-jupyter.image('chart.png'); // PNG or JPEG from a file or bytes
+ganymede.md`## Results\n\nAverage: **${avg.toFixed(1)}**`; // Markdown
+ganymede.table(rows, { title: 'Weekly failures' }); // a table
+ganymede.chart(spec); // a chart, as SVG
+await ganymede.sql`select …`; // SQL, shown as a table
+ganymede.html`<b>${escapeHTML(text)}</b>`; // HTML, not escaped for you
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg">…</svg>`; // SVG; keep the xmlns
+await ganymede.display(value); // show now, mid-cell
+await ganymede.display(v, { display_id: 'p', update: true }); // update in place
+ganymede.image('chart.png'); // PNG or JPEG from a file or bytes
 ```
 
 Each value can be the cell's last expression or passed to
-`jupyter.display`. This guide covers the common helpers; for any other
+`ganymede.display`. This guide covers the common helpers; for any other
 helper or option, read its entry with `reference_read` (for example
-`reference_read('jupyter', 'jupyter.table')`) before using it.
+`reference_read('jupyter', 'ganymede.table')`) before using it.
 cdp-kernel's
-[jupyter module reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
-has every option. Check what the kernel has: `typeof jupyter.chart` is
-`"undefined"` when it is missing.
+[`ganymede` reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
+has every option. Every helper here is in each version that has the
+name `ganymede`.
 
-`jupyter.image(path)` needs a file system: on Node, Deno and Bun it
+`ganymede.image(path)` needs a file system: on Node, Deno and Bun it
 reads the file, while in a browser or the in-app kernel pass the bytes
 instead.
 
 ## Tables
 
-`jupyter.table(value, options?)` takes an array of row objects, an array
+`ganymede.table(value, options?)` takes an array of row objects, an array
 of arrays with `options.columns`, an Arrow table, a Polars DataFrame or
 a DuckDB result. Options include `columns` (names and order), `title`
 and `limit`. It keeps 1,000 rows by default and up to 10,000 with
 `limit`; past that it says how many the whole table has.
 
 ```ts
-jupyter.table(weekly.toRecords(), { title: 'Weekly failure rate' });
+ganymede.table(weekly.toRecords(), { title: 'Weekly failure rate' });
 ```
 
 A table's text summary lists each column's name, type and range and the
@@ -131,11 +133,11 @@ see an HTML table in the apps and JupyterLab.
 
 ## Charts
 
-`jupyter.chart` draws an SVG with its title and legend inside. Pass a
+`ganymede.chart` draws an SVG with its title and legend inside. Pass a
 Vega-Lite spec:
 
 ```ts
-jupyter.chart({
+ganymede.chart({
   title: 'Weekly failure rate',
   data: { values: weekly.toRecords() },
   mark: 'bar',
@@ -148,34 +150,34 @@ jupyter.chart({
 ```
 
 or Observable Plot's module and the options you would give `Plot.plot`:
-`jupyter.chart(Plot, { marks: [...] })`. No DOM is needed for either.
+`ganymede.chart(Plot, { marks: [...] })`. No DOM is needed for either.
 
 A chart's text summary describes its marks and scales. You can't see the
 image in a tool result, so check the numbers in a table too.
 
 ## SQL
 
-`jupyter.sql` runs SQL on an in-memory DuckDB database, one per kernel,
+`ganymede.sql` runs SQL on an in-memory DuckDB database, one per kernel,
 opened on first use. It is a tagged template, so `${value}` is a bound
 parameter, never part of the query. The result shows as a table and has
 `.rows` (plain objects) and `.arrow` for code that goes on with it:
 
 ```ts
-await jupyter.sql.load('runs', 'https://example.com/runs.parquet'); // CSV, Parquet, JSON, or rows
+await ganymede.sql.load('runs', 'https://example.com/runs.parquet'); // CSV, Parquet, JSON, or rows
 const since = new Date('2026-10-01');
-const { rows } = await jupyter.sql`
+const { rows } = await ganymede.sql`
   select date_trunc('week', started) as week, count(*) as runs
   from runs where started >= ${since}
   group by week order by week`;
 ```
 
 DuckDB reads Parquet over HTTP in ranges, so a query fetches only the
-columns it needs. `jupyter.sql.db` is the connection for anything else.
+columns it needs. `ganymede.sql.db` is the connection for anything else.
 
 ## Data output
 
 Keep a result as an output the notebook holds, not as printed text: a
-table through `jupyter.table`, a chart through `jupyter.chart`. Each
+table through `ganymede.table`, a chart through `ganymede.chart`. Each
 writes ordinary MIME bundle output: a table writes
 `application/vnd.dataresource+json` (schema and capped JSON rows),
 `text/html` and `text/plain`; a chart writes `image/svg+xml` and
@@ -185,14 +187,14 @@ has only text and can't be sorted, paged or rendered as a chart.
 
 ## Widgets
 
-`jupyter.widget` makes an [anywidget](https://anywidget.dev) model the
+`ganymede.widget` makes an [anywidget](https://anywidget.dev) model the
 person can drive. The model lives in the kernel with `get`, `set` and
 `on`; the `esm` view is a JavaScript module the frontend runs, and
 `render({ model, el })` draws into an element. A change in the view goes
 to the kernel after `model.save_changes()`.
 
 ```ts
-const counter = jupyter.widget({
+const counter = ganymede.widget({
   esm: `export default {
     render({ model, el }) {
       const button = document.createElement("button");
@@ -235,7 +237,7 @@ interrupt restarts the runtime.
 In the Ganymede apps the notebook may run on a kernel inside the app
 page, in a Web Worker, with no server or Jupyter install. It has:
 
-- no file system: `jupyter.image(path)` can't read a file, and
+- no file system: `ganymede.image(path)` can't read a file, and
   `node:fs` and child processes aren't available;
 - no `Deno.*` or Node builtins, beyond what esm.sh polyfills for `node:`
   imports;
@@ -244,7 +246,7 @@ page, in a Web Worker, with no server or Jupyter install. It has:
 - `prompt()` and `confirm()` that answer as when there is no input;
 - no debugger.
 
-`jupyter.table`, `jupyter.chart` and `jupyter.sql` work, with the app
+`ganymede.table`, `ganymede.chart` and `ganymede.sql` work, with the app
 mapping their libraries so they draw offline. Interrupting a cell that
 is waiting on a promise keeps the Worker's state; a busy cell can't be
 stopped in place, so the Worker is terminated and the next cell starts

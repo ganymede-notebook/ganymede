@@ -241,7 +241,7 @@ Settings > Remotes.
   shows the sidebar first when it is hidden.
 
 - Help > API Reference opens the bundled cell API reference (for `device`, and
-  for `jupyter` and widgets once their packages include the generated docs) in
+  for `ganymede` and widgets once their packages include the generated docs) in
   a tab beside your notebooks, completely offline and synced with your chosen
   theme and appearance. It selects the window's reference tab as it is, or
   opens one at the reference's first page. Settings > Help > API
@@ -426,7 +426,7 @@ runs. It can query a data file in the workspace with read-only SQL on
 the in-app DuckDB, also with no approval: the query reads only the
 files it names, and DuckDB fetches nothing but its own engine and its
 Parquet or JSON reader before the query runs. It can read the bundled
-`jupyter`, widgets and `device` API reference, the same pages as
+`ganymede`, widgets and `device` API reference, the same pages as
 Help > API Reference, with no approval. The code lookups are side-effect free on
 cdp-kernel; on other kernels, describing or completing a name can
 evaluate attribute lookups, as the editor's tooltip and completer
@@ -521,7 +521,7 @@ replacement characters where its text doesn't fit.
 no editor), and **New Notebook from File** writes a notebook beside the
 file, named for it, with a cell that loads it with `jupyter.sql.load` and
 one that shows its first rows, then opens it. **New Notebook from File** and
-`jupyter.sql` queries on files relative to the notebook's folder work on the
+SQL cells' queries on files relative to the notebook's folder work on the
 in-app and browser kernels too (up to the data view's memory caps: 8 MB for
 CSV and TSV, 16 MB for JSON, 64 MB for Parquet): the page reads the file
 over the contents API and registers its bytes with DuckDB in the kernel; a

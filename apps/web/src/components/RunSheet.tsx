@@ -16,7 +16,7 @@ type Props = {
 
 /**
  * Run with Parameters (#582): the notebook runs top to bottom in a kernel
- * of its own on the server, with the parameters as `jupyter.params`, and
+ * of its own on the server, with the parameters as `ganymede.params`, and
  * its named results come back here. The open notebook doesn't change.
  * Cancel stops the run: aborting `run`'s request also stops the run on the
  * server by its id, which shuts its kernel down.
@@ -87,7 +87,7 @@ export function RunSheet({ name, initialParams, run, onClose }: Props) {
         <h2 id="run-title">Run {name} with Parameters</h2>
         <p className="hint">
           Runs the notebook top to bottom in a new kernel on the server, with these parameters in{' '}
-          <code>jupyter.params</code>, and shows the results it names. This window’s cells and
+          <code>ganymede.params</code>, and shows the results it names. This window’s cells and
           outputs don’t change.
         </p>
         <div className="form-rows">

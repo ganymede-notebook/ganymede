@@ -22,7 +22,7 @@ nws;
 A forecast takes two calls: one for a place, then one for its grid square.
 
 ```ts
-jupyter.table(nws.operations("forecast").slice(0, 8));
+ganymede.table(nws.operations("forecast").slice(0, 8));
 ```
 
 ## Step 1: a place to a grid square

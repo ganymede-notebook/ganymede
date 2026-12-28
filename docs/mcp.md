@@ -519,7 +519,7 @@ reply to a person, without running anything:
 - each image output saved as a file and linked with `![...](path)`: PNG,
   JPEG, GIF and WebP as they are, an SVG drawn as a PNG as described in
   [What the agent sees](#what-the-agent-sees)
-- a table output (`jupyter.table` and `jupyter.sql` in TypeScript
+- a table output (`ganymede.table` and `ganymede.sql` in TypeScript
   notebooks, pandas with `display.html.table_schema` on) as a Markdown
   table read from its rows: each column's name and type, at most
   `max_rows` rows (20 by default), and how many more the source has
@@ -612,7 +612,7 @@ notebook's content:
   frame that can't run scripts, raw HTML in Markdown as text, and an
   output that needs JavaScript to show (Vega-Lite, widgets) as another
   entry in its bundle or a note that it was left out
-- table output (`jupyter.table` and `jupyter.sql` in TypeScript
+- table output (`ganymede.table` and `ganymede.sql` in TypeScript
   notebooks, pandas with `display.html.table_schema` on) as a table of
   its first 100 rows, every value as text, with how many rows there are
 

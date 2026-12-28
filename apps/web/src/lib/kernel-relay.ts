@@ -47,7 +47,7 @@ export type ToKernel =
       name?: string;
       /**
        * The run's parameters (`GANYMEDE_PARAMS` in the server's launch),
-       * as a JSON object's text: what cells read as `jupyter.params` (or
+       * as a JSON object's text: what cells read as `ganymede.params` (or
        * `os.environ["GANYMEDE_PARAMS"]` in Python).
        */
       params?: string;

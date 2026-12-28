@@ -26,12 +26,18 @@ The Mac, iPad and iPhone apps copy these TypeScript notebooks into a
 folder of your choice with **Open Example Notebooks**. They run on the
 TypeScript kernel bundled with the apps, with no external server.
 
+> [!NOTE]
+> **Unreleased.** The name `ganymede` in TypeScript cells is available
+> only in a build of `main` (HEAD). In the apps of the latest release,
+> write `jupyter`: it is the same object, and both names work from the
+> next release on.
+
 | Notebook | What it shows |
 | :--- | :--- |
 | [Start Here](examples/01-start-here.md) | Cells, state, and the kinds of output a cell can show |
 | [Web APIs](examples/02-web-apis.md) | `fetch` from public APIs, tables, progress that updates in place |
-| [Charts and Diagrams](examples/03-charts-and-diagrams.md) | `jupyter.chart` with Vega-Lite and Observable Plot, d3, Graphviz |
-| [DuckDB](examples/04-duckdb.md) | `jupyter.sql` over CSV and Parquet by URL, results as tables and charts |
+| [Charts and Diagrams](examples/03-charts-and-diagrams.md) | `ganymede.chart` with Vega-Lite and Observable Plot, d3, Graphviz |
+| [DuckDB](examples/04-duckdb.md) | `ganymede.sql` over CSV and Parquet by URL, results as tables and charts |
 | [Generative Art](examples/05-generative-art.md) | Seeded randomness, canvas and SVG, animation |
 | [Widgets](examples/06-widgets.md) | Sliders and buttons that talk to the kernel |
 | [UI Frameworks](examples/07-ui-frameworks.md) | React, Preact and Lit components as output |

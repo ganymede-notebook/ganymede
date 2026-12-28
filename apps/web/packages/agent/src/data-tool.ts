@@ -80,7 +80,7 @@ export function createDataTool(target: Pick<NotebookTarget, 'dataQuery'>) {
       "`SELECT * FROM 'sales.csv' LIMIT 5` or `DESCRIBE 'data/events.parquet'`. Each call starts " +
       'a fresh session; nothing carries over. Only the files it names can be read: no URLs or ' +
       'other files. Put the query you keep in a notebook ' +
-      'cell with jupyter.sql so the notebook shows the work.',
+      'cell with ganymede.sql so the notebook shows the work.',
     parameters: obj({
       sql: str(),
       max_rows: opt(int({ minimum: 1, maximum: MAX_DATA_ROWS })),

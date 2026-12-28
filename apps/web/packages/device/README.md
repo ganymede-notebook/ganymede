@@ -74,12 +74,6 @@ Publishing the package separately is deferred (ganymede-ui#567).
 - `src/remote-preload.ts` (`/remote-preload`): the module such a kernel
   loads with `cdp-kernel install --preload`, so `ganymede.device()` calls
   `connectDevice`.
-
-> [!NOTE]
-> **Unreleased.** `ganymede.device()`, `/remote-preload` and
-> `device.available` are available only from a build of `main` (HEAD),
-> not in the latest release.
-
 - `src/frontend.ts` (`/frontend`): `answerDevice(kernel)`, the app's
   side of that transport, which the notebook page runs for each kernel
   connection and which forwards to the bridge's `deviceRemote` handler.
@@ -104,6 +98,11 @@ Publishing the package separately is deferred (ganymede-ui#567).
 - `Package.swift`, `swift/Sources/DeviceBridge/`: the Swift side, a
   `WKScriptMessageHandlerWithReply` named `device`, and a second one,
   `deviceRemote`, limited to the remote subset (`Remote.swift`).
+
+> [!NOTE]
+> **Unreleased.** `ganymede.device()`, `/remote-preload` and
+> `device.available` are available only from a build of `main` (HEAD),
+> not in the latest release.
 
 ## Using it in a page
 

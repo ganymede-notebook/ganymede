@@ -6,7 +6,7 @@ import type { Backend } from './backends';
  * Run with Parameters (#582): Ganymede's `POST /api/notebooks/run`, the
  * run contract over HTTP (`ganymede execute -p --results`). The server
  * runs the notebook top to bottom in a new kernel of its own, with the
- * parameters in `GANYMEDE_PARAMS` (`jupyter.params`), and answers with
+ * parameters in `GANYMEDE_PARAMS` (`ganymede.params`), and answers with
  * its named results. It reads the notebook from its room, so unsaved
  * edits run, and writes neither the notebook nor the room.
  */

@@ -18,7 +18,7 @@ import { type DeviceStream, openStream } from "./stream.ts";
  * table and the reference's Availability lines are generated from it.
  */
 export interface CallOptions {
-  /** Cancels the call when aborted. In a cdp-kernel cell, `jupyter.signal` aborts when the cell is interrupted. */
+  /** Cancels the call when aborted. In a cdp-kernel cell, `ganymede.signal` aborts when the cell is interrupted. */
   signal?: AbortSignal;
 }
 

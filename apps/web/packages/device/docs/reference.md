@@ -3528,7 +3528,7 @@ table and the reference's Availability lines are generated from it.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `signal` | `AbortSignal` | no | Cancels the call when aborted. In a cdp-kernel cell, `jupyter.signal` aborts when the cell is interrupted. |
+| `signal` | `AbortSignal` | no | Cancels the call when aborted. In a cdp-kernel cell, `ganymede.signal` aborts when the cell is interrupted. |
 
 ### `DeviceInfo`
 

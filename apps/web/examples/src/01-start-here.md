@@ -12,8 +12,8 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | :--- | :--- |
 | 01 Start Here | Cells, state, and the kinds of output a cell can show |
 | 02 Web APIs | `fetch` from public APIs, tables, progress that updates in place |
-| 03 Charts and Diagrams | `jupyter.chart` with Vega-Lite and Observable Plot, d3, Graphviz |
-| 04 DuckDB | SQL in the notebook with `jupyter.sql`, results as tables and charts |
+| 03 Charts and Diagrams | `ganymede.chart` with Vega-Lite and Observable Plot, d3, Graphviz |
+| 04 DuckDB | SQL in the notebook with `ganymede.sql`, results as tables and charts |
 | 05 Generative Art | Seeded randomness, canvas and SVG, animation |
 | 06 Widgets | Sliders and buttons that talk to the kernel |
 | 07 UI Frameworks | React, Preact and Lit components as output |
@@ -47,21 +47,21 @@ console.log(`The largest moon is ${largest(moons).name}.`);
 
 ## Rich output
 
-The kernel's `jupyter` object turns values into rich output. `jupyter.table`
+The kernel's `ganymede` object turns values into rich output. `ganymede.table`
 shows rows as a table: click a column's name to sort by it.
 
 ```ts
-jupyter.table(moons, { title: "Galilean moons" });
+ganymede.table(moons, { title: "Galilean moons" });
 ```
 
-`jupyter.md` shows Markdown, math included.
+`ganymede.md` shows Markdown, math included.
 
 ```ts
-jupyter.md`Kepler's third law: the square of the period grows with the cube of the orbit, $T^2 \propto a^3$.
+ganymede.md`Kepler's third law: the square of the period grows with the cube of the orbit, $T^2 \propto a^3$.
 Callisto's period is ${(moons[3].orbitDays / moons[0].orbitDays).toFixed(1)} times Io's.`;
 ```
 
-`jupyter.svg` draws with no library at all.
+`ganymede.svg` draws with no library at all.
 
 ```ts
 const scale = 70 / largest(moons).radiusKm;
@@ -71,14 +71,14 @@ const circles = moons.map((m, i) => {
   return `<circle cx="${x}" cy="85" r="${r.toFixed(1)}" fill="hsl(${30 + i * 50} 55% 55%)"/>
     <text x="${x}" y="178" text-anchor="middle" font-size="14" fill="currentColor">${m.name}</text>`;
 });
-jupyter.svg`<svg xmlns="http://www.w3.org/2000/svg" width="580" height="190" font-family="system-ui" style="color: #888">${circles.join("")}</svg>`;
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="580" height="190" font-family="system-ui" style="color: #888">${circles.join("")}</svg>`;
 ```
 
-`jupyter.html` shows HTML. Scripts in it run in a sandboxed frame once the
+`ganymede.html` shows HTML. Scripts in it run in a sandboxed frame once the
 notebook is trusted.
 
 ```ts
-jupyter.html`<details open>
+ganymede.html`<details open>
   <summary><b>Galilean moons</b></summary>
   <p>Discovered by Galileo Galilei in January 1610.</p>
   <ul>${moons.map(m => `<li>${m.name}</li>`).join("")}</ul>
@@ -89,21 +89,21 @@ A plain object shows as text. To pick the output type yourself, display a
 MIME bundle with `raw: true`; JSON shows as a tree you can fold.
 
 ```ts
-await jupyter.display({ "application/json": { moons }, "text/plain": JSON.stringify(moons) }, { raw: true });
+await ganymede.display({ "application/json": { moons }, "text/plain": JSON.stringify(moons) }, { raw: true });
 ```
 
 ## Output that updates
 
-`jupyter.display` shows output while the cell is still running. Give it a
+`ganymede.display` shows output while the cell is still running. Give it a
 `display_id`, and a later display with `update: true` replaces it.
 
 ```ts
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const bar = (pct: number) => jupyter.html`<progress value="${pct}" max="100"></progress> ${pct}%`;
-await jupyter.display(bar(0), { display_id: "progress" });
+const bar = (pct: number) => ganymede.html`<progress value="${pct}" max="100"></progress> ${pct}%`;
+await ganymede.display(bar(0), { display_id: "progress" });
 for (let pct = 10; pct <= 100; pct += 10) {
   await sleep(150);
-  await jupyter.display(bar(pct), { display_id: "progress", update: true });
+  await ganymede.display(bar(pct), { display_id: "progress", update: true });
 }
 ```
 
@@ -129,5 +129,6 @@ const discovered = new Date("1610-01-07");
 ## Where to go next
 
 Open **02 Web APIs** in the sidebar. The
-[cdp-kernel docs](https://github.com/ganymede-notebook/cdp-kernel/blob/main/docs/jupyter-api.md)
-describe everything `jupyter` offers.
+[cdp-kernel docs](https://github.com/ganymede-notebook/cdp-kernel/blob/main/docs/ganymede-api.md)
+describe everything `ganymede` offers. Older notebooks call it `jupyter`,
+and a kernel before cdp-kernel 0.21.0 knows only that name.

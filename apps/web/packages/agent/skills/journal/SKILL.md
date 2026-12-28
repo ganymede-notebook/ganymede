@@ -61,7 +61,7 @@ import("npm:nodejs-polars@0.18.0"); pl.readCSV("data/trips.csv")
    statement on the in-app DuckDB: `DESCRIBE 'data/trips.csv'` for its
    columns and types, `SELECT * FROM 'data/trips.csv' LIMIT 5` for a
    sample. It needs no approval, and each call starts a fresh session.
-   Put the query you keep in a cell with `jupyter.sql`, so the notebook
+   Put the query you keep in a cell with `ganymede.sql`, so the notebook
    shows the work. To change a helper, replace its cell with
    `notebook_edit` (`op: "replace"`), then run it and the cells that use
    it with `notebook_run_cells`, and check that the findings below still
@@ -140,36 +140,36 @@ the work there. Keep both sides usable:
 ## Output, charts and widgets
 
 13. Format results with the kernel's display module rather than
-    printing them: the `jupyter` global in TypeScript (`jupyter.table`,
-    `jupyter.md`, `jupyter.display`), `IPython.display` in Python
+    printing them: the `ganymede` global in TypeScript (`ganymede.table`,
+    `ganymede.md`, `ganymede.display`), `IPython.display` in Python
     (`display`, `Markdown`, `SVG`, `Image`). A table of the numbers
     that matter, under a short heading, reads better than a printed
     data frame. You read outputs as plain text only: other types
     (Markdown, HTML, SVG, images) show to you as their type, such as
-    `[text/markdown]`. To read numbers back, use `jupyter.table` in
+    `[text/markdown]`. To read numbers back, use `ganymede.table` in
     TypeScript (it has a plain-text summary) or print the data in
     Python. To show progress or
     a value that changes, display once with a display id and update it
     in place instead of printing lines. See
     [typescript.md](typescript.md) and [python.md](python.md).
 14. When a result needs a chart, draw it in the kernel. In TypeScript,
-    `jupyter.chart` takes a Vega-Lite spec or Observable Plot and
+    `ganymede.chart` takes a Vega-Lite spec or Observable Plot and
     draws one SVG with its title and legend. In Python, use matplotlib.
     Pin the version of any library you import. A Python package the
     kernel lacks goes in with `%pip install name==version` in a cell of
     its own, so the notebook says what it needs; a TypeScript cell's
     import is enough. Prefer TypeScript for a journal that needs
-    libraries the environment may not have, and `jupyter.sql` for
+    libraries the environment may not have, and `ganymede.sql` for
     aggregating data before you chart or tabulate it.
 15. Look at the chart before writing the finding: a chart can show what
     the table you checked doesn't, such as a trend at the end of a
     series. You can't see the image; the notebook tools name a chart's
     output by its type, not the picture. Check the numbers in a
-    `jupyter.table` table (or printed data in Python) and say what the
+    `ganymede.table` table (or printed data in Python) and say what the
     chart is meant to show.
 16. When a person is watching and would explore a result, such as
     moving a threshold, picking a date range or a category, add a
-    widget wired to the kernel: `jupyter.widget` in TypeScript,
+    widget wired to the kernel: `ganymede.widget` in TypeScript,
     ipywidgets in Python. Widgets show in the Ganymede apps, JupyterLab
     and VS Code. You can't see or move one, so every finding still rests
     on a static output (a chart or table) for the value you write about.
