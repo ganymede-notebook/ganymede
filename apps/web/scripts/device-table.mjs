@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SUPPORT, supportTable } from '@tlockney/ganymede-device';
 import prettier from 'prettier';
 
-export const REFERENCE_URL = 'https://ganymede-server.com/docs/cell-api/device';
+export const REFERENCE_URL = 'https://ganymede-notebook.com/docs/cell-api/device';
 export const START_MARKER =
   '<!-- device-table:start (generated: node scripts/device-table.mjs --write) -->';
 export const END_MARKER = '<!-- device-table:end -->';

@@ -67,7 +67,7 @@ the app's version, the OS and the device model. Breadcrumbs,
 screenshots, sessions, the device name, paths under your home folder and
 notebook content are left out in the app before anything is sent. The
 page's own error reports follow the same choice. Ganymede's
-[privacy page](https://ganymede-server.com/docs/privacy) has the rules.
+[privacy page](https://ganymede-notebook.com/docs/privacy) has the rules.
 
 The test buttons (an error, a Swift crash, a Rust panic) are in
 [Developer settings](#developer-settings), and work only while crash

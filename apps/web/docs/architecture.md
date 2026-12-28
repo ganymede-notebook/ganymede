@@ -6,7 +6,7 @@ iPad app that wrap it. This page describes `main`; the latest release may
 not have all of it (see the [changelog](../CHANGELOG.md)).
 
 ganymede-ui is a client of Ganymede's API, as the
-[User interfaces](https://ganymede-server.com/docs/ui) page asks of any UI.
+[User interfaces](https://ganymede-notebook.com/docs/ui) page asks of any UI.
 Nothing here is in Ganymede's Rust core, and the app runs against any
 Jupyter server that speaks the same REST and websocket API.
 

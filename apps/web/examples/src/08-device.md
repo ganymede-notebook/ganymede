@@ -166,7 +166,7 @@ await where("files.export", () => device.files.export(new TextEncoder().encode(r
 The share sheet, and links in Safari or in the app.
 
 ```ts no-run
-await where("share", () => device.share({ text: "Notebooks on my phone, with no server.", url: "https://ganymede-server.com" }));
+await where("share", () => device.share({ text: "Notebooks on my phone, with no server.", url: "https://ganymede-notebook.com" }));
 ```
 
 ```ts no-run

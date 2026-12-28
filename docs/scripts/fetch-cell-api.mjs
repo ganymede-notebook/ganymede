@@ -92,8 +92,9 @@ function relinkProse(markdown, source) {
     }),
   );
   return markdown.replace(/\]\(([^)\s]+)\)/g, (link, href) => {
-    // Pages of this site, linked absolutely so they work on GitHub too.
-    const own = href.match(/^https:\/\/ganymede-server\.com\/docs\/([\w/-]+?)(#.*)?$/);
+    // Pages of this site, linked absolutely so they work on GitHub too. It
+    // was at ganymede-server.com until 2026-12-28, and links there still work.
+    const own = href.match(/^https:\/\/(?:ganymede-notebook|ganymede-server)\.com\/docs\/([\w/-]+?)(#.*)?$/);
     if (own) return `](../${own[1]}.md${own[2] ?? ""})`;
     // Absolute URLs, in-page anchors and images (which are copied) stay.
     if (/^[a-z][a-z0-9+.-]*:|^#|^\/|^images\//i.test(href)) return link;

@@ -16,7 +16,7 @@ const repo = "https://github.com/ganymede-notebook/ganymede";
 // Where the site is served: the custom domain set in the repository's Pages
 // settings. Its path becomes the docs' base, so it must match the domain
 // Pages serves from, or every asset 404s and the docs render unstyled.
-const site = (process.env.SITE_URL ?? "https://ganymede-server.com").replace(/\/$/, "");
+const site = (process.env.SITE_URL ?? "https://ganymede-notebook.com").replace(/\/$/, "");
 const base = `${new URL(site).pathname.replace(/\/$/, "")}/docs/`;
 const docsDir = path.resolve(import.meta.dirname, "..");
 const repoDir = path.resolve(docsDir, "..");

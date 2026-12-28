@@ -2247,7 +2247,7 @@ export interface Device {
    * @throws {DeviceError} `failed` for any other scheme.
    * @example
    * ```ts
-   * await device.openURL("https://ganymede-server.com/docs/", { inApp: true });
+   * await device.openURL("https://ganymede-notebook.com/docs/", { inApp: true });
    * ```
    */
   openURL(url: string | URL, options?: OpenURLOptions): Promise<void>;

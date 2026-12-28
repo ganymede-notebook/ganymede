@@ -23,4 +23,4 @@ examples/journals/run.sh
 ```
 
 The site renders them, with their prompts, under
-[Examples](https://ganymede-server.com/docs/examples).
+[Examples](https://ganymede-notebook.com/docs/examples).

@@ -47,7 +47,7 @@ Windows.
 ## 1. Install Ganymede
 
 ```sh
-curl -fsSL https://ganymede-server.com/install.sh | sh
+curl -fsSL https://ganymede-notebook.com/install.sh | sh
 ```
 
 The script downloads the latest release for your platform, checks its
@@ -400,7 +400,7 @@ Options go after `sh -s --`:
 | `--runtime NAME` | cdp-kernel's target runtime: `node` (default), `deno`, `bun`, or `workerd`. |
 
 ```sh
-curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --version 0.1.0 --no-kernel
+curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --version 0.1.0 --no-kernel
 ```
 
 If the cdp-kernel step fails, the script says so and still exits 0, since
@@ -414,7 +414,7 @@ To try a change that isn't released yet without building from source,
 install the latest build of `main` with `--main`:
 
 ```sh
-curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --main
+curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
 ```
 
 Every push to `main` that changes code, other than a release commit,
@@ -524,8 +524,12 @@ release may be built from its tag or from its release commit's push to
 points at.
 
 The repository moved to `ganymede-notebook` after 0.25.0. For 0.25.0 and
-earlier, GitHub keeps the attestations under the previous owner: use
-`--owner tlockney` in place of `--repo ganymede-notebook/ganymede`.
+earlier, GitHub keeps the attestations under the previous owner, and the
+command is:
+
+```sh
+gh attestation verify "$NAME.tar.gz" --owner tlockney --signer-repo tlockney/ganymede
+```
 
 ### In a container
 

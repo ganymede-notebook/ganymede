@@ -215,7 +215,7 @@ function relinkSegment(
       // Root-relative links such as `/docs/...`: rewrite to an absolute URL so they never 404 offline.
       if (href.startsWith('/')) {
         if (href.startsWith('/docs/')) {
-          const siteBase = source.site ?? 'https://ganymede-server.com/docs/';
+          const siteBase = source.site ?? 'https://ganymede-notebook.com/docs/';
           return `](${siteBase}${href.slice('/docs/'.length)}${title})`;
         }
         return `](https://github.com/${source.repo}/blob/main${href}${title})`;

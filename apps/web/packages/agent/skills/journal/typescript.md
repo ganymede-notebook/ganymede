@@ -28,7 +28,7 @@ jupyter.image('chart.png'); // PNG or JPEG from a file or bytes
 `jupyter.table`, `jupyter.chart` and `jupyter.sql` are in the kernel
 the in-app notebooks run; `typeof jupyter.chart` tells you if one is
 missing. cdp-kernel's
-[jupyter module reference](https://ganymede-server.com/docs/cell-api/jupyter)
+[jupyter module reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
 has every option.
 
 You read outputs as plain text only: Markdown, HTML and SVG outputs

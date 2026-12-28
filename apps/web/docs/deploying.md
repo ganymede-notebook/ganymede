@@ -8,7 +8,7 @@ origin (`/`): its service worker, which also relays in-browser kernels' file
 and `input()` requests, needs scope `/`.
 
 There are two ways to put it in front of a Ganymede server. Both need
-[Ganymede](https://ganymede-server.com/docs/install) 0.3.0 or later.
+[Ganymede](https://ganymede-notebook.com/docs/install) 0.3.0 or later.
 
 ## Served by Ganymede
 
@@ -23,7 +23,7 @@ ganymede ui                                     # serve it and open it in the br
 
 `ganymede ui` (Ganymede 0.4.0 or later) is `ganymede serve` with the
 installed app as `--static-dir`; see
-[Ganymede's app page](https://ganymede-server.com/docs/app). By hand,
+[Ganymede's app page](https://ganymede-notebook.com/docs/app). By hand,
 download `ganymede-ui-X.Y.Z.zip` from a
 [Ganymede release](https://github.com/ganymede-notebook/ganymede/releases) (0.23
 and earlier: [ganymede-ui's](https://github.com/tlockney/ganymede-ui/releases)), unzip it,
@@ -67,7 +67,7 @@ calls and as a `token` query parameter on websockets; no cookies or
 `_xsrf` are involved. A page served over HTTPS can only reach a server over
 HTTPS (browsers block mixed content, except `localhost`), so a remote server
 normally sits behind a TLS proxy; Ganymede's
-[security page](https://ganymede-server.com/docs/security) covers that, and
+[security page](https://ganymede-notebook.com/docs/security) covers that, and
 listening beyond loopback. The server URL is saved in the browser and the
 token only for the tab; see [Where your data lives](../README.md#where-your-data-lives).
 

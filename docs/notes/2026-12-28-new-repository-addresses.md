@@ -8,8 +8,8 @@ change replaces the addresses in code, workflows and docs. Changelogs, dev
 logs and the review evals keep the old ones.
 
 Unchanged: `tlockney/ganymede-ui` and `tlockney/ganymede-device`, which
-didn't move, and the npm names under `@tlockney`, which have their own pull
-requests.
+didn't move, and the npm names under `@tlockney`, which change separately
+(#1369, steps 12 and 13).
 
 Container images don't move with a repository. The old address keeps the
 images through 0.25.0, and the next release publishes to
@@ -18,4 +18,5 @@ private: make it public once.
 
 Attestations don't move either. `gh attestation verify --repo` finds none
 for 0.25.0 under the new or the old repository name; `--owner tlockney`
-does. [Install](../install.md#verify-a-download) says so.
+does. `--signer-repo tlockney/ganymede` keeps out archives another
+repository of that owner attested. [Install](../install.md#verify-a-download) says so.

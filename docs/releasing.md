@@ -156,7 +156,7 @@ Then check the result:
 gh release view vX.Y.Z --repo ganymede-notebook/ganymede
 gh release download vX.Y.Z --repo ganymede-notebook/ganymede -p '*x86_64-unknown-linux-gnu.tar.gz'
 gh attestation verify ganymede-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz --repo ganymede-notebook/ganymede
-curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --version X.Y.Z --no-kernel
+curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --version X.Y.Z --no-kernel
 ganymede ui install   # the release's own web app, checked against its compiled-in hash
 docker run --rm ghcr.io/ganymede-notebook/ganymede:X.Y.Z ganymede --version
 ```

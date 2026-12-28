@@ -27,7 +27,7 @@ jupyter.image("chart.png");                                    // PNG or JPEG fr
 
 `jupyter.table`, `jupyter.chart` and `jupyter.sql` need cdp-kernel
 0.11.0 or later; `typeof jupyter.chart` is `"undefined"` before it.
-cdp-kernel's [jupyter module reference](https://ganymede-server.com/docs/cell-api/jupyter)
+cdp-kernel's [jupyter module reference](https://ganymede-notebook.com/docs/cell-api/jupyter)
 has every option.
 
 The agent sees text, Markdown and plain text. HTML is shown with its

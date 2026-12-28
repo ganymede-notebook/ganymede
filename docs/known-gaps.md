@@ -55,7 +55,7 @@ covers problems with the install itself.
   callback, reach a cell only while it waits, and a cell run on a subshell
   queues behind the running one. A cell calls the host API with
   `ganymede.host()`
-  ([Python](https://ganymede-server.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
+  ([Python](https://ganymede-notebook.com/docs/ganymede-ui/python#while-a-cell-is-awaiting)).
 
   > **Unreleased.** `ganymede.host()` is available only from a build of
   > `main` (HEAD), not in the latest release.

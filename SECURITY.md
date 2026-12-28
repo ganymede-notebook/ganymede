@@ -3,7 +3,7 @@
 Ganymede is a server that runs code: anyone who can use its API can run
 anything the user running it can. Its defaults keep it on the local
 machine and behind a token. The
-[Security](https://ganymede-server.com/docs/security) page describes the
+[Security](https://ganymede-notebook.com/docs/security) page describes the
 defaults and what changes when you expose it.
 
 ## Supported versions

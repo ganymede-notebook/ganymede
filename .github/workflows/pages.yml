@@ -29,7 +29,7 @@ env:
   # it. Keep it in step with the custom domain in the Pages settings (an
   # Actions deployment ignores a CNAME file, so the settings are the only
   # place the domain lives).
-  SITE_URL: https://ganymede-server.com
+  SITE_URL: https://ganymede-notebook.com
 jobs:
   # The landing page is plain HTML and CSS in site/, served at /. The docs
   # are Markdown in docs/, built by VitePress into /docs/

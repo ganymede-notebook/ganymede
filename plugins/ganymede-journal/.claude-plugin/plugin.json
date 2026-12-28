@@ -5,7 +5,7 @@
     "name": "Thomas Lockney",
     "url": "https://github.com/tlockney"
   },
-  "homepage": "https://ganymede-server.com/docs/mcp",
+  "homepage": "https://ganymede-notebook.com/docs/mcp",
   "repository": "https://github.com/ganymede-notebook/ganymede",
   "license": "MIT",
   "keywords": ["jupyter", "notebook", "journal", "mcp", "typescript"]

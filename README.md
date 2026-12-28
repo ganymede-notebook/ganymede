@@ -28,7 +28,7 @@ Named for Jupiter's largest moon, whose bright grooved terrain the mark
 draws as a page of cells, and for the cupbearer who served the gods on
 Olympus.
 
-**Documentation:** [ganymede-server.com](https://ganymede-server.com/)
+**Documentation:** [ganymede-notebook.com](https://ganymede-notebook.com/)
 (sources in [`docs/`](docs/)). Start with
 [the apps](docs/app.md), or [Install](docs/install.md) for the command
 line, step by step from a clean machine with no Python or Jupyter. Worked
@@ -71,7 +71,7 @@ notebooks are in [Examples](docs/examples.md), and
 ## Quick start
 
 ```sh
-curl -fsSL https://ganymede-server.com/install.sh | sh   # ganymede, plus cdp-kernel if Node 22.18+ is there
+curl -fsSL https://ganymede-notebook.com/install.sh | sh   # ganymede, plus cdp-kernel if Node 22.18+ is there
 ganymede lab install                                     # JupyterLab's frontend, from PyPI, without Python
 ganymede lab                                             # opens JupyterLab in the browser
 ```

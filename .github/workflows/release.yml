@@ -706,7 +706,7 @@ jobs:
           The latest build of \`main\`, not a release: ganymede $DISPLAY_VERSION, built from $GITHUB_SHA. Each push to main replaces these files.
 
           \`\`\`sh
-          curl -fsSL https://ganymede-server.com/install.sh | sh -s -- --main
+          curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
           \`\`\`
 
           \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, by a push to main that changes the app, so it can be older than the files above (its update feed, \`appcast.xml\`, names its commit). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.

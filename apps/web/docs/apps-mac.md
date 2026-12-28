@@ -248,7 +248,7 @@ Settings > Remotes.
   Reference opens the same tab, as does the sidebar's Reference tab. With no
   notebook window open, it falls back to the reference's own window. Help >
   Ganymede Website, Ganymede Documentation
-  and Apps Guide open ganymede-server.com, its docs and the apps guide in the
+  and Apps Guide open ganymede-notebook.com, its docs and the apps guide in the
   browser. Every example in the reference has a Copy button, which puts its
   code on the clipboard, and an Insert into notebook button, which adds a code
   cell below the active cell of the most recently used TypeScript notebook tab
