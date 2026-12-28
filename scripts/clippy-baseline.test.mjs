@@ -85,6 +85,9 @@ test('a sleep that paces a poll does not count, a fixed wait does', () => {
     "'wait: while busy() {\n    sleep(d);\n}",
     '    while a()\n        && b()\n    {\n        sleep(d);\n    }',
     'timeout(d, async {\n    while busy() {\n        sleep(d).await;\n    }\n})',
+    ...['let a = ', 'let a: B = ', 'return ', 'break ', 'match ', 'Some(', "let a = 'wait: "].map(
+      before => `fn a() {\n    ${before}loop {\n        sleep(d);\n    }\n}`
+    ),
     'while busy() {\n// A comment at the margin.\n    sleep(d);\n}',
     'sleep(d); // allow-sleep: shows that nothing happens',
   ]) {

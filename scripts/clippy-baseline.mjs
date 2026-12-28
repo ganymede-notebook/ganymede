@@ -155,6 +155,8 @@ export function paced(lines, at) {
     }
     // `for _ in`: a loop over cases waits once for each, which is a fixed wait.
     if (/^(?:'\w+: )?(?:loop\b|while\b|for _\w* in\b)/.test(line)) return true;
+    // A poll that gives its value: `let saved = loop {`.
+    if (/(?:=|\breturn|\bbreak|\bmatch|\() ?(?:'\w+: )?loop \{$/.test(line)) return true;
     // Another task or function runs on its own time, whatever loop starts it.
     if (/\bfn \w|\basync\b|\|[^|]*\| *(?:move )?\{?$/.test(line)) return false;
   }
