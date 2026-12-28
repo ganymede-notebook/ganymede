@@ -176,8 +176,8 @@ one, over the `ganymede.table.v1` comm
 
 `await ganymede.host()` is the Ganymede server that runs the kernel, or
 `None` when none answers. Through it a cell lists, reads, searches and
-runs notebooks, and edits its own cells, as far as the notebook's grant
-reaches. [A host API for kernels](host-api.md) lists the methods, their
+runs notebooks, reads the records of past runs, and edits its own cells,
+as far as the notebook's grant reaches. [A host API for kernels](host-api.md) lists the methods, their
 parameters and the grants. The names are those of cdp-kernel's
 `jupyter.host()`. Parameters and results are the protocol's JSON, as
 dicts and lists.
@@ -216,6 +216,28 @@ denied journal/fremont.ipynb is outside this notebook's run grant (`[host] run`,
 ```python
 added = await h.self.add({"cell_type": "markdown", "source": "## Index"})
 ```
+
+`h.runs.list` and `h.runs.get` read the records of
+[past runs](host-api.md#runs-list-and-runs-get) of the notebooks this
+notebook may read. A page is newest first; pass its `next` back as
+`cursor` for the older records:
+
+```python
+if h.has("runs.list"):
+    query = {"path": "journal/fremont.ipynb", "status": "ok"}
+    while True:
+        page = await h.runs.list(query)
+        for record in page["runs"]:
+            print(record["started_at"], record["results"])
+        if page["next"] is None:
+            break
+        query["cursor"] = page["next"]
+```
+
+`h.runs.get({"id": run_id})` answers one record, such as that of the
+`run_id` that `h.notebooks.run` answers with. A server without past runs,
+or with its run record off, leaves both methods out of `h.methods`, and a
+call raises `HostError` with code `unavailable`.
 
 - A failed call raises `ganymede.HostError`. Its `code` is `unavailable`,
   `denied`, `cancelled`, `timeout`, `failed` or `disconnected`.

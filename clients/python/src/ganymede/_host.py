@@ -272,6 +272,7 @@ class Host:
         self.notebook = notebook
         self.methods = methods
         self.notebooks = Notebooks(self)
+        self.runs = Runs(self)
         self.self = OwnCells(self)
 
     def __repr__(self) -> str:
@@ -359,6 +360,29 @@ class Notebooks:
         """Run the notebook at ``path`` with ``params``, when granted. A
         ``timeout`` inside the dict is the run's own, on the server."""
         return await self._host.call("notebooks.run", params, timeout=timeout)
+
+
+class Runs:
+    """``h.runs``: records of past notebook runs, of the notebooks this
+    notebook may read. Calls raise HostError ``unavailable`` on a server
+    without them or with its run record off."""
+
+    def __init__(self, host: Host) -> None:
+        self._host = host
+
+    async def list(
+        self, params: dict[str, Any] | None = None, *, timeout: float | None = None
+    ) -> Any:
+        """A page ``{"runs", "next"}``, newest first. Filters: ``path``,
+        ``status``, ``caller``, ``since``, ``limit`` (default 50, at most
+        500) and ``cursor``. Pass ``next`` back as ``cursor`` for older
+        records; None means there are none."""
+        return await self._host.call("runs.list", params, timeout=timeout)
+
+    async def get(self, params: dict[str, Any], *, timeout: float | None = None) -> Any:
+        """The record with ``id``, such as the ``run_id`` that
+        ``notebooks.run`` answers with."""
+        return await self._host.call("runs.get", params, timeout=timeout)
 
 
 class OwnCells:

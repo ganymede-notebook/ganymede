@@ -12,6 +12,8 @@ ganymede.table(df, title="Crossings")  # a table that pages
 h = await ganymede.host()  # the server, or None
 if h is not None:
     entries = await h.notebooks.list()  # its other notebooks
+    if h.has("runs.list"):
+        page = await h.runs.list()  # records of past runs
 
 device = await ganymede.device()  # the app that shows the notebook
 if device.has("ui.confirm"):
@@ -21,7 +23,8 @@ if device.has("ui.confirm"):
 > [!NOTE]
 > **Unreleased.** The apps' Python has the client only in a build of `main`
 > (HEAD), and the latest release attaches no wheel and has no `host()`
-> or `device()`. Until the next release, install it from a checkout.
+> (so no `h.runs`) or `device()`. Until the next release, install it from
+> a checkout.
 
 The Ganymede apps' own Python comes with it. For another Python, install a
 release's wheel by URL, or from a checkout with `pip install

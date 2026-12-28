@@ -291,8 +291,9 @@ HTTP endpoint, so it waits on that contract's first step.
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
 > the latest release.
 
-These read the [run ledger](reference.md#run-ledger). cdp-kernel has no
-`host.runs` yet, so call them by name:
+These read the [run ledger](reference.md#run-ledger). The Python client
+has `h.runs.list` and `h.runs.get`. cdp-kernel 0.21.0 and earlier have no
+`host.runs`, so this example calls them by name:
 
 ```ts
 const host = await jupyter.host();
