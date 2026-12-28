@@ -317,6 +317,27 @@ async function waitForBackend() {
   await commandOnceConnected('clear-recents');
 }
 
+/**
+ * Waits until App has the open notebook's controller, which the mock pane
+ * hands it in an effect, after the pane shows (#1442): a command, key or
+ * click sent before then can be refused. The toolbar draws its status line
+ * only with a controller, whatever that holds, and a chrome=native page, which
+ * has no toolbar, posts `notebookOpen` only with the open notebook's (pass
+ * what its `state` handler last got). The render behind either has also given
+ * `runCommand` and App's refs that controller. After another notebook is
+ * opened the status line stays, so wait for something of the new one then
+ * (`notebookOpen` is false until its controller is in).
+ */
+async function notebookReady(posted?: () => unknown) {
+  await waitFor(() => {
+    if (posted) expect(posted()).toMatchObject({ notebookOpen: true });
+    else expect(document.querySelector('.status-short')).not.toBeNull();
+  });
+  // Either can show before the effects that follow have run, among them the
+  // one that adds App's keydown listener for the shown notebook (#1353).
+  await act(async () => {});
+}
+
 describe('App', () => {
   it('shows the start screen, not the sheet, on first start (#815)', async () => {
     render(<App />);
@@ -1094,7 +1115,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     fireEvent.keyDown(window, {
       key: 'P',
@@ -1124,7 +1145,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const win = () => document.querySelector('.window')!;
     const collapsed = () => win().classList.contains('sidebar-collapsed');
@@ -1203,9 +1224,10 @@ describe('App', () => {
 
   it('runs the app’s own View commands from the palette, and binds no page toggles, in the Apple apps (#1166)', async () => {
     const postAppCommand = vi.fn();
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
       messageHandlers: {
-        state: { postMessage: vi.fn() },
+        state: { postMessage: postState },
         appCommand: { postMessage: postAppCommand },
       },
     });
@@ -1214,7 +1236,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?chrome=native&kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
 
     // The app's list takes the place of the page's own two.
     expect(
@@ -1385,9 +1407,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
     const pane = await screen.findByTestId('pane');
-    // Until the pane's controller has reached the window: the inspector needs
-    // the open notebook, as its palette row does.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Cell' })).toBeEnabled());
+    await notebookReady();
     const win = document.querySelector('.window')!;
     const collapsed = win.classList.contains('sidebar-collapsed');
 
@@ -1434,7 +1454,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
     const pane = await screen.findByTestId('pane');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Cell' })).toBeEnabled());
+    await notebookReady();
     const win = document.querySelector('.window')!;
     const collapsed = win.classList.contains('sidebar-collapsed');
 
@@ -1467,7 +1487,7 @@ describe('App', () => {
     // A window opened on a notebook starts with the sidebar away.
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     const win = document.querySelector('.window')!;
     expect(win.classList.contains('sidebar-collapsed')).toBe(true);
 
@@ -1559,7 +1579,7 @@ describe('App', () => {
       mocks.connect.mockResolvedValue(fakeBackend(fake.services));
       history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
       render(<App />);
-      await screen.findByTestId('pane');
+      await notebookReady();
       return fake;
     };
 
@@ -1735,7 +1755,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const openWith = async (query: string) => {
       expect(await window.ganymede!.command('command-palette')).toBe(true);
@@ -1760,8 +1780,9 @@ describe('App', () => {
 
   it('keeps the page’s inspector in the iPhone app, which has no app command handler (#1166)', async () => {
     // The iPhone draws native chrome and keeps the page's inspector.
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
-      messageHandlers: { state: { postMessage: vi.fn() } },
+      messageHandlers: { state: { postMessage: postState } },
     });
     mocks.controller = { dirty: false, save: vi.fn(async () => true), kernelName: 'python3' };
     const fake = fakeServices({ '': [{ name: 'Io.ipynb', type: 'notebook' }] });
@@ -1769,6 +1790,7 @@ describe('App', () => {
     history.replaceState(null, '', '/?chrome=native&kernels=server&open=Io.ipynb');
     render(<App />);
     const pane = await screen.findByTestId('pane');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
 
     // Its sidebar is the app's alone, but the page's inspector is its own.
     expect(await window.ganymede!.command('command-palette')).toBe(true);
@@ -1851,7 +1873,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await userEvent.click(screen.getByTitle('More'));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show Variables' }));
     const view = screen.getByRole('complementary', { name: 'Variables' });
@@ -1866,9 +1888,10 @@ describe('App', () => {
 
   it('routes Command Palette toggle-variables and toggle-agent to the native inspector in the Apple apps (#123, #249, #276)', async () => {
     const postInspector = vi.fn();
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
       messageHandlers: {
-        state: { postMessage: vi.fn() },
+        state: { postMessage: postState },
         inspector: { postMessage: postInspector },
       },
     });
@@ -1877,7 +1900,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?chrome=native&kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady(() => postState.mock.lastCall?.[0]);
 
     // Open Command Palette and run "Show or Hide Variables".
     expect(await window.ganymede!.command('command-palette')).toBe(true);
@@ -1921,7 +1944,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     await userEvent.click(screen.getByTitle('More'));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show Variables' }));
@@ -1953,7 +1976,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await waitFor(() => expect(window.ganymede).toBeDefined());
 
     expect(
@@ -2004,9 +2027,8 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await waitFor(() => expect(window.ganymede).toBeDefined());
-    await waitFor(() => expect(mocks.onController).toBeDefined());
     const arg = JSON.stringify({ code: 'jupyter.display(1)', language: 'typescript' });
     const base = {
       name: 'Io.ipynb',
@@ -2076,7 +2098,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
     await waitFor(() =>
       expect(states.at(-1)).toMatchObject({ path: 'Io.ipynb', editingCell: false }),
     );
@@ -2105,9 +2127,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     const { unmount } = render(<App />);
-    await screen.findByTestId('pane');
-    // Wait until NotebookPane's onController effect has reached Toolbar and postState.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Cell' })).toBeEnabled());
+    await notebookReady();
     await waitFor(() =>
       expect(states.at(-1)).toMatchObject({
         path: 'Io.ipynb',
@@ -2591,7 +2611,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     const { container } = render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     // Open the web Inspector on Variables and expand `a` into VariableModal via VariablesPanel.
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
@@ -2668,7 +2688,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Show Agent' }));
@@ -2802,7 +2822,7 @@ describe('App', () => {
       '/?kernels=page&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     // Runtime is NOT loaded until Agent is actually opened.
     expect(mocks.createAgentSession).not.toHaveBeenCalled();
@@ -2958,7 +2978,7 @@ describe('App', () => {
       '/?kernels=server&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     expect(await window.ganymede!.command('agent-open', 'on')).toBe(true);
     await waitFor(() => expect(mocks.createAgentSession).toHaveBeenCalledTimes(1));
@@ -3016,7 +3036,7 @@ describe('App', () => {
       '/?kernels=server&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     expect(await window.ganymede!.command('agent-open', 'on')).toBe(true);
     await waitFor(() => expect(mocks.createAgentSession).toHaveBeenCalledTimes(1));
@@ -3104,7 +3124,7 @@ describe('App', () => {
       '/?kernels=server&dir=/Users/me/project&open=/Users/me/project/Io.ipynb',
     );
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const run = window.ganymede!.command;
     expect(await run('agent-open', 'on')).toBe(true);
@@ -3191,7 +3211,7 @@ describe('App', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
+    await notebookReady();
 
     const run = window.ganymede!.command;
     // Mount the lazy Agent panel once on Io.ipynb (in 'running' status so both Stop and New render),
@@ -3341,6 +3361,7 @@ describe('App', () => {
       }),
     );
 
+    await notebookReady();
     // The toolbar's kernel menu names where a kernel runs, and says when
     // that remote isn't answering.
     await userEvent.click(screen.getByRole('button', { name: /^(Saved|Edited|Locked)/ }));
@@ -3748,8 +3769,9 @@ describe('App', () => {
   });
 
   it('keeps the Notebook Access and Publish sheets through a native move of the notebook (#1282)', async () => {
+    const postState = vi.fn();
     vi.stubGlobal('webkit', {
-      messageHandlers: { state: { postMessage: () => {} }, openFile: { postMessage: () => {} } },
+      messageHandlers: { state: { postMessage: postState }, openFile: { postMessage: () => {} } },
     });
     mocks.controller = { dirty: false, save: vi.fn(async () => true) };
     mocks.loadHostGrants.mockResolvedValue({
@@ -3769,6 +3791,7 @@ describe('App', () => {
     const publish = await screen.findByRole('dialog', { name: /Publish/ });
     expect(await move('Io.ipynb', 'Europa.ipynb')).toBe(true);
     await waitFor(() => expect(screen.getByTestId('pane')).toHaveTextContent('Europa.ipynb'));
+    await notebookReady(() => postState.mock.lastCall?.[0]);
     await act(() => new Promise(r => setTimeout(r, 100)));
     expect(screen.getByRole('dialog', { name: /Publish/ })).toBe(publish);
     await userEvent.click(within(publish).getByRole('button', { name: 'Cancel' }));
@@ -4531,6 +4554,7 @@ describe('App', () => {
       history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
       render(<App />);
       expect(await screen.findByTestId('pane')).toHaveTextContent('work/Orbits.ipynb');
+      await notebookReady();
       expect(await window.ganymede!.command('connect')).toBe(true);
       await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
       return { dispose };
@@ -4693,6 +4717,7 @@ describe('App', () => {
       history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
       render(<App />);
       expect(await screen.findByTestId('pane')).toBeInTheDocument();
+      await notebookReady();
       // The data view takes the notebook's place (which saves the dirty
       // notebook first under #808); its stale controller stays behind, so
       // switching backends afterwards must not save it again.
@@ -5545,9 +5570,7 @@ describe('closing a notebook with unsaved edits (#808)', () => {
     history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('work/Orbits.ipynb');
-    if (controller.dirty) {
-      await screen.findByRole('button', { name: /^Edited/ });
-    }
+    await notebookReady();
     return fake;
   };
 
@@ -6406,6 +6429,7 @@ describe('multi-root mounts (#465)', () => {
     );
     render(<App />);
 
+    await notebookReady(() => states.at(-1));
     await waitFor(() =>
       expect(states.at(-1)).toMatchObject({
         path: 'Notes/Plan.ipynb',
@@ -6779,6 +6803,7 @@ describe('multi-root mounts (#465)', () => {
 
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('Notes/Plan.ipynb');
+    await notebookReady();
     await waitFor(() => expect(MultiRootEventSocket.instances).toHaveLength(1));
 
     // Remove Notes without a live event and trigger a resync (diffMounts synthetic removal).
@@ -7522,14 +7547,7 @@ describe('API Reference in the browser (#1178)', () => {
     mocks.connect.mockResolvedValue(fakeBackend(fake.services, config));
     history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
     render(<App />);
-    await screen.findByTestId('pane');
-    // The pane's controller reaches the app in an effect after the pane shows;
-    // its keys and commands need it, so wait for the toolbar's status line.
-    await waitFor(() => expect(document.querySelector('.status-short')).not.toBeNull());
-    // The status line can show before the effects that follow it have run,
-    // among them the one that adds the app's keydown listener for the shown
-    // notebook; a key pressed before then is dropped (#1353, as #1459).
-    await act(async () => {});
+    await notebookReady();
   };
   const frames = () => screen.queryAllByTitle('API Reference') as HTMLIFrameElement[];
   const send = (data: unknown, source: unknown = frameWindow, origin = window.location.origin) =>
@@ -8083,7 +8101,7 @@ describe('a backend that arrives while the first one still serves the page (#122
     history.replaceState(null, '', '/?kernels=server&open=work/Orbits.ipynb');
     render(<App />);
     expect(await screen.findByTestId('pane')).toHaveTextContent('work/Orbits.ipynb');
-    await screen.findByRole('button', { name: /^Edited/ });
+    await notebookReady();
 
     expect(await window.ganymede!.command('connect')).toBe(true);
     await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
@@ -8225,6 +8243,7 @@ describe('a backend that arrives while the first one still serves the page (#122
       const publish = await screen.findByRole('dialog', { name: /Publish/ });
       act(() => mocks.onRenamed!('work/Moons.ipynb', 'work/Rings.ipynb'));
       await waitFor(() => expect(screen.getByTestId('pane')).toHaveTextContent('work/Rings.ipynb'));
+      await screen.findByText('Rings', { selector: '.title' });
       await act(() => new Promise(r => setTimeout(r, 100)));
       expect(screen.getByRole('dialog', { name: /Publish/ })).toBe(publish);
       await userEvent.click(within(publish).getByRole('button', { name: 'Cancel' }));
