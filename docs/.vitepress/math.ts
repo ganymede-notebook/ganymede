@@ -54,7 +54,11 @@ function open(text: string): boolean {
 // written.
 const skip = (env: { relativePath?: string }) => env.relativePath === "notes.md";
 
-/** Adds math to `md`. TeX that KaTeX can't read fails the build. */
+/**
+ * Adds math to `md`. TeX that KaTeX can't read fails the build, except on the
+ * cell-api/ pages, which are copied at each build, some from another
+ * repository: there it stays as source, with a warning.
+ */
 export function math(md: MarkdownRenderer): void {
   md.inline.ruler.before("escape", "math_inline", (state, silent) => {
     const { src, pos } = state;
@@ -106,9 +110,22 @@ export function math(md: MarkdownRenderer): void {
     { alt: ["paragraph", "blockquote"] },
   );
 
-  md.renderer.rules.math_inline = md.renderer.rules.math_block = (tokens, i) => {
-    const { tag, content, markup } = tokens[i];
-    return `<${tag} class="nb-math" v-pre>${katex.renderToString(content, { displayMode: markup === "$$", output: "mathml" })}</${tag}>`;
+  // VitePress renders a page more than once a build: each warning shows once.
+  const warned = new Set<string>();
+  md.renderer.rules.math_inline = md.renderer.rules.math_block = (tokens, i, _options, env) => {
+    const { type, tag, content, markup } = tokens[i];
+    try {
+      return `<${tag} class="nb-math" v-pre>${katex.renderToString(content, { displayMode: markup === "$$", output: "mathml" })}</${tag}>`;
+    } catch (error) {
+      const page: string | undefined = env.relativePath;
+      if (!(error instanceof katex.ParseError) || !page?.startsWith("cell-api/")) throw error;
+      const source = markup + content + markup;
+      const key = `${page}\n${source}`;
+      if (!warned.has(key)) console.warn(`${page}: math left as source. ${error.message}`);
+      warned.add(key);
+      const element = type === "math_block" ? "p" : "span";
+      return `<${element} v-pre>${md.utils.escapeHtml(source)}</${element}>`;
+    }
   };
 
   // An image's description is text only: there, math is its source.

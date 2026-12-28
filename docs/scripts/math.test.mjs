@@ -109,8 +109,32 @@ test("the development log stays as written", () => {
 });
 
 test("TeX that KaTeX can't read fails", () => {
-  assert.throws(() => html("$\\nope$"), /KaTeX parse error/);
-  assert.throws(() => html("$$\n\\nope\n$$"), /KaTeX parse error/);
+  for (const page of ["p.md", "x/cell-api/p.md", "cell-api.md"]) {
+    assert.throws(() => html("$\\nope$", page), /KaTeX parse error/, page);
+    assert.throws(() => html("$$\n\\nope\n$$", page), /KaTeX parse error/, page);
+  }
+  assert.throws(() => md.render("$\\nope$", {}), /KaTeX parse error/);
+});
+
+test("on a cell API page, TeX that KaTeX can't read stays as source, with one warning", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const source = "Names such as $_ and x_$ are reserved.\n\nBut $y^2$ is drawn.\n\n$$\n\\nope\n$$";
+  const render = () => html(source, "cell-api/widgets.md");
+  const page = render();
+  assert.equal(render(), page);
+  assert.match(page, /<p>Names such as <span v-pre>\$_ and x_\$<\/span> are reserved\.<\/p>/);
+  assert.match(page, /<p v-pre>\$\$\n\\nope\n\$\$<\/p>/);
+  assert.deepEqual(drawn(page), ["y^2"]);
+  const warnings = warn.mock.calls.map((call) => call.arguments.join(" "));
+  assert.equal(warnings.length, 2);
+  for (const warning of warnings) assert.match(warning, /^cell-api\/widgets\.md: .*KaTeX parse error/);
+});
+
+test("math left as source is text to the browser and to Vue", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const page = html('$\\nope <img src="x"> {{ a }} &$', "cell-api/charts.md");
+  assert.match(page, /<p><span v-pre>\$\\nope &lt;img src=&quot;x&quot;&gt; \{\{ a \}\} &amp;\$<\/span><\/p>/);
+  assert.doesNotMatch(page, /<img/);
 });
 
 test("Start Here's formula keeps its backslash, in its page and its Markdown copy", () => {

@@ -383,7 +383,9 @@ the code architecture primer, which the maintainer keeps and rebuilds
 by hand. A small fix, such as a broken link, can go straight into
 `index.html`; tell the maintainer so the primer gets it too. These docs are
 Markdown in `docs/`, built by VitePress. `$...$` and `$$...$$` are math (TeX) on
-every page but the development log, so put shell variables in code spans, or write `\$`:
+every page but the development log, so put shell variables in code spans, or write `\$`.
+TeX that KaTeX can't read fails the build, except on the cell API pages, where it
+stays as source with a warning. To build the site:
 
 ```sh
 cd docs && npm install
