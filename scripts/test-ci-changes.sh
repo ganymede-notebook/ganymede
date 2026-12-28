@@ -96,6 +96,8 @@ run_case "evals plus site/install.sh"         $PR true,false,false,false,false e
 run_case "apps only"                          $PR false,false,false,false,false apps/web/src/a.ts apps/apple/Sources/a.swift apps/web/packages/device/src/a.ts
 run_case "apps scheduled workflows"           $PR false,false,false,false,true .github/workflows/apple-main-build.yml .github/workflows/apple-ui-tests.yml .github/workflows/web-e2e-webkit.yml .github/workflows/web-examples.yml
 run_case "ensure-main-build.sh and its test"  $PR true,false,false,false,false scripts/ensure-main-build.sh scripts/test-ensure-main-build.sh
+run_case "last-nightly.sh and its test"       $PR true,false,false,false,false scripts/last-nightly.sh scripts/test-last-nightly.sh
+run_case "release-plan.sh and its test"       $PR true,false,false,false,false scripts/release-plan.sh scripts/test-release-plan.sh
 run_case "apple-build-number.sh and its test" $PR true,false,false,false,false scripts/apple-build-number.sh scripts/test-apple-build-number.sh
 run_case "composite action alone"             $PR false,false,false,false,true .github/actions/ganymede-cli/action.yml
 run_case "composite action lint script"       $PR true,false,false,false,true scripts/lint-composite-actions.sh
@@ -303,7 +305,7 @@ else
   fail=1
 fi
 
-# apple-main-build.yml diffs a push against BASE_SHA, github.event.before,
+# apps.yml diffs a push against BASE_SHA, github.event.before,
 # which can be several commits back: a CLI change two commits ago still
 # counts, the bundled CLI being part of the Mac app (#1191).
 repo=$work/appsbase
@@ -366,6 +368,26 @@ else
   echo "FAIL apps: push with a new branch's null base: got '$got'"
   fail=1
 fi
+
+# A nightly run diffs against BASE_SHA, the last nightly's commit, and runs
+# everything without one: not HEAD^1, which would miss the day's other
+# commits (#1402).
+base_sha=$(cd "$repo" && git rev-parse HEAD^1)
+# nightly_case NAME EXPECTED BASE_SHA
+nightly_case() {
+  got=$(cd "$repo" && GITHUB_EVENT_NAME=schedule BASE_SHA="$3" "$apps_script" | tr '\n' ' ')
+  if [ "$got" = "$2" ]; then
+    echo "ok   apps: nightly $1"
+  else
+    echo "FAIL apps: nightly $1: got '$got'"
+    fail=1
+  fi
+}
+all="web=true e2e=true macos=true macos_cli=true device=true device_swift=true jupyterlab=true "
+nightly_case "diffs against BASE_SHA" "web=true e2e=false macos=true macos_cli=false device=false device_swift=false jupyterlab=false " "$base_sha"
+nightly_case "with nothing new" "web=false e2e=false macos=false macos_cli=false device=false device_swift=false jupyterlab=false " "$(cd "$repo" && git rev-parse HEAD)"
+nightly_case "without an earlier run" "$all" ""
+nightly_case "with an unknown base" "$all" 1111111111111111111111111111111111111111
 
 [ "$fail" = 0 ] || exit 1
 echo "all passed"

@@ -103,7 +103,7 @@ the first from this repository alone.
    a workspace version that has a `CHANGELOG.md` section and no tag, so
    this run is the release: it builds the commit once, as `X.Y.Z` rather
    than a main build, and tags it `vX.Y.Z` when it publishes. It does
-   not update `main-build`; the next push to `main` does.
+   not update `main-build`; the next nightly build does.
 3. `release.yml` builds, in this order of dependency:
    - the web app (`web`): `npm run build` in `apps/web`, packaged as
      `ganymede-ui-X.Y.Z.tar.gz` and `.zip` (each one `ganymede-ui-X.Y.Z/`
@@ -186,24 +186,32 @@ are built and tested by `apps.yml` there.
 
 ## Main builds
 
-Besides release commits, `release.yml` runs on every push to `main` that
-changes more than docs, and on a manual run on `main`. It builds the
-same five targets with `GANYMEDE_VERSION_BUILD=main.<commit>`, so
-`ganymede --version` prints `X.Y.Z+main.<commit>`, packages them as
+Besides release commits, `release.yml` builds `main` once a night (10:07
+UTC) if more than docs changed since its last successful nightly run
+(`scripts/release-plan.sh` decides), and on a manual run on `main`. A push
+that isn't a release commit builds nothing: with each merge's macOS jobs, pull
+requests waited for a runner (#1402). A failure that only a release build
+shows, such as one on Windows or x86_64 macOS, turns up in the nightly run;
+start a manual one to check a merge sooner. A scheduled run never publishes
+a release, whatever it finds on `main`. Once `main` has moved on, a re-run
+of an older run stops with an error: start a manual run instead.
+
+A main build builds the same five targets with
+`GANYMEDE_VERSION_BUILD=main.<commit>`, so `ganymede --version` prints `X.Y.Z+main.<commit>`, packages them as
 `ganymede-main-<target>` (and the XCFramework under its usual name),
 attests them, and replaces the assets of the `main-build` prerelease,
 which `install.sh --main` installs. Only a publishing run compiles the web
 zip's hash into the CLI (`GANYMEDE_UI_SHA256`), so a main build, which
 publishes no web zip, and a manual run, whose zip nothing releases, have
 none: their `ganymede ui install` installs the latest release's web app. A newer
-push cancels the older run's builds, but not its upload, which finishes
+main build cancels the older run's builds, but not its upload, which finishes
 first. The Mac app's main build ([Mac main builds](#mac-main-builds)) adds
 its own assets to the same prerelease and leaves these alone. Being a prerelease, `main-build` is never the "latest" release
 that the plain install fetches. The job moves the `main-build` tag to the
 commit when GitHub lets the workflow token do so; when it can't (a ref
 update across commits that change workflow files), the tag lags and the
 run warns, but the assets, notes, and attestation still name the right
-commit. A failed main build changes nothing; the next push or a manual
+commit. A failed main build changes nothing; the next night's or a manual
 run on `main` replaces it.
 
 ## The web app
@@ -328,13 +336,13 @@ become the feed and offer newer installs a downgrade.
 
 ### Mac main builds
 
-`apple-main-build.yml` builds the Mac app from `main` on each push that
-changes what the app bundles (`scripts/apps-ci-changes.sh` prints
+`apple-main-build.yml` builds the Mac app from `main` each night (10:37
+UTC) that what the app bundles has changed (`scripts/apps-ci-changes.sh` prints
 `macos=true` or `macos_cli=true`: the apps, their web sources, the crates
 the XCFramework builds, and `ganymede-cli` and `ganymede-engine`, which the
-app bundles), and on a manual run on `main` (#539, #966, #1191). A push is
-compared with what `main` was before it, so a push of several commits
-counts them all. It runs `release-app.sh` with `MAIN_BUILD=1`, in the same
+app bundles), and on a manual run on `main` (#539, #966, #1191, #1402). A
+night is compared with the commit of the last successful nightly run, so
+it makes up for one that failed. It runs `release-app.sh` with `MAIN_BUILD=1`, in the same
 `release` environment with the signing, notary and Sparkle update
 secrets: signed, notarized and stapled, zipped as `Ganymede-macOS.zip`, with
 a signed `appcast.xml` whose enclosure points at a per-build copy
@@ -349,8 +357,8 @@ prerelease at the length the feed gives. A failure there turns the run red
 after the upload; it doesn't take the build down.
 `https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip`
 stays the permanent direct download link, while the per-build enclosure keeps
-clients that read an older feed across a push from hitting a signature
-mismatch. A newer push cancels an older build, not its upload.
+clients that read an older feed across a build from hitting a signature
+mismatch. A newer run cancels an older build, not its upload.
 
 `main-build` is shared with the CLI's main build (`release.yml`, above), and
 each workflow touches only its own assets: this one uploads the four named
@@ -384,7 +392,7 @@ ignores `main-build`.
 
 A main build made after a release branch is cut can hold commits that
 release lacks; the release's update still replaces it. A failed main
-build changes nothing; the next push or a manual run on `main` (`gh
+build changes nothing; the next night's or a manual run on `main` (`gh
 workflow run apple-main-build.yml --repo ganymede-notebook/ganymede`) replaces it.
 Start a manual run rather than re-running an old one: a re-run of an older
 commit stops in the first job, and a re-run of only the failed jobs
@@ -554,7 +562,7 @@ the lockfile again.
 
 Otherwise find the failed `release.yml` run for the release commit's
 push to `main` in the Actions tab. Only the commit that changed the
-version publishes; later pushes to `main` are main builds, so a merge
+version publishes; later pushes to `main` publish nothing, so a merge
 after the release commit can't ship under its notes. Recover from the
 release workflow itself, depending on how far it got: rerun its failed
 jobs, or run `tag-release.yml` by hand when the run can't be rerun.
@@ -598,7 +606,7 @@ gh workflow run tag-release.yml --ref main --repo ganymede-notebook/ganymede
 A build or version check fails for a reason that needs a code change.
 The tag is made only when the release publishes, so there is none yet:
 fix the problem in a pull request to `main`, as usual. Its merge doesn't
-change the version, so it is a main build; once it is on `main`, run
+change the version, so it publishes nothing; once it is on `main`, run
 `tag-release.yml` with that merge as the commit to tag:
 
 ```sh
@@ -649,7 +657,5 @@ gh run rerun <run-id> --failed --repo ganymede-notebook/ganymede
 A rerun of only the failed job reuses the archives the build jobs already
 uploaded, so it attests the same files again, which is harmless. For a
 release published from the main push, rerun only the failed jobs: a
-fresh run of every job finds the tag and becomes a main build: it
-publishes no release and replaces `main-build` with a build of the
-release commit. To rebuild instead, run `tag-release.yml`, which releases from
+fresh run of every job finds the tag, so it builds and publishes nothing. To rebuild instead, run `tag-release.yml`, which releases from
 the tag.

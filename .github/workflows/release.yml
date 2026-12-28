@@ -19,26 +19,29 @@ name: Release
 # without publishing, and uploads nothing to TestFlight. docs/releasing.md
 # says what to do when a run fails.
 #
-# Any other push to main (or a manual run on main) builds the same
-# archives as ganymede-main-<target> and replaces the assets of the
-# rolling `main-build` prerelease, which `install.sh --main` installs
-# (#343). Prereleases are skipped by /releases/latest, so the plain
-# install still gets the latest release.
+# A nightly run, when main changed since the last one, and a manual run on
+# main build the same archives as ganymede-main-<target> and replace the
+# assets of the rolling `main-build` prerelease, which `install.sh --main`
+# installs (#343). Any other push to main builds nothing: its macOS jobs
+# held up pull requests (#1402). Prereleases are skipped by
+# /releases/latest, so the plain install still gets the latest release.
 
 on:
   push:
     tags: ["v*"]
     branches: [main]
     paths-ignore: ["docs/**", "site/**", "**/*.md"]
+  schedule:
+    - cron: "7 10 * * *"
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, Cargo.toml]
+    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, scripts/release-plan.sh, scripts/last-nightly.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, Cargo.toml]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # One run per ref; a release in progress is never cancelled. Runs on main
-# are not grouped here: a newer push cancels an older one's builds (the
+# are not grouped here: a newer main build cancels an older one's builds (the
 # build job's group), never its upload (the main-build job's group).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
@@ -48,6 +51,10 @@ jobs:
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # scripts/last-nightly.sh reads this workflow's runs.
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       # In archive names: the version, or `main` for a main build.
@@ -62,68 +69,28 @@ jobs:
       publish: ${{ steps.version.outputs.publish }}
       # `true` when the run builds the apps too (web zip, Mac app, iPad
       # and iPhone app): a publishing run, or a manual one. Not a pull
-      # request, and not an ordinary main push.
+      # request, and not a nightly main build.
       apps: ${{ steps.version.outputs.apps }}
+      # `false` when there is nothing to build: a main push that isn't a
+      # release commit, or a night with no change since the last.
+      build_any: ${{ steps.version.outputs.build_any }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # HEAD^ too: a release commit is the one that changed the version.
           fetch-depth: 2
+      # scripts/release-plan.sh decides what the run is: a release, a main
+      # build or nothing. A tag must match the workspace version.
       - id: version
-        name: Read the workspace version; a tag must match it
+        name: Decide what to build
+        # Named so that GitHub adds `pipefail`: without it a failed script
+        # would pass as `tee`'s success, with no outputs.
+        shell: bash
         env:
           BEFORE: ${{ github.event.before }}
-        run: |
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          test -n "$version"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
-            exit 1
-          fi
-          label=$version display=$version build='' release=false
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            # A release commit changed the version, has a CHANGELOG.md
-            # section for it, and isn't tagged yet. Only that commit: a later
-            # merge before the tag would ship a change its notes don't list.
-            # A push compares with what main was before it, so a release PR
-            # merged by rebase with several commits still counts; a manual
-            # run compares with HEAD^.
-            base=HEAD^
-            if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && "$BEFORE" != 0000000000000000000000000000000000000000 ]] &&
-              git fetch --quiet --depth=1 origin "$BEFORE" 2> /dev/null; then
-              base=$BEFORE
-            fi
-            previous=$(git show "$base:Cargo.toml" 2> /dev/null |
-              sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' || true)
-            if [[ "$previous" != "$version" ]] &&
-              grep -q "^## \[$version\]" CHANGELOG.md &&
-              ! git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
-              release=true
-              echo "Release commit: publishing v$version"
-            else
-              build="main.${GITHUB_SHA::12}"
-              label=main display="$version+$build"
-            fi
-          fi
-          publish=$release
-          apps=$release
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            publish=true
-            apps=true
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            apps=true
-          fi
-          {
-            echo "version=$version"
-            echo "label=$label"
-            echo "display=$display"
-            echo "build=$build"
-            echo "release=$release"
-            echo "publish=$publish"
-            echo "apps=$apps"
-          } >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-plan.sh | tee -a "$GITHUB_OUTPUT"
 
   # The web app (apps/web) as the archives `ganymede ui install` unpacks:
   # ganymede-ui-X.Y.Z.tar.gz and .zip, each one ganymede-ui-X.Y.Z/
@@ -225,7 +192,7 @@ jobs:
     needs: [version, web]
     # The web job is skipped when the run builds no apps; a failed one
     # fails the run.
-    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.build_any == 'true' && (needs.web.result == 'success' || needs.web.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -367,7 +334,7 @@ jobs:
   # Not on pull requests: CI's ffi (macos-latest) job already runs
   # build-xcframework.sh there, and macOS runners are the scarce ones.
   xcframework:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.version.outputs.build_any == 'true'
     needs: version
     runs-on: macos-latest
     timeout-minutes: 45
@@ -648,7 +615,7 @@ jobs:
   main-build:
     # `!cancelled()` and explicit results: the implicit success() is false
     # when any ancestor was skipped, and the web job (an ancestor through
-    # build) is skipped on an ordinary main push. A failed build or
+    # build) is skipped in a nightly run. A failed build or
     # xcframework still fails the run.
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.outputs.release != 'true' && needs.build.result == 'success' && needs.xcframework.result == 'success' }}
     needs: [version, build, xcframework]
@@ -666,7 +633,18 @@ jobs:
       TAG: main-build
       DISPLAY_VERSION: ${{ needs.version.outputs.display }}
     steps:
-      # First: checkout empties the workspace when there is no .git, which
+      # "Re-run failed jobs" doesn't re-run the version job, which stops a
+      # full re-run of an older commit: later nights would leave its older
+      # files in place.
+      - name: Stop a re-run of an older commit
+        if: github.run_attempt != '1'
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::main is at ${head::12}, not ${GITHUB_SHA::12}: start a manual run on main instead"
+            exit 1
+          fi
+      # Before the downloads: checkout empties the workspace when there is no .git, which
       # would delete dist/ if it came after the downloads.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -705,13 +683,13 @@ jobs:
       - name: Update the main-build prerelease
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<EOF
-          The latest build of \`main\`, not a release: ganymede $DISPLAY_VERSION, built from $GITHUB_SHA. Each push to main replaces these files.
+          The latest build of \`main\`, not a release: ganymede $DISPLAY_VERSION, built from $GITHUB_SHA. A nightly build replaces these files when main has changed.
 
           \`\`\`sh
           curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
           \`\`\`
 
-          \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, by a push to main that changes the app, so it can be older than the files above (its update feed, \`appcast.xml\`, names its commit). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
+          \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, on nights when the app has changed, so it can be older than the files above (its update feed, \`appcast.xml\`, names its commit). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
           EOF
           scripts/ensure-main-build.sh --move-tag "$RUNNER_TEMP/notes.md"
           # Archives before checksums: a download in between fails its

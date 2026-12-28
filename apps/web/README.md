@@ -55,7 +55,7 @@ against a real server.
 - [Latest build of `main`](https://github.com/ganymede-notebook/ganymede/releases/download/main-build/Ganymede-macOS.zip):
   a direct download from the
   [`main-build`](https://github.com/ganymede-notebook/ganymede/releases/tag/main-build)
-  prerelease, rebuilt on each push to `main` that changes the app.
+  prerelease, rebuilt nightly when `main` has changed the app.
 
 Both are signed and notarized apps that run the Ganymede server in their
 own process and can be the default app for `.ipynb` files. The app

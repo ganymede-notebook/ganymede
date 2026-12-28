@@ -83,9 +83,10 @@ docs, Markdown, a release's version bump, or only the other job's files
 (`apps/apple/` for e2e, `apps/web/e2e/` for the app). The apps link and
 bundle the XCFramework and `ganymede` CLI built from this repository's
 `crates/`, so a change there runs them too. A release runs build and e2e
-on the tag; its own macos and ios jobs build the app. A push to `main` that
-changes the Mac app also builds, signs and publishes it as the `main-build`
-Mac download (`.github/workflows/apple-main-build.yml`, #1191).
+on the tag; its own macos and ios jobs build the app. The app on
+`main` is built, signed and published as the `main-build` Mac download each
+night that it has changed (`.github/workflows/apple-main-build.yml`, #1191,
+#1402).
 `.github/workflows/web-windows-keyboard-layouts.yml` (#1390, a spike) checks
 Ctrl+Alt+S, Ctrl+Alt+0 and AltGr+0 under Russian, Greek and German keyboard
 layouts in real Chrome on `windows-latest`, with real OS key strokes. It runs

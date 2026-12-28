@@ -101,7 +101,7 @@ while IFS= read -r f; do
     # Spikes with their own workspace and workflow (v8-spike.yml, #646).
     spikes/* | .github/workflows/v8-spike.yml) ;;
     # The apps' nightly, weekly and main-build workflows (#1191): they run
-    # on a schedule, by hand or on a push to main, never as PR checks.
+    # on a schedule or by hand, never as PR checks.
     .github/workflows/apple-*.yml | .github/workflows/web-*.yml) ;;
     # The apps (web, Apple) build in apps.yml, which scripts/apps-ci-changes.sh
     # filters (#1187); none of it is Rust, and the Rust jobs don't read it.

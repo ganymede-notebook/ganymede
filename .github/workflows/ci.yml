@@ -503,8 +503,8 @@ jobs:
   # Both cells build without LTO and with the default codegen units, on
   # every event, so a PR's cache from main matches: this checks that the
   # slices build and the framework assembles. release.yml builds the
-  # published framework with the full release profile on every push to
-  # main and every tag (#456).
+  # published framework with the full release profile nightly from
+  # main and on every release (#456).
   ffi:
     needs: changes
     if: ${{ !cancelled() }}
@@ -630,6 +630,8 @@ jobs:
         run: |
           shellcheck -s sh site/install.sh scripts/test-install.sh scripts/test-workstation.sh validation/nb-cli.sh scripts/ci-changes.sh scripts/test-ci-changes.sh scripts/apps-ci-changes.sh
           shellcheck scripts/ensure-main-build.sh scripts/test-ensure-main-build.sh
+          shellcheck scripts/last-nightly.sh scripts/test-last-nightly.sh
+          shellcheck scripts/release-plan.sh scripts/test-release-plan.sh
           shellcheck scripts/apple-build-number.sh scripts/test-apple-build-number.sh
           shellcheck scripts/build-xcframework.sh scripts/test-build-xcframework.sh
           shellcheck scripts/prepend-changelog.sh scripts/test-prepend-changelog.sh
@@ -638,6 +640,10 @@ jobs:
         run: scripts/test-ci-changes.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-ensure-main-build.sh
+      - if: needs.changes.outputs.code != 'false'
+        run: scripts/test-last-nightly.sh
+      - if: needs.changes.outputs.code != 'false'
+        run: scripts/test-release-plan.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-apple-build-number.sh
       - if: needs.changes.outputs.code != 'false'
