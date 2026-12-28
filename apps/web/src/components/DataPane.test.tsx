@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBackend, fakeServices } from '../test/fakes';
+import { MAX_JSON_BYTES } from '../lib/data-files';
 import { DataPane } from './DataPane';
 
 // Parquet runs in DuckDB's worker, which the real package's test covers.
@@ -89,6 +90,24 @@ describe('DataPane', () => {
     unmount();
     render(<DataPane backend={backend} path="bad.json" onOpenNotebook={() => {}} />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/isn’t valid JSON/);
+  });
+
+  it('says Open as Text shows a JSON file too big to view only where it would (#1488)', async () => {
+    const { backend } = backendWith({ 'big.json': ' '.repeat(MAX_JSON_BYTES + 1) });
+    const open = vi.fn();
+    const pane = (large?: boolean) => (
+      <DataPane
+        backend={backend}
+        path="big.json"
+        onOpenAsText={open}
+        opensLargeText={large}
+        onOpenNotebook={() => {}}
+      />
+    );
+    const { rerender } = render(pane(true));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Open as Text shows it');
+    rerender(pane(false));
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Open as Text shows it');
   });
 
   it('offers Open as Text only when the host has an editor', async () => {

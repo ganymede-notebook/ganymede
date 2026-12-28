@@ -1,0 +1,341 @@
+/**
+ * The editor for a text file (ganymede#1488): the notebook cells' CodeMirror
+ * (languages, theme, code font, wrap setting) with what a file needs besides:
+ * line numbers, folding, find and replace, undo and indentation read from the
+ * text. No React and no backend: it holds text, so the page and, later, the
+ * apps' own windows can use it.
+ *
+ * It keeps what the file had that CodeMirror would lose: the line endings, a
+ * missing last newline and a byte order mark. `text()` of an unedited editor is
+ * exactly the text it was given. A file that mixes line endings splits on `\n`
+ * only, so each `\r` stays in its line (and shows as a control character).
+ */
+import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  indentUnit,
+} from '@codemirror/language';
+import {
+  findNext,
+  findPrevious,
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from '@codemirror/search';
+import { Compartment, EditorState, Text, Transaction, type Extension } from '@codemirror/state';
+import {
+  crosshairCursor,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from '@codemirror/view';
+import { jupyterTheme } from '@jupyterlab/codemirror';
+import { editorLanguages } from './editor-setup';
+import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
+import { matches } from './shortcuts';
+import { wrapCode } from './wrap-code';
+
+export type FileEditorOptions = {
+  text: string;
+  /** The file's name, which picks its language and labels the editor. */
+  name: string;
+  readOnly?: boolean;
+  /** The person changed the text. Not called for `setText`. */
+  onEdit?(): void;
+  /** The save key was pressed in the editor. */
+  onSave?(): void;
+};
+
+export type FileEditor = {
+  /** The file as it would be saved. */
+  text(): string;
+  /**
+   * A new version of the file: the cursor and scroll stay where the text around
+   * them is the same, and undo can't go back past it.
+   */
+  setText(text: string): void;
+  setName(name: string): void;
+  setReadOnly(readOnly: boolean): void;
+  focus(): void;
+  /** Opens find and replace. */
+  find(): void;
+  dispose(): void;
+};
+
+/** Names and extensions the cells' registry doesn't know, and the language they are. */
+const BY_NAME: Record<string, string> = {
+  '.bashrc': 'Shell',
+  '.bash_profile': 'Shell',
+  '.bash_aliases': 'Shell',
+  '.zshrc': 'Shell',
+  '.zprofile': 'Shell',
+  '.profile': 'Shell',
+};
+const BY_EXTENSION: Record<string, string> = {
+  mts: 'TypeScript',
+  cts: 'TypeScript',
+  zsh: 'Shell',
+  jsonc: 'JSON',
+  geojson: 'JSON',
+  pyi: 'Python',
+};
+
+/** The registry's language for a file name; null leaves the file plain. */
+export function languageForFile(name: string) {
+  const base = name.split('/').pop() ?? name;
+  const lower = base.toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  const known = BY_NAME[lower] ?? (dot >= 0 ? BY_EXTENSION[lower.slice(dot + 1)] : undefined);
+  return known ? editorLanguages.findByName(known) : editorLanguages.findByFileName(base);
+}
+
+const FOUR_SPACES = new Set(['Python', 'Rust', 'Java', 'C', 'C++', 'C#', 'Swift', 'Kotlin', 'PHP']);
+
+/** What one level of indentation is: what the text does, else the language's habit. */
+export function detectIndent(text: string, name: string): string {
+  let tabs = 0;
+  let spaces = 0;
+  let previous = 0;
+  let smallest = Infinity;
+  const steps: Record<number, number> = { 2: 0, 4: 0 };
+  // The start of a file says enough; a large one isn't read twice over.
+  for (const line of text.slice(0, 100_000).split(/\r\n|\r|\n/)) {
+    if (!line.trim()) continue;
+    if (line.startsWith('\t')) {
+      tabs++;
+      continue;
+    }
+    const width = line.length - line.replace(/^ +/, '').length;
+    if (width) spaces++;
+    const step = width - previous;
+    if (step === 2 || step === 4) steps[step] = steps[step]! + 1;
+    if (width >= 2) smallest = Math.min(smallest, width);
+    previous = width;
+  }
+  if (tabs > spaces) return '\t';
+  if (steps[2] || steps[4]) return steps[4]! > steps[2]! ? '    ' : '  ';
+  if (smallest !== Infinity) return smallest % 4 === 0 ? '    ' : '  ';
+  const base = name.split('/').pop() ?? name;
+  if (/^(gnu)?makefile$/i.test(base) || /\.(mk|go)$/i.test(base)) return '\t';
+  const language = languageForFile(name)?.name;
+  return !language || FOUR_SPACES.has(language) ? '    ' : '  ';
+}
+
+type Format = { bom: boolean; eol: '\n' | '\r\n' | '\r'; mixed: boolean; lines: string[] };
+
+/** A file's text taken apart: what the editor shows, and what to put back. */
+function parse(text: string): Format {
+  const bom = text.startsWith('\uFEFF');
+  const body = bom ? text.slice(1) : text;
+  const kinds = new Set(body.match(/\r\n|\r|\n/g) ?? []);
+  const mixed = kinds.size > 1;
+  const eol = mixed ? '\n' : (([...kinds][0] as Format['eol'] | undefined) ?? '\n');
+  return { bom, eol, mixed, lines: body.split(mixed ? '\n' : /\r\n|\r|\n/) };
+}
+
+/**
+ * The change from `before` to `after` as one replaced range, and where a cursor
+ * that was inside it goes: the same column of the nearest line with the same
+ * text, else the start of the change.
+ */
+function replacement(before: string, after: string, cursor: number) {
+  let from = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (from < shorter && before[from] === after[from]) from++;
+  let tail = 0;
+  while (
+    tail < shorter - from &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  )
+    tail++;
+  const change = { from, to: before.length - tail, insert: after.slice(from, after.length - tail) };
+  if (cursor <= change.from || cursor >= change.to) return { change, cursor: undefined };
+  const start = before.lastIndexOf('\n', cursor - 1) + 1;
+  const end = before.indexOf('\n', cursor);
+  const line = before.slice(start, end < 0 ? before.length : end);
+  if (!line.trim()) return { change, cursor: undefined };
+  let best: number | undefined;
+  for (let at = after.indexOf(line); at >= 0; at = after.indexOf(line, at + 1)) {
+    const whole =
+      (at === 0 || after[at - 1] === '\n') &&
+      (at + line.length === after.length || after[at + line.length] === '\n');
+    if (whole && (best === undefined || Math.abs(at - start) < Math.abs(best - start))) best = at;
+  }
+  return { change, cursor: best === undefined ? undefined : best + (cursor - start) };
+}
+
+/** The find keys of the shortcuts table, so a rebinding applies here too. */
+function tableKeys(onSave: (() => void) | undefined): Extension {
+  return EditorView.domEventHandlers({
+    keydown: (event, view) => {
+      const run = matches(event, 'save')
+        ? onSave
+        : matches(event, 'find')
+          ? () => openSearchPanel(view)
+          : matches(event, 'find-next')
+            ? () => findNext(view)
+            : matches(event, 'find-previous')
+              ? () => findPrevious(view)
+              : undefined;
+      if (!run) return false;
+      event.preventDefault();
+      run();
+      return true;
+    },
+    // Dropped files are the app's (notebooks are copied in), not text to insert.
+    drop: event => !!event.dataTransfer?.files.length,
+  });
+}
+
+/** Mod-F and Mod-G come from the shortcuts table (`tableKeys`). */
+const SEARCH_KEYS = searchKeymap.filter(k => !['Mod-f', 'Mod-g', 'F3'].includes(k.key ?? ''));
+
+export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
+  let name = options.name;
+  let format = parse(options.text);
+  let disposed = false;
+  let loads = 0;
+  /** A change made here, not by the person. */
+  let replacing = false;
+
+  const language = new Compartment();
+  const label = new Compartment();
+  const readOnly = new Compartment();
+  const separator = new Compartment();
+  const indent = new Compartment();
+  const past = new Compartment();
+
+  const labelled = () => EditorView.contentAttributes.of({ 'aria-label': name });
+  const locked = (on: boolean) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
+  const separating = () => (format.mixed ? EditorState.lineSeparator.of('\n') : []);
+  const indented = (text: string) => indentUnit.of(detectIndent(text, name));
+
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: Text.of(format.lines),
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        past.of(history()),
+        foldGutter(),
+        drawSelection(),
+        dropCursor(),
+        EditorState.allowMultipleSelections.of(true),
+        EditorState.tabSize.of(4),
+        indent.of(indented(options.text)),
+        indentOnInput(),
+        bracketMatching(),
+        closeBrackets(),
+        rectangularSelection(),
+        crosshairCursor(),
+        highlightActiveLine(),
+        highlightSelectionMatches(),
+        search({ top: true }),
+        jupyterTheme,
+        wrapCode(),
+        tableKeys(options.onSave),
+        // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).
+        keymap.of([
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...SEARCH_KEYS,
+          ...historyKeymap,
+          ...foldKeymap,
+          indentWithTab,
+        ]),
+        language.of([]),
+        label.of(labelled()),
+        readOnly.of(locked(!!options.readOnly)),
+        separator.of(separating()),
+        EditorView.updateListener.of(update => {
+          if (update.docChanged && !replacing) options.onEdit?.();
+        }),
+      ],
+    }),
+  });
+
+  /** Loads the language for the name; a file too long stays plain. */
+  const highlight = () => {
+    const load = ++loads;
+    view.dispatch({ effects: language.reconfigure([]) });
+    const spec = view.state.doc.length > MAX_HIGHLIGHTED_FILE_LENGTH ? null : languageForFile(name);
+    if (!spec) return;
+    void editorLanguages.getLanguage(spec).then(
+      loaded => {
+        if (disposed || load !== loads || !loaded?.support) return;
+        view.dispatch({ effects: language.reconfigure(loaded.support) });
+      },
+      () => {
+        // A language whose chunk can't be fetched leaves the text plain.
+      },
+    );
+  };
+  highlight();
+
+  const text = () =>
+    (format.bom ? '\uFEFF' : '') + view.state.doc.sliceString(0, view.state.doc.length, format.eol);
+
+  return {
+    text,
+    setText(next) {
+      if (next === text()) return;
+      const before = view.state.doc.toString();
+      format = parse(next);
+      const after = format.lines.join('\n');
+      const { anchor, head } = view.state.selection.main;
+      const { change, cursor } = replacement(before, after, head);
+      replacing = true;
+      try {
+        // The history goes first, so none of it maps onto the new text.
+        view.dispatch({ effects: [past.reconfigure([]), separator.reconfigure(separating())] });
+        const changes = view.state.changes({
+          from: change.from,
+          to: change.to,
+          insert: Text.of(change.insert.split('\n')),
+        });
+        view.dispatch({
+          changes,
+          // The line at the top stays at the top, though lines came in above it.
+          effects: view.scrollSnapshot().map(changes),
+          ...(cursor === undefined ? {} : { selection: { anchor: cursor + anchor - head } }),
+          annotations: Transaction.addToHistory.of(false),
+        });
+        view.dispatch({
+          effects: [past.reconfigure(history()), indent.reconfigure(indented(next))],
+        });
+      } finally {
+        replacing = false;
+      }
+    },
+    setName(next) {
+      if (next === name) return;
+      name = next;
+      view.dispatch({
+        effects: [label.reconfigure(labelled()), indent.reconfigure(indented(text()))],
+      });
+      highlight();
+    },
+    setReadOnly(on) {
+      view.dispatch({ effects: readOnly.reconfigure(locked(on)) });
+    },
+    focus: () => view.focus(),
+    find: () => void openSearchPanel(view),
+    dispose() {
+      disposed = true;
+      view.destroy();
+    },
+  };
+}

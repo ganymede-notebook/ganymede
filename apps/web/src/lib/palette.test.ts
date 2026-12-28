@@ -25,6 +25,15 @@ const find = (label: string, context = CONTEXT) =>
   paletteEntries(context).find(e => e.label === label);
 
 describe('paletteEntries', () => {
+  it('saves and downloads a text file, and nothing of a notebook’s (#1488)', () => {
+    const ctx: PaletteContext = { ...CONTEXT, path: undefined, file: { readOnly: false } };
+    expect(find('Save', ctx)?.disabled).toBe(false);
+    expect(find('Download File', ctx)?.disabled).toBe(false);
+    expect(find('Run All Cells', ctx)?.disabled).toBe(true);
+    expect(find('Save', { ...ctx, file: { readOnly: true } })?.disabled).toBe(true);
+    expect(find('Save', { ...ctx, file: undefined })?.disabled).toBe(true);
+  });
+
   it('lists the app’s commands, the notebook’s, kernels and recents', () => {
     const labels = paletteEntries(CONTEXT).map(e => e.label);
     expect(labels).toEqual(

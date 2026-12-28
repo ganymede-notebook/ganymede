@@ -493,6 +493,22 @@ auto-indent, and paired brackets and quotes. ⌘S saves. When the file
 changes on disk the editor reloads it, or, with unsaved edits, asks which
 version to keep.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+In a browser there is no window for it, so the file opens in an editor in
+the notebook's place (the apps keep their own). It highlights by the file's
+name as cells do, HTML and CSS included, with line numbers, folding, find
+and replace, undo, several cursors, and indentation read from the file. Tab
+indents; Escape then Tab leaves the editor. **Save** (or ⌘S, Ctrl+S) writes
+the file with the line endings and byte order mark it had. A file that
+changes on disk reloads, or, with unsaved edits, asks which version to keep.
+Opening something else saves first, and asks when that fails; closing the
+page with unsaved edits asks. A file over 10 MB or one that isn't UTF-8 text
+says so and isn't opened, and a file the server won't let you write opens
+read-only. Files over a million characters open without highlighting.
+
 ## Data files
 
 CSV, TSV, JSON and Parquet files open in the notebook's place, in the
@@ -519,13 +535,13 @@ Parquet file shows its first 10,000 rows. Against servers that ignore `Range`
 and on the in-browser backend, CSV and TSV files over 256 MB are still
 refused; JSON files over 16 MB and Parquet files over 64 MB are refused
 before reading since those formats must be read whole. For those, New
-Notebook from File queries the file with DuckDB, and Open as Text shows a
-JSON file. Text is read as UTF-8, or UTF-16 when the file starts with a byte
+Notebook from File queries the file with DuckDB, and in the apps Open as Text
+shows a JSON file. Text is read as UTF-8, or UTF-16 when the file starts with a byte
 order mark; a file in another encoding (Latin-1, Windows-1252) shows
 replacement characters where its text doesn't fit.
 
-**Open as Text** opens the file in the editor above (the apps; a browser has
-no editor), and **New Notebook from File** writes a notebook beside the
+**Open as Text** opens the file in the editor above (in a browser, the one in
+the page, with **Show Data** to come back), and **New Notebook from File** writes a notebook beside the
 file, named for it, with a cell that loads it with `ganymede.sql.load` and
 one that shows its first rows, then opens it. On a server's own kernel the
 cells need cdp-kernel 0.21.0 or later. **New Notebook from File** and
@@ -536,6 +552,10 @@ over the contents API and registers its bytes with DuckDB in the kernel; a
 file over the cap still needs a server kernel. Open Recent and the Recents
 list keep to notebooks. Renaming or deleting the open data file from the
 sidebar works as for any file, and the page follows the rename or closes it.
+
+> [!NOTE]
+> **Unreleased.** Open as Text in a browser is available only from a build of `main` (HEAD), not in
+> the latest release.
 
 ## Settings
 

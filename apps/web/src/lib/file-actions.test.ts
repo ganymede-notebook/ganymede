@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Contents, Session } from '@jupyterlab/services';
 import type { NotebookController } from '../components/NotebookPane';
+import type { TextDocument } from './text-document';
 import { deletePrompt, fileActions, within } from './file-actions';
 
 function contents(existing: string[] = []) {
@@ -76,6 +77,80 @@ function setup(
 const nb = (path: string) => ({ path, name: path.split('/').pop()!, type: 'notebook' as const });
 const dir = (path: string) => ({ path, name: path.split('/').pop()!, type: 'directory' as const });
 const file = (path: string) => ({ path, name: path.split('/').pop()!, type: 'file' as const });
+
+/** A stand-in for the text editor's document (#1488). */
+function textDoc(path: string, dirty = false, saves = true) {
+  const d = {
+    path,
+    dirty,
+    save: vi.fn(async () => saves),
+    discard: vi.fn(() => undo),
+    move: vi.fn(async (to: string, move: () => Promise<unknown>) => {
+      await move();
+      d.path = to;
+    }),
+  };
+  return d;
+}
+
+function setupText(openPath: string, d: ReturnType<typeof textDoc>) {
+  const fake = contents();
+  let open: string | undefined = openPath;
+  const actions = fileActions({
+    contents: fake as unknown as Contents.IManager,
+    openPath,
+    document: d as unknown as TextDocument,
+    setOpenPath: update => (open = update(open)),
+  });
+  return { fake, actions, opened: () => open };
+}
+
+describe('with a text file in the editor (#1488)', () => {
+  it('moves a folder holding it through its document, keeping edits unsaved', async () => {
+    const d = textDoc('moons/io.txt', true);
+    const { actions, fake, opened } = setupText('moons/io.txt', d);
+    expect(await actions.rename(dir('moons'), 'planets')).toBe(true);
+    expect(d.move).toHaveBeenCalledWith('planets/io.txt', expect.any(Function));
+    expect(fake.rename).toHaveBeenCalledWith('moons', 'planets');
+    expect(d.save).not.toHaveBeenCalled();
+    expect(opened()).toBe('planets/io.txt');
+  });
+
+  it('saves first when the new name makes it a notebook, or refuses', async () => {
+    const saved = textDoc('a.txt', true);
+    await setupText('a.txt', saved).actions.rename(file('a.txt'), 'a.ipynb');
+    expect(saved.save).toHaveBeenCalled();
+    const failed = textDoc('a.txt', true, false);
+    const { actions, fake } = setupText('a.txt', failed);
+    await expect(actions.rename(file('a.txt'), 'a.ipynb')).rejects.toThrow('couldn’t be saved');
+    expect(fake.rename).not.toHaveBeenCalled();
+  });
+
+  it('saves before a duplicate', async () => {
+    const d = textDoc('a.txt', true);
+    await setupText('a.txt', d).actions.duplicate(file('a.txt'));
+    expect(d.save).toHaveBeenCalled();
+    const failed = textDoc('a.txt', true, false);
+    const { actions, fake } = setupText('a.txt', failed);
+    await expect(actions.duplicate(file('a.txt'))).rejects.toThrow('couldn’t be saved');
+    expect(fake.copy).not.toHaveBeenCalled();
+  });
+
+  it('discards it for a delete, and takes that back when the delete fails', async () => {
+    const d = textDoc('moons/io.txt', true);
+    const { actions, opened } = setupText('moons/io.txt', d);
+    await actions.remove(dir('moons'));
+    expect(d.discard).toHaveBeenCalled();
+    expect(opened()).toBeUndefined();
+    undo.mockClear();
+    const kept = textDoc('a.txt', true);
+    const failing = setupText('a.txt', kept);
+    failing.fake.delete.mockRejectedValueOnce(new Error('no'));
+    await expect(failing.actions.remove(file('a.txt'))).rejects.toThrow('no');
+    expect(undo).toHaveBeenCalled();
+    expect(failing.opened()).toBe('a.txt');
+  });
+});
 
 describe('fileActions', () => {
   it('renames a notebook, adding .ipynb', async () => {

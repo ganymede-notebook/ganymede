@@ -523,6 +523,27 @@ system setting (`theme.ts`), and `src/styles/jupyter.css` overrides some of
 them so the notebook matches the shell. Restyling through those variables
 works; changing Lumino's layout does not, so the notebook scrolls itself.
 
+A text file takes the notebook's place in three pieces, so that the apps'
+own windows can use the first one later:
+
+- [`src/lib/file-editor.ts`](../src/lib/file-editor.ts): a CodeMirror editor
+  with no React and no backend. It takes text and gives text back, keeping
+  line endings, a missing last newline and a byte order mark.
+- [`src/lib/text-document.ts`](../src/lib/text-document.ts): the file over the
+  contents API: load, save with a check of the modification time, conflicts,
+  and a poll while the page shows. It is the browser's counterpart of the
+  apps' `EditorDocument.swift`.
+- [`src/components/TextPane.tsx`](../src/components/TextPane.tsx): puts the two
+  together under a header. `App.tsx` treats the open document as it treats a
+  notebook when saving, renaming, deleting or leaving.
+
+The pane and the editor load on demand. The apps have their own editor
+windows, so there the sidebar and Open as Text go to those instead.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 In the web UI, `useServerUpdate` (`src/lib/update-notice.ts`) checks
 `GET /api/update` on non-machine Ganymede server connections and renders
 `UpdateNotice` (`src/components/UpdateNotice.tsx`) at the foot of the content

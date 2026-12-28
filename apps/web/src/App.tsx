@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type SetStateAction,
 } from 'react';
 import {
@@ -40,6 +41,7 @@ import {
 } from './lib/console-recents';
 import { NotebookPane, type NotebookController } from './components/NotebookPane';
 import { dataKind } from './lib/data-files';
+import type { TextDocument } from './lib/text-document';
 import { ConnectSheet } from './components/ConnectSheet';
 import { UnsavedSheet } from './components/UnsavedSheet';
 import { EmptyState } from './components/EmptyState';
@@ -98,6 +100,8 @@ import {
   titleFor,
   withDir,
   withOpen,
+  withView,
+  isNotebookPath,
   launchMove,
   unheardMoves,
 } from './lib/launch';
@@ -205,6 +209,20 @@ const LazyAgentPanel = lazy(() =>
   import('./components/AgentPanel').then(m => ({ default: m.AgentPanel })),
 );
 
+/** The text editor, with CodeMirror's find and history, loaded at the first text file (#1488). */
+const LazyTextPane = lazy(() =>
+  import('./components/TextPane').then(m => ({ default: m.TextPane })),
+);
+
+/** What leaving, a backend switch and Save see of an open notebook or text file. */
+type OpenDocument = Pick<
+  NotebookController,
+  'path' | 'name' | 'dirty' | 'saveUnconfirmed' | 'save' | 'discard' | 'download'
+>;
+
+const noSubscription = () => () => {};
+const noTextState = () => undefined;
+
 function emptyAgentSnapshot(settings: AgentSettings): AgentSnapshot {
   const providerName = providerInfo(settings.provider).name;
   const model = settings.model.trim();
@@ -241,7 +259,7 @@ type PendingStart = { kind: 'try' } | { kind: 'open'; file: File };
  * Races saving `open` against `SERVER_TIMEOUT_MS` so switching away can either
  * finish cleanly or hand the choice back (#792, #808).
  */
-async function saveWithTimeout(open: NotebookController): Promise<boolean | 'late'> {
+async function saveWithTimeout(open: OpenDocument): Promise<boolean | 'late'> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<'late'>(resolve => {
     timer = setTimeout(() => resolve('late'), SERVER_TIMEOUT_MS);
@@ -358,6 +376,17 @@ export function App() {
   const [openPath, setOpenPathState] = useState<string>();
   const openPathRef = useRef(openPath);
   openPathRef.current = openPath;
+  /** The data file asked for as text (Open as Text, `?view=text`), not as data. */
+  const [textOf, setTextOf] = useState(() => (launch.asText ? launch.open : undefined));
+  const textOfRef = useRef(textOf);
+  textOfRef.current = textOf;
+  /** The open text file's document, while its pane shows (#1488). */
+  const [textDoc, setTextDoc] = useState<TextDocument>();
+  const textDocRef = useRef<TextDocument>(undefined);
+  const onTextDocument = useCallback((doc: TextDocument | undefined) => {
+    textDocRef.current = doc;
+    setTextDoc(doc);
+  }, []);
   /**
    * The DuckDB console (#679) shows in the page where a notebook would, in
    * this folder. It has no path: the app's state says no notebook is open,
@@ -424,6 +453,14 @@ export function App() {
         stored?: boolean;
       } = {},
     ) => {
+      // An open text file keeps its edits at its new path, and a data file
+      // shown as text stays text there.
+      const open = openPathRef.current;
+      if (to !== null && open && within(open, from) && textDocRef.current) {
+        const moved = to + open.slice(from.length);
+        textDocRef.current.relocate(moved);
+        setTextOf(dataKind(moved) ? moved : undefined);
+      }
       // The view chosen for a notebook goes with it.
       if (b) {
         const scope = recentsKey(b.config);
@@ -465,6 +502,7 @@ export function App() {
         closeTry.current++;
         setBlockedClose(undefined);
         controllerRef.current?.discard();
+        textDocRef.current?.discard();
         setOpenPath(undefined);
       }
       followFolder(event.name, null, { unlinked: true });
@@ -650,7 +688,7 @@ export function App() {
    * with Keep Editing, Download a Copy, or Switch Without Saving.
    */
   const [blockedClose, setBlockedClose] = useState<{
-    controller: NotebookController;
+    controller: OpenDocument;
     why?: string;
     proceed: () => boolean | Promise<boolean> | void;
   }>();
@@ -665,7 +703,7 @@ export function App() {
   const guardClose = useCallback(
     async (proceed: () => boolean | Promise<boolean> | void): Promise<boolean> => {
       const attempt = ++closeTry.current;
-      const open = controllerRef.current;
+      const open: OpenDocument | undefined = textDocRef.current ?? controllerRef.current;
       if (open && open.path === openPathRef.current && (open.dirty || open.saveUnconfirmed)) {
         const saved = await saveWithTimeout(open);
         if (closeTry.current !== attempt) return false;
@@ -683,27 +721,52 @@ export function App() {
     [],
   );
   /**
-   * Opens a notebook or data file: in the page after saving any dirty open
-   * notebook (#808), or in a tab of its own from a console tab (#729).
+   * Opens a notebook, data file or text file (#1488; `asText` for a data file
+   * in the editor): in the page after saving any unsaved edits (#808), or in a
+   * tab of its own from a console tab (#729).
    */
   const openNotebook = useCallback(
-    async (path: string): Promise<boolean> => {
+    async (path: string, asText = false): Promise<boolean> => {
       if (consoleTab) {
         openTab({ path });
         return true;
       }
-      if (path === openPathRef.current && duckFolderRef.current === undefined) return true;
+      const text = asText && !!dataKind(path);
+      const sameView = !dataKind(path) || (textOfRef.current === path) === text;
+      if (path === openPathRef.current && duckFolderRef.current === undefined && sameView) {
+        return true;
+      }
       const currentBackend = backendRef.current;
       return guardClose(() => {
         if (backendRef.current !== currentBackend) return false;
+        setTextOf(text ? path : undefined);
         setOpenPath(path);
         return true;
       });
     },
     [consoleTab, guardClose, setOpenPath],
   );
+  /** A text file, or a data file asked for as text: the editor's (#1488). */
+  const textShown =
+    !!openPath && !isNotebookPath(openPath) && (!dataKind(openPath) || textOf === openPath);
+  // The editor's pane is keyed by a number, not the path, so a rename or move
+  // keeps it and its unsaved edits.
+  const textKey = useRef({ path: '', n: 0 });
+  if (!textShown) textKey.current.path = '';
+  else if (textKey.current.path !== openPath) {
+    if (textDocRef.current?.path !== openPath) textKey.current.n++;
+    textKey.current.path = openPath;
+  }
+  const textState = useSyncExternalStore(
+    textDoc?.subscribe ?? noSubscription,
+    textDoc?.snapshot ?? noTextState,
+    noTextState,
+  );
+  const shownText = textState && textState.path === openPath ? textState : undefined;
   const paneKey =
-    backend && openPath && !dataKind(openPath) ? `${backend.config.kind}:${openPath}` : undefined;
+    backend && openPath && isNotebookPath(openPath)
+      ? `${backend.config.kind}:${openPath}`
+      : undefined;
   const [failedPane, setFailedPane] = useState<string>();
   const openFailed = !!paneKey && failedPane === paneKey;
   const onLoadError = useCallback(
@@ -887,6 +950,8 @@ export function App() {
     setWaiting(false);
     setError(undefined);
     setOpenPath(undefined);
+    // A launch's `view=text` waits with its file.
+    if (!pendingOpen.current) setTextOf(undefined);
     // A console is of the server it started on: its folder is that one's.
     setDuckFolder(undefined);
     const attempt = () => {
@@ -1217,11 +1282,12 @@ export function App() {
   useEffect(() => {
     document.title = titleFor(openPath, machineName);
     if (!openPath && pendingOpen.current) return;
-    const search = withDir(withOpen(window.location.search, openPath), folder);
+    const asText = textShown && !!dataKind(openPath);
+    const search = withDir(withView(withOpen(window.location.search, openPath), asText), folder);
     if (search !== window.location.search) {
       history.replaceState(null, '', window.location.pathname + search);
     }
-  }, [openPath, folder, machineName]);
+  }, [openPath, folder, machineName, textShown]);
 
   // The Mac app's window: its title bar's edited dot and proxy icon, and
   // its Save, close and quit prompts.
@@ -1237,12 +1303,10 @@ export function App() {
     pendingStart.current = undefined;
     if (config && !sameBackend(c, config)) {
       pendingOpen.current = undefined;
+      setTextOf(undefined);
       setSidebarRoot('');
-      history.replaceState(
-        null,
-        '',
-        window.location.pathname + withDir(withOpen(window.location.search, undefined), ''),
-      );
+      const search = withView(withOpen(window.location.search, undefined), false);
+      history.replaceState(null, '', window.location.pathname + withDir(search, ''));
     }
     setConfig({ ...c });
   };
@@ -1257,7 +1321,7 @@ export function App() {
    */
   const [blockedSwitch, setBlockedSwitch] = useState<{
     config: BackendConfig;
-    controller: NotebookController;
+    controller: OpenDocument;
     why?: string;
   }>();
   /**
@@ -1268,7 +1332,7 @@ export function App() {
    */
   const connectFromSheet = async (c: BackendConfig) => {
     const attempt = ++switchTry.current;
-    const open = controllerRef.current;
+    const open: OpenDocument | undefined = textDocRef.current ?? controllerRef.current;
     // The controller outlives its pane: a data file or console opened since has none.
     if (open && open.path === openPath && (open.dirty || open.saveUnconfirmed)) {
       setSavingForSwitch(true);
@@ -1368,6 +1432,7 @@ export function App() {
         closeTry.current++;
         setBlockedClose(undefined);
         c?.discard();
+        textDocRef.current?.discard();
         setOpenPath(undefined);
         return true;
       case 'close-notebook': {
@@ -1700,6 +1765,14 @@ export function App() {
         openConnect();
         return true;
     }
+    const doc = textDocRef.current;
+    if (doc && doc.path === openPath) {
+      if (id === 'save') return doc.save();
+      if (id === 'download') {
+        doc.download();
+        return true;
+      }
+    }
     if (!c) return false;
     switch (id) {
       case 'save':
@@ -1794,7 +1867,7 @@ export function App() {
     () =>
       exposeHooks({
         save: async () => {
-          const c = controllerRef.current;
+          const c: OpenDocument | undefined = textDocRef.current ?? controllerRef.current;
           return (!c?.dirty && !c?.saveUnconfirmed) || (await c.save());
         },
         command: (id, arg, before) => runCommand.current(id, arg, before),
@@ -1829,7 +1902,8 @@ export function App() {
   // from, whatever it mounts (#855).
   const editsFiles = canOpenFiles() && !!backend && isAppOrMountedServer(backend.config);
 
-  const dirty = !!openPath && controller?.path === openPath && controller.dirty;
+  const dirty =
+    !!shownText?.dirty || (!!openPath && controller?.path === openPath && controller.dirty);
   useEffect(() => postDocument({ path: openPath ?? null, dirty }), [openPath, dirty]);
 
   // Everything the app's toolbar and menus show (#205), and its Running
@@ -1944,7 +2018,8 @@ export function App() {
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const agentViewing = (showInspector && inspectorTab === 'agent') || appAgent;
-  const agentNotebookPath = openPath && !dataKind(openPath) && !openFailed ? openPath : undefined;
+  const agentNotebookPath =
+    openPath && isNotebookPath(openPath) && !openFailed ? openPath : undefined;
   const [loadedAgentKey, setLoadedAgentKey] = useState<string>();
   // The key is looked up here, not in render: opening the agent may mint and
   // store one (#1226). A rename moves the entry first, here or in another page
@@ -2279,6 +2354,7 @@ export function App() {
   // key handler below needs no more dependencies.
   const paletteContext = (): PaletteContext => ({
     path: shown?.path,
+    file: shownText?.loaded ? { readOnly: shownText.readOnly } : undefined,
     folder: effectiveFolder,
     kernels: Object.values(specs?.kernelspecs ?? {}).flatMap(k =>
       k ? [{ name: k.name, displayName: k.display_name, device: offersDevice(k) }] : [],
@@ -2373,8 +2449,12 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (matches(e, 'save')) {
+        const doc = textDocRef.current;
+        // The text editor saves on its own key and has said so.
+        if (doc && doc.path === openPathRef.current) {
+          if (!e.defaultPrevented) doc.save().catch(console.error);
+        } else void controller?.save();
         e.preventDefault();
-        void controller?.save();
       } else if (matches(e, 'command-palette')) {
         e.preventDefault();
         // Not over another sheet: its Esc would close it, not the palette.
@@ -2470,15 +2550,13 @@ export function App() {
               void openNotebook(path);
               afterPick();
             }}
-            onOpenFile={
-              editsFiles
-                ? path => {
-                    setReference(undefined);
-                    openFile(path);
-                    afterPick();
-                  }
-                : undefined
-            }
+            onOpenFile={path => {
+              setReference(undefined);
+              // The app's own editor where there is one, else the page's (#1488).
+              if (editsFiles) openFile(path);
+              else openNotebook(path).catch(console.error);
+              afterPick();
+            }}
             // Closes once the notebook opens, so a failure leaves the sidebar up.
             onNew={dir => void newNotebook(dir).then(opened => opened && afterPick())}
             onDirChange={setFolder}
@@ -2505,6 +2583,7 @@ export function App() {
                 sessions: backend.services.sessions,
                 openPath,
                 controller,
+                document: textDoc,
                 setOpenPath,
                 // The person may be on another server by the time it is done.
                 onMoved: (from, to) => followFolder(from, to, { on: backend }),
@@ -2557,13 +2636,32 @@ export function App() {
             className={`content${drop.active ? ' drop-active' : ''}${showInspector ? ' with-inspector' : ''}${reference && !native ? ' reference-open' : ''}`}
             {...drop.handlers}
           >
-            {backend && openPath && dataKind(openPath) ? (
+            {backend && openPath && textShown ? (
+              <Suspense fallback={<p className="pane-message subtle">Loading…</p>}>
+                <LazyTextPane
+                  key={`${backend.config.kind}:text:${textKey.current.n}`}
+                  backend={backend}
+                  path={openPath}
+                  onDocument={onTextDocument}
+                  onShowData={
+                    dataKind(openPath)
+                      ? () => openNotebook(openPath).catch(console.error)
+                      : undefined
+                  }
+                />
+              </Suspense>
+            ) : backend && openPath && dataKind(openPath) ? (
               // CSV, TSV, JSON and Parquet files show their data (#671).
               <DataPane
                 key={`${backend.config.kind}:${openPath}`}
                 backend={backend}
                 path={openPath}
-                onOpenAsText={editsFiles ? () => openFile(openPath) : undefined}
+                onOpenAsText={
+                  editsFiles
+                    ? () => openFile(openPath)
+                    : () => openNotebook(openPath, true).catch(console.error)
+                }
+                opensLargeText={editsFiles}
                 onOpenNotebook={setOpenPath}
               />
             ) : backend && duckFolder !== undefined && duck ? (
@@ -2761,8 +2859,11 @@ export function App() {
               !native &&
                 backend?.config.kind === 'browser' &&
                 openPath &&
-                controller?.path === openPath && (
-                  <StorageNotice key={openPath} onDownload={() => controller.download()} />
+                (shownText?.loaded ? textDoc : controller?.path === openPath && controller) && (
+                  <StorageNotice
+                    key={openPath}
+                    onDownload={() => (shownText ? textDoc : controller)?.download()}
+                  />
                 )
             }
             {
