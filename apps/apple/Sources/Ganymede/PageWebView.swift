@@ -69,7 +69,7 @@ final class PageWebView: WKWebView {
     /// is looking at. The iPhone's page is off screen while it waits in the
     /// transparent `WebViewStore.parking` behind the folder list.
     var takesPresses: Bool {
-        isSelectedTab && !Self.isOffScreen(self) && !isUnderSheet
+        true // PROBE (#1273): no guards, never merged
     }
 
     /// Whether the screen that holds the web view presents another. A page
