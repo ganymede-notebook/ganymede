@@ -19,7 +19,6 @@ them:
   The tall output test compares two boxes read one after the other, and
   retries.
 
-One spec is less steady there: the in-page kernel's New Notebook from File
-(`page-kernels.spec.ts`) failed its first try in both complete local runs,
-once because DuckDB's worker didn't load, and passed on the retry. It passes
-alone. The cause is open in #1405.
+A third spec, `page-kernels.spec.ts`, failed its first try in both complete
+local runs, but not because of the port: it loaded DuckDB from a CDN that
+refused some requests (#1405, its own note).
