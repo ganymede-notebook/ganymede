@@ -2961,7 +2961,8 @@ async fn run_room(
         },
     };
     let mut watch = path.as_deref().and_then(|p| collab.watch(p));
-    // Held while the room is open; `None` while read-only or not locking.
+    // The room's lock, or its place in waiting for it while read-only;
+    // `None` when writable without the lock.
     let mut lock = None;
     // Whether to try for the lock again on the tick: while read-only, or
     // while another room of this server still holds it.

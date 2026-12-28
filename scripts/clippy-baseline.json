@@ -23,7 +23,6 @@
   },
   "crates/ganymede-cli/src/lab.rs": {
     "disallowed_methods(std::fs::File::create)": 1,
-    "disallowed_methods(std::fs::OpenOptions::truncate)": 1,
     "disallowed_methods(std::thread::sleep)": 1,
     "let_underscore_must_use": 2
   },
@@ -142,7 +141,6 @@
   },
   "crates/ganymede-kernel-host/src/process.rs": {
     "disallowed_methods(std::fs::File::create)": 1,
-    "disallowed_methods(std::fs::OpenOptions::truncate)": 1,
     "disallowed_methods(std::sync::mpsc::channel)": 2,
     "disallowed_methods(std::thread::sleep)": 1,
     "disallowed_methods(tokio::time::sleep)": 1,
@@ -335,7 +333,6 @@
     "let_underscore_must_use": 5
   },
   "crates/ganymede-server/src/room_lock.rs": {
-    "disallowed_methods(std::fs::OpenOptions::truncate)": 2,
     "let_underscore_must_use": 1
   },
   "crates/ganymede-server/src/room_ops.rs": {

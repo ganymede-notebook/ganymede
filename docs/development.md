@@ -32,12 +32,17 @@ It fails when a file has more sites than `scripts/clippy-baseline.json`
 allows, and prints them with what to use instead. When a file has fewer it
 passes with a notice: run it with `--update` and commit the new baseline.
 Until then the file can gain that many sites unnoticed. `--update` never
-raises a count; a moved file, or a use that has to stay, needs `--update
---allow-new` and a reason in the pull request.
+raises a count; a moved file, a use that has to stay, or a new Rust release
+whose clippy finds more sites needs `--update --allow-new` and a reason in
+the pull request.
 
 A sleep that paces a polling loop (`loop`, `while` or `for _ in`) isn't
 counted. A fixed wait that has to stay, such as one that shows nothing
-happens, ends its line with `// allow-sleep: <reason>`.
+happens, ends its line with `// allow-sleep: <reason>`, the reason at least
+10 characters long. `.lock().unwrap()`, `.lock().expect("...")` and
+`.truncate(false)` aren't counted either. Reading a JSON value with
+`v["key"]` is, though only a write panics, because clippy reports both; use
+`.get()`.
 
 An `#[allow]` or `#[expect]` doesn't take a site out of the count, since
 the script forces the lints on. The methods refused are in

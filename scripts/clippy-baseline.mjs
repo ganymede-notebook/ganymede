@@ -1,7 +1,8 @@
 // Clippy lints that today's code already breaks, held to a baseline that can
 // only shrink (#1378): a count above scripts/clippy-baseline.json fails, and
 // one below it is a notice to update the baseline. That is no failure, so two
-// pull requests that lower one count, or a newer clippy, don't turn main red.
+// pull requests that lower one count, or a newer clippy that finds fewer sites,
+// don't turn main red. One that finds more does: --update --allow-new.
 //
 // Linux only: what is compiled, and so what is counted, differs by platform.
 //
@@ -10,7 +11,8 @@
 // What is counted, per file and lint:
 //   disallowed_methods (scripts/clippy-conf/clippy.toml): sleeps in test
 //     code, everything else outside it. A sleep that paces a polling loop
-//     doesn't count, nor one whose line ends in `// allow-sleep: <reason>`
+//     doesn't count, nor one whose line ends in `// allow-sleep: <reason>`,
+//     nor does `.truncate(false)`, which truncates nothing
 //   indexing_slicing, string_slice, unwrap_used, expect_used, panic,
 //     unreachable: non-test code of the crates that parse outside input,
 //     except `.lock().unwrap()` and `.lock().expect("...")`
@@ -49,7 +51,9 @@ const SLEEPS = ['std::thread::sleep', 'tokio::time::sleep'];
 
 // What to do instead. disallowed_methods says it in clippy.toml.
 const HINTS = {
-  indexing_slicing: 'use .get() and handle None: outside input must not panic (#48)',
+  indexing_slicing:
+    'use .get() and handle None: outside input must not panic (#48). On a JSON value only ' +
+    'a write panics, but clippy reports a read too, and .get() reads as well',
   string_slice: 'use str::get() and handle None: a byte offset inside a character panics',
   unwrap_used: 'return the error: outside input must not panic (#48)',
   expect_used: 'return the error: outside input must not panic (#48)',
@@ -105,6 +109,8 @@ export function collect(output) {
       method,
       hint: HINTS[lint] ?? help?.message ?? message.message,
       snippet: snippet(span),
+      // A method's span is its name alone; its arguments follow.
+      call: span.text?.[0]?.text.slice(span.text[0].highlight_start - 1) ?? '',
     });
   }
   return sites;
@@ -115,7 +121,10 @@ const LOCK_EXPECT = /\.lock\(\)\.expect\("(?:[^"\\]|\\.)*",?\)$/;
 
 /** Whether a site counts against the baseline. */
 export function counts(site, isTest) {
-  if (site.lint === 'disallowed_methods') return SLEEPS.includes(site.method) === isTest;
+  if (site.lint === 'disallowed_methods') {
+    if (site.call.startsWith('truncate(false)')) return false;
+    return SLEEPS.includes(site.method) === isTest;
+  }
   if (isTest) return false;
   if (!PANIC_LINTS.includes(site.lint)) return true;
   // A poisoned std Mutex means another thread already panicked.
@@ -245,13 +254,18 @@ export function readRun(run) {
 }
 
 function clippy(root, extra, spawn) {
+  const conf = path.join(root, 'scripts/clippy-conf');
+  // Without it clippy uses its defaults, which refuse no method, and passes.
+  if (!fs.existsSync(path.join(conf, 'clippy.toml'))) {
+    throw new Error('scripts/clippy-conf/clippy.toml is missing: it lists the methods to refuse');
+  }
   const args = ['clippy', '--workspace', ...extra, '--message-format=json', '--'];
   // Not -W: an `#[allow]` in the source would override that.
   args.push(...LINTS.flatMap(lint => ['--force-warn', `clippy::${lint}`]));
   return readRun(
     spawn('cargo', args, {
       cwd: root,
-      env: { ...process.env, CLIPPY_CONF_DIR: path.join(root, 'scripts/clippy-conf') },
+      env: { ...process.env, CLIPPY_CONF_DIR: conf },
       encoding: 'utf8',
       maxBuffer: 1 << 30,
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -263,7 +277,7 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 export function main(argv, { platform = process.platform, spawn = spawnSync, root = ROOT } = {}) {
   const unknown = argv.filter(a => a !== '--update' && a !== '--allow-new');
-  if (unknown.length) {
+  if (unknown.length || (argv.includes('--allow-new') && !argv.includes('--update'))) {
     console.error('usage: clippy-baseline.mjs [--update [--allow-new]]');
     return 2;
   }

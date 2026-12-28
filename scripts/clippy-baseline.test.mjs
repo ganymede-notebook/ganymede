@@ -85,6 +85,7 @@ test('a sleep that paces a poll does not count, a fixed wait does', () => {
     "'wait: while busy() {\n    sleep(d);\n}",
     '    while a()\n        && b()\n    {\n        sleep(d);\n    }',
     'timeout(d, async {\n    while busy() {\n        sleep(d).await;\n    }\n})',
+    'while busy() {\n// A comment at the margin.\n    sleep(d);\n}',
     'sleep(d); // allow-sleep: shows that nothing happens',
   ]) {
     assert.equal(at(source), true, source);
@@ -96,6 +97,7 @@ test('a sleep that paces a poll does not count, a fixed wait does', () => {
     'for case in cases {\n    sleep(d);\n}',
     'for _ in 0..3 {\n    spawn(async move {\n        sleep(d).await;\n    });\n}',
     'for _ in 0..3 {\n    spawn(move || {\n        sleep(d);\n    });\n}',
+    'while busy() {\n    fn a() {\n        sleep(d);\n    }\n}',
     'if a()\n    && b()\n{\n    sleep(d);\n}',
     'sleep(d); // allow-sleep:',
     'sleep(d); // allow-sleep: too short',
@@ -137,10 +139,32 @@ test('.lock().unwrap() does not count, however it is wrapped', () => {
 test('.lock().expect("...") does not count, a later expect does', () => {
   const expect = source => diagnostic('expect_used', server, source);
   assert.deepEqual(counted([expect('a\n.lock()\n.expect("say \\"why\\"")')]), {});
+  assert.deepEqual(counted([expect('a.lock().expect(\n    "a long message",\n)')]), {});
   assert.deepEqual(counted([expect('a.lock().expect("a").take().expect("b")')]), {
     [server]: { expect_used: 1 },
   });
   assert.deepEqual(counted([expect('a.read().expect("a")')]), { [server]: { expect_used: 1 } });
+});
+
+test('an open that truncates counts, .truncate(false) does not', () => {
+  const open = source =>
+    diagnostic('disallowed_methods', server, source, { method: 'std::fs::OpenOptions::truncate' });
+  assert.deepEqual(counted([open('truncate(false)')]), {});
+  assert.deepEqual(counted([open('truncate(true)')]), {
+    [server]: { 'disallowed_methods(std::fs::OpenOptions::truncate)': 1 },
+  });
+});
+
+test('the site is the primary span, and the hint the note that names an issue', () => {
+  const line = JSON.parse(
+    diagnostic('disallowed_methods', server, 'write(p)', { method: 'std::fs::write' })
+  );
+  const { spans, children } = line.message;
+  spans.unshift({ ...spans[0], file_name: 'crates/ganymede-server/src/b.rs', is_primary: false });
+  children.unshift({ level: 'note', message: 'requested on the command line' });
+  const [site] = collect(JSON.stringify(line)).values();
+  assert.equal(site.file, server);
+  assert.equal(site.hint, 'use the helper (#74)');
 });
 
 test('unreachable counts in the parsing crates', () => {
@@ -247,7 +271,8 @@ test('--update raises a count only with --allow-new', () => {
 function root(t, baseline) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clippy-baseline-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.mkdirSync(path.join(dir, 'scripts/clippy-conf'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'scripts/clippy-conf/clippy.toml'), '');
   const file = path.join(dir, 'scripts/clippy-baseline.json');
   fs.writeFileSync(file, JSON.stringify(baseline));
   return { dir, file };
@@ -266,6 +291,16 @@ test('a failed build never writes or passes', t => {
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), baseline);
   assert.throws(() => readRun({ status: null, signal: 'SIGKILL', stdout: '' }), /SIGKILL/);
   assert.throws(() => readRun({ error: new Error('no cargo') }), /no cargo/);
+});
+
+test('fails without the list of methods to refuse', t => {
+  const { dir } = root(t, {});
+  fs.rmSync(path.join(dir, 'scripts/clippy-conf/clippy.toml'));
+  const spawn = () => ({ status: 0, stdout: output() });
+  assert.throws(
+    () => main([], { platform: 'linux', root: dir, spawn }),
+    /clippy-conf\/clippy\.toml is missing/
+  );
 });
 
 test('refuses to run off Linux, before running cargo', t => {
@@ -313,8 +348,10 @@ test('run as a script, its exit status fails CI', { skip: process.platform !== '
   fs.writeFileSync(file, JSON.stringify({ [server]: { unwrap_used: 1 } }));
   assert.equal(run(cat).status, 0);
   // It runs clippy in the root, with the methods to refuse, and reads the source there.
-  assert.equal(run(`[ "$PWD" = '${fs.realpathSync(dir)}' ] || exit 9; ${cat}`).status, 0);
-  assert.equal(run(`[ -n "$CLIPPY_CONF_DIR" ] || exit 9; ${cat}`).status, 0);
+  const real = fs.realpathSync(dir);
+  assert.equal(run(`[ "$PWD" = '${real}' ] || exit 9; ${cat}`).status, 0);
+  const conf = `${real}/scripts/clippy-conf`;
+  assert.equal(run(`[ "$CLIPPY_CONF_DIR" = '${conf}' ] || exit 9; ${cat}`).status, 0);
   const failed = run('exit 101');
   assert.equal(failed.status, 2);
   assert.match(failed.stderr, /cargo clippy failed/);
@@ -347,4 +384,5 @@ test('main reads the source, and writes the baseline only with --update', t => {
   });
   assert.equal(run(), 0);
   assert.equal(run('--oops'), 2);
+  assert.equal(run('--allow-new'), 2);
 });
