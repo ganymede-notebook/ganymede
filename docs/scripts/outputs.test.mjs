@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createMarkdownRenderer } from "vitepress";
 import config from "../.vitepress/config.mts";
 import { outputsPlugin, pageWithOutputs } from "../.vitepress/outputs.ts";
 
@@ -29,6 +30,13 @@ test("the site's config runs the plugin, before VitePress reads the page", () =>
   const plugin = config.vite.plugins.find((p) => p.name === "ganymede:outputs");
   assert.equal(plugin?.enforce, "pre");
   assert.match(plugin.transform.call({ addWatchFile() {} }, readFileSync(page, "utf8"), page), /<caption>Crossings<\/caption>/);
+});
+
+// Tested in math.test.mjs. Here, as only one test file may load the config: it
+// writes images as it loads, and the files run at the same time.
+test("the site's config draws math in Markdown", async () => {
+  const md = await createMarkdownRenderer(docs, config.markdown);
+  assert.match(md.render("$x$", { path: page, relativePath: "python-client.md", cleanUrls: true }), /<math /);
 });
 
 test("an image output is refused, as nothing would write its file", () => {

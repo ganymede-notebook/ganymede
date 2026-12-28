@@ -1,16 +1,16 @@
 // Math in Markdown (docs/.vitepress/math.ts), through VitePress's own
-// renderer with the site's config, so it also shows the config adds it.
+// renderer. outputs.test.mjs shows that the site's config adds it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import postcss from "postcss";
 import { createMarkdownRenderer } from "vitepress";
-import config from "../.vitepress/config.mts";
+import { math } from "../.vitepress/math.ts";
 import { render } from "./fetch-examples.mjs";
 
 const docs = fileURLToPath(new URL("..", import.meta.url));
-const md = await createMarkdownRenderer(docs, config.markdown);
+const md = await createMarkdownRenderer(docs, { config: math });
 const html = (source, page = "p.md") => md.render(source, { path: `${docs}/${page}`, relativePath: page, cleanUrls: true });
 
 /** The TeX each formula was drawn from. */
@@ -32,6 +32,21 @@ test("Markdown leaves the TeX alone", () => {
   const page = html(`${formulas.map((f) => `$${f}$`).join(" and ")}\n\n| one |\n|---|\n| $t$ |`);
   assert.deepEqual(drawn(page), [...formulas, "t"]);
   assert.doesNotMatch(page, /<em>|<code|<a |class="c"/);
+});
+
+test("a formula that ends its block keeps its last braces", () => {
+  for (const source of ["Let $x_{i}$", "- item $x_{i}$", "# H $x_{i}$", "| a |\n|---|\n| $x_{i}$ |", "text $$x_{i}$$", "$$x_{i}$$"]) {
+    assert.deepEqual(drawn(html(source)), ["x_{i}"], source);
+  }
+});
+
+test("a dollar sign in braces or escaped is part of the TeX", () => {
+  assert.deepEqual(drawn(html("$\\text{a$x$}$ and $\\text{for $n$, all}$")), ["\\text{a$x$}", "\\text{for $n$, all}"]);
+  assert.deepEqual(drawn(html("$$a\\$$$ x")), ["a\\$"]);
+});
+
+test("an image's description keeps its dollar signs", () => {
+  assert.match(html("![in $JUPYTER_PATH, then ($a) and $$b$$](https://x.io/i.png)"), /alt="in \$JUPYTER_PATH, then \(\$a\) and \$\$b\$\$"/);
 });
 
 test("display math on its own lines is one formula, whatever its lines look like", () => {
@@ -58,12 +73,22 @@ test("code, links, HTML, escapes and prices are not math", () => {
     "\\$5 and \\$6",
     "$5 and $10, $5-$10, or $ a $",
     "$$a$ b",
+    "$ a$ x",
+    "$a$$ b$",
+    "Text\n    $$a",
+    "Rated $$$ or $$ here, $$$x$$$",
+    "It costs $5, set `$PRICE` to change it, or ``$ `X``.",
+    "Pay $5 <b title=\"$a\">t</b> or <b title='$a' x=$b>t</b>",
+    "Pay $5 at [shop](http://x.io/$a) or <http://x.io/$a>",
+    "- $$a\n- b$$",
     "$a\n\nb$",
     "$$a\n\nb$$",
     "- $$a\n\nb$$",
   ]) {
     assert.doesNotMatch(html(source), /<math/, source);
   }
+  assert.match(html("Pay $5 at [shop](http://x.io/$a)."), /<a href="http:\/\/x\.io\/\$a"/);
+  assert.equal(html("[a $$b](x.md) c").match(/\$\$/g).length, 1);
   assert.match(html("$$a$ b"), /<p>\$\$a\$ b<\/p>/);
   assert.deepEqual(drawn(html("It costs $5, and $c$ [is $d$](x.md).")), ["c", "d"]);
 });
@@ -73,7 +98,7 @@ test("the development log stays as written", () => {
 });
 
 test("TeX that KaTeX can't read fails", () => {
-  assert.throws(() => html("$\\frac{1$"), /KaTeX parse error/);
+  assert.throws(() => html("$\\nope$"), /KaTeX parse error/);
   assert.throws(() => html("$$\n\\nope\n$$"), /KaTeX parse error/);
 });
 
