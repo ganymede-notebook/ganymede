@@ -26,7 +26,7 @@ Things that are easy to get wrong:
 - cdp-kernel doesn't tell one window what another changed, so a window's live
   state can be older than the file's. A write takes only the widgets that
   changed here since the last one (or that the first restore found different
-  from the file) and leaves the file's entry for the rest.
+  from the file, or that changed while it ran) and leaves the file's entry for the rest.
 - A restart keeps the kernel's manager and marks every comm dead, which
   empties the live state. The pending write goes in `disconnect()`, before
   that.

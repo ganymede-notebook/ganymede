@@ -116,6 +116,12 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
   private unanswered?: boolean;
   /** The first restore has ended, well or not: from then on, changes count. */
   private restoredOnce?: boolean;
+  /**
+   * The kernel's widgets were compared with the file's (`compareWith`). Once:
+   * a later restore may leave the models this page has as they were, older
+   * than the file, and those it brings up to date say that they changed.
+   */
+  private compared?: boolean;
   /** Models the kernel closed: their saved state isn't kept. */
   readonly closed = new Set<string>();
   /**
@@ -145,6 +151,7 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
 
   /** Marks what the kernel holds and the file doesn't, or has otherwise. */
   private compareWith(saved: SavedState | undefined): void {
+    this.compared = true;
     for (const [id, entry] of Object.entries(liveState(this).state)) {
       const before = saved?.state[id] as ReadonlyPartialJSONValue | undefined;
       if (before === undefined || !JSONExt.deepEqual(before, entry)) this.newer.add(id);
@@ -176,6 +183,8 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
       model => {
         model.on('change', () => {
           if (this.restoredOnce) this.changed(model_id);
+          // Not written by itself, but newer than the file.
+          else this.newer.add(model_id);
         });
         model.once('comm:close', () => {
           this.closed.add(model_id);
@@ -206,7 +215,7 @@ class NotebookKernelWidgetManager extends KernelWidgetManager {
       await this._loadFromKernel();
       const state = this.saved();
       // Not an edit by itself, but the next write takes it along.
-      if (!this.restoredOnce) this.compareWith(state);
+      if (!this.compared) this.compareWith(state);
       if (state) {
         this.unanswered = false;
         try {

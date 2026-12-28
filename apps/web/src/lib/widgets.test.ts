@@ -35,6 +35,7 @@ interface FakeManager {
   dispose: ReturnType<typeof vi.fn>;
   register_model(id: string, model: Promise<FakeModel>): void;
   handle_comm_open(model: { comm_id: string }): Promise<unknown>;
+  set_state(state: unknown): Promise<void>;
   restoreWidgets(): Promise<void>;
   /** What a restart does; this fake drops its live state. */
   disconnect(): void;
@@ -748,6 +749,59 @@ describe('writing the widget state', () => {
     await restored();
     widgets.saveState(model);
     expect(metadata(model)).toEqual(state({ a: { state: { value: 2 } } }));
+  });
+
+  it('keeps another window’s value after a restore that matched the file', async () => {
+    const { model, widgets } = await setup({ saved: state({ a: { state: { value: 1 } } }) });
+    addOutput(model, 'a');
+    fakes.managers[0]!.state = state({ a: { state: { value: 1 } } });
+    await restored();
+    const theirs = state({ a: { state: { value: 2 } } });
+    model.setMetadata('widgets', { [STATE_KEY]: theirs });
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(theirs);
+    // Nor after a reconnect that brought nothing new.
+    const again = fakes.managers[0]!.restoreWidgets();
+    fakes.managers[0]!.finishLoad();
+    await again;
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(theirs);
+  });
+
+  it('keeps a change made while the first restore loads the saved widgets', async () => {
+    const { model, widgets } = await setup({ saved: state({ a: { state: { value: 1 } } }) });
+    addOutput(model, 'a');
+    const manager = fakes.managers[0]!;
+    const widget = fakes.model();
+    manager.state = state({ a: { state: { value: 1 } } });
+    manager.register_model('a', Promise.resolve(widget));
+    let answer = () => {};
+    manager.set_state = () => new Promise<void>(resolve => (answer = resolve));
+    await restored(manager);
+    manager.state = state({ a: { state: { value: 2 } } });
+    widget.emit('change');
+    answer();
+    await tick();
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(state({ a: { state: { value: 2 } } }));
+  });
+
+  it('takes the kernel’s newer value also when the first restore failed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { model, widgets } = await setup({ saved: state({ a: { state: { value: 1 } } }) });
+    addOutput(model, 'a');
+    const manager = fakes.managers[0]!;
+    // Loaded, and then the kernel went.
+    manager.register_model('a', Promise.resolve(fakes.model()));
+    manager.failLoad(new Error('kernel gone'));
+    await tick();
+    manager.state = state({ a: { state: { value: 2 } } });
+    const again = manager.restoreWidgets();
+    manager.finishLoad();
+    await again;
+    widgets.saveState(model);
+    expect(metadata(model)).toEqual(state({ a: { state: { value: 2 } } }));
+    error.mockRestore();
   });
 
   it('keeps what another window wrote for a widget unchanged here', async () => {

@@ -197,6 +197,10 @@ test('a second window’s newer value isn’t replaced by the first’s older on
   writeFileSync(join(ROOT_DIR, FILE), notebook([cell(), { ...cell(), id: 'w2', source: other }]));
   await makeWidget(page);
   await expect.poll(savedCount).toBe(1);
+  // Its widget now comes from the restore, and equals the file's.
+  await page.reload();
+  await openNotebook(page, FILE);
+  await expect(button(page, 1)).toBeVisible({ timeout: 60_000 });
 
   const window2 = await context.newPage();
   await openWithToken(window2);
