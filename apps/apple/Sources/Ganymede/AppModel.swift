@@ -150,6 +150,10 @@ final class AppModel {
     /// Why that setting couldn't be read or written, shown in Settings ›
     /// General under Background Server.
     var kernelProviderError: String? { kernelProviderSettings.error }
+    /// The in-app kernels the background server refused because
+    /// `[kernel_providers] reserve` keeps their names for another program,
+    /// shown in Settings › General under Background Server (ganymede#1305).
+    var reservedKernelNames: [String] { kernelProviders.reservedKernelNames }
     /// Error saving `[tailscale] allow` to `ganymede.toml`, shown in Settings › Tailnet.
     private(set) var tailnetConfigError: String?
     /// What agents outside the app may do through the server's `/mcp`
@@ -780,9 +784,9 @@ final class AppModel {
 
     /// Re-reads the background LaunchAgent status after Settings toggles,
     /// helper notifications, or app activation (#954, #1092): updates routing
-    /// status, refreshes This Mac checks and the background mount, and restarts
-    /// the embedded server if embedded tailnet sharing needs to be torn down or
-    /// restored.
+    /// status, refreshes This Mac checks and the background mount, registers
+    /// again the kernels refused as reserved, and restarts the embedded server
+    /// if embedded tailnet sharing needs to be torn down or restored.
     func backgroundServerStatusChanged() {
         let previous = backgroundServerStatus
         backgroundServerStatus = backgroundServerService.status
@@ -794,6 +798,7 @@ final class AppModel {
         // setting (the menu bar helper turned it on, or it was just approved).
         kernelProviderSettings.serverStatusChanged(updated)
         refreshThisMac()
+        kernelProviders.retryReserved()
         syncMachines(refreshTrust: false)
         if BackgroundServerRouting.shouldRestartEmbeddedForTailnetTransition(
             from: previous,

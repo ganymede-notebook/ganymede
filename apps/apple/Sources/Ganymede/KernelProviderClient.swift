@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import Observation
 import Security
 
 // MARK: - Code Requirement & Reservation Config (#941, ganymede#986)
@@ -63,6 +64,19 @@ enum KernelProviderReservation {
     static func opensSocket(_ config: [String: Any]) -> Bool {
         let table = config["kernel_providers"] as? [String: Any]
         return GanymedeConfig.boolValue(table?["enabled"]) == true && config["token"] as? String != ""
+    }
+
+    /// What Settings says under Background Server when `reserve` keeps the
+    /// in-app kernels `names` from this build (ganymede#1305). A server reads
+    /// `reserve` only as it starts, and a signed app writes its own entry
+    /// where there is none.
+    static func refusedMessage(_ names: [String]) -> String {
+        let one = names.count == 1
+        return "The background server refused the in-app \(one ? "kernel" : "kernels") "
+            + "\(names.joined(separator: " and ")), since reserve under [kernel_providers] "
+            + "in ganymede.toml keeps the \(one ? "name" : "names") for another program. "
+            + "Remove the \(one ? "entry" : "entries") and restart the server "
+            + "(Restart Server in the menu bar)."
     }
 
     /// The patch that adds what kernel providers still need in `config`
@@ -492,24 +506,33 @@ final class KernelProviderClient: KernelSink, @unchecked Sendable {
 
     /// Classifies a server `register` refusal so transient overlap (a prior
     /// socket still draining `unregister` or a second app instance exiting)
-    /// retries with backoff while permanent refusals (a local kernelspec is
-    /// already installed or the name is reserved) stop retrying until token
-    /// rotation (#292).
+    /// retries with backoff while the others (a local kernelspec is already
+    /// installed, or the name is reserved) stop retrying until token rotation
+    /// (#292).
     enum RegisterRefusal: Equatable, Sendable {
         case transientConflict
         case permanent
+        /// `[kernel_providers] reserve` keeps the name for another program
+        /// (ganymede#1305). It stops retries as `.permanent` does.
+        case reserved
     }
 
     static func classifyRegisterError(_ message: String) -> RegisterRefusal {
-        message.localizedCaseInsensitiveContains("already registered")
-            ? .transientConflict
-            : .permanent
+        if message.localizedCaseInsensitiveContains("already registered") {
+            return .transientConflict
+        }
+        // The whole of the server's wording, since a kernelspec's name may
+        // hold "reserved" (`reservation_allows` in kernel_providers.rs).
+        if message.hasPrefix("kernelspec "), message.hasSuffix(" is reserved for another program") {
+            return .reserved
+        }
+        return .permanent
     }
 
     /// Non-nil when this connection closed because the server refused
     /// `register`. `KernelProviderManager` suppresses retries only for
-    /// `.permanent` refusals, while `.transientConflict` retries with backoff
-    /// without affecting sibling provider sockets (#292).
+    /// `.permanent` and `.reserved` refusals, while `.transientConflict`
+    /// retries with backoff without affecting sibling provider sockets (#292).
     var registerRefusal: RegisterRefusal? {
         stateLock.withLock { _registerRefusal }
     }
@@ -811,6 +834,7 @@ final class KernelProviderClient: KernelSink, @unchecked Sendable {
 /// registration refusal on one spec (e.g. a local `python` kernelspec already
 /// installed on the Mac) never affects the others.
 @MainActor
+@Observable
 final class KernelProviderManager {
     struct ConnectionKey: Hashable, Sendable {
         let pid: Int32
@@ -839,6 +863,13 @@ final class KernelProviderManager {
         _ onStateChange: @escaping KernelProviderClient.StateHandler
     ) throws -> KernelProviderClient
 
+    /// A refused `register` that isn't tried again, and the server token it
+    /// was refused under.
+    private struct Refused {
+        let token: String
+        let refusal: KernelProviderClient.RegisterRefusal
+    }
+
     private struct DesiredTarget {
         let server: ThisMacServer
         let spec: [String: Any]
@@ -857,14 +888,16 @@ final class KernelProviderManager {
     private let onDetach: @MainActor (any KernelSink) -> Void
     private let retryDelays: [Duration]
 
-    private var desired: [ConnectionKey: DesiredTarget] = [:]
-    private var connections: [ConnectionKey: Connection] = [:]
-    private var retries: [ConnectionKey: Task<Void, Never>] = [:]
-    private var retryAttempts: [ConnectionKey: Int] = [:]
-    /// Server tokens for which the server explicitly refused `register` for a
-    /// given key, preventing infinite retry loops while keeping sibling specs
-    /// connected (#292). Cleared if the server disappears or rotates its token.
-    private var refusedTokens: [ConnectionKey: String] = [:]
+    @ObservationIgnored private var desired: [ConnectionKey: DesiredTarget] = [:]
+    @ObservationIgnored private var connections: [ConnectionKey: Connection] = [:]
+    @ObservationIgnored private var retries: [ConnectionKey: Task<Void, Never>] = [:]
+    @ObservationIgnored private var retryAttempts: [ConnectionKey: Int] = [:]
+    /// The keys whose `register` the server refused for good, preventing
+    /// infinite retry loops while keeping sibling specs connected (#292).
+    /// Cleared if the server disappears, rotates its token, registers the name
+    /// or says that another program holds it, or if `serverRestarted` hears of
+    /// a restart.
+    private var refusals: [ConnectionKey: Refused] = [:]
 
     /// Default initializer wired to `AppKernels.shared` over real Unix sockets,
     /// opening one provider connection per spec in `providerSpecs`.
@@ -925,6 +958,20 @@ final class KernelProviderManager {
         self.makeClient = makeClient
     }
 
+    /// The kernelspec names the background server refused because
+    /// `[kernel_providers] reserve` keeps them for another program, sorted,
+    /// for Settings (ganymede#1305). A hand-run server's refusals aren't in
+    /// it.
+    var reservedKernelNames: [String] {
+        let names = refusals.compactMap { key, refused -> String? in
+            guard refused.refusal == .reserved,
+                  desired[key]?.server.role?.lowercased() == MenuBarServerDiscovery.backgroundRole
+            else { return nil }
+            return key.specName
+        }
+        return Set(names).sorted()
+    }
+
     /// Active connection keys, for tests and diagnostics.
     var activeKeys: Set<ConnectionKey> { Set(connections.keys) }
 
@@ -959,17 +1006,17 @@ final class KernelProviderManager {
             retries.removeValue(forKey: key)?.cancel()
             retryAttempts[key] = nil
         }
-        for (key, refusedToken) in refusedTokens {
-            if desired[key]?.server.token != refusedToken {
-                refusedTokens.removeValue(forKey: key)
+        for (key, refused) in refusals {
+            if desired[key]?.server.token != refused.token {
+                refusals.removeValue(forKey: key)
             }
         }
 
-        // Connect any verified server+spec not yet active, scheduled, or permanently refused.
+        // Connect any verified server+spec not yet active, scheduled, or refused for good.
         for (key, target) in desired {
             guard connections[key] == nil,
                   retries[key] == nil,
-                  refusedTokens[key] != target.server.token
+                  refusals[key]?.token != target.server.token
             else { continue }
             connect(key: key, target: target)
         }
@@ -980,17 +1027,29 @@ final class KernelProviderManager {
     /// forgotten. A live connection is left alone: the old one ends by itself.
     func serverRestarted(pid: Int32) {
         for (key, target) in desired where key.pid == pid {
-            refusedTokens.removeValue(forKey: key)
+            refusals.removeValue(forKey: key)
             retries.removeValue(forKey: key)?.cancel()
             retryAttempts[key] = nil
             if connections[key] == nil { connect(key: key, target: target) }
         }
     }
 
+    /// Registers again the names that were refused as reserved
+    /// (ganymede#1305). `ganymede restart` keeps the server's pid, token and
+    /// socket, so nothing says that it read a changed `reserve`. Each refusal
+    /// stays until the server gives another answer, so Settings doesn't
+    /// flicker.
+    func retryReserved() {
+        for (key, target) in desired where refusals[key]?.refusal == .reserved {
+            guard connections[key] == nil else { continue }
+            connect(key: key, target: target)
+        }
+    }
+
     /// Cleanly disconnects every active provider socket and cancels retries.
     func disconnectAll(synchronous: Bool = false) {
         desired.removeAll()
-        refusedTokens.removeAll()
+        refusals.removeAll()
         for task in retries.values { task.cancel() }
         retries.removeAll()
         retryAttempts.removeAll()
@@ -1042,15 +1101,22 @@ final class KernelProviderManager {
         switch state {
         case .registered:
             retryAttempts[key] = 0
-            refusedTokens.removeValue(forKey: key)
+            refusals.removeValue(forKey: key)
         case .failed(let message):
             NSLog("Ganymede: kernel provider socket %@ (%@) closed: %@", key.socketPath, key.specName, message)
             connections.removeValue(forKey: key)
             onDetach(conn.client)
-            if conn.client.registerRefusal == .permanent {
-                refusedTokens[key] = conn.token
+            switch conn.client.registerRefusal {
+            case .transientConflict:
+                // The server checks `reserve` first, so it no longer refuses
+                // the name as reserved.
+                refusals.removeValue(forKey: key)
+            case .some(let refusal):
+                refusals[key] = Refused(token: conn.token, refusal: refusal)
                 retryAttempts[key] = nil
                 return
+            case nil:
+                break
             }
             if desired[key] != nil {
                 scheduleRetry(for: key)
@@ -1069,7 +1135,7 @@ final class KernelProviderManager {
     private func teardown(key: ConnectionKey, sendUnregister: Bool) {
         retries.removeValue(forKey: key)?.cancel()
         retryAttempts[key] = nil
-        refusedTokens.removeValue(forKey: key)
+        refusals.removeValue(forKey: key)
         if let conn = connections.removeValue(forKey: key) {
             onDetach(conn.client)
             conn.client.disconnect(sendUnregister: sendUnregister)

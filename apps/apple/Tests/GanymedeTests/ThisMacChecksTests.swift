@@ -1249,8 +1249,8 @@ final class ThisMacChecksTests: XCTestCase {
     }
 
     /// `AppModel` and Settings aren't in the test target: their wiring is read
-    /// from the source (ganymede#1302). What the calls do is tested in
-    /// `KernelProviderSettingsTests`.
+    /// from the source (ganymede#1302, ganymede#1305). What the calls do is
+    /// tested in `KernelProviderSettingsTests` and `KernelProviderClientTests`.
     func testTheAppForwardsToTheKernelProviderSettings() throws {
         func code(_ file: String) throws -> [String] {
             let source = try String(
@@ -1281,6 +1281,7 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertTrue(has(model, [
             "kernelProviderSettings.serverStatusChanged(updated)",
             "refreshThisMac()",
+            "kernelProviders.retryReserved()",
         ]))
         XCTAssertTrue(has(model, [
             "kernelProviderSettings = KernelProviderSettings(",
@@ -1291,7 +1292,14 @@ final class ThisMacChecksTests: XCTestCase {
             "providerRestart: KernelProviderRestart(defaults: UITestHarness.defaults))",
         ]))
 
+        XCTAssertTrue(model.contains(
+            "var reservedKernelNames: [String] { kernelProviders.reservedKernelNames }"))
+
         let settings = try code("SettingsWindow.swift")
+        XCTAssertTrue(has(settings, [
+            "if controller.isEnabled, !model.reservedKernelNames.isEmpty {",
+            "Text(KernelProviderReservation.refusedMessage(model.reservedKernelNames))",
+        ]))
         let prepare = try XCTUnwrap(settings.firstIndex(of: "if $0 { model.prepareBackgroundServer() }"))
         let enable = try XCTUnwrap(settings.firstIndex(of: "controller.setEnabled($0)"))
         XCTAssertLessThan(prepare, enable)

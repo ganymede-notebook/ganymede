@@ -371,6 +371,11 @@ private struct BackgroundServerSettings: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+                if controller.isEnabled, !model.reservedKernelNames.isEmpty {
+                    Text(KernelProviderReservation.refusedMessage(model.reservedKernelNames))
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 // Also under MCP. Not gated on the toggle: a failed restart can
                 // leave the server off.
                 if let error = model.backgroundRestartError {
