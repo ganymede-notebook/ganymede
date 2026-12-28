@@ -190,13 +190,15 @@ const JSON_END = ',:{}[] \t\r\n"';
 /**
  * `"name": value` with a secret name, in JSON or text like it. A value is
  * scanned by hand: a regex for one overflows on a large string. All that is
- * in an object or array value counts.
+ * in an object or array value counts. A name may be written with `\u` escapes.
  */
 function jsonFields(text: string, names: Set<string>): Credential[] {
   const found: Credential[] = [];
   let done = 0;
-  for (const match of text.matchAll(/"([^"\\\n]{1,100})"\s*:\s*/g)) {
-    const name = match[1]!;
+  for (const match of text.matchAll(/"((?:[^"\\\n]|\\u[\da-f]{4}){1,100})"\s*:\s*/gi)) {
+    const name = match[1]!.replace(/\\u(.{4})/g, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
     const from = match.index + match[0].length;
     if (match.index < done || !secretName(name, names)) continue;
     const values: string[] = [];

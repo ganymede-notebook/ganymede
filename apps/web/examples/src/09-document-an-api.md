@@ -6,7 +6,7 @@ how to get a forecast and the alerts for a place in the United States. It
 needs no key, and it allows requests from a web page. Every answer below
 came from the live API. To check the guide, run it again.
 
-It uses [`probe`](https://ganymede-server.com/docs/ganymede-ui/probe.html), which
+It uses [`probe`](https://ganymede-notebook.com/docs/ganymede-ui/probe.html), which
 reads the API's own OpenAPI description. Until the package is on npm, this
 notebook needs the kernel of the Ganymede app.
 

@@ -1460,6 +1460,17 @@ describe('a credential in an answer never shows', () => {
     await expect(api.call('POST /animals', { body })).rejects.toThrow('a secret body field');
   });
 
+  test('nor one whose JSON name is written with escapes', async () => {
+    const body = String.raw`{"pass\u0077ord":"escaped-cross-1"}`;
+    const api = await probe.openApi(spec([{ url: otherBase }]));
+    const before = otherSeen.length;
+    await expect(api.call('POST /animals', { body })).rejects.toThrow('a secret body field');
+    expect(otherSeen).toHaveLength(before);
+    // Sent where it may go, it is hidden.
+    const res = await probe.fetch(`${base}/animals`, { method: 'POST', body });
+    expect(`${both(res)}${res.as('curl')}`).not.toContain('escaped-cross-1');
+  });
+
   test('nor one inside a query object', async () => {
     const api = await probe.openApi(spec([{ url: otherBase }]));
     await expect(
@@ -4641,6 +4652,18 @@ describe('a key that the description names', () => {
     expect(both(res)).toContain('field-value');
   });
 
+  test('is remembered from the client, before any call', async () => {
+    const module = await anew();
+    await module.openApi(keyed(), {
+      base: `${base}?appid=greywolf`,
+      headers: { 'x-key': 'bluewhale' },
+    });
+    const said = both(module.inspect({ a: 'saw bluewhale and greywolf' }, /saw/));
+    expect(said).toContain('saw');
+    expect(said).not.toContain('bluewhale');
+    expect(said).not.toContain('greywolf');
+  });
+
   test('is hidden in call and cases, from the client too', async () => {
     answer();
     const module = await anew();
@@ -5065,6 +5088,24 @@ describe('the names a description adds, and where a call may go', () => {
       () => second.call('GET /r', { query: { token: 'ab12' } }),
     ];
     for (const call of refused) await expect(call()).rejects.toThrow('another origin');
+    expect(otherSeen).toHaveLength(before);
+  });
+
+  test('of another Api are not refused in a form body', async () => {
+    const module = await anew();
+    const form = (names: ReturnType<typeof named>) => {
+      const content = { 'application/x-www-form-urlencoded': {} };
+      return { ...names, paths: { '/r': { post: { requestBody: { content }, responses: {} } } } };
+    };
+    const first = await module.openApi(form(named('X-Key', 'appid')));
+    const second = await module.openApi(form(named('X-Other', 'other')));
+    const res = await second.call('POST /r', { body: { appid: 'ab12' } });
+    expect(otherSeen.at(-1)!.body).toBe('appid=ab12');
+    expect(`${both(res)}${res.as('curl')}`).not.toContain('ab12');
+    const before = otherSeen.length;
+    await expect(first.call('POST /r', { body: { appid: 'ab12' } })).rejects.toThrow(
+      'a secret body field',
+    );
     expect(otherSeen).toHaveLength(before);
   });
 

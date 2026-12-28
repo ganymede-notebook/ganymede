@@ -186,7 +186,7 @@ write `list.length > 0`, not `list.find(...)`. A function that throws fails,
 with its message. A failed test is not an error: the notebook runs to its end.
 
 `check` also publishes the outcome as a
-[named result](https://ganymede-server.com/docs/reference#expected-results),
+[named result](https://ganymede-notebook.com/docs/reference#expected-results),
 here `alerts`. Save what you expect in a file, such as `expected.json`:
 
 ```json
@@ -229,8 +229,8 @@ weather.coverage('alert');
 ```
 
 `coverage` lists the operations, those you called first, with the statuses
-they answered. It counts the calls of `call` and `cases` on that client that
-got an answer.
+they answered. It counts the calls of `call`, `cases` and `form` on that
+client that got an answer.
 
 ## Send it from a form
 
@@ -363,7 +363,7 @@ address and a number under 16 digits don't look like one.
   `token`, such as one for the next page.
 
 Ganymede will give notebooks their own secrets later
-([#1319](https://github.com/tlockney/ganymede/issues/1319)). Until then, type a
+([#1319](https://github.com/ganymede-notebook/ganymede/issues/1319)). Until then, type a
 key into a [form](#send-it-from-a-form), or ask for it when the cell runs:
 
 ```ts no-run
