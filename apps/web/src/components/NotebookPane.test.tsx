@@ -3789,6 +3789,49 @@ describe('NotebookPane', () => {
     return { ...t, marks, reload, language };
   }
 
+  it('closes the language servers’ sockets with the notebook, and opens no more', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { unmount } = await withLanguageServers(NOTEBOOK.metadata);
+    const socket = FakeSocket.of('pyright');
+    await act(async () => socket.start());
+    unmount();
+    await waitFor(() => expect(socket.readyState).toBe(socket.CLOSED));
+    // Past the longest wait before a reconnect.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it('sends a renamed notebook’s next document under its new name', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { fake, latest } = await withLanguageServers(NOTEBOOK.metadata);
+    const socket = FakeSocket.of('pyright');
+    await act(async () => socket.start());
+    const uris = () => socket.of('textDocument/didOpen').map(p => p.textDocument.uri);
+    expect(uris()).toEqual(['file:///root/.virtual_documents/moons/Io.ipynb']);
+    // The new name is free.
+    const get = fake.contents.get.getMockImplementation()! as (path: string) => Promise<unknown>;
+    fake.contents.get.mockImplementation((async (path: string) => {
+      if (path !== 'moons/Io.ipynb' && !fake.contents.rename.mock.calls.length) {
+        throw new Error('Not found');
+      }
+      return get(path);
+    }) as never);
+    await act(async () => void (await latest()!.rename('Europa')));
+    expect(fake.contents.rename).toHaveBeenCalledWith('moons/Io.ipynb', 'moons/Europa.ipynb');
+    act(() => modelOf().cells.get(0).sharedModel.setSource('print(2)'));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(uris().at(-1)).toBe('file:///root/.virtual_documents/moons/Europa.ipynb');
+  });
+
+  it('asks for no language servers with the in-browser backend', async () => {
+    const fetch = vi.fn(async (_: RequestInfo | URL) => new Response('', { status: 404 }));
+    serverSettings = fakeSettings({ fetch: fetch as unknown as typeof globalThis.fetch });
+    const { latest } = setup(undefined, 'moons/Io.ipynb', { kind: 'browser' });
+    await waitFor(() => expect(latest()).toBeDefined());
+    const asked = fetch.mock.calls.map(([input]) => String((input as Request).url ?? input));
+    expect(asked.filter(url => url.includes('lsp/status'))).toEqual([]);
+  });
+
   it('keeps the language servers and their marks over a version from disk', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { marks, reload, language } = await withLanguageServers(NOTEBOOK.metadata);

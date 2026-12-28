@@ -12,9 +12,11 @@ const CASES: [string, string, string][] = [
     'if x:\n    %time\n    !ls\nelse:\n    !w',
     'if x:\n    ...##\n    ...\nelse:\n    0#',
   ],
-  ['a command assigned', 'files = !ls -a', 'files = {}[0]#'],
-  ['a short one assigned', 'files = !ls', 'files = []#'],
-  ['a magic assigned', 'a, b = %who_ls', 'a, b = {}[0]##'],
+  ['a command assigned', 'files = !ls -a', 'files = _0####'],
+  ['a short one assigned', 'files = !ls', 'files = _0#'],
+  ['a magic assigned', 'a, b = %who_ls', 'a, b = _0#####'],
+  ['a command of one character assigned', 'x = !a', 'x = _0'],
+  ['a bare `!` assigned', 'x = !', 'x = 0'],
   ['a timed statement', '%time df = load()', '0;    df = load()'],
   ['a timed value assigned', 'y = %time f(1)', 'y =       f(1)'],
   ['a timed `match` value', '%time match.group()', '0;    match.group()'],
@@ -22,10 +24,10 @@ const CASES: [string, string, string][] = [
   ['help with a wildcard', '*foo*?', '...###'],
   ['help on an item’s attribute', 'a.b[0].c?', '...######'],
   ['help before a dotted name', '?a.b', '...#'],
-  ['a command assigned to an item', 'x[0] = !ls', 'x[0] = []#'],
-  ['a magic assigned to an item of an attribute', 'x.y[0] = %magic', 'x.y[0] = {}[0]#'],
-  ['a command assigned to a nested item', 'x[f(a)[0]] = !ls', 'x[f(a)[0]] = []#'],
-  ['a command assigned under a key with a bracket', 'x["a]"] = !ls', 'x["a]"] = []#'],
+  ['a command assigned to an item', 'x[0] = !ls', 'x[0] = _0#'],
+  ['a magic assigned to an item of an attribute', 'x.y[0] = %magic', 'x.y[0] = _0####'],
+  ['a command assigned to a nested item', 'x[f(a)[0]] = !ls', 'x[f(a)[0]] = _0#'],
+  ['a command assigned under a key with a bracket', 'x["a]"] = !ls', 'x["a]"] = _0#'],
   ['help on a nested item’s attribute', 'a.b[c[0]].d?', '...#########'],
   ['help on an item keyed by a quoted bracket', "a['\\']'].d?", '...########'],
   ['a timed call of `match` before a block', '%time match(a)\nif x:', '0;    match(a)\nif x:'],
@@ -47,7 +49,7 @@ const CASES: [string, string, string][] = [
   ['`%%writefile`', '\n%%writefile a.py\n  x', '\n################\n###'],
   ['`%%time`', '%%time\nx = 1\n!ls', '######\nx = 1\n...'],
   ['`%%timeit` with options', '%%timeit -n 3\nf()', '#############\nf()'],
-  ['`%%capture` naming its output', '%%capture out\nf()', 'out={}[0]####\nf()'],
+  ['`%%capture` naming its output', '%%capture out\nf()', 'out=_0#######\nf()'],
   ['an empty cell', '', ''],
 ];
 
@@ -226,6 +228,34 @@ describe('maskPython', () => {
       ignored('# setup\n%load_ext x\nimport a\nfrom b import c', 'from b import c', E402),
     ).toBe(true);
     expect(ignored('x = 1\nimport a', 'import a', E402)).toBe(false);
+  });
+
+  it.each(
+    '_ __ ___ In Out exit quit _i _ii _iii _oh _ih _dh _1 _12 _i1 _i12 display get_ipython'.split(
+      ' ',
+    ),
+  )('knows `%s`, which IPython defines', name => {
+    for (const code of [
+      'F821',
+      'reportUndefinedVariable',
+      'reportUnboundVariable',
+      'reportPossiblyUnbound',
+      'reportPossiblyUnboundVariable',
+    ]) {
+      expect(ignored(`x = ${name}`, name, { code }), code).toBe(true);
+    }
+  });
+
+  it('keeps names that are only like IPython’s, and a local unbound in a `def`', () => {
+    for (const name of ['____', '_x', '_iiii', '_o1', '_h', 'in_', 'Outs', 'a_1', '_1a']) {
+      expect(ignored(`x = ${name}`, name, { code: 'F821' }), name).toBe(false);
+    }
+    const unbound = { code: 'reportUnboundVariable' };
+    expect(ignored('def f():\n    print(_)\n    _ = 1', '_)', unbound)).toBe(false);
+    expect(
+      maskPython('def f():\n    g(_)\n    _ = 1').ignores({ message: '', ...unbound }, 15, 16),
+    ).toBe(false);
+    expect(ignored('x = zz\nzz = 1', 'zz', unbound)).toBe(false);
   });
 
   it('keeps other mistakes', () => {

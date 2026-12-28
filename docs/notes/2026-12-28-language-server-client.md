@@ -45,3 +45,6 @@ refuses a second `initialize`.
   `@codemirror/lsp-client` sends `rootUri` alone. `workspaceFolders` isn't
   sent: pyright then lists every Python file under the root before its first
   answer, and the Mac app's server has the root `/`.
+- A command's value is masked as `_0`, a name nobody defines. A short one
+  was masked as `[]`, a list to pyright, which marked `files.s` after
+  `files = !ls`.

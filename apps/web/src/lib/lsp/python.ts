@@ -13,6 +13,8 @@ const COMPOUND = /^(async|def|class|if|elif|else|for|while|with|try|except|final
 /** `match` and `case` start one only when the line ends in `:`; else they are names. */
 const SOFT = /^(match|case)\b/;
 const FUNCTION = /^(async\s+def|def|class)\b/;
+/** The names IPython puts in every notebook, the last results and inputs among them. */
+const IPYTHON = /^(display|get_ipython|exit|quit|In|Out|_{1,3}|_i{1,3}|_[io]h|_dh|_i?\d+)$/;
 /** A string on one line. */
 const STRING = String.raw`"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'`;
 /** Text in an item's brackets that opens no other. Each part starts its own way, so none backtracks. */
@@ -37,8 +39,10 @@ interface Line {
 
 /** `length` characters of Python that do nothing: a statement, or a value. */
 function filler(length: number, value: boolean): string {
-  // A comment alone would leave an indented body empty.
-  const words = value ? ['{}[0]', '[]', '0'] : ['...', '0'];
+  // A comment alone would leave an indented body empty. A value is a name
+  // nobody defines: its type is unknown, so no use of it is marked, and
+  // "not defined" is on the masked text.
+  const words = value ? ['_0', '0'] : ['...', '0'];
   const word = words.find(w => w.length <= length) ?? '';
   return word + '#'.repeat(length - word.length);
 }
@@ -263,9 +267,13 @@ export function maskPython(source: string): MaskedCell {
       if (['reportUnusedExpression', 'B018', 'B015', 'E703'].includes(code)) {
         return last !== undefined && from >= last;
       }
-      // IPython puts these in every notebook.
       if (code === 'reportUndefinedVariable' || code === 'F821') {
-        return ['display', 'get_ipython'].includes(source.slice(from, to));
+        return IPYTHON.test(source.slice(from, to));
+      }
+      // One the notebook assigns too, such as `_`, is "unbound" above that.
+      // In a `def` that is a local, and a mistake.
+      if (/^report(PossiblyUnbound|Unbound)/.test(code)) {
+        return topLevel(from) && IPYTHON.test(source.slice(from, to));
       }
       // Imports at the top of a later cell are at the top of that cell.
       if (code === 'E402') return topOfCell(from);

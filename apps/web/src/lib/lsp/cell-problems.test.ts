@@ -417,6 +417,72 @@ describe('attachCellProblems', () => {
     expect(marks(0).map(m => m[0])).toEqual(['zz']);
   });
 
+  it('waits once for a cell’s editor, however often it is answered', async () => {
+    open([code('a', 'zz')]);
+    await flush();
+    const cell = notebook.widgets[0]!;
+    const editor = cell.editor as CodeMirrorEditor;
+    let made = () => {};
+    const ready = new Promise<void>(resolve => (made = resolve));
+    let hidden = true;
+    Object.defineProperty(cell, 'editor', { get: () => (hidden ? null : editor) });
+    Object.defineProperty(cell, 'ready', { get: () => ready });
+    attach();
+    await start('pyright', 'ruff');
+    FakeSocket.of('pyright').publish(URI, 0, [diagnostic(0, 0, 2)]);
+    FakeSocket.of('ruff').publish(URI, 0, [diagnostic(0, 0, 2)]);
+    const dispatch = vi.spyOn(editor.editor, 'dispatch');
+    hidden = false;
+    made();
+    await flush();
+    expect(marks(0)).toHaveLength(2);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('doesn’t mark a cell turned into Markdown with an answer about its code', async () => {
+    open([code('a', 'x = 1'), code('b', 'zz')]);
+    attach();
+    await start('pyright', 'ruff');
+    notebook.activeCellIndex = 1;
+    NotebookActions.changeCellType(notebook, 'markdown');
+    expect(notebook.widgets[1]!.model.type).toBe('markdown');
+    // Before the pause: the server still has the text with it.
+    FakeSocket.of('pyright').publish(URI, 0, [diagnostic(2, 0, 2)]);
+    expect(marks(1)).toEqual([]);
+  });
+
+  /** Deletes the marked cell `b` and puts it back under the same id. */
+  const deleteAndRestore = async () => {
+    open([code('a', 'x = 1'), code('b', 'zz')]);
+    attach();
+    await start('pyright', 'ruff');
+    FakeSocket.of('pyright').publish(URI, 0, [diagnostic(2, 0, 2, 'p')]);
+    expect(marks(1).map(m => m[2])).toEqual(['p']);
+    notebook.model!.sharedModel.deleteCell(1);
+    // The server is sent the text without it, so its last answer is spent.
+    await pause();
+    notebook.model!.sharedModel.insertCell(1, { cell_type: 'code', id: 'b', source: 'zz' });
+    expect(notebook.widgets[1]!.model.id).toBe('b');
+    await pause();
+    await flush();
+  };
+
+  it('drops a removed cell’s marks, so they don’t come back with it', async () => {
+    await deleteAndRestore();
+    FakeSocket.of('ruff').publish(URI, 2, [diagnostic(2, 0, 2, 'r')]);
+    expect(marks(1).map(m => m[2])).toEqual(['r']);
+  });
+
+  it('forgets that it marked a removed cell', async () => {
+    await deleteAndRestore();
+    const view = (notebook.widgets[1]!.editor as CodeMirrorEditor).editor;
+    view.dispatch(
+      setDiagnostics(view.state, [{ from: 0, to: 2, severity: 'error', message: 'other' }]),
+    );
+    FakeSocket.of('ruff').publish(URI, 2, []);
+    expect(marks(1).map(m => m[2])).toEqual(['other']);
+  });
+
   it('leaves marks that aren’t its own on a cell it says nothing about', async () => {
     open([code('a', 'zz')]);
     attach();
