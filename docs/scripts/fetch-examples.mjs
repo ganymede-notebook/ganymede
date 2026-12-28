@@ -12,8 +12,9 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are, and TeX as math. HTML renders in place, its own styles kept
-// to it, or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
+// are, and TeX, alone or as $...$ in Markdown, as math. HTML renders in
+// place, its own styles kept to it, or, when it has a script, in a sandboxed
+// iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
 // kernel, so the page shows the HTML saved with it, or says so. Only pages
 // whose notebook has a widget's state as of its own cell run theirs: the
@@ -30,6 +31,14 @@ const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
 const repo = "ganymede-notebook/ganymede";
 
+// $$...$$ is display math and $...$ inline math; each pattern captures the
+// TeX. A backslash takes the next character with it, so \$ ends no math.
+// `stop` is what the TeX can't run across.
+const displayMath = (stop = "") => String.raw`\$\$((?:\\[\s\S]|${stop}[^\\])+?)\$\$`;
+const inlineMath = (stop = "") => String.raw`\$((?:\\[\s\S]|${stop}[^$\\])+?)\$`;
+
+const mathml = (tex, displayMode) => katex.renderToString(tex, { displayMode, output: "mathml" });
+
 /**
  * A `text/latex` output as MathML, which browsers draw with no script or
  * stylesheet, as cdp-kernel's docs do (its docs/.vitepress/notebook.ts):
@@ -38,19 +47,76 @@ const repo = "ganymede-notebook/ganymede";
  * fails the build.
  */
 function mathHTML(latex) {
-  // split() with two groups gives text, display, inline, text, and so on. A
-  // backslash takes the next character with it, so \$ ends no math; outside
-  // math it matches alone, with both groups undefined.
-  const parts = latex.trim().split(/\\\$|\$\$((?:\\[\s\S]|[^\\])+?)\$\$|\$((?:\\[\s\S]|[^$\\])+?)\$/);
+  // split() with two groups gives text, display, inline, text, and so on.
+  // Outside math, \$ matches alone, with both groups undefined.
+  const parts = latex.trim().split(new RegExp(String.raw`\\\$|${displayMath()}|${inlineMath()}`));
   let out = "";
   for (let i = 0; i < parts.length; i += 3) {
     out += escapeHtml(parts[i]);
     const tex = parts[i + 1] ?? parts[i + 2];
-    if (tex !== undefined) out += katex.renderToString(tex, { displayMode: parts[i + 1] !== undefined, output: "mathml" });
+    if (tex !== undefined) out += mathml(tex, parts[i + 1] !== undefined);
     else if (i + 1 < parts.length) out += "$";
   }
   // On one line: a blank line would end the HTML block.
   return `<div class="nb-output nb-math" v-pre>${out.replace(/\n/g, "&#10;")}</div>`;
+}
+
+const blankAhead = String.raw`(?!\n[ \t]*\n)`;
+// What may come before a fence on its line: indentation, > and list markers.
+const fencePrefix = String.raw`[ \t]*(?:(?:>|[-+*]|\d{1,9}[.)])[ \t]*)*`;
+
+// What Markdown is made of, as far as math goes. The first that matches wins,
+// and only the two math groups are replaced.
+const markdownParts = new RegExp(
+  [
+    // A fenced block, to its closing fence or else the end.
+    String.raw`(?<![^\n])${fencePrefix}(?<fence>\x60{3,}(?![^\n]*\x60)|~{3,})[\s\S]*?(?:\n[ \t>]*\k<fence>[\x60~]*[ \t]*(?![^\n])|$)`,
+    // An indented block. In a list this may be a paragraph, whose math then
+    // stays as written.
+    String.raw`(?<=(?:^|\n)(?:[ \t]*|#{1,6} [^\n]*)\n|^)(?: {4}|\t)[^\n]*(?:\n(?:(?: {4}|\t)[^\n]*|[ \t]*(?=\n)))*`,
+    // A code span, else backticks that open none.
+    String.raw`(?<ticks>\x60+)(?:${blankAhead}[\s\S])*?(?<!\x60)\k<ticks>(?!\x60)|\x60+`,
+    // HTML, image descriptions, link destinations and URLs: a $ in them is
+    // not math.
+    String.raw`<!--[\s\S]*?-->|<(?<raw>pre|code|script|style)\b[\s\S]*?</\k<raw>>`,
+    String.raw`<[A-Za-z/](?:"[^"]*"|'[^']*'|[^"'<>])*>`,
+    String.raw`!\[[^\[\]\n]*\]|\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"\n]*")?\)|https?://[^\s<>]*`,
+    String.raw`\\[\s\S]`,
+    // As in the apps (markdown-math.ts), so that prices stay prices: no
+    // space inside a single $, and no digit after the closing one.
+    String.raw`(?<display>${displayMath(blankAhead)})|\$\$`,
+    String.raw`(?<inline>(?!\$\s)${inlineMath(blankAhead)}(?<!\s\$)(?!\d))`,
+  ].join("|"),
+  "g",
+);
+
+/**
+ * KaTeX's HTML as inline HTML that Markdown leaves alone. The text between
+ * inline tags is still Markdown, so its punctuation (_ * | and the rest) and
+ * newlines are written as character references.
+ */
+const inert = (html) =>
+  html.replace(/(<[^>]*>|&#?\w+;)|[!-\/:-@[-\x60{-~\n]/g, (c, kept) => kept ?? `&#${c.charCodeAt(0)};`);
+
+/**
+ * `md` with each $$...$$ and $...$ drawn as math (MathML from KaTeX, as for
+ * text/latex), as JupyterLab and the apps do. Everything else is left byte
+ * for byte. TeX that KaTeX can't read fails the build.
+ */
+export function withMath(md) {
+  return md.replace(markdownParts, (...args) => {
+    const [match] = args;
+    const { display, inline } = args.at(-1);
+    const found = display ?? inline;
+    if (found === undefined) return match;
+    const [offset, source] = args.slice(-3);
+    const edge = display ? 2 : 1;
+    let tex = found.slice(edge, -edge);
+    // In a quote, each further line starts with its > marks.
+    const quote = source.slice(source.lastIndexOf("\n", offset) + 1, offset).match(/^ {0,3}(?:> ?)+/)?.[0];
+    if (quote) tex = tex.replace(new RegExp(`\\n(?: {0,3}> ?){0,${quote.split(">").length - 1}}`, "g"), "\n");
+    return `<span class="nb-math">${inert(mathml(tex, display !== undefined))}</span>`;
+  });
 }
 
 /**
@@ -216,7 +282,7 @@ export function output(o, slug, files, widgets = {}) {
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }
   if (data["text/latex"]) return mathHTML(text(data["text/latex"]));
-  if (data["text/markdown"]) return raw(text(data["text/markdown"]));
+  if (data["text/markdown"]) return raw(withMath(text(data["text/markdown"])));
   if (data["application/json"]) return fence(JSON.stringify(data["application/json"], null, 2), "json");
   if (data["text/plain"]) return fence(plain(text(data["text/plain"])), "text");
   return "";
@@ -239,11 +305,11 @@ export function render(nb, file, intro = appIntro(file)) {
       const title = i === 0 ? src.match(/^# .*\n?/m) : null;
       if (title) {
         const at = title.index + title[0].length;
-        parts.push(raw(src.slice(0, at)));
+        parts.push(raw(withMath(src.slice(0, at))));
         parts.push(intro);
-        if (src.slice(at).trim()) parts.push(raw(src.slice(at)));
+        if (src.slice(at).trim()) parts.push(raw(withMath(src.slice(at))));
       } else {
-        parts.push(raw(src));
+        parts.push(raw(withMath(src)));
       }
     } else if (cell.cell_type === "code") {
       if (src.trim()) parts.push(fence(src, lang));

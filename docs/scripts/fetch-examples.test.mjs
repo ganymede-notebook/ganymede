@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { output, render, slugOf, titleOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
@@ -162,4 +164,92 @@ test("a widget with no snapshot shows its bundle's HTML, when it has one", async
   assert.match(output(widget({ "text/html": "<table><tr><td>kind</td></tr></table>" }), "p", files), /^<div class="nb-output" v-pre>\n<table>/);
   assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /<div class="nb-output nb-html vp-raw /);
   assert.match(output(widget({}), "p", files), /^::: info Widget\n/);
+});
+
+const inMarkdown = (md) => output({ output_type: "display_data", data: { "text/markdown": md } }, "p", new Map());
+const inCell = (md) => render(nb([{ cell_type: "markdown", source: md }]), "01 A.ipynb").markdown;
+
+/** A page as VitePress renders it. */
+async function html(markdown) {
+  const { createMarkdownRenderer } = await import("vitepress");
+  const md = await createMarkdownRenderer(fileURLToPath(new URL("..", import.meta.url)));
+  return md.render(markdown, { path: "p.md", relativePath: "p.md", cleanUrls: true });
+}
+
+/** The TeX each <math> was drawn from. */
+const annotations = (page) =>
+  [...page.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)].map(([, tex]) =>
+    tex.replace(/&#(x?)([0-9a-f]+);/g, (_, x, n) => String.fromCharCode(parseInt(n, x ? 16 : 10))).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
+
+test("$...$ and $$...$$ in Markdown are math, in an output and in a cell", () => {
+  for (const show of [inMarkdown, inCell]) {
+    const page = show("Inline $x^2$, then\n\n$$\ny_1\n$$");
+    assert.equal(page.match(/<span class="nb-math">/g)?.length, 2);
+    assert.equal(page.match(/<math [^>]*display="block"/g)?.length, 1);
+    assert.deepEqual(annotations(page), ["x^2", "\ny_1\n"]);
+    assert.doesNotMatch(page, /\$|<script/);
+  }
+});
+
+test("math after a title is drawn, and the Markdown around it is as written", () => {
+  const page = inCell("# The $n$ th\n\n**b** $n$ _i_");
+  assert.match(page, /# The <span class="nb-math">/);
+  assert.match(page, /\*\*b\*\* <span class="nb-math">.*<\/span> _i_/);
+});
+
+test("VitePress's Markdown leaves the math alone", async () => {
+  const formulas = ["a_1 * b_2 *", "c_1 * d_2 *", "x_{i}", "y_{j}", "`q'", "\\text{:x: [a](b) www.example.com http://x.io {.c}}", "|x|", "\\|y\\|"];
+  const [a, b, c, d, e, f, g, h] = formulas;
+  const page = await html(inCell(`$${a}$ and $${b}$, $${c}$ $${d}$ $${e}$ $${f}$\n\n| one | two |\n|---|---|\n| $${g}$ | $${h}$ |`));
+  assert.equal(page.match(/<math /g)?.length, formulas.length);
+  assert.deepEqual(annotations(page), formulas);
+  assert.doesNotMatch(page, /<em>|<code/);
+  assert.equal(page.match(/<td[ >]/g)?.length, 2);
+});
+
+test("$ that is code, escaped, markup or a price stays as written", () => {
+  for (const md of [
+    "`$a$`",
+    "`` ` $a$ ``",
+    "```\n$a$\n\n$$b$$\n```",
+    "````md\n```\n$a$\n```\n````",
+    "  ~~~\n$a$\n\n  ~~~",
+    "> ~~~\n> $a$\n> ~~~",
+    "- ```sh\n  $ a $b$\n  ```",
+    "```\n$a$ unclosed",
+    "Text.\n\n    $a$\n\n    $b$",
+    "<code>$a$</code> <pre>\n$a$\n</pre> <!-- $a$ --> <b title=\"$a$\">t</b>",
+    "![$a$](i.png) [l](http://x.io/$a$) <http://x.io/$a$> http://x.io/$a$",
+    "\\$5 and \\$6",
+    "$5 and $10, or $ a $",
+    "$$",
+  ]) {
+    assert.equal(inMarkdown(md), `<div v-pre>\n\n${md.trim()}\n\n</div>`);
+  }
+});
+
+test("math after code, a price or a list item, and in a quote, is drawn", () => {
+  assert.deepEqual(annotations(inMarkdown("`a` $b$ costs $5, $c$")), ["b", "c"]);
+  assert.deepEqual(annotations(inMarkdown("```\nx\n```\n\n$d$\n\n- item\n\n  $e$")), ["d", "e"]);
+  assert.deepEqual(annotations(inMarkdown("$\\$1$")), ["\\$1"]);
+  assert.deepEqual(annotations(inMarkdown("> $$\n> a\n> $$\n\n> > $b\n> > c$")), ["\na\n", "b\nc"]);
+});
+
+test("math doesn't cross a blank line", () => {
+  for (const md of ["$a\n\nb$", "$$a\n\nb$$"]) assert.equal(inMarkdown(md), `<div v-pre>\n\n${md}\n\n</div>`);
+});
+
+test("TeX in Markdown that KaTeX can't read fails", () => {
+  assert.throws(() => inMarkdown("$\\frac{1$"), /KaTeX parse error/);
+  assert.throws(() => inCell("$$\\nope$$"), /KaTeX parse error/);
+});
+
+test("Start Here's formula keeps its backslash and draws as math", async () => {
+  const file = "01 Start Here.ipynb";
+  const saved = JSON.parse(readFileSync(new URL(`../../apps/web/examples/${file}`, import.meta.url), "utf8"));
+  const found = saved.cells.flatMap((c) => c.outputs ?? []).map((o) => [o.data?.["text/markdown"] ?? []].flat().join("")).filter((md) => md.includes("Kepler"));
+  assert.equal(found.length, 1);
+  assert.match(found[0], /\$T\^2 \\propto a\^3\$/);
+  const page = await html(render(saved, file).markdown);
+  assert.match(page, /<mo>∝<\/mo>/);
 });
