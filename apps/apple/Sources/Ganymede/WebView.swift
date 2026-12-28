@@ -368,8 +368,6 @@ final class WebViewStore {
     /// the first (#357).
     private(set) lazy var parking: UIView = {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        // Transparent also so that its page takes no hardware presses
-        // (`PageWebView.takesPresses`).
         view.alpha = 0
         view.isUserInteractionEnabled = false
         return view

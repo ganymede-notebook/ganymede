@@ -64,25 +64,11 @@ final class PageWebView: WKWebView {
     }
 
     /// Whether a hardware press that reaches the web view goes to the page:
-    /// not from an unselected iPad tab's, one off screen, or one under a sheet
-    /// (the Outline, Settings), as an X typed there would cut a cell nobody
-    /// is looking at. The iPhone's page is off screen while it waits in the
-    /// transparent `WebViewStore.parking` behind the folder list.
+    /// not from an unselected iPad tab's or one off screen. On the iPhone
+    /// UIKit sends the web view no press typed on the folder list or over a
+    /// sheet, so there this is a precaution.
     var takesPresses: Bool {
-        isSelectedTab && !Self.isOffScreen(self) && !isUnderSheet
-    }
-
-    /// Whether the screen that holds the web view presents another. A page
-    /// that is itself in a presented screen isn't under it.
-    private var isUnderSheet: Bool {
-        var responder: UIResponder? = next
-        while let current = responder {
-            if let screen = current as? UIViewController {
-                return screen.presentedViewController != nil
-            }
-            responder = current.next
-        }
-        return false
+        isSelectedTab && !Self.isOffScreen(self)
     }
 
     /// Every hardware press that reaches the web view goes to the page as

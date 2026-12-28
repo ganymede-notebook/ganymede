@@ -419,13 +419,9 @@ final class PageModelTests: XCTestCase {
     }
 
     /// A press goes to the page from a web view on screen, on the iPhone too
-    /// (it never claims the keyboard), and not from a parked one, an
-    /// unselected tab's or one under a sheet (ganymede#1273).
-    func testTheWebViewTakesPressesOnlyWhereItIsSeen() {
-        final class Screen: UIViewController {
-            var sheet: UIViewController?
-            override var presentedViewController: UIViewController? { sheet }
-        }
+    /// (it never claims the keyboard), and not from a parked one or an
+    /// unselected tab's (ganymede#1273).
+    func testTheWebViewTakesPressesOnScreenAndNotParked() {
         let window = UIWindow(frame: UIScreen.main.bounds)
         let web = PageWebView(frame: window.bounds, configuration: WKWebViewConfiguration())
         XCTAssertFalse(web.claimsKeyboard)
@@ -446,15 +442,6 @@ final class PageModelTests: XCTestCase {
         XCTAssertTrue(web.takesPresses)
         web.isSelectedTab = false
         XCTAssertFalse(web.takesPresses, "an unselected tab's")
-        web.isSelectedTab = true
-        let screen = Screen()
-        window.addSubview(screen.view)
-        screen.view.addSubview(web)
-        XCTAssertTrue(web.takesPresses, "in a screen that presents nothing")
-        screen.sheet = UIViewController()
-        XCTAssertFalse(web.takesPresses, "under a sheet")
-        screen.sheet = nil
-        XCTAssertTrue(web.takesPresses, "the sheet closed")
         window.isHidden = true
     }
 

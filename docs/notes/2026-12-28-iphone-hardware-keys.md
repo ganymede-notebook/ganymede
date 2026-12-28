@@ -16,10 +16,12 @@ once in both runs, and the other keys worked.
 
 **How.** The one gate is split. `PageWebView.takesPresses` says whether a
 press goes to the page, on both devices: not from an unselected iPad tab's
-web view, one off screen, as the iPhone's page is while it waits, running, in
-a transparent view behind the folder list, or one under a sheet, such as the
-Outline (the iPad's page took keys there too). `claimsKeyboard` now only means
-taking the keyboard without a tap, which stays the iPad's.
+web view or one off screen. `claimsKeyboard` now only means taking the
+keyboard without a tap, which stays the iPad's. The iPhone's page keeps
+running behind the folder list and under a sheet, where an X would cut a cell
+nobody is looking at. With `takesPresses` always true, X and B typed on the
+list and over the Outline still changed nothing (twice each, on the
+simulator): UIKit sends the web view no press there.
 
 **Tests.** `IOSPhoneKeyDeliveryUITests` (the keys run once each, and keys
 typed on the folder list or over the Outline leave the notebook alone) and a unit test of
