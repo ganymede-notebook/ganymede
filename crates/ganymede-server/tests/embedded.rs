@@ -602,3 +602,86 @@ async fn the_update_check_runs_only_when_the_setting_is_on() {
     assert_eq!(on["latest"], "99.0.0", "{on}");
     assert_eq!(on["update_available"], true, "{on}");
 }
+
+/// A browser may have the web app's service worker at the origin's root, so
+/// a JupyterLab under a base URL answers `/sw.js` there too, behind the
+/// same Host check. An app or an API-only server adds nothing (#1452).
+#[tokio::test]
+async fn a_lab_server_under_a_base_url_answers_the_origins_sw_js() {
+    /// `GET path` with no login: the status, and the whole response.
+    async fn get(addr: &str, path: &str, host: &str) -> (u16, String) {
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        (out[9..12].parse().unwrap(), out)
+    }
+
+    for kind in ["lab", "app", "api"] {
+        let root = tempfile::tempdir().unwrap();
+        let files = root.path().join("static");
+        std::fs::create_dir_all(&files).unwrap();
+        let index = if kind == "lab" {
+            r#"<script id="jupyter-config-data" type="application/json">{}</script>"#
+        } else {
+            "<title>app</title>"
+        };
+        std::fs::write(files.join("index.html"), index).unwrap();
+        std::fs::write(
+            files.join("package.json"),
+            r#"{"jupyterlab": {"version": "4.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(files.join("sw.js"), "the app's worker").unwrap();
+        let cfg = Config {
+            port: 0,
+            token: Some("t".into()),
+            base_url: "/x/".into(),
+            root_dir: root.path().into(),
+            static_dir: (kind != "api").then_some(files),
+            config_dir: Some(root.path().join("config")),
+            cookie_secret_file: Some(root.path().join("secret")),
+            notary_dir: Some(root.path().join("notary")),
+            ..Default::default()
+        };
+        let (url_tx, url_rx) = tokio::sync::oneshot::channel();
+        let (stop_tx, stop_rx) = tokio::sync::mpsc::channel(1);
+        temp_data_dir();
+        let server = tokio::spawn(run_with(
+            cfg,
+            Startup {
+                on_listening: Some(Box::new(move |url: &str| {
+                    let _ = url_tx.send(url.to_string());
+                })),
+                stop: Some(stop_rx),
+                room_locks: ganymede_server::serve::RoomLocks::Off,
+                kernelspecs: Some(Arc::new(App)),
+                provisioner: Some(Arc::new(App)),
+                transports: Some(Arc::new(App)),
+                ..Default::default()
+            },
+        ));
+        let url = url_rx.await.unwrap();
+        let addr = url.trim_start_matches("http://").split('/').next().unwrap();
+
+        let (code, response) = get(addr, "/sw.js", addr).await;
+        if kind == "lab" {
+            assert_eq!(code, 200, "{response}");
+            assert!(response.contains("registration.unregister()"), "{response}");
+            assert!(response.contains("frame-ancestors 'self'"), "{response}");
+            let (code, response) = get(addr, "/sw.js", "evil.example").await;
+            assert_eq!(code, 403, "{response}");
+            // Nothing else is new at the root.
+            for path in ["/", "/lab", "/api"] {
+                let (code, response) = get(addr, path, addr).await;
+                assert_eq!(code, 404, "{path}: {response}");
+            }
+        } else {
+            assert_eq!(code, 404, "{kind}: {response}");
+        }
+
+        stop_tx.send(()).await.unwrap();
+        server.await.unwrap().unwrap();
+    }
+}

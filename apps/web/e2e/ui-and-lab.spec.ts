@@ -86,7 +86,8 @@ async function stop() {
 }
 
 const startUi = (app: string) => start('ui', '--own-server', '--static-dir', app);
-const startLab = () => start('lab', '--static-dir', join(dir, 'lab', 'static'));
+const startLab = (...args: string[]) =>
+  start('lab', '--static-dir', join(dir, 'lab', 'static'), ...args);
 
 /** A copy of the build whose worker answers every page load with the app, as releases did. */
 function releasedApp(): string {
@@ -105,10 +106,10 @@ const registrations = (page: Page) =>
     .evaluate(() => navigator.serviceWorker.getRegistrations().then(all => all.length))
     .catch(() => -1);
 
-async function expectJupyterLab(page: Page) {
+async function expectJupyterLab(page: Page, path = '/lab') {
   await expect.poll(() => registrations(page)).toBe(0);
   await expect(page).toHaveTitle('JupyterLab');
-  expect(new URL(page.url()).pathname).toBe('/lab');
+  expect(new URL(page.url()).pathname).toBe(path);
 }
 
 async function installApp(page: Page, app: string) {
@@ -144,14 +145,22 @@ for (const [worker, app] of [
   });
 }
 
-// An app tab reloads itself when any new worker takes over (registerSW), so
-// the worker's own navigations are checked with a page that doesn't.
-test('the lab server’s worker navigates only JupyterLab’s pages', async ({ page }) => {
-  await installApp(page, releasedApp());
-  await page.goto(new URL('/reference.html', page.url()).href);
-  await waitForServiceWorker(page);
+// A JupyterLab tab may hold unsaved edits, and a reload would ask to leave.
+test('the lab server’s worker leaves a JupyterLab tab as it is', async ({ page }) => {
+  await page.goto(await startLab());
+  await expect(page).toHaveTitle('JupyterLab');
   // What a navigation or a reload of this document would lose.
   await page.evaluate(() => ((window as { kept?: boolean }).kept = true));
+  await stop();
+
+  // The app's worker takes over the open tab too.
+  const app = await page.context().newPage();
+  await watchServiceWorker(app);
+  await installApp(app, releasedApp());
+  await expect
+    .poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null))
+    .toBe(true);
+  await app.close();
   await stop();
 
   const lab = await startLab();
@@ -159,7 +168,21 @@ test('the lab server’s worker navigates only JupyterLab’s pages', async ({ p
   await tab.goto(lab);
   await expectJupyterLab(tab);
   await expect.poll(() => registrations(page)).toBe(0);
+  // eslint-disable-next-line no-restricted-properties -- a navigation the worker asked for would land just after it unregisters: nothing should happen, so there is nothing to poll for
+  await page.waitForTimeout(1000);
   expect(await page.evaluate(() => (window as { kept?: boolean }).kept)).toBe(true);
+});
+
+// The app's worker was registered at the root, outside the base URL.
+test('a lab server under a base URL removes the root’s worker', async ({ page }) => {
+  await watchServiceWorker(page);
+  await installApp(page, releasedApp());
+  await stop();
+
+  const lab = await startLab('--base-url', '/x/');
+  expect(new URL(lab).pathname).toBe('/x/lab');
+  await page.goto(lab);
+  await expectJupyterLab(page, '/x/lab');
 });
 
 test('this build’s worker leaves every page but the app’s to the server', async ({ page }) => {

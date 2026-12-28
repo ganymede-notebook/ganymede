@@ -229,8 +229,8 @@ enum Cmd {
     /// Serve ganymede-ui and open it; install and remove its builds.
     ///
     /// ganymede-ui is Ganymede's own notebook app. With no subcommand,
-    /// attaches to a running Ganymede server whose root holds the folder,
-    /// or serves your home directory (or --root-dir) with it and opens it
+    /// attaches to a running Ganymede server that shows a web app and whose
+    /// root holds the folder, or serves your home directory (or --root-dir) with it and opens it
     /// in the browser.
     /// The subcommands install, list, and remove it.
     #[command(args_conflicts_with_subcommands = true)]
