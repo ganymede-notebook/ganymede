@@ -5064,6 +5064,16 @@ describe('the names a description adds, and where a call may go', () => {
     ]);
   });
 
+  test('a path with many open braces is read quickly', async () => {
+    const path = `/r${'{'.repeat(100_000)}`;
+    const operation = { get: { responses: {} } };
+    const api = await probe.openApi({ ...named('X-Key', 'appid'), paths: { [path]: operation } });
+    const start = performance.now();
+    api.form(`GET ${path}`);
+    await api.call(`GET ${path}`).catch(() => {});
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   test('of another Api hide, but refuse nothing', async () => {
     const module = await anew();
     const first = await module.openApi(named('X-Key', 'appid'));

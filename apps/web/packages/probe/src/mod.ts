@@ -3456,6 +3456,9 @@ function formBody(request: Json, start: unknown, given: string | undefined): For
   return body;
 }
 
+/** A `{name}` in a path. No `{` in the name, or a row of them is slow to search. */
+const PATH_NAME = /\{([^{}]+)\}/g;
+
 /** A client made from an OpenAPI description: see `openApi`. */
 export class Api {
   readonly title: string;
@@ -3941,7 +3944,7 @@ export class Api {
       typed.push({ name, in: at, kind });
     };
 
-    const template = [...path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]!);
+    const template = [...path.matchAll(PATH_NAME)].map(m => m[1]!);
     const places = ['path', 'query', 'header'];
     const listed = [
       ...template
@@ -3984,7 +3987,7 @@ export class Api {
     const { spec, base: chosen, origin, keys } = this.#options;
     const { given, headers, sensitive } = this.#learnCall(options);
 
-    const template = [...path.matchAll(/\{([^}]+)\}/g)].map(m => m[1]!);
+    const template = [...path.matchAll(PATH_NAME)].map(m => m[1]!);
     const absent = (value: unknown) => value === undefined || value === null;
     const request = resolve(spec, def.requestBody);
     const required = (where: string) =>
@@ -4007,7 +4010,7 @@ export class Api {
       throw new Error(scrub(`probe.openApi: ${method} ${path} needs ${needed.join(', ')}`));
     }
 
-    let filled = path.replace(/\{([^}]+)\}/g, (_, name: string) => {
+    let filled = path.replace(PATH_NAME, (_, name: string) => {
       const value = asJson(ownValue(given.path, name));
       const parts = Array.isArray(value) ? value : [value];
       if (parts.some(v => ['', '.', '..'].includes(asText(v))) || !parts.length) {
