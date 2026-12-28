@@ -122,7 +122,7 @@ package, which isn't out yet
   gives a `device` whose calls fail `unavailable`. Another client on
   the same kernel never answers for the one that ran the cell.
 - An interrupt doesn't end a call by itself; pass the cell's signal:
-  [`device.ui.prompt('Name?', { signal: ganymede.signal })`](https://ganymede-notebook.com/docs/cell-api/device#device-ui-prompt-message-options).
+  [`device.ui.prompt('Name?', { signal: jupyter.signal })`](https://ganymede-notebook.com/docs/cell-api/device#device-ui-prompt-message-options).
 - If the app goes away (the iPad suspends it, the window closes), calls
   in flight fail `disconnected`, and the next call asks again. Reloading
   the notebook page is noticed too: the next cell that uses `device`

@@ -97,8 +97,8 @@ measured on an iPhone); until then completion offers runtime values.
 It works offline, and a browser keeps it after the first load.
 
 What it checks against: the ES libraries and what a cell in a Worker
-reaches for (`console`, timers, `fetch`, `URL` and so on), and `ganymede`'s
-own types. The DOM's types aren't loaded, since cells run in a Worker. For
+reaches for (`console`, timers, `fetch`, `URL` and so on), and the kernel
+object's own types. The DOM's types aren't loaded, since cells run in a Worker. For
 imported packages (`npm:`, `jsr:`, bare CDN names and HTTP(S) URLs),
 cdp-kernel's language Worker (since 0.17.0) fetches declaration files over HTTP
 (from `esm.sh`'s `X-TypeScript-Types` header, direct TypeScript URLs, or
