@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { flatten, type Group } from "./levels.ts";
+import { pageWithOutputs } from "./outputs.ts";
 
 /** The source file under docs/ for a sidebar link: "/" is README.md. */
 export function sourceOf(link: string): string {
@@ -88,7 +89,7 @@ export function rewriteLinks(markdown: string, rewrite: (href: string) => string
 
 /**
  * Writes llms.txt and each page's Markdown into the built site at
- * `outDir`. `rewrite(href, file)` is the link rewrite the HTML gets.
+ * `outDir`, with the outputs the page shows. `rewrite(href, file)` is the link rewrite the HTML gets.
  */
 export function writeLlms(
   outDir: string,
@@ -108,7 +109,7 @@ export function writeLlms(
     const out = path.join(outDir, markdownPath(page.link));
     const file = path.join(docsDir, sourceOf(page.link));
     fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, rewriteLinks(md, (href) => rewrite(href, file)));
+    fs.writeFileSync(out, rewriteLinks(pageWithOutputs(md, file).markdown, (href) => rewrite(href, file)));
   }
   fs.writeFileSync(path.join(outDir, "llms.txt"), llmsTxt(groups, read, url, description));
 }

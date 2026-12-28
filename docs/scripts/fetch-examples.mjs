@@ -12,20 +12,94 @@
 //
 // A page shows each cell and what it showed when the notebook last ran.
 // Markdown, text, JSON, errors, SVG and bitmaps render as they
-// are. HTML renders in place, or, when it has a script, in a sandboxed
-// iframe. A Plotly figure is drawn in the browser from its saved JSON
+// are, and TeX as math. HTML renders in place, its own styles kept
+// to it, or, when it has a script, in a sandboxed iframe. A Plotly figure is drawn in the browser from its saved JSON
 // (theme/plotly.ts), with its text summary until then. A widget needs a
-// kernel, so the page shows the HTML saved with it, or says so (only
-// cdp-kernel's reference pages, via fetch-cell-api.mjs, run theirs).
+// kernel, so the page shows the HTML saved with it, or says so. Only pages
+// whose notebook has a widget's state as of its own cell run theirs: the
+// cell API's (fetch-cell-api.mjs) and the app guides' (fetch-app-docs.mjs).
 //
 //   npm run fetch-examples
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import katex from "katex";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "examples");
 const repo = "ganymede-notebook/ganymede";
+
+/**
+ * A `text/latex` output as MathML, which browsers draw with no script or
+ * stylesheet, as cdp-kernel's docs do (its docs/.vitepress/notebook.ts):
+ * each $$...$$ is display math, each $...$ inline math, and the text around
+ * them stays text, where \$ is a dollar sign. TeX that KaTeX can't read
+ * fails the build.
+ */
+function mathHTML(latex) {
+  // split() with two groups gives text, display, inline, text, and so on. A
+  // backslash takes the next character with it, so \$ ends no math; outside
+  // math it matches alone, with both groups undefined.
+  const parts = latex.trim().split(/\\\$|\$\$((?:\\[\s\S]|[^\\])+?)\$\$|\$((?:\\[\s\S]|[^$\\])+?)\$/);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 3) {
+    out += escapeHtml(parts[i]);
+    const tex = parts[i + 1] ?? parts[i + 2];
+    if (tex !== undefined) out += katex.renderToString(tex, { displayMode: parts[i + 1] !== undefined, output: "mathml" });
+    else if (i + 1 < parts.length) out += "$";
+  }
+  // On one line: a blank line would end the HTML block.
+  return `<div class="nb-output nb-math" v-pre>${out.replace(/\n/g, "&#10;")}</div>`;
+}
+
+/**
+ * Whether `html` could run a script, load a document or leave the page. A
+ * link's scheme is compared as a browser reads it: character references
+ * decoded, and tabs and newlines dropped.
+ */
+export function canRun(html) {
+  const char = (n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "");
+  const links = html
+    .replace(/&#x([0-9a-f]+);?/gi, (_, n) => char(parseInt(n, 16)))
+    .replace(/&#(\d+);?/g, (_, n) => char(Number(n)))
+    .replace(/&colon;/g, ":")
+    .replace(/&(?:Tab|NewLine);|[\0-\x20]/g, "");
+  return /<(script|link|iframe|object|embed|meta|base)\b|[\s"'/]on\w+\s*=/i.test(html) || /javascript:/i.test(links);
+}
+
+/**
+ * HTML on one line, so that no blank line ends the Markdown block. A newline
+ * in text becomes a character reference, which <pre> keeps.
+ */
+const oneLine = (html) => html.replace(/(<[^>]*>)|\n/g, (_, tag) => (tag ? tag.replace(/\n/g, " ") : "&#10;"));
+
+/**
+ * HTML that has its own styles, such as the probe package's cards, in place
+ * and with no script. Its rules are nested in a class of their own, which
+ * keeps them off the page; vp-raw keeps the page's rules off it
+ * (postcss.config.mjs). VitePress moves the <style> to the page's
+ * stylesheet, and onceEach drops the repeats.
+ */
+function styledHTML(html) {
+  // split() with a group gives body, rules, body, and so on.
+  const parts = html.split(/<style\b[^>]*>([\s\S]*?)<\/style>/i);
+  const body = parts.filter((_, i) => i % 2 === 0).join("").trim();
+  const rules = parts.filter((_, i) => i % 2 === 1).map((css) => css.trim()).join("\n");
+  // One that isn't closed would style the whole page.
+  if (/<style/i.test(body)) throw new Error("an HTML output has a <style> that isn't closed");
+  // These can't be nested, so they would be dropped without a word.
+  const at = rules.match(/@(import|keyframes|font-face|charset|namespace|property)\b/i);
+  if (at) throw new Error(`an HTML output's styles use ${at[0]}, which can't be kept to the output`);
+  const name = `nb-css-${createHash("sha256").update(rules).digest("hex").slice(0, 8)}`;
+  return `<style>\n.${name} {\n${rules}\n}\n</style>\n\n<div class="nb-output nb-html vp-raw ${name}" v-pre>${oneLine(body)}</div>`;
+}
+
+/** `markdown` with each output stylesheet (styledHTML) kept once. */
+export function onceEach(markdown) {
+  const seen = new Set();
+  return markdown.replace(/^<style>\n\.(nb-css-\w+) \{\n[\s\S]*?\n<\/style>\n\n/gm, (style, name) => (seen.has(name) ? "" : (seen.add(name), style)));
+}
 
 /** "01 Start Here.ipynb" -> "01-start-here". */
 export function slugOf(file) {
@@ -99,8 +173,8 @@ export function output(o, slug, files, widgets = {}) {
   if (data[viewMime]) {
     const model = widgetModel(o, widgets);
     // An anywidget with a snapshot runs on the page (theme/widgets.ts),
-    // against that state, with no kernel behind it. Only cdp-kernel's docs
-    // runner writes snapshots, so only its pages' widgets run here.
+    // against that state, with no kernel behind it. cdp-kernel's docs
+    // runner and apps/web/scripts/examples.mjs, for a guide, write snapshots.
     if (model?.model_module === "anywidget" && typeof model.state?._esm === "string") {
       const sent = model.view_sent ? `As the kernel left it after the docs build sent ${attr(model.view_sent)} from the view. ` : "";
       return `<div class="nb-widget" v-pre data-model="${attr(JSON.stringify(model))}"></div>\n\n<p class="nb-note">${sent}Running from the saved notebook, with no kernel behind this page.</p>`;
@@ -130,15 +204,18 @@ export function output(o, slug, files, widgets = {}) {
   }
   if (data["text/html"]) {
     const html = text(data["text/html"]);
-    // Anything that runs, styles the page, loads something, or keeps its
-    // whitespace goes in a sandboxed frame with an opaque origin; the rest
-    // is plain markup, shown in place.
-    if (/<(script|style|link|iframe|object|embed|pre|textarea)\b|\son\w+\s*=/i.test(html)) {
+    // Anything that runs or loads something goes in a sandboxed frame with
+    // an opaque origin.
+    if (canRun(html)) {
       return `<iframe class="nb-output" title="Output of the cell above" sandbox="allow-scripts" loading="lazy" srcdoc="${attr(html)}"></iframe>`;
     }
+    if (/<style\b/i.test(html)) return styledHTML(html);
+    // The rest is plain markup, in the page's own styles.
+    if (/<(pre|textarea)\b/i.test(html)) return `<div class="nb-output" v-pre>${oneLine(html.trim())}</div>`;
     // A blank line would end the HTML block and turn the rest into Markdown.
     return `<div class="nb-output" v-pre>\n${html.trim().replace(/\n\s*\n/g, "\n")}\n</div>`;
   }
+  if (data["text/latex"]) return mathHTML(text(data["text/latex"]));
   if (data["text/markdown"]) return raw(text(data["text/markdown"]));
   if (data["application/json"]) return fence(JSON.stringify(data["application/json"], null, 2), "json");
   if (data["text/plain"]) return fence(plain(text(data["text/plain"])), "text");
@@ -176,7 +253,7 @@ export function render(nb, file, intro = appIntro(file)) {
       }
     }
   }
-  return { markdown: `${parts.join("\n\n")}\n`, files };
+  return { markdown: onceEach(`${parts.join("\n\n")}\n`), files };
 }
 
 /** A notebook's title: its first heading, else its file name. */
