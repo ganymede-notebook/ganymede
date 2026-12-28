@@ -1211,6 +1211,82 @@ final class APIReferenceTests: XCTestCase {
         XCTAssertEqual(refusals, [7])
     }
 
+    // MARK: - What is logged for an Insert (#1487)
+
+    @MainActor
+    func testStepsOfAnInsertTheNotebookTakesOrRefuses() async {
+        let page = PageModel()
+        var open = PageState()
+        open.backend = PageState.Backend(label: "Ganymede", detail: "local server")
+        open.path = "Ganymede/alpha.ipynb"
+        open.notebookOpen = true
+        page.update(open)
+        var answer = true
+        page.commandCall = { _, _ in answer }
+        let body: [String: Any] = [
+            "action": "insert", "code": "x = 1", "language": "python", "request": 1,
+        ]
+
+        let coordinator = APIReferenceWebCoordinator(root: root)
+        var steps: [APIReferenceWebCoordinator.InsertStep] = []
+        coordinator.onInsertStep = { steps.append($0) }
+        let inserted = expectation(description: "taken")
+        let refused = expectation(description: "refused")
+        coordinator.reportInsertRefused = { _ in refused.fulfill() }
+        coordinator.configure(insertEnabled: true, insertTarget: { page }, onInserted: { inserted.fulfill() })
+
+        coordinator.handle(referenceExample: body, isMainFrame: true)
+        await fulfillment(of: [inserted], timeout: 5)
+        XCTAssertEqual(steps, [.received, .handedOver, .taken])
+
+        steps = []
+        answer = false
+        coordinator.handle(referenceExample: body, isMainFrame: true)
+        await fulfillment(of: [refused], timeout: 5)
+        XCTAssertEqual(steps, [.received, .handedOver, .couldNotInsert])
+    }
+
+    @MainActor
+    func testStepsOfAnInsertThatGoesNowhere() {
+        let coordinator = APIReferenceWebCoordinator(root: root)
+        var steps: [APIReferenceWebCoordinator.InsertStep] = []
+        coordinator.onInsertStep = { steps.append($0) }
+        let body: [String: Any] = ["action": "insert", "code": "x = 1", "language": "python"]
+
+        coordinator.configure(insertEnabled: false, insertTarget: { nil }, onInserted: nil)
+        coordinator.handle(referenceExample: body, isMainFrame: true)
+        XCTAssertEqual(steps, [.received, .insertOff])
+
+        steps = []
+        coordinator.configure(insertEnabled: true, insertTarget: { nil }, onInserted: nil)
+        coordinator.handle(referenceExample: body, isMainFrame: true)
+        XCTAssertEqual(steps, [.received, .noNotebook])
+
+        steps = []
+        coordinator.handle(referenceExample: ["action": "insert"], isMainFrame: true)
+        XCTAssertEqual(steps, [.rejected])
+
+        steps = []
+        coordinator.handle(referenceExample: body, isMainFrame: false)
+        XCTAssertTrue(steps.isEmpty, "a subframe's message is ignored")
+    }
+
+    func testTheLoggedLineOfEachInsertStep() {
+        let steps: [APIReferenceWebCoordinator.InsertStep] = [
+            .received, .insertOff, .noNotebook, .handedOver, .taken, .couldNotInsert, .rejected,
+        ]
+        XCTAssertEqual(steps.map { $0.line(4) }, [
+            "insert 4: received",
+            "insert 4: Insert is off",
+            "insert 4: no notebook takes it",
+            "insert 4: handed over",
+            "insert 4: taken",
+            "insert 4: couldn't insert",
+            "reference example message rejected",
+        ])
+        XCTAssertEqual(APIReferenceWebCoordinator.InsertStep.received.line(nil), "insert -: received")
+    }
+
     // MARK: - Reference example wiring (#1186)
 
     /// A copy message puts the example's code on the pasteboard, as every

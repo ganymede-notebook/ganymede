@@ -291,12 +291,14 @@ final class PageModel {
     /// Each is logged as `line(_:)`, with the command's id and nothing else.
     enum CommandStep: Equatable, Sendable {
         case waiting
-        case sent
+        /// `limit` is how long the page has to answer, without the grace.
+        case sent(limit: Duration?)
         case notReady
         case neverOpened
         case dropped
         case noAnswer
         case answered(Bool)
+        case answeredLate(Bool)
 
         func line(_ id: String) -> String {
             switch self {
@@ -307,6 +309,7 @@ final class PageModel {
             case .dropped: "\(id): dropped, the notebook takes no edits or the page was forgotten"
             case .noAnswer: "\(id): page gave no answer in time"
             case .answered(let took): "\(id): page answered \(took)"
+            case .answeredLate(let took): "\(id): page answered \(took) after the limit"
             }
         }
     }
@@ -484,6 +487,12 @@ final class PageModel {
     /// answer (#1487), so what the page did just in time is reported as taken.
     nonisolated static let answerGrace: Duration = .seconds(2)
 
+    /// How long the page has to answer a command for the notebook before its
+    /// deadline (#1487). The page itself waits up to 10 seconds for the
+    /// notebook's room to take edits (`EDITABLE_WAIT_MS` in
+    /// `NotebookPane.tsx`), so this stays longer than that.
+    nonisolated static let answerLimit: Duration = .seconds(15)
+
     /// Runs a command that acts on the open notebook, such as the reference's
     /// `insert-snippet`, and answers whether the page took it (#1211): at once
     /// when the page's notebook has opened, else when it next does
@@ -495,14 +504,12 @@ final class PageModel {
     /// no notebook opens within `timeout`.
     ///
     /// Also false when the page, once sent the command, doesn't answer within
-    /// `answerWithin` and `grace` (#1487; see `command`). 15 seconds because
-    /// the page itself waits up to 10 for the notebook's room to take edits
-    /// (`EDITABLE_WAIT_MS` in `NotebookPane.tsx`).
+    /// `answerWithin` and `grace` (#1487; see `command`).
     func commandWhenNotebookOpens(
         _ id: String,
         arg: String? = nil,
         timeout: Duration = .seconds(30),
-        answerWithin: Duration = .seconds(15),
+        answerWithin: Duration = PageModel.answerLimit,
         grace: Duration = PageModel.answerGrace
     ) async -> Bool {
         usedByPerson = true
@@ -578,11 +585,12 @@ final class PageModel {
                     if once.answer(false) { onStep?(.noAnswer) }
                 }
             }
-            onStep?(.sent)
+            onStep?(.sent(limit: answerWithin))
             if let call {
                 Task { @MainActor in
                     let took = await call(id, arg)
-                    if once.answer(took) { onStep?(.answered(took)) }
+                    let counted = once.answer(took)
+                    onStep?(counted ? .answered(took) : .answeredLate(took))
                 }
                 return
             }
@@ -599,7 +607,9 @@ final class PageModel {
                 case .failure: took = false
                 }
                 MainActor.assumeIsolated {
-                    if once.answer(took) { onStep?(.answered(took)) }
+                    // Not inside `onStep?(…)`: with no `onStep` it wouldn't run.
+                    let counted = once.answer(took)
+                    onStep?(counted ? .answered(took) : .answeredLate(took))
                 }
             }
         }

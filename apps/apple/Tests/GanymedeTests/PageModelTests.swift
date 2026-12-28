@@ -844,7 +844,7 @@ final class PageModelTests: XCTestCase {
             "insert-snippet", arg: "{}", answerWithin: .milliseconds(200), grace: .milliseconds(10))
         XCTAssertTrue(took)
         try? await Task.sleep(for: .milliseconds(400)) // allow-sleep: outlasts the limit to show it logs nothing
-        XCTAssertEqual(steps, [.sent, .answered(true)])
+        XCTAssertEqual(steps, [.sent(limit: .milliseconds(200)), .answered(true)])
     }
 
     func testStepsOfACommandWhoseNotebookNeverOpens() async {
@@ -899,8 +899,47 @@ final class PageModelTests: XCTestCase {
         page.update(openNotebook)
         let took = await answer.value
         XCTAssertFalse(took)
-        XCTAssertEqual(steps, [.waiting, .sent, .noAnswer])
+        let sent = PageModel.CommandStep.sent(limit: .milliseconds(20))
+        XCTAssertEqual(steps, [.waiting, sent, .noAnswer])
+
         held?.resume(returning: true)
+        await settle { steps.count == 4 }
+        XCTAssertEqual(steps, [.waiting, sent, .noAnswer, .answeredLate(true)])
+    }
+
+    /// Longer than the page's own wait for the room (`EDITABLE_WAIT_MS`, 10 s),
+    /// and short enough that the person still learns it failed.
+    func testTheAnswerLimitOutlastsThePagesWaitForTheRoom() {
+        XCTAssertGreaterThan(PageModel.answerLimit, .seconds(10))
+        XCTAssertLessThanOrEqual(PageModel.answerLimit, .seconds(20))
+    }
+
+    func testACommandForTheNotebookGetsTheAnswerLimit() async {
+        let page = PageModel()
+        page.update(openNotebook)
+        var steps: [PageModel.CommandStep] = []
+        page.onCommandStep = { steps.append($0) }
+        page.commandCall = { _, _ in true }
+        let took = await page.commandWhenNotebookOpens("insert-snippet", arg: "{}")
+        XCTAssertTrue(took)
+        XCTAssertEqual(steps, [.sent(limit: PageModel.answerLimit), .answered(true)])
+    }
+
+    func testTheLoggedLineOfEachCommandStep() {
+        let steps: [PageModel.CommandStep] = [
+            .waiting, .sent(limit: nil), .notReady, .neverOpened, .dropped, .noAnswer,
+            .answered(true), .answeredLate(false),
+        ]
+        XCTAssertEqual(steps.map { $0.line("insert-snippet") }, [
+            "insert-snippet: waiting for a notebook to open",
+            "insert-snippet: sent to the page",
+            "insert-snippet: not sent, the page isn't ready",
+            "insert-snippet: no notebook opened in time",
+            "insert-snippet: dropped, the notebook takes no edits or the page was forgotten",
+            "insert-snippet: page gave no answer in time",
+            "insert-snippet: page answered true",
+            "insert-snippet: page answered false after the limit",
+        ])
     }
 
     func testTheCommandsDeadlineIsTheLimitAfterItIsSent() {

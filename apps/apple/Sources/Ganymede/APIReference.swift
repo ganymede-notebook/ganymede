@@ -389,12 +389,45 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     /// locations: `loadedURL` then stays the requested URL, so a re-render
     /// does not reload the start page after the user has browsed away.
     var onLocationChange: ((String?, String?) -> Void)?
-    /// One line for each step of an Insert, with its request number and never
-    /// its code or a path, so the log says where one stopped (#1487).
     private static let log = Logger(subsystem: "com.ganymede-server.Ganymede", category: "reference")
 
-    private nonisolated static func logged(_ request: Int?) -> String {
-        request.map(String.init) ?? "-"
+    /// A step of an Insert (#1487). Each is logged as `line(_:)`, with its
+    /// request number and never its code or a path, so the log says where one
+    /// stopped. `rejected` is any example message the app can't read.
+    enum InsertStep: Equatable, Sendable {
+        case received
+        case insertOff
+        case noNotebook
+        case handedOver
+        case taken
+        case couldNotInsert
+        case rejected
+
+        func line(_ request: Int?) -> String {
+            let insert = "insert \(request.map(String.init) ?? "-")"
+            return switch self {
+            case .received: "\(insert): received"
+            case .insertOff: "\(insert): Insert is off"
+            case .noNotebook: "\(insert): no notebook takes it"
+            case .handedOver: "\(insert): handed over"
+            case .taken: "\(insert): taken"
+            case .couldNotInsert: "\(insert): couldn't insert"
+            case .rejected: "reference example message rejected"
+            }
+        }
+    }
+
+    /// Also given every `InsertStep` logged, for tests.
+    var onInsertStep: ((InsertStep) -> Void)?
+
+    /// Static, so a step is still logged after the coordinator has gone.
+    private static func note(
+        _ step: InsertStep,
+        of request: Int?,
+        on coordinator: APIReferenceWebCoordinator?
+    ) {
+        log.notice("\(step.line(request), privacy: .public)")
+        coordinator?.onInsertStep?(step)
     }
 
     init(
@@ -600,12 +633,12 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
             // says it couldn't (#1211).
             prepareInsert?()
             Task { @MainActor in
-                Self.log.notice("insert \(Self.logged(request), privacy: .public): handed over")
+                Self.note(.handedOver, of: request, on: self)
                 if await page.commandWhenNotebookOpens("insert-snippet", arg: arg) {
-                    Self.log.notice("insert \(Self.logged(request), privacy: .public): taken")
+                    Self.note(.taken, of: request, on: self)
                     onInserted?()
                 } else {
-                    Self.log.notice("insert \(Self.logged(request), privacy: .public): couldn't insert")
+                    Self.note(.couldNotInsert, of: request, on: self)
                     self?.insertRefused(request: request)
                 }
             }
@@ -617,7 +650,7 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     var reportInsertRefused: ((_ request: Int?) -> Void)?
 
     private func refuseForNoNotebook(request: Int?) {
-        Self.log.notice("insert \(Self.logged(request), privacy: .public): no notebook takes it")
+        Self.note(.noNotebook, of: request, on: self)
         insertRefused(request: request)
     }
 
@@ -670,17 +703,17 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     func handle(referenceExample body: Any, isMainFrame: Bool) {
         guard isMainFrame else { return }
         guard let example = APIReferenceExampleMessage(body: body) else {
-            Self.log.notice("reference example message rejected")
+            Self.note(.rejected, of: nil, on: self)
             return
         }
         switch example.action {
         case .copy:
             onCopy(example.code)
         case .insert:
-            Self.log.notice("insert \(Self.logged(example.request), privacy: .public): received")
+            Self.note(.received, of: example.request, on: self)
             // The page's button can be a step behind the app (#1487).
             guard insertEnabled else {
-                Self.log.notice("insert \(Self.logged(example.request), privacy: .public): Insert is off")
+                Self.note(.insertOff, of: example.request, on: self)
                 insertRefused(request: example.request)
                 return
             }
