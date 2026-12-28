@@ -253,8 +253,20 @@ the server gets the document once. Tabs that share edits, through
 collaboration, send each edit once; tabs that don't send different
 texts, and the server has the one changed last. Each editor gets the
 answers to its own requests (hover, completion) and not another tab's,
-diagnostics go to every editor, and a question from the server (its
-configuration) is put to one editor.
+and a question from the server (its configuration) is put to one editor.
+
+The server is initialized once. The first editor's `initialize` and
+`initialized` reach it, one that connects meanwhile waits, and each later
+editor is answered with the server's first result, so two tabs opened
+together on a server that isn't running yet both work. An error answer
+isn't kept, and the next waiting editor's `initialize` is tried. What the
+server answered was for the first editor's capabilities.
+
+Diagnostics about an open document are about the text the server has, so
+they go to the editors with that text, each with its own version number,
+and to editors that haven't opened the document. An editor that joins with
+that text, or catches up to it, gets the last ones at once, without the
+server sending them again.
 
 A request about a document from a tab whose text the server doesn't
 have (hover or completion in one of two tabs that don't share edits)
@@ -265,9 +277,9 @@ as one about the document of the request that returned the item: the
 relay marks each item's `data` with it on the way to the editor and
 removes the mark on the way back. A call or type hierarchy request
 counts as one about the document its item names. The server
-then keeps that text: diagnostics, which
-go to every editor, follow it until another tab edits, and a request
-from the other tab still being answered may come back against it.
+then keeps that text: diagnostics follow it, to the editors that have it,
+until another tab edits, and a request from the other tab still being
+answered may come back against it.
 
 `typescript-language-server` needs TypeScript 5: TypeScript 7 has no
 `tsserver.js`. For TypeScript notebooks on cdp-kernel (0.8.0 and later,
@@ -295,9 +307,12 @@ uses these servers to mark
 
 > [!NOTE]
 > **Unreleased.** `rootUri` and `virtualDocumentsUri` in `/lsp/status`, the
-> handling of `shutdown` and `exit`, forwarding to a connected machine, and
-> the app's use of these servers are available only from a build of `main`
-> (HEAD), not in the latest release.
+> handling of `shutdown` and `exit`, initializing a shared server once,
+> sending diagnostics only to the editors whose text they are about,
+> forwarding to a connected machine, and the app's use of these servers are
+> available only from a build of `main` (HEAD), not in the latest release.
+> The latest release passes every editor's `initialize` on and sends
+> diagnostics to every editor.
 
 ## What isn't there
 

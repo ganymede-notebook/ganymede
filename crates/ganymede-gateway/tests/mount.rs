@@ -1376,7 +1376,7 @@ async fn a_large_message_to_a_language_server_arrives() {
     let mut ws = large_ws_to(&local, "/machines/mini/lsp/ws/big").await;
     let msg = json!({
         "jsonrpc": "2.0",
-        "method": "initialized",
+        "method": "note",
         "params": {"text": "x".repeat(LARGE)},
     })
     .to_string();
@@ -1683,7 +1683,7 @@ async fn a_machines_language_server_is_reached_through_the_mount() {
     // Several megabytes, as a language server's answers can be.
     let msg = json!({
         "jsonrpc": "2.0",
-        "method": "initialized",
+        "method": "note",
         "params": {"text": "x".repeat(5 << 20)},
     })
     .to_string();

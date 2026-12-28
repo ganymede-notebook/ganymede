@@ -5,11 +5,25 @@ The web app now runs a language client (`apps/web/src/lib/lsp/`, on
 A notebook's code cells are one virtual document, and each server's
 diagnostics are mapped back to cells.
 
-- The relay shares one process between sockets, so a second client's
-  `initialize` reaches a running server. pyright answers it again; ruff
-  answers `-32601`, which the client takes as already initialized.
-- The relay numbers a shared document's versions from its first opener, so
-  the client drops diagnostics only for versions older than its own.
-- The relay drops a second tab's identical `didOpen`, so a server that
-  doesn't republish on its own (ruff) shows that tab nothing until an edit.
+- The relay shares one process between sockets. The first client passed
+  each socket's `initialize` on: ruff exits when another arrives during the
+  first handshake, and answers `-32601` once it runs, which the client takes
+  as already initialized (a connected machine can still run that relay).
+- The relay numbers a shared document's versions itself; see below for what
+  the client now gets.
 - `vite dev` and `vite preview` needed `/lsp` in their proxy.
+
+## 2026-12-28, One handshake and diagnostics by text in the relay (#1461)
+
+Review of the client found the shared process wrong for two editors at
+once. ruff exits if anything but `initialized` follows its `initialize`
+answer, so two tabs opening on a cold server killed it, and once it runs it
+refuses a second `initialize`.
+
+- `router.rs` initializes the process once and answers later clients with
+  the kept result. A client that leaves mid-handshake is finished for.
+- `documents.rs` sends diagnostics about an open document only to the
+  clients whose text the server has, in their own versions, and keeps the
+  last for a client that joins or catches up.
+- A process being ended can still write; its messages no longer reach the
+  next process's clients (they could now answer its `initialize`).
