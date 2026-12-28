@@ -20,3 +20,14 @@ Learned:
   `message` is repeated, scrubbed in each of those forms.
 - A test can end a real `jupyter_server`'s sessions by starting it again on
   the same port with a new runtime dir, which gives a new cookie secret.
+
+The config file is one more place a password could be printed from: the
+TOML crates' errors quote the source line, and serde's repeat a value of
+the wrong type. `Config::from_toml` now returns its own `ParseError`, with
+the line, the column and what is wrong, and neither of the two. This
+covers `gateway_token` and the other secrets too, at the price of the
+quoted line for every other mistake.
+
+A gateway's login runs in a task of its own. A client that disconnects
+drops its request, and with it a login's answer, so a wrong password would
+have been sent again.

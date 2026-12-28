@@ -440,7 +440,7 @@ struct RemoteEditor: View {
                         if hasDirectURL {
                             if edited.canRunKernels {
                                 Toggle("Run kernels on this remote", isOn: $runsKernels)
-                            } else {
+                            } else if edited.serverURLHasUser {
                                 Text("To run kernels here, take the user name out of the URL.")
                                     .font(.caption).foregroundStyle(.secondary)
                             }

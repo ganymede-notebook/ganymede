@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{Map, Value as JsonValue};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
-use crate::config::Config;
+use crate::config::{Config, ParseError};
 use crate::serve::{find_default_config, ganymede_config_dir, DEFAULT_CONFIG_FILE};
 
 /// The config file [`read`] and [`set`] use: [`DEFAULT_CONFIG_FILE`] in
@@ -104,6 +104,7 @@ fn read_in(path: &Path, legacy_dir: Option<&Path>) -> Result<Map<String, JsonVal
         Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
     };
     let table = toml::from_str::<toml::Table>(&text)
+        .map_err(|e| ParseError::new(&text, e.message(), e.span()))
         .with_context(|| format!("reading {}", file.display()))?;
     Ok(table.into_iter().map(|(k, v)| (k, to_json(&v))).collect())
 }
@@ -156,6 +157,7 @@ fn apply_to(text: &str, patch: &JsonValue, what: &str) -> Result<String> {
     };
     let mut doc: DocumentMut = text
         .parse()
+        .map_err(|e: toml_edit::TomlError| ParseError::new(text, e.message(), e.span()))
         .with_context(|| format!("reading {what} as TOML"))?;
     let had_root_values = !doc.as_table().get_values().is_empty();
     let had_leading_blank = text.starts_with('\n') || text.starts_with("\r\n");

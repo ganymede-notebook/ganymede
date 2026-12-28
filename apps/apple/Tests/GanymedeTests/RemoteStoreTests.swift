@@ -402,10 +402,16 @@ final class RemoteStoreTests: XCTestCase {
     func testAPasswordRemoteWithAUserInItsURLCantRunKernels() throws {
         let plain = Remote(name: "lab", serverURL: "https://lab:8888", signIn: .password)
         XCTAssertTrue(plain.canRunKernels)
+        XCTAssertFalse(plain.serverURLHasUser)
         XCTAssertFalse(Remote(name: "ssh", ssh: .init(host: "x")).canRunKernels)
+        // A URL that does not parse: no kernels, and no user name to take out.
+        let half = Remote(name: "lab", serverURL: "https://lab:88x", signIn: .password)
+        XCTAssertFalse(half.canRunKernels)
+        XCTAssertFalse(half.serverURLHasUser)
         for url in ["https://me@lab:8888", "https://:pw@lab:8888", "https://me:pw@lab:8888"] {
             let lab = Remote(name: "lab", serverURL: url, signIn: .password)
             XCTAssertFalse(lab.canRunKernels, url)
+            XCTAssertTrue(lab.serverURLHasUser, url)
             // A token is sent as it always was.
             XCTAssertTrue(Remote(name: "lab", serverURL: url).canRunKernels, url)
             let locations = KernelLocations(remotes: [lab], selected: lab.id)

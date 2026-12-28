@@ -33,6 +33,8 @@ struct Jl {
     deny: bool,
     /// `GET login` answers this instead of 200.
     page_status: Option<u16>,
+    /// `POST login` takes this long to answer.
+    post_delay: Duration,
     /// `POST login` answers this whatever the password.
     post_status: Option<u16>,
     /// The API redirects a request here, a good session or not.
@@ -54,6 +56,10 @@ enum Echo {
     Text,
     /// A JSON body's `message`.
     Message,
+    /// A `message` whose 200th character is within the password.
+    LongPassword,
+    /// The same, within the session cookie.
+    LongCookie,
 }
 
 type Shared = Arc<Mutex<Jl>>;
@@ -93,8 +99,13 @@ async fn login(State(jl): State<Shared>, req: Request) -> Response {
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
     let field = |n: &str| form.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+    let delay = {
+        let mut s = jl.lock().unwrap();
+        s.posts += 1;
+        s.post_delay
+    };
+    tokio::time::sleep(delay).await;
     let mut s = jl.lock().unwrap();
-    s.posts += 1;
     if let Some(status) = s.post_status {
         return StatusCode::from_u16(status).unwrap().into_response();
     }
@@ -160,7 +171,13 @@ fn gate(jl: &Shared, method: &str, path: &str, headers: &HeaderMap) -> Option<Re
         let all: Vec<String> = secrets.iter().flat_map(|s| forms(s)).collect();
         let text = format!("then {}", all.join(" and "));
         let status = StatusCode::INTERNAL_SERVER_ERROR;
+        let long = |secret: &str| {
+            let text = format!("{}{secret} end", "x".repeat(196));
+            (status, axum::Json(json!({ "message": text }))).into_response()
+        };
         return Some(match echo {
+            Echo::LongPassword => long(&secrets[3]),
+            Echo::LongCookie => long(&secrets[1]),
             Echo::Text => (status, text).into_response(),
             Echo::Message => (status, axum::Json(json!({ "message": text }))).into_response(),
         });
@@ -508,13 +525,77 @@ async fn what_the_server_repeats_has_no_password_or_cookie() {
                     text.ends_with("/api/kernelspecs: 500 Internal Server Error"),
                     "{text}"
                 ),
-                Echo::Message => assert!(text.contains("500 Internal Server Error then"), "{text}"),
+                _ => assert!(text.contains("500 Internal Server Error then"), "{text}"),
             }
             for secret in ["quoted", "word", "session-", "xsrf-"] {
                 assert!(!text.contains(secret), "{secret:?} in {text:?}");
             }
         }
     }
+}
+
+/// A long message is cut after the secrets are taken out: one that crosses
+/// the cut would lose its end, and not be found.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_part_of_a_secret_is_left_where_a_message_is_cut() {
+    for echo in [Echo::LongPassword, Echo::LongCookie] {
+        let (url, jl) = jupyterlike().await;
+        jl.lock().unwrap().echo = Some(echo);
+        let gateway = Gateway::with_password(&url, PASSWORD).unwrap();
+        gateway.refresh().await.unwrap_err();
+        let e = error(&gateway);
+        assert!(
+            e.ends_with(&format!(" {} end", "x".repeat(196))),
+            "nothing between the two: {e}"
+        );
+    }
+}
+
+/// A client that goes away takes its request with it, not the server's
+/// answer to the password.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_dropped_during_the_login_does_not_lose_the_refusal() {
+    let (url, jl) = jupyterlike().await;
+    {
+        let mut s = jl.lock().unwrap();
+        s.password = "changed".into();
+        s.post_delay = Duration::from_millis(600);
+    }
+    let gateway = Gateway::with_password(&url, PASSWORD)
+        .unwrap()
+        .with_login_retry_delay(Duration::ZERO);
+    let begun = async {
+        while counts(&jl).1 == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = gateway.refresh() => panic!("the login was not slow"),
+        () = begun => {}
+    }
+    for _ in 0..2 {
+        gateway.refresh().await.unwrap_err();
+        assert_eq!(error(&gateway), "gateway refused the password");
+    }
+    assert_eq!(counts(&jl), (1, 1));
+}
+
+/// Without a password a redirect is followed, as it always was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_gateway_follows_a_redirect() {
+    let url = serve(
+        axum::Router::new()
+            .route(
+                "/api/kernelspecs",
+                axum::routing::get(|| async { axum::response::Redirect::temporary("/moved") }),
+            )
+            .route(
+                "/moved",
+                axum::routing::get(|| async { axum::Json(json!({"kernelspecs": {}})) }),
+            ),
+    )
+    .await;
+    Gateway::new(&url, None).unwrap().refresh().await.unwrap();
 }
 
 /// A gateway whose kernel is launched, so it has a session the server has
@@ -554,6 +635,18 @@ async fn a_handshake_that_fails_otherwise_makes_no_login() {
     let e = refused(&gateway, &kernel).await;
     assert!(e.contains("404"), "{e}");
     assert_eq!(counts(&jl), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_changed_under_a_session_is_said_for_the_websocket() {
+    let (gateway, kernel, jl) = launched(Some(Duration::ZERO)).await;
+    expire(&jl);
+    jl.lock().unwrap().password = "changed".into();
+    for _ in 0..2 {
+        let e = refused(&gateway, &kernel).await;
+        assert!(e.ends_with("gateway refused the password"), "{e}");
+    }
+    assert_eq!(counts(&jl), (2, 2));
 }
 
 #[tokio::test(flavor = "multi_thread")]

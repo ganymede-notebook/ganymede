@@ -81,10 +81,17 @@ struct Remote: Codable, Identifiable, Hashable {
     var canRunKernels: Bool {
         guard hasServer else { return false }
         guard usesPassword else { return true }
-        guard let url = URLComponents(string: serverURL.trimmingCharacters(in: .whitespaces)) else {
-            return false
-        }
-        return url.user == nil && url.password == nil
+        return serverComponents != nil && !serverURLHasUser
+    }
+
+    /// Whether the server's URL has a user name or password in it.
+    var serverURLHasUser: Bool {
+        serverComponents.map { $0.user != nil || $0.password != nil } ?? false
+    }
+
+    /// Nil for a URL that doesn't parse, such as a half-typed one.
+    private var serverComponents: URLComponents? {
+        URLComponents(string: serverURL.trimmingCharacters(in: .whitespaces))
     }
 
     /// A machine's connection failure (`AppModel.machineFailure(for:)`) as

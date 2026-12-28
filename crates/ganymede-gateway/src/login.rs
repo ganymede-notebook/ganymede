@@ -240,6 +240,22 @@ impl SignIn {
         }
     }
 
+    /// [`SignIn::session`] in a task of its own, so a login that has begun
+    /// ends, and what it gave is kept, when the caller is dropped: a
+    /// refusal that is final would be lost, and the password sent again.
+    pub(crate) async fn session_to_the_end(
+        self: &Arc<Self>,
+        expired: Option<u64>,
+    ) -> Result<Option<Arc<Session>>, LoginError> {
+        if !self.has_password() {
+            return Ok(None);
+        }
+        let sign_in = self.clone();
+        tokio::spawn(async move { sign_in.session(expired).await })
+            .await
+            .unwrap_or_else(|e| Err(LoginError::Unreachable(format!("{}: {e}", self.label))))
+    }
+
     /// Logs in as `jupyter_server` 2.x has it: `GET login` sets the
     /// `_xsrf` cookie, and `POST login` with the password and that token
     /// in the form answers a 302 with the login cookie. Neither response

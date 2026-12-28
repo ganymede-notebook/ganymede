@@ -110,7 +110,7 @@ pub struct Gateway {
 struct Inner {
     /// The URL (ending in `/`, so `api/...` joins below any base path), the
     /// client and the credential, with its session.
-    sign_in: SignIn,
+    sign_in: Arc<SignIn>,
     tls: Arc<rustls::ClientConfig>,
     specs: RwLock<Vec<Kernelspec>>,
     /// The last [`Gateway::refresh`]'s outcome.
@@ -169,8 +169,9 @@ impl Gateway {
     /// session down, and after a login that gave none, instead of
     /// [`mount::LOGIN_RETRY_DELAY`]. Set it before the gateway is used.
     pub fn with_login_retry_delay(mut self, delay: Duration) -> Gateway {
-        if let Some(inner) = Arc::get_mut(&mut self.inner) {
-            inner.sign_in.retry_delay = delay;
+        let inner = Arc::get_mut(&mut self.inner);
+        if let Some(sign_in) = inner.and_then(|i| Arc::get_mut(&mut i.sign_in)) {
+            sign_in.retry_delay = delay;
         }
         self
     }
@@ -204,7 +205,7 @@ impl Gateway {
         sign_in.refusal_is_final = password;
         Ok(Gateway {
             inner: Arc::new(Inner {
-                sign_in,
+                sign_in: Arc::new(sign_in),
                 tls,
                 specs: RwLock::new(Vec::new()),
                 status: RwLock::new(Status::default()),
@@ -332,7 +333,11 @@ impl Inner {
         let url = self.url(path)?;
         let mut expired = None;
         loop {
-            let session = self.sign_in.session(expired).await.map_err(login_error)?;
+            let session = self
+                .sign_in
+                .session_to_the_end(expired)
+                .await
+                .map_err(login_error)?;
             let mut headers = reqwest::header::HeaderMap::new();
             self.sign_in
                 .credentials(&mut headers, session.as_deref())
@@ -351,7 +356,7 @@ impl Inner {
                     s.accepted.store(true, Ordering::Relaxed);
                 } else if expired.is_none() && self.sign_in.may_relogin(s) {
                     expired = Some(s.generation);
-                    match self.sign_in.session(expired).await {
+                    match self.sign_in.session_to_the_end(expired).await {
                         Ok(_) => continue,
                         // The server's own answer, as it would have been.
                         Err(LoginError::TooSoon) => {}
@@ -402,7 +407,10 @@ impl Inner {
         let sign_in = &self.sign_in;
         let mut expired = None;
         loop {
-            let session = sign_in.session(expired).await.map_err(login_error)?;
+            let session = sign_in
+                .session_to_the_end(expired)
+                .await
+                .map_err(login_error)?;
             let mut req = url.as_str().into_client_request().map_err(remote)?;
             let mut headers = reqwest::header::HeaderMap::new();
             sign_in
@@ -430,7 +438,7 @@ impl Inner {
                         && sign_in.may_relogin(s) =>
                 {
                     expired = Some(s.generation);
-                    match sign_in.session(expired).await {
+                    match sign_in.session_to_the_end(expired).await {
                         Ok(_) => {}
                         Err(LoginError::TooSoon) => {
                             return Err(remote(tungstenite::Error::Http(resp)))

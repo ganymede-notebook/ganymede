@@ -32,6 +32,53 @@ impl std::fmt::Debug for Password {
     }
 }
 
+/// Why a config file doesn't parse: where, and what is wrong. It quotes
+/// neither the line nor a value, unlike the TOML crates' own errors, since
+/// either may be a password or a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError(String);
+
+impl ParseError {
+    pub(crate) fn new(
+        text: &str,
+        message: &str,
+        span: Option<std::ops::Range<usize>>,
+    ) -> ParseError {
+        let message = without_value(message);
+        let before = span.and_then(|s| text.get(..s.start));
+        ParseError(match before {
+            Some(before) => {
+                let line = before.matches('\n').count() + 1;
+                let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+                format!("TOML parse error at line {line}, column {column}: {message}")
+            }
+            None => format!("TOML parse error: {message}"),
+        })
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// serde's "invalid type: integer `1234`, expected a string" without the
+/// value.
+fn without_value(message: &str) -> String {
+    let found = ["invalid type: ", "invalid value: "]
+        .iter()
+        .any(|p| message.starts_with(p));
+    match (message.find(['`', '"']), message.rfind(", expected ")) {
+        (Some(value), Some(expected)) if found && value < expected => {
+            format!("{}{}", message[..value].trim_end(), &message[expected..])
+        }
+        _ => message.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RawConfig")]
 pub struct Config {
@@ -580,8 +627,8 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(text)
+    pub fn from_toml(text: &str) -> Result<Self, ParseError> {
+        toml::from_str(text).map_err(|e| ParseError::new(text, e.message(), e.span()))
     }
 
     /// Sets the server's role (`--role`), and with it the background
@@ -946,6 +993,41 @@ Cross-Origin-Embedder-Policy = "require-corp"
         let err = Config::from_toml("port = 0\ntokn = \"x\"\n").unwrap_err();
         assert!(err.to_string().contains("tokn"), "{err}");
         assert!(Config::from_toml("cull_idle_sec = 30").is_err());
+    }
+
+    #[test]
+    fn a_parse_error_says_where_and_quotes_no_value() {
+        let error = |line: &str| {
+            Config::from_toml(&format!("port = 0\n{line}\n"))
+                .unwrap_err()
+                .to_string()
+        };
+        for (line, says) in [
+            ("gateway_password = hunter2-sekrit", "line 2, column 20: "),
+            (
+                "gateway_password = 12345678",
+                "line 2, column 20: invalid type: integer, expected a string",
+            ),
+            ("gateway_password = \"hunter2-sekrit", "line 2, column "),
+            ("gateway_token = 1234.5678", "invalid type: floating point"),
+            ("port = \"hunter2-sekrit\"", "line 2, column "),
+            ("port = [\"hunter2-sekrit\"", "line "),
+            (
+                "gateway_pasword = \"hunter2-sekrit\"",
+                "unknown field `gateway_pasword`",
+            ),
+            (
+                "startup_timeout_secs = \"hunter2 `a`, expected b\"",
+                "invalid type: string, expected u64",
+            ),
+        ] {
+            let e = error(line);
+            assert!(e.starts_with("TOML parse error at line "), "{e}");
+            assert!(e.contains(says), "{e}");
+            for value in ["hunter2", "sekrit", "1234", "5678"] {
+                assert!(!e.contains(value), "{line}: {e}");
+            }
+        }
     }
 
     #[test]
