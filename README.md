@@ -63,8 +63,9 @@ notebooks are in [Examples](docs/examples.md), and
   Python's `nbformat` byte for byte, with atomic writes and checkpoints
   outside the notebook folder.
 - Notebooks as programs: parameters and named results through `ganymede
-  execute -p NAME=VALUE --results`, `POST /api/notebooks/run`, and a host
-  API through which a notebook runs others it has been granted
+  execute -p NAME=VALUE --results` in a script or CI, `POST
+  /api/notebooks/run`, a `ganymede://` link or Shortcut on the Mac, and a
+  host API through which a notebook runs others it has been granted
   ([Notebooks as programs](docs/programs.md), [Host API](docs/host-api.md)).
 - One binary with a random token, loopback-only by default; see
   [Security](docs/security.md).
