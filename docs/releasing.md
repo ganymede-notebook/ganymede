@@ -577,7 +577,8 @@ Publishing again replaces the notes and keeps the list. To change a few
 words, edit the release on GitHub.
 
 It needs the repository secret `RELEASE_NOTES_API_KEY`, an OpenRouter API
-key. Two repository variables are optional: `RELEASE_NOTES_MODEL` (default
+key. Not set up yet: a preview fails until the key is saved (#1506). Two
+repository variables are optional: `RELEASE_NOTES_MODEL` (default
 `deepseek/deepseek-v4.1-flash-1214`) and `RELEASE_NOTES_API_URL` (default
 `https://openrouter.ai/api/v1`; any OpenAI-compatible API).
 
