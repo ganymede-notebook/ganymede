@@ -8,6 +8,7 @@ import type { ServerConnection } from '@jupyterlab/services';
 import type { IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import { languageForFile } from '../file-editor';
 import type { Connect } from './file-servers';
+import type { ListFolder } from './project';
 import { fetchLanguageServers, serversFor, type LanguageServerStatus } from './status';
 
 /** The protocol's language ids, by file extension. */
@@ -89,6 +90,8 @@ export interface FileHost {
   notify(message: string, info?: boolean): void;
   /** Open the file at `path` under the server's root, and show the position. */
   open(path: string, position: { line: number; character: number }): void;
+  /** What is in a folder where the file is, to find its project. */
+  list: ListFolder;
   /** Renders a hover's Markdown; without it there is no hover. */
   rendermime?: IRenderMimeRegistry;
 }

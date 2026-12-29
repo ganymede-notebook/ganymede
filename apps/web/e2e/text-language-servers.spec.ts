@@ -89,13 +89,15 @@ async function command(page: Page, name: RegExp) {
   await page.getByRole('dialog').getByRole('option', { name }).click();
 }
 
+const PROJECT = 'lsp-project';
+
 test.beforeEach(() => {
   rmSync(LSP_LOG, { force: true });
   writeFileSync(at('lsp-other.tsx'), OTHER);
 });
 
 test.afterEach(async () => {
-  await removeFromServer(...NAMES);
+  await removeFromServer(...NAMES, PROJECT);
 });
 
 test('marks from every server as you type, hidden with the type errors switch', async ({
@@ -287,6 +289,21 @@ test('the server has the editor’s text, and hears of saves and closing', async
   await expect
     .poll(() => sent.filter(m => m.includes('textDocument/didClose') && m.includes('/lsp.py')))
     .toHaveLength(1);
+});
+
+test('a file in a project is read with the project’s settings', async ({ page }) => {
+  mkdirSync(at(`${PROJECT}/pkg`), { recursive: true });
+  writeFileSync(at(`${PROJECT}/pyproject.toml`), 'forbid = "lspproject"\n');
+  writeFileSync(at(`${PROJECT}/pkg/mod.py`), 'x = lspproject\n');
+  // The same text outside the project.
+  await open(page, 'x = lspproject + lspbad\n', 'lsp.py');
+  await expect(marks(page)).toHaveText(['lspbad']);
+
+  await sidebarItem(page, PROJECT).click();
+  await sidebarItem(page, 'pkg').click();
+  await sidebarItem(page, 'mod.py').click();
+  await expect(editor(page, 'mod.py')).toBeVisible();
+  await expect(marks(page)).toHaveText(['lspproject']);
 });
 
 test('a read-only file has marks and hover only', async ({ page }) => {

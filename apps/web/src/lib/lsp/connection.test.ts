@@ -4,6 +4,7 @@ import {
   INITIALIZE_TIMEOUT_MS,
   LanguageServerConnection,
   RECONNECT_MAX_MS,
+  RECONNECT_MS,
   STABLE_MS,
   socketUrl,
 } from './connection';
@@ -333,5 +334,132 @@ describe('LanguageServerConnection', () => {
       'Couldn’t read a message from pyright:',
       expect.any(TypeError),
     );
+  });
+});
+
+describe('the workspace folder', () => {
+  const TAKES = {
+    result: {
+      capabilities: {
+        textDocumentSync: 1,
+        workspace: { workspaceFolders: { supported: true, changeNotifications: 'id' } },
+      },
+    },
+  };
+  const FOLDERS = 'workspace/didChangeWorkspaceFolders';
+  const pkg = { uri: 'file:///v/a%20pkg', name: 'a pkg' };
+  const other = { uri: 'file:///v/other', name: 'other' };
+  const event = (added: object[], removed: object[]) => ({ event: { added, removed } });
+
+  async function ready(answer: object = TAKES) {
+    socket().start(answer);
+    await flush();
+  }
+
+  it('is said to be taken by the client', () => {
+    connect();
+    socket().open();
+    return flush().then(() =>
+      expect(socket().of('initialize')[0]).toMatchObject({
+        capabilities: { workspace: { workspaceFolders: true } },
+      }),
+    );
+  });
+
+  it('is named before the document opens, and again after a reconnect', async () => {
+    const c = connect();
+    c.setFolder(pkg.uri);
+    show(c, 'a\n');
+    await ready();
+    const expected = ['initialize', 'initialized', FOLDERS, 'textDocument/didOpen'];
+    expect(socket().methods()).toEqual(expected);
+    expect(socket().of(FOLDERS)).toEqual([event([pkg], [])]);
+    socket().close();
+    await wait(RECONNECT_MS);
+    await ready();
+    expect(socket().methods()).toEqual(expected);
+    expect(socket().of(FOLDERS)).toEqual([event([pkg], [])]);
+  });
+
+  it('names a change to an open document’s server, which the relay reopens', async () => {
+    const c = connect();
+    show(c, 'a\n');
+    await ready();
+    socket().sent = [];
+    // With a change still waiting its turn.
+    show(c, 'ab\n');
+    c.setFolder(pkg.uri);
+    await flush();
+    expect(socket().methods()).toEqual(['textDocument/didChange', FOLDERS]);
+
+    socket().sent = [];
+    c.setFolder(other.uri);
+    c.setFolder(other.uri);
+    await flush();
+    expect(socket().methods()).toEqual([FOLDERS]);
+    expect(socket().of(FOLDERS)).toEqual([event([other], [pkg])]);
+
+    socket().sent = [];
+    c.setFolder(null);
+    await flush();
+    expect(socket().of(FOLDERS)).toEqual([event([], [other])]);
+  });
+
+  it('is named to a server with no document yet', async () => {
+    const c = connect();
+    await ready();
+    c.setFolder(pkg.uri);
+    await flush();
+    expect(socket().methods()).toEqual(['initialize', 'initialized', FOLDERS]);
+  });
+
+  it.each([
+    ['says nothing of folders', { result: { capabilities: { textDocumentSync: 1 } } }],
+    [
+      'takes no changes to them',
+      { result: { capabilities: { workspace: { workspaceFolders: { supported: true } } } } },
+    ],
+    [
+      'doesn’t support them',
+      {
+        result: {
+          capabilities: { workspace: { workspaceFolders: { changeNotifications: true } } },
+        },
+      },
+    ],
+    ['has capabilities nobody knows', { error: { code: -32600, message: 'initialized' } }],
+  ])('isn’t sent to a server that %s', async (_, answer) => {
+    const c = connect();
+    c.setFolder(pkg.uri);
+    show(c, 'a\n');
+    await ready(answer);
+    expect(socket().of(FOLDERS)).toEqual([]);
+    expect(socket().of('textDocument/didOpen')).toHaveLength(1);
+  });
+
+  it('is left to the relay to remove on dispose', async () => {
+    const c = connect();
+    c.setFolder(pkg.uri);
+    show(c, 'a\n');
+    await ready();
+    const used = socket();
+    c.closeDocument();
+    c.dispose();
+    await flush();
+    expect(used.of(FOLDERS)).toEqual([event([pkg], [])]);
+  });
+
+  it('hides a document in turn with what was said before', async () => {
+    const c = connect();
+    show(c, 'a\n');
+    await ready();
+    socket().sent = [];
+    show(c, 'ab\n');
+    c.hide();
+    await flush();
+    expect(socket().methods()).toEqual(['textDocument/didChange', 'textDocument/didClose']);
+    c.setFolder(pkg.uri);
+    await flush();
+    expect(socket().of('textDocument/didOpen')).toEqual([]);
   });
 });

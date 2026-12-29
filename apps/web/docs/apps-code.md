@@ -284,6 +284,17 @@ argv = ["vscode-css-language-server", "--stdio"]
 languages = ["css", "scss"]
 ```
 
+- **The file's project** is named to the servers that take workspace folders,
+  so pyright, for one, reads its settings and finds references in files that
+  aren't open. It is the nearest folder, the file's own or one above it up to
+  the server's folder, with a `pyproject.toml`, `pyrightconfig.json`,
+  `setup.py` or `setup.cfg` (Python), a `tsconfig.json`, `jsconfig.json` or
+  `package.json` (TypeScript and JavaScript), a `Cargo.toml` (Rust) or a
+  `go.mod` (Go). The nearest wins, so in a repository of several packages the
+  project is the package. `/` and a drive's root are never named, a file of
+  another language has no project, and notebooks name none. A project file
+  made while the file is open counts once it is opened again or renamed. A
+  connected machine running an older Ganymede is told no project.
 - **Problems** are underlined as you type, from every server. **Show or Hide
   Type Errors** hides them.
 - **Completion** lists as you type a name or a character a server asks on,
@@ -326,8 +337,7 @@ definition only. A connected machine's file uses that machine's servers.
 Nothing connects, and nothing changes, for a file no server matches, on the
 in-browser backend, in multi-root mode, or on an older Ganymede or a stock
 Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
-language servers. References, renames across files and workspace folders
-aren't available.
+language servers. References and renames across files aren't available.
 
 ## TypeScript in the in-app kernel
 

@@ -410,6 +410,129 @@ async fn a_resolve_follows_its_items_document_through_the_relay() {
     assert_eq!(got[1]["result"]["params"], json!({"label": "x", "data": 7}));
 }
 
+/// Clients sharing a server share its folders (#1538): it hears of one
+/// added twice once, and of its removal when both have left.
+#[tokio::test]
+async fn a_folder_two_clients_share_stays_until_both_leave() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("echo", &["cat"], false)]);
+    let change = |added: serde_json::Value, removed: serde_json::Value| {
+        json!({"jsonrpc": "2.0", "method": "workspace/didChangeWorkspaceFolders",
+            "params": {"event": {"added": added, "removed": removed}}})
+    };
+    let folder = json!([{"uri": "file:///w/pkg", "name": "pkg"}]);
+    let add = change(folder.clone(), json!([]));
+    /// What the server got, in order, up to a marker sent now.
+    async fn got(c: &mut ganymede_lsp::LspClient) -> Vec<serde_json::Value> {
+        let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+        c.send(ping.into()).await;
+        let mut got = Vec::new();
+        loop {
+            let m = next(c).await.unwrap();
+            if m == ping {
+                return got;
+            }
+            got.push(serde_json::from_str(&m).unwrap());
+        }
+    }
+
+    let a = m.connect("echo").unwrap();
+    let b = m.connect("echo").unwrap();
+    // Keeps the server running, and reads what it gets after they leave.
+    let mut c = m.connect("echo").unwrap();
+    a.send(add.to_string()).await;
+    b.send(add.to_string()).await;
+    assert_eq!(got(&mut c).await, [add]);
+    drop(a);
+    assert_eq!(got(&mut c).await, [] as [serde_json::Value; 0]);
+    drop(b);
+    // `b`'s folders go in a task of its own.
+    let removed: serde_json::Value = serde_json::from_str(&next(&mut c).await.unwrap()).unwrap();
+    assert_eq!(removed, change(json!([]), folder));
+    assert_eq!(got(&mut c).await, [] as [serde_json::Value; 0]);
+}
+
+/// Another client's open document is closed before each change of folders
+/// and opened again after, with its text and version, however the change
+/// comes: an add, a removal, or a client leaving (#1538).
+#[tokio::test]
+async fn open_documents_are_reopened_around_a_change_of_folders() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("echo", &["cat"], false)]);
+    let uri = "file:///w/nb.py";
+    let folder = json!([{"uri": "file:///w/pkg", "name": "pkg"}]);
+    let change = |added: &serde_json::Value, removed: &serde_json::Value| {
+        json!({"jsonrpc": "2.0", "method": "workspace/didChangeWorkspaceFolders",
+            "params": {"event": {"added": added, "removed": removed}}})
+    };
+    let none = json!([]);
+    let close = json!({"jsonrpc": "2.0", "method": "textDocument/didClose",
+        "params": {"textDocument": {"uri": uri}}});
+    let open = |version: i64, text: &str| {
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": uri, "languageId": "python", "version": version, "text": text}}})
+    };
+    let edit = json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+        "textDocument": {"uri": uri, "version": 1},
+        "contentChanges": [{"text": "b\n"}]}});
+    async fn three(c: &mut ganymede_lsp::LspClient) -> [serde_json::Value; 3] {
+        let mut got = [json!(null), json!(null), json!(null)];
+        for m in &mut got {
+            *m = serde_json::from_str(&next(c).await.unwrap()).unwrap();
+        }
+        got
+    }
+
+    let mut a = m.connect("echo").unwrap();
+    let b = m.connect("echo").unwrap();
+    a.send(open(0, "a\n").to_string()).await;
+    a.send(edit.to_string()).await;
+    for _ in 0..2 {
+        next(&mut a).await.unwrap();
+    }
+    let reopened = open(1, "b\n");
+
+    b.send(change(&folder, &none).to_string()).await;
+    let got = three(&mut a).await;
+    assert_eq!(
+        got,
+        [close.clone(), change(&folder, &none), reopened.clone()]
+    );
+    b.send(change(&none, &folder).to_string()).await;
+    let got = three(&mut a).await;
+    assert_eq!(
+        got,
+        [close.clone(), change(&none, &folder), reopened.clone()]
+    );
+    b.send(change(&folder, &none).to_string()).await;
+    three(&mut a).await;
+    drop(b);
+    let got = three(&mut a).await;
+    assert_eq!(got, [close, change(&none, &folder), reopened]);
+}
+
+/// A client of a stopped process can still be there when the next one is
+/// told of a folder: its documents aren't opened in the new process.
+#[tokio::test]
+async fn a_change_of_folders_reopens_nothing_of_a_stopped_server() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("echo", &["cat"], false)]);
+    let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": "file:///w/a.py", "languageId": "python", "version": 0,
+            "text": "a\n"}}});
+    let add = json!({"jsonrpc": "2.0", "method": "workspace/didChangeWorkspaceFolders",
+        "params": {"event": {"added": [{"uri": "file:///w", "name": "w"}], "removed": []}}});
+    let mut a = m.connect("echo").unwrap();
+    a.send(open.to_string()).await;
+    next(&mut a).await.unwrap();
+    m.shutdown_all();
+    let mut b = m.connect("echo").unwrap();
+    b.send(add.to_string()).await;
+    let first: serde_json::Value = serde_json::from_str(&next(&mut b).await.unwrap()).unwrap();
+    assert_eq!(first, add);
+    drop(a);
+}
+
 /// A request is routed by its method, even when its text names a
 /// document notification (#356).
 #[tokio::test]

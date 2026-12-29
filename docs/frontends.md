@@ -284,6 +284,27 @@ then keeps that text: diagnostics follow it, to the editors that have it,
 until another tab edits, and a request from the other tab still being
 answered may come back against it.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, which passes each editor's change of workspace
+> folders on as it is and has no `workspaceFolders` in `/lsp/status`.
+
+Editors share the server's workspace folders too. It hears of a folder
+(`workspace/didChangeWorkspaceFolders`) when the first editor adds it, and of
+its removal when the last editor that added it removes it or disconnects, so
+two tabs on one project don't add it twice or take it from each other. When
+the server asks for `workspace/workspaceFolders`, Ganymede answers with every
+folder held. Folders an editor names in `initialize` count as added by it,
+and Ganymede tells the server that its client takes folders
+(`capabilities.workspace.workspaceFolders`) whether or not the first editor
+said so, as JupyterLab doesn't.
+
+Around each change of the server's folders, Ganymede closes every document
+the server has open and opens it again, with the same text and version:
+pyright otherwise answers nothing about a document that was open across the
+change. Editors see nothing of this but the server's diagnostics, cleared and
+sent again.
+
 `typescript-language-server` needs TypeScript 5: TypeScript 7 has no
 `tsserver.js`. For TypeScript notebooks on cdp-kernel (0.8.0 and later,
 which reports `application/typescript`), `jupyterlab-lsp` 5.3 attaches
@@ -299,8 +320,10 @@ A client other than JupyterLab can use the same two endpoints.
 `/lsp/status` also has `rootUri`, the root dir's `file://` URI, and
 `virtualDocumentsUri`, that of `.virtual_documents/` under it, to build
 document URIs from; a stock Jupyter server or an older Ganymede reports
-neither, so handle their absence. A server's process is shared, so
-Ganymede answers a client's `shutdown` itself and forwards neither it nor
+neither, so handle their absence. `workspaceFolders: true` there says that
+editors share the server's folders as above; without it, don't name any,
+since one editor's removal would take the folder from all. A server's process
+is shared, so Ganymede answers a client's `shutdown` itself and forwards neither it nor
 `exit`; the process stops when the last client's socket closes. Both
 endpoints are forwarded to a
 [connected machine](embedding.md#connected-machines) below

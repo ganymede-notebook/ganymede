@@ -4888,6 +4888,7 @@ async fn language_server_status_and_websocket() {
     assert_eq!(status["specs"]["echo"]["argv"], json!([""]));
     assert_eq!(status["specs"]["echo"]["env"], json!({}));
     assert_eq!(status["specs"]["echo"]["display_name"], "Echo");
+    assert_eq!(status["workspaceFolders"], true);
     assert_eq!(status["sessions"]["echo"]["status"], "not_started");
     // The URIs the lab page config has.
     let root_uri = status["rootUri"].as_str().unwrap();

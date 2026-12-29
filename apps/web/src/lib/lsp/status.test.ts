@@ -34,6 +34,13 @@ describe('language server status', () => {
     expect(request.headers.get('Authorization')).toBe('token t k&n');
   });
 
+  it('says folders are shared only where the server does', async () => {
+    const read = async (body: object) =>
+      (await fetchLanguageServers(answering(json(body)).settings))!.workspaceFolders;
+    expect(await read({ ...STATUS, workspaceFolders: true })).toBe(true);
+    expect(await read(STATUS)).toBe(false);
+  });
+
   it('matches by language name, in any case, or MIME type, in name order', async () => {
     const status = (await fetchLanguageServers(answering(json(STATUS)).settings))!;
     expect(serversFor(status, 'python', undefined)).toEqual(['pyright', 'ruff']);
