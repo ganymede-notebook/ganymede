@@ -379,7 +379,7 @@ final class EditorPageTests: XCTestCase {
 
 /// Holds a text and counts its edits as `file.html` does.
 @MainActor
-private final class StandInPage: EditorPage {
+final class StandInPage: EditorPage {
     private weak var document: EditorDocument?
     private(set) var generation = 0
     private(set) var revision = 0

@@ -82,6 +82,15 @@ enum EditorSwitch: String, CaseIterable {
         center.post(name: .editorSwitchChanged, object: nil)
     }
 
+    /// Records every switch in a notebook page's `state` message, `previous`
+    /// being the state before it.
+    static func heard(
+        _ state: PageState, previous: PageState?, defaults: UserDefaults, center: NotificationCenter = .default
+    ) {
+        wrapCode.heard(state.wrapCode, previous: previous?.wrapCode, defaults: defaults, center: center)
+        emmetTab.heard(state.emmetTab, previous: previous?.emmetTab, defaults: defaults, center: center)
+    }
+
     /// What the page reads as it loads.
     func pageScript(in defaults: UserDefaults) -> String {
         "window.\(global) = \(isOn(in: defaults));"
