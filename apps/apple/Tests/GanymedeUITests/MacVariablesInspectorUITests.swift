@@ -255,7 +255,7 @@ final class MacVariablesInspectorUITests: MacMachineUITestCase {
         key("w", .command)
 
         XCTAssertTrue(waitUntil(timeout: 10) { self.row(name).frame.height > height * 1.5 }, "The row kept its size")
-        assertEverythingIsInside()
+        try assertEverythingIsInside()
 
         // The narrowest inspector: drag its leading edge far to the right.
         let edge = inspector.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
@@ -272,19 +272,28 @@ final class MacVariablesInspectorUITests: MacMachineUITestCase {
         waitFor(inspector.buttons["Next page of items"].firstMatch, timeout: 10)
 
         // The breadcrumbs scroll sideways, so theirs may reach past the edge.
-        assertEverythingIsInside(except: ["Globals", "nested", "items", "›"])
+        try assertEverythingIsInside(except: ["Globals", "nested", "items", "›"])
     }
 
-    /// The inspector's texts and controls stay between its edges.
-    private func assertEverythingIsInside(except skipped: Set<String> = []) {
-        let frame = inspector.frame
-        for query in [inspector.staticTexts, inspector.buttons, inspector.menuButtons, inspector.textFields] {
-            for item in query.allElementsBoundByIndex where item.exists && item.frame.width > 0 {
-                let text = item.label.isEmpty ? (item.value as? String ?? "") : item.label
-                if skipped.contains(text) { continue }
-                XCTAssertGreaterThanOrEqual(item.frame.minX, frame.minX - 1, text)
-                XCTAssertLessThanOrEqual(item.frame.maxX, frame.maxX + 1, text)
-            }
+    /// The inspector's texts and controls stay between its edges. One
+    /// snapshot, as the list may still be loading rows, and only what is in
+    /// the inspector: a row the list isn't drawing can report any place.
+    private func assertEverythingIsInside(except skipped: Set<String> = []) throws {
+        func all(in element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+            element.children.flatMap { [$0] + all(in: $0) }
+        }
+        let snapshot = try inspector.snapshot()
+        let frame = snapshot.frame
+        let types: [XCUIElement.ElementType] = [.staticText, .button, .menuButton, .textField]
+        let items = all(in: snapshot).filter {
+            types.contains($0.elementType) && $0.frame.width > 0 && $0.frame.intersects(frame)
+        }
+        XCTAssertGreaterThan(items.count, 5)
+        for item in items {
+            let text = item.label.isEmpty ? (item.value as? String ?? "") : item.label
+            if skipped.contains(text) { continue }
+            XCTAssertGreaterThanOrEqual(item.frame.minX, frame.minX - 1, text)
+            XCTAssertLessThanOrEqual(item.frame.maxX, frame.maxX + 1, text)
         }
     }
 
