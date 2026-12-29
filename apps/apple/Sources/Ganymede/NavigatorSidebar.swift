@@ -398,20 +398,11 @@ private struct FindNavigator: View {
         if sections == [.outline] {
             OutlineNavigator(page: page)
         } else {
-            List {
-                ForEach(sections, id: \.self) { section in
-                    switch section {
-                    case .notebook: notebookSection
-                    case .files: fileSection
-                    // Only alone, above: a list can't hold the outline's.
-                    case .outline: EmptyView()
-                    }
-                }
+            FindResultsList(sections: sections, status: status, folderName: folderName) {
+                notebookSection
+            } files: {
+                fileRows
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .accessibilityIdentifier("find-results")
-            .overlay { status }
         }
     }
 
@@ -453,13 +444,9 @@ private struct FindNavigator: View {
 
     /// The folder's files, names first, then what their notebooks say when
     /// "Contents" is ticked: the old Search tab's rows.
-    private var fileSection: some View {
+    private var fileRows: some View {
         let matches = results.names + results.contents
-        return Section {
-            ForEach(Array(matches.enumerated()), id: \.offset) { _, match in row(match) }
-        } header: {
-            Text("In \(folderName)").interfaceHeader()
-        }
+        return ForEach(Array(matches.enumerated()), id: \.offset) { _, match in row(match) }
     }
 
     /// The window's folder's name, or "/" at the root.
@@ -471,20 +458,11 @@ private struct FindNavigator: View {
     /// What the list says while it has no rows (#879): the layout decides,
     /// so the notebook's late answer keeps "Searching…" up rather than
     /// letting the files' empty scan say "No matches" first.
-    @ViewBuilder
-    private var status: some View {
-        switch FindLayout.status(
+    private var status: FindLayout.Status {
+        FindLayout.status(
             query: query, hasNotebook: page?.state.hasNotebook == true, find: page?.state.notebookFind,
             searchingFiles: searching, fileMatches: results.names.count + results.contents.count,
-            stoppedEarly: results.stoppedEarly) {
-        case .none:
-            EmptyView()
-        case .searching:
-            Text("Searching…").foregroundStyle(SidebarCaption())
-        case .nothing(let stoppedEarly):
-            Text(stoppedEarly ? "No matches in the files searched" : "No matches")
-                .foregroundStyle(SidebarCaption())
-        }
+            stoppedEarly: results.stoppedEarly)
     }
 
     private func row(_ match: FileSearch.Match) -> some View {
