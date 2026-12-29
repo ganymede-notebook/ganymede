@@ -179,6 +179,37 @@ const palette = async () => {
   return within(await screen.findByRole('dialog'));
 };
 
+describe('Emmet’s commands in a text file (#1526)', () => {
+  const put = (text: string) => {
+    const from = text.indexOf('|');
+    const to = text.lastIndexOf('|') - (text.indexOf('|') === text.lastIndexOf('|') ? 0 : 1);
+    const view = editorView()!;
+    act(() =>
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text.replaceAll('|', '') },
+        selection: { anchor: from, head: to },
+      }),
+    );
+  };
+  const run = async (name: string, arg?: string) => {
+    let done: unknown;
+    await act(async () => {
+      done = await window.ganymede!.command(name, arg);
+    });
+    return done;
+  };
+
+  it('expands at the cursor and wraps with the abbreviation given', async () => {
+    await open();
+    put('const a = html`ul|`');
+    expect(await run('expand-abbreviation')).toBe(true);
+    await shows('const a = html`<ul></ul>`');
+    put('const a = html`|<p>x</p>|`');
+    expect(await run('wrap-with-abbreviation', 'div.a')).toBe(true);
+    await shows('const a = html`<div class="a"><p>x</p></div>`');
+  });
+});
+
 describe('the palette in a text file', () => {
   it('runs Format File, Go to Definition and Rename Symbol', async () => {
     await open();

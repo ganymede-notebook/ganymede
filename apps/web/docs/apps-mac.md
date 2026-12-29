@@ -502,7 +502,8 @@ the notebook's place (on their own server, or its mount of a connected
 machine, the apps keep their own). It highlights by the file's
 name as cells do, HTML and CSS included, with line numbers, folding, find
 and replace, undo, several cursors, and indentation read from the file. Tab
-indents; Escape then Tab leaves the editor. **Save** (or ⌘S, Ctrl+S) writes
+indents, or expands an [Emmet abbreviation](apps-code.md#emmet-abbreviations)
+in HTML, CSS and JSX; Escape then Tab leaves the editor. **Save** (or ⌘S, Ctrl+S) writes
 the file with the line endings and byte order mark it had. A file that
 changes on disk reloads, or, with unsaved edits, asks which version to keep.
 With unsaved edits, opening something else, **Show Data**, closing the file

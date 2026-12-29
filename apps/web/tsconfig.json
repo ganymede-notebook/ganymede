@@ -11,6 +11,7 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "allowSyntheticDefaultImports": true,
+    "paths": { "emmet": ["./node_modules/emmet/dist/index.d.ts"] },
     "types": ["vite/client", "vite-plugin-pwa/client"]
   },
   "include": ["src"]

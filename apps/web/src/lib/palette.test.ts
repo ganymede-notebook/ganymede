@@ -156,6 +156,25 @@ describe('paletteEntries', () => {
     expect(find('Wrap Code')!.disabled).toBeFalsy();
   });
 
+  it('offers Emmet’s commands and the switch of its Tab (#1526)', () => {
+    expect(find('Expand Emmet Abbreviations with Tab')).toMatchObject({
+      id: 'toggle-emmet-tab',
+      group: 'View',
+      keys: '',
+    });
+    expect(find('Expand Abbreviation')).toMatchObject({ id: 'expand-abbreviation', keys: '' });
+    expect(find('Wrap with Abbreviation…')).toMatchObject({
+      id: 'wrap-with-abbreviation',
+      prompt: 'Abbreviation',
+      keys: '',
+    });
+    const readOnly = { ...CONTEXT, readOnly: true };
+    expect(find('Expand Abbreviation', readOnly)!.disabled).toBe(true);
+    const file = { ...CONTEXT, path: undefined, file: { readOnly: false } };
+    expect(find('Wrap with Abbreviation…', file)).toMatchObject({ group: 'File', disabled: false });
+    expect(find('Expand Abbreviation', { ...file, file: { readOnly: true } })!.disabled).toBe(true);
+  });
+
   it('offers the type errors switch as the page command that runs it (#669)', () => {
     expect(find('Show or Hide Type Errors')).toMatchObject({
       id: 'toggle-type-errors',

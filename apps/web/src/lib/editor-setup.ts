@@ -13,6 +13,7 @@ import {
   ybinding,
   type IEditorLanguage,
 } from '@jupyterlab/codemirror';
+import { historyBreak } from './emmet/settings';
 import { IS_MAC } from './shortcuts';
 import { withEmbeddedLanguages } from './sql-languages';
 
@@ -72,6 +73,7 @@ export function sharedModelBinding(
   };
   return [
     ybinding({ ytext: shared.ysource, undoManager }),
+    historyBreak.of(() => undoManager?.stopCapturing()),
     EditorView.domEventHandlers({
       keydown: (event, view) => {
         const action = historyActionForKeydown(event);

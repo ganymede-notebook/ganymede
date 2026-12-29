@@ -297,11 +297,12 @@ export function editorLanguageExtension(asks: EditorAsks, rendermime?: IRenderMi
 export function askNameNear(
   view: EditorView | undefined,
   current: string,
+  asked = 'New name',
 ): { result: Promise<string | null>; cancel(): void } {
   const form = document.createElement('form');
   form.className = 'rename-prompt';
   const label = document.createElement('label');
-  label.textContent = 'New name';
+  label.textContent = asked;
   const input = document.createElement('input');
   input.type = 'text';
   input.value = current;

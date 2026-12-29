@@ -1,6 +1,7 @@
 import { EditorView } from '@codemirror/view';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Backend } from '../lib/backends';
+import { expandAbbreviationIn, wrapWithAbbreviationIn } from '../lib/emmet/tab';
 import { createFileEditor, type FileEditor } from '../lib/file-editor';
 import { createRendermime } from '../lib/jupyterlab';
 import { attachFileLanguage, pageServers, type FileLanguage } from '../lib/lsp/file-load';
@@ -19,10 +20,19 @@ type Props = {
   onShowData?(): void;
   /** Told the open file's language support, for the page's commands; undefined once closed. */
   onLanguage?(language: FileLanguage | undefined): void;
+  /** Told Emmet's commands for the open file (#1526); undefined once closed. */
+  onEmmet?(emmet: TextEmmet | undefined): void;
   /** Open another file at a position: a definition that is in it. */
   onOpenAt?(path: string, position: Position): void;
   /** The position to show in the file, asked for once as it opens. */
   takePosition?(): Position | undefined;
+};
+
+/** Emmet's commands (#1526) on the open file. */
+export type TextEmmet = {
+  expand(): Promise<boolean>;
+  /** Asks for the abbreviation unless it is given. */
+  wrap(abbreviation?: string): Promise<boolean>;
 };
 
 /** A place in a file, as a language server counts it: from zero. */
@@ -39,6 +49,7 @@ export function TextPane({
   onDocument,
   onShowData,
   onLanguage,
+  onEmmet,
   onOpenAt,
   takePosition,
 }: Props) {
@@ -53,8 +64,8 @@ export function TextPane({
   /** A language server's answer for the person: a refusal, or where a definition is. */
   const [notice, setNotice] = useState<{ message: string; info?: boolean }>();
   // As the page is now, for the editor made once.
-  const page = useRef({ onLanguage, onOpenAt, takePosition });
-  page.current = { onLanguage, onOpenAt, takePosition };
+  const page = useRef({ onLanguage, onEmmet, onOpenAt, takePosition });
+  page.current = { onLanguage, onEmmet, onOpenAt, takePosition };
   const { loaded, dirty, readOnly, conflict, problem, saving } = state;
 
   useEffect(() => {
@@ -83,6 +94,11 @@ export function TextPane({
       },
     });
     editor.current = made;
+    const failed = (message: string) => setNotice({ message });
+    page.current.onEmmet?.({
+      expand: () => expandAbbreviationIn(made.view, failed),
+      wrap: abbreviation => wrapWithAbbreviationIn(made.view, failed, { given: abbreviation }),
+    });
     doc.onReplace = text => made.setText(text);
     // Language servers are the server's: the in-browser kind has none (#1513).
     const { services } = backend;
@@ -127,6 +143,7 @@ export function TextPane({
       doc.onSaved = undefined;
       language.current = undefined;
       page.current.onLanguage?.(undefined);
+      page.current.onEmmet?.(undefined);
       servers?.dispose();
       editor.current = undefined;
       made.dispose();
