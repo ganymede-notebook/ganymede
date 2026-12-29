@@ -594,6 +594,16 @@ describe('HTML embedded in a file', () => {
     expect(file.text()).toBe(doc);
   });
 
+  it('leaves out the ends of two strings, the second begun where the first ends', async () => {
+    const doc = 'const a = html`\n<p>\n`, b = html`\n<q>\n`;';
+    const { view, file } = await at('a.ts', `|${doc}`);
+    view.dispatch({ selection: { anchor: doc.indexOf('<p>'), head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe('const a = html`\n<!-- <p> -->\n`, b = html`\n<!-- <q> -->\n`;');
+    comment(view);
+    expect(file.text()).toBe(doc);
+  });
+
   it('comments an element with a whole template in it as one, and back', async () => {
     const list = '<ul>${xs.map(x => html`\n<li>${x}</li>\n`)}\n</ul>';
     const { view, file } = await at('a.ts', `html\`\n|${list}\n\`;`);
