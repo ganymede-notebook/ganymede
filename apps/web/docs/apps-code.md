@@ -427,9 +427,9 @@ snippet's, or have Emmet's operators: `.card`, `#main`, `ul>li` and
 sentence don't. A word that is also a tag, such as `a` or `main`, does.
 In CSS it must be one of Emmet's abbreviations for a property. Directly in
 `@media`, `@supports`, `@container`, `@layer`, `@scope` or
-`@starting-style` rules are written, so declarations expand only in a rule
-there. Everywhere else Tab does what it did before: in code, comments,
-strings, inside a tag or `<script>`, in an unquoted `style` attribute, in a
+`@starting-style`, or an at-rule Emmet's Tab doesn't know, rules are
+written, so declarations expand only in a rule there. Everywhere else Tab
+does what it did before: in code, comments, strings, inside a tag or `<script>`, in an unquoted `style` attribute, in a
 CSS selector or value, in XML and SVG files, and after `<`. With a completion
 list open, Tab expands nothing, and Tab and Shift+Tab leave the places of an
 expansion to the list.
@@ -444,9 +444,9 @@ The [Command Palette](shortcuts.md#command-palette) has **Expand
 Abbreviation**, and **Wrap with Abbreviation…**, which puts the selection,
 or else the cursor's line, inside what you type (`ul>li*` makes an item of
 each line). Wrap takes HTML and JSX whose two ends are in the same element
-and the same string, so it doesn't split an element or take code with it.
-Neither has a key until you give it one. **Expand Emmet
-Abbreviations with Tab**, on unless you turn it off, is there too.
+and the same string, so it doesn't split an element or take code with it,
+and otherwise says to select whole elements. Neither has a key until you
+give it one. **Expand Emmet Abbreviations with Tab**, on unless you turn it off, is there too.
 
 Inside a string the result is written for that string: the other quote for
 attributes, braces doubled in an f-string, `${` and backticks escaped in a

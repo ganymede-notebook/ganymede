@@ -337,6 +337,14 @@ describe('the commands', () => {
     expect(notify).toHaveBeenCalledWith('Emmet can’t wrap with “li)”.');
   });
 
+  it('says to select whole elements when the ends are apart', async () => {
+    const view = await open('a.html', '<div>|<p>a</p></div><p>b</p>|');
+    view.dispatch({ selection: { anchor: 5, head: view.state.doc.length } });
+    const notify = vi.fn();
+    expect(await wrapWithAbbreviationIn(view, notify, 'div')).toBe(false);
+    expect(notify).toHaveBeenCalledWith('Select whole elements, or text, in one element.');
+  });
+
   it('edits nothing that is read-only', async () => {
     const view = await open('a.html', 'ul|');
     made[made.length - 1]!.setReadOnly(true);

@@ -120,10 +120,7 @@ function codeBefore(state: EditorState, tree: Tree, pos: number, floor: number):
   return at;
 }
 
-/**
- * The CSS from `from` to `to` as it reads: holes and comments blanked, an
- * f-string's doubled braces single. A hole's braces open no rule.
- */
+/** The text from `from` to `to`, holes and comments blanked: neither opens a rule. */
 function cssText(
   state: EditorState,
   from: number,
@@ -136,13 +133,40 @@ function cssText(
     const b = Math.min(hole.to, to) - from;
     if (a < b) text = text.slice(0, a) + ' '.repeat(b - a) + text.slice(b);
   }
-  if (host?.kind === 'python' && host.format) text = text.replace(/([{}])\1/g, '$1');
   return text.replace(/\/\*[^]*?\*\//g, ' ');
 }
 
-/** The at-rules whose blocks hold rules; `@font-face`'s and `@page`'s hold declarations. */
-const GROUPING =
-  /^\s*@(media|supports|container|layer|scope|starting-style|-moz-document)(?![\w-])/;
+/** The at-rules whose blocks hold declarations. */
+const DECLARING =
+  /^@(font-face|page|property|counter-style|font-palette-values|position-try|view-transition|(top|bottom|left|right)(-\w+)*)$/i;
+
+/**
+ * Whether declarations are written directly in a block: a rule's, `@font-face`'s
+ * and the like. Not `@media`'s or another at-rule's, which hold rules; an
+ * at-rule not known here is taken for one of those.
+ */
+function declares(state: EditorState, block: SyntaxNode): boolean {
+  const holder = block.parent;
+  const keyword = (rule: SyntaxNode) => {
+    const found = rule.getChild('AtKeyword');
+    return found ? state.sliceDoc(found.from, found.to) : '';
+  };
+  switch (holder?.name) {
+    case 'RuleSet': {
+      // The parser reads `@layer a.b {` as an at-rule cut short, then a rule.
+      const previous = holder.prevSibling;
+      return !(previous?.name === 'AtRule' && previous.lastChild?.type.isError);
+    }
+    case 'AtRule':
+      return DECLARING.test(keyword(holder));
+    // `a:hover {` directly in an at-rule parses as a declaration's value.
+    case 'Declaration':
+    case 'KeyframeList':
+      return true;
+    default:
+      return false;
+  }
+}
 
 /** Where `pos` is in a style sheet or a `style` attribute. */
 function cssPlace(
@@ -172,19 +196,9 @@ function cssPlace(
   // A selector with its `{` after the cursor.
   if (/^[^;}]*\{/.test(cssText(state, pos, line.to, host))) return 'selector';
   if (attribute) return 'declaration';
-  const blocks = nodes.filter(n => n.name === 'Block');
-  if (!blocks.length) return 'selector';
-  // Directly in `@media` and the like rules are written, not declarations,
-  // unless a rule is around it. By the text before each `{`: the parser
-  // doesn't know every at-rule, and reads `@layer a.b` as a selector.
-  const grouping = (block: SyntaxNode) =>
-    GROUPING.test(
-      cssText(state, floor, block.from + 1, host)
-        .slice(0, -1)
-        .split(/[{};]/)
-        .at(-1)!,
-    );
-  return blocks.every(grouping) ? 'selector' : 'declaration';
+  // A rule around an at-rule makes its block hold declarations too.
+  const blocks = nodes.filter(n => n.name === 'Block' || n.name === 'BracedValue');
+  return blocks.some(block => declares(state, block)) ? 'declaration' : 'selector';
 }
 
 /** What is written just before `pos`; null when it isn't HTML, CSS or JSX. */
@@ -237,7 +251,7 @@ export function emmetContext(state: EditorState, pos: number): EmmetContext | nu
     !escape &&
     readsJsx(state) &&
     !nodes.some(n =>
-      /^(String|TemplateString|LineComment|BlockComment|JSX(OpenTag|CloseTag|SelfClosingTag|Attribute|AttributeValue))$/.test(
+      /^(String|TemplateString|LineComment|BlockComment|JSX(OpenTag|CloseTag|SelfClosingTag))$/.test(
         n.name,
       ),
     )
@@ -249,9 +263,14 @@ export function emmetContext(state: EditorState, pos: number): EmmetContext | nu
 
 /**
  * Whether `from` to `to` is markup that can be wrapped: the syntax it is
- * written in, with the host string holding it; null elsewhere.
+ * written in, with the host string holding it. `'apart'` when both ends are
+ * markup but not in one element and string; null elsewhere.
  */
-export function wrapContext(state: EditorState, from: number, to: number): EmmetContext | null {
+export function wrapContext(
+  state: EditorState,
+  from: number,
+  to: number,
+): EmmetContext | 'apart' | null {
   if (state.facet(language)?.name === 'markdown') return null;
   const tree = treeFor(state, to);
   /** `pos`, or past the hole of host code it is in: what is in one isn't looked at. */
@@ -289,12 +308,12 @@ export function wrapContext(state: EditorState, from: number, to: number): Emmet
   const start = at(from, 1);
   const end = at(to, -1);
   if (!start || end?.syntax !== start.syntax) return null;
-  if (!sameParent(start.syntax, start.nodes, end.nodes, from, to)) return null;
+  if (!sameParent(state, start.syntax, start.nodes, end.nodes, from, to)) return 'apart';
   if (start.syntax === 'jsx')
     return { syntax: 'jsx', place: 'markup', from: state.doc.lineAt(from).from };
   // The same string too: two templates have code between them.
   const host = hostString(state, tree, start.pos + 1);
-  if (host?.from !== hostString(state, tree, end.pos)?.from) return null;
+  if (host?.from !== hostString(state, tree, end.pos)?.from) return 'apart';
   return { syntax: 'html', place: 'markup', from: state.doc.lineAt(from).from, host };
 }
 
@@ -306,6 +325,7 @@ const same = (a: SyntaxNode | undefined, b: SyntaxNode | undefined) =>
  * nests properly and takes no code with it.
  */
 function sameParent(
+  state: EditorState,
   syntax: 'html' | 'jsx',
   start: readonly SyntaxNode[],
   end: readonly SyntaxNode[],
@@ -313,10 +333,12 @@ function sameParent(
   to: number,
 ): boolean {
   if (syntax === 'html') {
+    // With its end tag left out, an element runs on over the space after it.
+    const runsOn = (n: SyntaxNode) => n.from >= from && /^\s*$/.test(state.sliceDoc(to, n.to));
     const around = (n: SyntaxNode) => n.name === 'Element' || n.type.isTop;
     return same(
       start.find(n => around(n) && (n.type.isTop || n.from < from)),
-      end.find(n => around(n) && (n.type.isTop || n.to > to)),
+      end.find(n => around(n) && (n.type.isTop || (n.to > to && !runsOn(n)))),
     );
   }
   // One element, whole.

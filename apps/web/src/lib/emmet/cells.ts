@@ -35,7 +35,7 @@ export function attachCellEmmet(notebook: Notebook, canEdit: () => boolean): IDi
         if (hasPrevSnippetField(state)) run = () => prevSnippetField(view);
       } else if (tab && hasNextSnippetField(state)) {
         run = () => nextSnippetField(view);
-      } else if (!tab && (hasNextSnippetField(state) || hasPrevSnippetField(state))) {
+      } else if (hasNextSnippetField(state) || hasPrevSnippetField(state)) {
         run = () => clearSnippet(view);
       }
     }

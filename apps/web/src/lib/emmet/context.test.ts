@@ -1,7 +1,7 @@
 import '../../test/notebook-env';
 import { describe, expect, it } from 'vitest';
 import { stateAt } from '../../test/emmet';
-import { emmetContext, wrapContext } from './context';
+import { emmetContext, hostString, wrapContext } from './context';
 import { ensureSyntaxTree } from '@codemirror/language';
 
 const at = async (language: string, text: string) => {
@@ -183,7 +183,8 @@ describe('wrapContext across what it can’t wrap', () => {
   const wrap = async (language: string, text: string) => {
     const state = await stateAt(language, text);
     const { from, to } = state.selection.main;
-    return wrapContext(state, from, to)?.syntax ?? null;
+    const found = wrapContext(state, from, to);
+    return found && found !== 'apart' ? found.syntax : null;
   };
 
   it.each([
@@ -198,8 +199,13 @@ describe('wrapContext across what it can’t wrap', () => {
     ['TypeScript', 'const a = html`|<p>a</p>`;\nconst b = html`<p>b</p>|`;'],
     ['Python', 'HTML("|a")\nHTML("b|")'],
     ['Python', 'HTML("|<p>a</p>" "<p>b</p>|")'],
-  ])('is nothing in %s %j', async (language, text) => {
-    expect(await wrap(language, text)).toBeNull();
+    ['TSX', 'const a = |<p/> && <q/>|;'],
+    ['HTML', '|<li>a|b'],
+    ['HTML', '|<ul>\n<li>a|\n</ul>'],
+  ])('is apart in %s %j', async (language, text) => {
+    const state = await stateAt(language, text);
+    const { from, to } = state.selection.main;
+    expect(wrapContext(state, from, to)).toBe('apart');
   });
 
   it.each([
@@ -210,9 +216,98 @@ describe('wrapContext across what it can’t wrap', () => {
     ['TSX', 'const a = <div>t|ex|t</div>;', 'jsx'],
     ['TSX', 'const a = <ul>{f(() => |<li/>|)}</ul>;', 'jsx'],
     ['TypeScript', 'html`|<p>${a}</p><p>b</p>|`', 'html'],
+    ['HTML', '<ul>\n  |<li>a|\n  <li>b\n</ul>', 'html'],
+    ['HTML', '<table><tr>\n  |<td>a|\n  <td>b</table>', 'html'],
+    ['HTML', '<p>one\n\n|<p>two|\n', 'html'],
+    ['HTML', '<p>one |two|\n<p>three', 'html'],
     ['Python', '%%html\n<p>Don\'t</p>\n|<p>"a</p>|', 'html'],
   ] as const)('wraps siblings in %s %j', async (language, text, syntax) => {
     expect(await wrap(language, text)).toBe(syntax);
+  });
+});
+
+describe('emmetContext, second review of #1526', () => {
+  it.each(['@layer base', '@media x'])(
+    'writes declarations in a tag with a pseudo-class directly in %s',
+    async head => {
+      expect(await at('CSS', `${head} { a:hover { m10| } }`)).toBe('css declaration');
+      expect(await at('CSS', `${head} { a:hover { color: red; m10| } }`)).toBe('css declaration');
+    },
+  );
+
+  it.each([
+    ['CSS', '@supports (content: ";") {\n  p|\n}'],
+    ['CSS', '@supports (content: "{") { p| }'],
+    ['CSS', '@supports (content: "}") { p| }'],
+    ['CSS', '@supports (background: url("data:image/png;base64,x")) {\n  main|\n}'],
+    ['CSS', '@supports (background: url(data:image/png;base64,x)) {\n  main|\n}'],
+    ['CSS', '@container style(--x: ";") { p| }'],
+    ['CSS', '@unknown { p| }'],
+    ['CSS', '@layer a.b /* c */ { p| }'],
+    ['Python', 'css("@media print {" " p| }")'],
+    ['Python', 'css("@layer a {" " p| }")'],
+  ])('takes a condition’s text for no rule’s in %s: %j', async (language, text) => {
+    expect(await at(language, text)).toBe('css selector');
+  });
+
+  it('reads no `{` in a comment after the cursor', async () => {
+    expect(await at('CSS', '.a { m10| /* { */ }')).toBe('css declaration');
+  });
+
+  const GROUPS = [
+    '@media x',
+    '@MEDIA x',
+    '@supports (a: b)',
+    '@Supports (a: b)',
+    '@layer',
+    '@layer a',
+    '@layer a.b',
+    '@LAYER a.b',
+    '@container (width > 1px)',
+    '@scope (.a)',
+    '@starting-style',
+    '@-moz-document url(x)',
+  ];
+  const RULES = ['.b', 'a', 'a:hover', 'a::before', 'div p:not(.c)'];
+  const HOLDERS = ['@font-face', '@FONT-FACE', '@page', '@page :first'];
+
+  it('knows rules from declarations however they are nested', async () => {
+    const wrong: string[] = [];
+    const check = async (text: string, place: 'selector' | 'declaration') => {
+      const found = await at('CSS', text);
+      if (found !== `css ${place}`) wrong.push(`${JSON.stringify(text)}: ${found}`);
+    };
+    for (const group of GROUPS) {
+      await check(`${group} { p| }`, 'selector');
+      await check(`@media y { ${group} { p| } }`, 'selector');
+      await check(`${group} { @media y { p| } }`, 'selector');
+      await check(`@layer c.d;\n${group} { .x {} p| }`, 'selector');
+      for (const rule of RULES) {
+        await check(`${group} { ${rule} { m10| } }`, 'declaration');
+        await check(`${group} { ${rule} { color: red; m10| } }`, 'declaration');
+        await check(`${rule} { ${group} { m10| } }`, 'declaration');
+      }
+    }
+    for (const rule of RULES) await check(`${rule} { m10| }`, 'declaration');
+    for (const holder of HOLDERS) {
+      await check(`${holder} { m10| }`, 'declaration');
+      await check(`@media y { ${holder} { m10| } }`, 'declaration');
+    }
+    await check('@layer a.b;\n.c { m10| }', 'declaration');
+    await check('@font-face {}\n.c { m10| }', 'declaration');
+    await check('@layer a.b\n/* c */\n.d { p| }', 'selector');
+    await check('@keyframes k { from { m10| } }', 'declaration');
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('a host string', () => {
+  it('is none where the embedded text runs past it', async () => {
+    // The quotes open on the magic's line, so the body starts inside them.
+    const state = await stateAt('Python', '%%html """\n<p>a|</p>\n"""\n<p>b</p>');
+    const { head } = state.selection.main;
+    const tree = ensureSyntaxTree(state, state.doc.length, 5000)!;
+    expect(hostString(state, tree, head)).toBeUndefined();
   });
 });
 
@@ -220,7 +315,8 @@ describe('wrapContext', () => {
   const wrap = async (language: string, text: string) => {
     const state = await stateAt(language, text);
     const { from, to } = state.selection.main;
-    return wrapContext(state, from, to)?.syntax ?? null;
+    const found = wrapContext(state, from, to);
+    return found && found !== 'apart' ? found.syntax : null;
   };
 
   it.each([

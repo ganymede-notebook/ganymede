@@ -1,7 +1,7 @@
 import '../../test/notebook-env';
 import { describe, expect, it } from 'vitest';
 import { marked, stateAt } from '../../test/emmet';
-import { emmetContext, wrapContext } from './context';
+import { emmetContext, wrapContext, type EmmetContext } from './context';
 import { encode } from './expand';
 import { expandAt, meantAsMarkup, meantAsStyle, wrapWith } from './expand';
 import { snippet } from '@codemirror/autocomplete';
@@ -203,6 +203,19 @@ describe('what would be wrong in its host (review of #1526)', () => {
     expect(await expand('Python', text)).toContain(out);
   });
 
+  it.each([
+    [
+      `HTML('<p style="ffa|">')`,
+      `HTML('<p style="font-family: Arial, \\'Helvetica Neue\\', Helvetica, sans-serif;|">')`,
+    ],
+    [
+      `HTML("<p style='ffa|'>")`,
+      `HTML("<p style='font-family: Arial, \\"Helvetica Neue\\", Helvetica, sans-serif;|'>")`,
+    ],
+  ])('escapes the quote where the string isn’t raw: %s', async (text, out) => {
+    expect(await expand('Python', text)).toBe(out);
+  });
+
   it.each(['<div style=m10|>', '<div style=m10|></div>'])(
     'leaves an unquoted style attribute: %s',
     async text => {
@@ -273,7 +286,13 @@ describe('wrapWith', () => {
   const wrap = async (language: string, text: string, abbreviation: string) => {
     const state = await stateAt(language, text);
     const { from, to } = state.selection.main;
-    const made = wrapWith(state, from, to, wrapContext(state, from, to)!, abbreviation);
+    const made = wrapWith(
+      state,
+      from,
+      to,
+      wrapContext(state, from, to) as EmmetContext,
+      abbreviation,
+    );
     return made && apply(state, made).doc.toString();
   };
 

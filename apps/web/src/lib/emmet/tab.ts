@@ -204,6 +204,10 @@ export async function wrapWithAbbreviationIn(
   from += /^\s*/.exec(doc.sliceString(from, to))![0].length;
   to -= /\s*$/.exec(doc.sliceString(from, to))![0].length;
   const ctx = from < to ? wrapContext(view.state, from, to) : null;
+  if (ctx === 'apart') {
+    notify('Select whole elements, or text, in one element.');
+    return false;
+  }
   if (!ctx) {
     notify('Only HTML and JSX can be wrapped.');
     return false;

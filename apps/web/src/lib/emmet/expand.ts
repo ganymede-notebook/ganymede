@@ -186,7 +186,7 @@ function generate(
     // has no escape, and `encode` would write the attribute's own again.
     const { host } = ctx;
     const taken = host?.kind === 'python' && host.raw && host.quote.length === 1;
-    if (taken && host.quote !== own && /["']/.test(out)) return null;
+    if (taken && /["']/.test(out)) return null;
   }
   return out || null;
 }

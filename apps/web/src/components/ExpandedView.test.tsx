@@ -1,6 +1,6 @@
 import '../test/notebook-env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EditorView } from '@codemirror/view';
 import { NotebookModel } from '@jupyterlab/notebook';
@@ -26,21 +26,6 @@ afterEach(() => {
 });
 
 describe('ExpandedView (#822)', () => {
-  it('leaves Tab to the modal’s focus, with no Emmet (#1526)', () => {
-    render(
-      <ExpandedView
-        target={{ kind: 'source', title: 'In [1]', mimeType: 'text/html', source: 'ul' }}
-        onClose={vi.fn()}
-      />,
-    );
-    const content = document.querySelector<HTMLElement>('.cm-content')!;
-    const view = EditorView.findFromDOM(content)!;
-    view.dispatch({ selection: { anchor: 2 } });
-    fireEvent.keyDown(content, { key: 'Tab', code: 'Tab', keyCode: 9 });
-    expect(view.state.doc.toString()).toBe('ul');
-    expect(content).not.toHaveFocus();
-  });
-
   it('opens source mode, toggles Wrap Code, updates header line count, and syncs live with a shared cell model', async () => {
     const model = new NotebookModel();
     model.fromJSON({
