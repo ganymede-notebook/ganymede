@@ -72,11 +72,11 @@ start=$SECONDS
 status=0
 # Command substitution reads to the end of the output, so it waits for any
 # process that still holds it open.
-out=$(WORK="$work" PATH="$work/bin:$PATH" SENTRY_UPLOAD_TIMEOUT=3 SENTRY_RETRY_DELAY=0 \
+out=$(WORK="$work" PATH="$work/bin:$PATH" SENTRY_UPLOAD_TIMEOUT=10 SENTRY_RETRY_DELAY=0 \
   "$upload" "The hung upload" debug-files upload x 2>&1) || status=$?
 took=$((SECONDS - start))
 [[ $status == 0 ]] || fail "a hung upload: the script failed"
 [[ $(grep -c '^::warning' <<< "$out" || true) == 1 ]] || fail "a hung upload: not one warning"
-[[ $took -lt 40 ]] || fail "a hung upload: took $took s, so a process outlived its attempt"
+[[ $took -lt 50 ]] || fail "a hung upload: took $took s, so a process outlived its attempt"
 (cd "$work" && node gone.js) || fail "a hung upload: its processes"
 echo "ok: a hung upload is stopped, with its processes ($took s)"
