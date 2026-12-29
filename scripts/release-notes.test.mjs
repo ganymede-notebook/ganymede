@@ -427,6 +427,9 @@ test('a body over 125,000 characters, or notes with a blocking problem, are not 
   await assert.rejects(published('x'.repeat(125_000)), /limit is 125000/)
   const { gh, calls } = fakeGh({})
   await assert.rejects(publish('v1.2.0', `${NOTES} @someone`, SOURCE, { gh }), /@mention/)
+  // Notes of a preview for another tag, or with no source.
+  await assert.rejects(publish('v1.2.1', NOTES, SOURCE, { gh }), /written for v1\.2\.0, not v1\.2\.1/)
+  await assert.rejects(publish('v1.2.0', NOTES, '', { gh }), /no known release/)
   assert.equal(calls.length, 0)
 })
 

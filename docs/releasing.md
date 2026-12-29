@@ -563,14 +563,15 @@ release is published:
 ```sh
 # Preview: the notes are in the run's summary and its release-notes artifact.
 gh workflow run release-notes.yml -f tag=vX.Y.Z --repo ganymede-notebook/ganymede
-# Write them again and put them on the release page (from main only).
-gh workflow run release-notes.yml -f tag=vX.Y.Z -f publish=true --repo ganymede-notebook/ganymede
+# Put that preview's notes on the release page. The summary names its run ID.
+gh workflow run release-notes.yml -f tag=vX.Y.Z -f preview=<run ID> --repo ganymede-notebook/ganymede
 ```
 
-A publishing run calls the model again, so its notes can differ from the
-preview's: read the release page afterwards. It puts the notes at the top
-of the page and folds the pull request list under "All pull requests".
-Running it again replaces the notes and keeps the list. To change a few
+The model writes something different each time, so publishing uses the
+preview's notes as they are and doesn't call it again. A preview can be
+published for 30 days, from `main` only. The notes go at the top of the
+page, and the pull request list is folded under "All pull requests".
+Publishing again replaces the notes and keeps the list. To change a few
 words, edit the release on GitHub.
 
 It needs the repository secret `RELEASE_NOTES_API_KEY`, an OpenRouter API

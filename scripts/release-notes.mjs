@@ -382,6 +382,9 @@ export async function write(input, options = {}) {
 
 export async function publish(tag, notes, input, { gh = runGh } = {}) {
   checkTag(tag)
+  // The notes come from an earlier run, which may have been for another tag.
+  const written = /^# Ganymede (\S+)/.exec(input)?.[1]
+  if (written !== tag) throw new Error(`these notes were written for ${written ?? 'no known release'}, not ${tag}`)
   const { blocking } = check(notes, input)
   if (blocking.length) throw new Error(`the notes can't be published: ${blocking.join('; ')}`)
   const release = await getJson(gh, `repos/${REPO}/releases/tags/${tag}`)

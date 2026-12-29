@@ -16,6 +16,9 @@ for users with an open-weight model on OpenRouter
   The job that edits the release has no key and runs the blocking checks
   again, so the key and the write access are never in the same job, and the
   model's answer reaches the release only through those checks.
+- **Publish what was read.** The model's answer differs from run to run, so
+  a publishing run takes the notes of a preview by its run ID instead of
+  asking again.
 
 The model's answer is checked before anything is published: pull request
 numbers against the source's own headings (a description's line that looks
