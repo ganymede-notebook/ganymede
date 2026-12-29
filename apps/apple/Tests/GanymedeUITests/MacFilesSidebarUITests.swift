@@ -181,6 +181,11 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         let tabs = element("sidebar-tab-running").frame.height
         XCTAssertGreaterThan(rowHeight, 0)
         let standard = try sidebarHeights()
+        XCTAssertEqual(
+            Set(standard.keys), ["files", "find", "results", "running", "journals", "recents", "reference"])
+        // It ends on the Find tab; the row is in Files.
+        waitFor(element("sidebar-tab-files"), timeout: 5).click()
+        waitFor(folder, timeout: 10)
 
         let step = sizeStepper()
         // From 13 points to the largest, 32.
