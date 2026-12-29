@@ -122,7 +122,7 @@ struct FindField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.allowsEditingTextAttributes = false
         field.lineBreakMode = .byTruncatingTail
-        field.font = .systemFont(ofSize: NSFont.systemFontSize)
+        field.font = Self.font(context.environment.interfaceFonts)
         field.focusRingType = .default
         field.cell?.sendsActionOnEndEditing = false
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -146,6 +146,9 @@ struct FindField: NSViewRepresentable {
         context.coordinator.text = $text
         context.coordinator.focusRequest = $focusRequest
         context.coordinator.onEscape = onEscape
+        // AppKit draws the field: a SwiftUI font doesn't reach it.
+        let font = Self.font(context.environment.interfaceFonts)
+        if field.font != font { field.font = font }
         let hasMarkedText = (field.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
         if !hasMarkedText && field.stringValue != text {
             field.stringValue = text
@@ -153,6 +156,10 @@ struct FindField: NSViewRepresentable {
         if context.coordinator.tracker.beginIfNeeded(focusRequest) {
             context.coordinator.startFocusClaim()
         }
+    }
+
+    private static func font(_ fonts: InterfaceFonts) -> NSFont {
+        .systemFont(ofSize: fonts.size == nil ? NSFont.systemFontSize : CGFloat(fonts.points(.body)))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FindNSTextField, context: Context) -> CGSize? {

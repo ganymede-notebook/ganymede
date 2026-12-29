@@ -12,6 +12,7 @@ struct PlaceMenu: View {
     let current: Place
     let reachability: PlaceReachability
     let pick: (Place) -> Void
+    @Environment(\.interfaceFonts) private var fonts
 
     private var currentTitle: String {
         entries.first { $0.place == current }?.title ?? Places.deviceName
@@ -27,24 +28,45 @@ struct PlaceMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
-                Text(currentTitle).fontWeight(.semibold).lineLimit(1)
-                if current.isThisMac && current.machineID != ThisMacServers.backgroundMountID {
-                    ThisMacBadge()
+            Group {
+                if fonts.size == nil {
+                    title(badge: isOwnServer)
+                } else {
+                    // The badge shows whole or not at all.
+                    ViewThatFits(in: .horizontal) {
+                        title(badge: isOwnServer)
+                        title(badge: false)
+                    }
                 }
-                Circle()
-                    .fill(reachability.isReachable(current) ? AnyShapeStyle(ThemeColor(.ready)) : AnyShapeStyle(Color.red))
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-                Image(systemName: "chevron.down").font(.caption2)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: fonts.size == nil ? .leading : .center)
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .modifier(PlaceMenuStyle(sized: fonts.size != nil))
+        .interfaceText()
+        .interfaceControlSize()
         .accessibilityIdentifier("place-menu")
         .accessibilityLabel(
             "Place: \(currentTitle)\(current.isThisMac ? ", this Mac's own server" : ""), "
                 + "\(reachability.isReachable(current) ? "reachable" : "offline")")
+    }
+
+    private var isOwnServer: Bool {
+        current.isThisMac && current.machineID != ThisMacServers.backgroundMountID
+    }
+
+    /// The current place's name, whether it is this Mac's own server, and a
+    /// dot for whether it answers.
+    private func title(badge: Bool) -> some View {
+        HStack(spacing: fonts.length(6)) {
+            Text(currentTitle).interfaceText(weight: .semibold).fontWeight(.semibold).lineLimit(1)
+            if badge { ThisMacBadge() }
+            Circle()
+                .fill(reachability.isReachable(current) ? AnyShapeStyle(ThemeColor(.ready)) : AnyShapeStyle(Color.red))
+                .frame(width: fonts.length(7), height: fonts.length(7))
+                .accessibilityHidden(true)
+            Image(systemName: "chevron.down").font(fonts.font(.caption2))
+        }
     }
 
     /// One place in the menu: its name, whether it answers, and whether it
@@ -61,13 +83,30 @@ struct PlaceMenu: View {
     }
 }
 
+/// A borderless menu draws its title at the system's size whatever font it
+/// has, so a sized one is a plain button's, which draws its label as it is.
+private struct PlaceMenuStyle: ViewModifier {
+    let sized: Bool
+
+    func body(content: Content) -> some View {
+        if sized {
+            content.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        } else {
+            content.menuStyle(.borderlessButton)
+        }
+    }
+}
+
 /// The badge a machine that is this Mac's own server wears (#883).
 struct ThisMacBadge: View {
+    @Environment(\.interfaceFonts) private var fonts
+
     var body: some View {
         Text("This Mac")
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
+            .font(fonts.font(.caption2, weight: .semibold))
+            .transformEnvironment(\.lineLimit) { [fonts] in if fonts.size != nil { $0 = 1 } }
+            .padding(.horizontal, fonts.length(5))
+            .padding(.vertical, fonts.length(1))
             .background(Capsule().fill(Color.primary.opacity(0.1)))
             .foregroundStyle(SidebarCaption())
     }
@@ -157,22 +196,30 @@ struct FilesSectionHeader: View {
 struct StartFolderNoticeRow: View {
     let message: String
     let dismiss: () -> Void
+    @Environment(\.interfaceFonts) private var interfaceFonts
+
+    /// Larger, its words would break and push the files out of a narrow
+    /// sidebar.
+    private var fonts: InterfaceFonts { interfaceFonts.capped(at: 18) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: fonts.length(6)) {
             Image(systemName: "exclamationmark.triangle")
+                .interfaceText()
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.caption)
+                .font(fonts.font(.caption))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+                // A list row's text is one line, which has no room when large.
+                .transformEnvironment(\.lineLimit) { [fonts] in if fonts.size != nil { $0 = nil } }
+            Spacer(minLength: fonts.length(4))
             Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
+                    .font(fonts.font(.caption2, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .contentShape(Rectangle())
             }
@@ -180,6 +227,7 @@ struct StartFolderNoticeRow: View {
             .help("Dismiss")
             .accessibilityLabel("Dismiss start folder notice")
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, fonts.length(2))
+        .environment(\.interfaceFonts, fonts)
     }
 }

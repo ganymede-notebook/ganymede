@@ -36,6 +36,9 @@ struct CodeFontSetting: Codable, Equatable {
     /// The agent panel's text size in points (#1445, `AgentFonts`); nil
     /// keeps the panel's own.
     var agentSize: Double?
+    /// The interface's body text size in points (#1451, `InterfaceFonts`),
+    /// which the Mac's sidebar follows; nil keeps the system's own.
+    var interfaceSize: Double?
     /// What a setting saved before styles turned on; `normalized` turns it
     /// into the style with just those. Never saved.
     var legacyFeatures: [String]?
@@ -47,7 +50,8 @@ struct CodeFontSetting: Codable, Equatable {
         style: String = CodeFont.standardStyle,
         markdown: String = "system",
         markdownSize: Double? = nil,
-        agentSize: Double? = nil
+        agentSize: Double? = nil,
+        interfaceSize: Double? = nil
     ) {
         self.font = font
         self.size = size
@@ -56,10 +60,11 @@ struct CodeFontSetting: Codable, Equatable {
         self.markdown = markdown
         self.markdownSize = markdownSize
         self.agentSize = agentSize
+        self.interfaceSize = interfaceSize
     }
 
     private enum CodingKeys: String, CodingKey {
-        case font, size, ligatures, style, markdown, markdownSize, agentSize, features
+        case font, size, ligatures, style, markdown, markdownSize, agentSize, interfaceSize, features
     }
 
     init(from decoder: Decoder) throws {
@@ -70,6 +75,7 @@ struct CodeFontSetting: Codable, Equatable {
         markdown = try c.decodeIfPresent(String.self, forKey: .markdown) ?? "system"
         markdownSize = try c.decodeIfPresent(Double.self, forKey: .markdownSize)
         agentSize = try c.decodeIfPresent(Double.self, forKey: .agentSize)
+        interfaceSize = try c.decodeIfPresent(Double.self, forKey: .interfaceSize)
         if let style = try c.decodeIfPresent(String.self, forKey: .style) {
             self.style = style
         } else {
@@ -78,12 +84,13 @@ struct CodeFontSetting: Codable, Equatable {
     }
 
     /// The code font alone, without the Markdown font and size, which only
-    /// pages use, and the agent panel's text size.
+    /// pages use, and the agent panel's and interface's text sizes.
     var codeOnly: CodeFontSetting {
         var value = self
         value.markdown = "system"
         value.markdownSize = nil
         value.agentSize = nil
+        value.interfaceSize = nil
         return value
     }
 
@@ -96,6 +103,7 @@ struct CodeFontSetting: Codable, Equatable {
         try c.encode(markdown, forKey: .markdown)
         try c.encodeIfPresent(markdownSize, forKey: .markdownSize)
         try c.encodeIfPresent(agentSize, forKey: .agentSize)
+        try c.encodeIfPresent(interfaceSize, forKey: .interfaceSize)
     }
 }
 
@@ -142,7 +150,8 @@ enum CodeFont {
     static let system = "system"
     static let standardStyle = "standard"
     /// `.codeFontChanged`'s user-info key: true when the code font itself
-    /// didn't change, only the Markdown font or size or the agent text size.
+    /// didn't change, only the Markdown font or size or the agent or
+    /// interface text size.
     static let codeUnchangedKey = "codeUnchanged"
     /// The Markdown fonts, as the page names them.
     static let markdownFonts: [MarkdownFont] = [
@@ -214,7 +223,7 @@ enum CodeFont {
             cache = [:]
             cacheLock.unlock()
             // The editor and terminal show neither the Markdown font and size
-            // nor the agent text: they skip a change to those alone
+            // nor the agent or interface text: they skip a change to those alone
             // (`observeCodeFont`).
             NotificationCenter.default.post(
                 name: .codeFontChanged, object: nil,
@@ -239,6 +248,7 @@ enum CodeFont {
         value.size = value.size.map { min(maxSize, max(minSize, $0)) }
         value.markdownSize = value.markdownSize.flatMap { $0.isFinite ? min(maxSize, max(minSize, $0)) : nil }
         value.agentSize = value.agentSize.flatMap { $0.isFinite ? min(maxSize, max(minSize, $0)) : nil }
+        value.interfaceSize = value.interfaceSize.flatMap { $0.isFinite ? min(maxSize, max(minSize, $0)) : nil }
         return value
     }
 
@@ -431,7 +441,8 @@ extension Notification.Name {
 
 /// The face, size, ligatures and style, with a preview, the Markdown font
 /// and size, and the agent panel's text size: the Mac's Settings › Appearance
-/// and the iPad and iPhone's Settings screen.
+/// and the iPad and iPhone's Settings screen. The Mac's has the sidebar's
+/// text size too.
 struct CodeFontSettings: View {
     @State private var setting = CodeFont.setting
 
@@ -508,6 +519,19 @@ struct CodeFontSettings: View {
         } footer: {
             Text("Replies, code and the prompt in the agent panel.")
         }
+        #if os(macOS)
+        Section {
+            TextSizeRows(
+                size: $setting.interfaceSize,
+                startingSize: InterfaceFonts.defaultSize,
+                identifier: "interface-text-size"
+            )
+        } header: {
+            Text("Sidebar")
+        } footer: {
+            Text("Text and symbols in the window's sidebar.")
+        }
+        #endif
     }
 
     private var footer: String {

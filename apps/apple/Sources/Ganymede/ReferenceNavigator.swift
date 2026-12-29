@@ -22,6 +22,7 @@ struct ReferenceNavigator: View {
     /// time the tab shows.
     @State private var index: ReferenceIndex?
     @State private var loaded = false
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
         Group {
@@ -53,6 +54,9 @@ struct ReferenceNavigator: View {
         #if os(macOS)
         TextField("Filter", text: $query)
             .textFieldStyle(.roundedBorder)
+            .interfaceText()
+            .interfaceControlSize()
+            .fixedSize(horizontal: false, vertical: fonts.size != nil)
             .accessibilityIdentifier("reference-filter")
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -114,11 +118,11 @@ struct ReferenceNavigator: View {
         Button {
             onOpen(page.id, nil)
         } label: {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: fonts.length(1)) {
                 Text(page.label)
-                    .font(.caption.weight(.semibold))
+                    .font(fonts.font(.caption, weight: .semibold))
                 Text("\(page.packageName) \(page.packageVersion)")
-                    .font(.caption2)
+                    .font(fonts.font(.caption2))
                     .foregroundStyle(SidebarCaption())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,10 +139,10 @@ struct ReferenceNavigator: View {
             onOpen(page.id, entry.anchor)
         } label: {
             Text(entry.title)
-                .font(.system(.callout, design: .monospaced))
+                .font(fonts.font(.callout, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .padding(.leading, entry.isSubsection ? 12 : 0)
+                .padding(.leading, entry.isSubsection ? fonts.length(12) : 0)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }

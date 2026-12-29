@@ -37,6 +37,7 @@ struct FolderSidebar: View {
     var onNewNotebook: (String) -> Void = { _ in }
     let openFile: (String) -> Void
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.interfaceFonts) private var fonts
     /// Bumped to list the folders again after a change made here.
     @State private var generation = 0
     /// The expanded folders, kept per window across launches and while
@@ -62,7 +63,7 @@ struct FolderSidebar: View {
                     machineName: machineName,
                     serverStopped: PlaceReachability.shared.isServerStopped(place)
                 ))
-                    .foregroundStyle(SidebarCaption()).font(.caption)
+                    .foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
             }
             if let notice {
                 StartFolderNoticeRow(message: notice, dismiss: onDismissNotice)
@@ -79,6 +80,7 @@ struct FolderSidebar: View {
                     preserveCase: place.isMachine,
                     onGoUp: onChangeFolder
                 )
+                .interfaceHeader()
             }
         }
         .listStyle(.sidebar)
@@ -383,6 +385,7 @@ private struct FolderContents: View {
     let actions: FolderActions
     let generation: Int
     var onError: ((Error) -> Bool)? = nil
+    @Environment(\.interfaceFonts) private var fonts
     @State private var entries: [FolderEntry] = []
     @State private var error: String?
 
@@ -406,13 +409,13 @@ private struct FolderContents: View {
                     // the click from selecting the row (#787). A tap gesture
                     // alongside the list's own selects the row and opens it.
                     HStack {
-                        Label(entry.title, systemImage: entry.isNotebook ? "book.pages" : "doc.text")
+                        InterfaceLabel(title: entry.title, systemImage: entry.isNotebook ? "book.pages" : "doc.text")
                         Spacer()
                         if entry.isNotebook, actions.isRunning(entry.serverPath) {
                             // Its kernel is running.
                             Circle()
                                 .fill(ThemeColor(.ready))
-                                .frame(width: 6, height: 6)
+                                .frame(width: fonts.length(6), height: fonts.length(6))
                                 .accessibilityLabel("Kernel running")
                         }
                     }
@@ -431,7 +434,7 @@ private struct FolderContents: View {
                     .accessibilityAddTraits(canOpen ? .isButton : [])
                     .accessibilityHint(canOpen ? "" : "Can't open here")
                     .accessibilityAction { if canOpen { actions.open(entry) } }
-                    .padding(.vertical, 1)
+                    .padding(.vertical, fonts.length(1))
                     // The open notebook's row, in a quiet grey (#873), so it
                     // doesn't read as a second selection beside the
                     // system's own, which keeps the accent while the list
@@ -447,10 +450,10 @@ private struct FolderContents: View {
             if let error {
                 // The sidebar's offline line says it once for all folders.
                 if !actions.offline {
-                    Text(error).foregroundStyle(SidebarCaption()).font(.caption)
+                    Text(error).foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
                 }
             } else if entries.isEmpty {
-                Text("No files").foregroundStyle(SidebarCaption())
+                InterfaceRowText("No files").foregroundStyle(SidebarCaption())
             }
         }
         .onChange(of: folder) {
@@ -517,27 +520,28 @@ struct RunningList: View {
     /// Terminals in any window (#246).
     var terminals = OpenTerminals.shared
     @State private var watcher = PageMemoryWatcher()
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
         let sessions = page?.state.sessions ?? []
         List {
-            Section("Kernels") {
+            Section {
                 ForEach(sessions) { session in
                     KernelRow(session: session, place: place, page: page, onOpenNotebook: onOpenNotebook)
                 }
                 if sessions.isEmpty {
-                    Text("No kernels running").foregroundStyle(SidebarCaption())
+                    InterfaceRowText("No kernels running").foregroundStyle(SidebarCaption())
                 }
+            } header: {
+                Text("Kernels").interfaceHeader()
             }
-            Section("Terminals") {
+            Section {
                 ForEach(terminals.entries) { terminal in
                     Button(action: terminal.reveal) {
-                        HStack {
-                            Label(terminal.title, systemImage: "terminal")
-                                .lineLimit(1)
-                            Spacer()
+                        InterfaceTitleRow(title: terminal.title, systemImage: "terminal", lineLimit: 1) {
                             Text(terminal.inPanel ? "Panel" : "Tab")
-                                .foregroundStyle(SidebarCaption()).font(.caption)
+                                .foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
+                                .interfaceCaption()
                         }
                         .contentShape(Rectangle())
                     }
@@ -550,8 +554,10 @@ struct RunningList: View {
                     }
                 }
                 if terminals.entries.isEmpty {
-                    Text("No terminals open").foregroundStyle(SidebarCaption())
+                    InterfaceRowText("No terminals open").foregroundStyle(SidebarCaption())
                 }
+            } header: {
+                Text("Terminals").interfaceHeader()
             }
         }
         .listStyle(.sidebar)
@@ -573,21 +579,21 @@ private struct KernelRow: View {
     var place: Place = .thisDevice
     var page: PageModel?
     var onOpenNotebook: (String) -> Void
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
         Button {
             open()
         } label: {
-            HStack {
-                Label(session.title, systemImage: "bolt.fill")
-                Spacer()
+            InterfaceTitleRow(title: session.title, systemImage: "bolt.fill") {
                 if let kernel = session.kernel {
-                    Text(kernel).foregroundStyle(SidebarCaption()).font(.caption)
+                    Text(kernel).foregroundStyle(SidebarCaption()).font(fonts.font(.caption)).interfaceCaption()
                 }
                 if let memory = session.memoryLabel {
                     Text(memory)
                         .foregroundStyle(SidebarCaption())
-                        .font(.caption.monospacedDigit())
+                        .font(fonts.font(.caption).monospacedDigit())
+                        .interfaceCaption()
                         .help("Kernel memory")
                 }
             }
@@ -612,9 +618,11 @@ private struct KernelRow: View {
         )
     }
 
-    /// The path, the kernel's state and its memory.
+    /// The path, the kernel, its state and its memory: a large size may leave
+    /// no room for the last ones in the row.
     private var helpText: String {
         var parts = [session.path]
+        if let kernel = session.kernel { parts.append(kernel) }
         if let state = session.state { parts.append(PageState.statusLabel(state)) }
         if let memory = session.memoryLabel { parts.append(memory) }
         return parts.joined(separator: " · ")
@@ -641,6 +649,7 @@ struct ProjectLine: View {
     /// The window's bottom panel, for terminals on remotes.
     var panel: PanelController?
     var model = AppModel.shared
+    @Environment(\.interfaceFonts) private var fonts
 
     var body: some View {
         let lines = ProjectLineText.lines(folder: folder, home: home, placeName: placeName)
@@ -667,26 +676,27 @@ struct ProjectLine: View {
                 SettingsOpener.show(.remotes)
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: fonts.length(6)) {
                 Image(systemName: "folder")
+                    .interfaceText()
                     .foregroundStyle(SidebarCaption())
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: fonts.length(1)) {
                     Text(lines.title)
-                        .font(.callout)
+                        .font(fonts.font(.callout))
                         .foregroundStyle(SidebarInk())
                         .lineLimit(1)
                     Text(lines.detail)
-                        .font(.caption)
+                        .font(fonts.font(.caption))
                         // Shared caption style (#878): >= 4.5:1 across light
                         // and dark sidebar tints.
                         .foregroundStyle(SidebarCaption())
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: fonts.length(4))
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: fonts.length(8), weight: .semibold))
                     .foregroundStyle(SidebarCaption())
                     .accessibilityHidden(true)
             }

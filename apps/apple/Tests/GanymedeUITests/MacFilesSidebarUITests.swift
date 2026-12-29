@@ -12,12 +12,13 @@ import XCTest
 /// `zeta.ipynb` stays closed until a key opens it.
 @MainActor
 final class MacFilesSidebarUITests: GanymedeUITestCase {
-    private func openTree() throws -> XCUIElement {
-        try writeNotebook(relativePath: "top.ipynb", cells: [markdownCell("Top notebook prose")])
+    /// `remoteURL` adds a machine, which needn't answer.
+    private func openTree(remoteURL: String? = nil, top: String = "Top notebook prose") throws -> XCUIElement {
+        try writeNotebook(relativePath: "top.ipynb", cells: [markdownCell(top)])
         try writeNotebook(relativePath: "zeta.ipynb", cells: [markdownCell("Zeta notebook prose")])
         try writeNotebook(relativePath: "Alpha/inner.ipynb", cells: [markdownCell("Inner notebook prose")])
         try writeNotebook(relativePath: "Alpha/Beta/deep.ipynb", cells: [markdownCell("Deep notebook prose")])
-        launchApp(openPath: "top.ipynb", windowSize: "1000x700")
+        launchApp(openPath: "top.ipynb", remoteURL: remoteURL, windowSize: "1000x700")
         waitForNotebookOpen(timeout: 30)
         waitForTextInWebView("Top notebook prose", timeout: 25)
         setSidebarVisible(true)
@@ -163,6 +164,142 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         XCTAssertEqual(elements("workspace-tab").count, tabs)
         app.typeKey(.return, modifierFlags: [])
         waitForTextInWebView("Zeta notebook prose", timeout: 25)
+    }
+
+    /// Settings › Appearance's Sidebar size (#1451) reaches the open window's
+    /// sidebar. At the largest size the texts in its tabs, the fields and the
+    /// place menu are larger, everything stays inside it, and the row of tabs
+    /// stops growing early. Use Default Size brings the first sizes back.
+    func testTheSidebarFollowsItsTextSize() throws {
+        try writeNotebook(relativePath: "A notebook with a very long name.ipynb", cells: [markdownCell("Long name")])
+        // The place menu shows only beside another place, and the Find tab
+        // lists the notebook's headings.
+        let folder = try openTree(remoteURL: "http://127.0.0.1:9", top: "# A heading\n\nTop notebook prose")
+        let row = { self.waitFor(self.sidebarRow("top.ipynb", in: folder), timeout: 5).frame.height }
+        let rowHeight = row()
+        let place = waitFor(element("place-menu"), timeout: 5).frame.height
+        let tabs = element("sidebar-tab-running").frame.height
+        XCTAssertGreaterThan(rowHeight, 0)
+        let standard = try sidebarHeights()
+        XCTAssertEqual(
+            Set(standard.keys), ["files", "find", "results", "running", "journals", "recents", "reference"])
+        XCTAssertTrue(
+            standard["find"]?.keys.contains { $0.hasPrefix("A heading") } == true, "\(standard["find"] ?? [:])")
+        // It ends on the Find tab; the row is in Files.
+        waitFor(element("sidebar-tab-files"), timeout: 5).click()
+        waitFor(folder, timeout: 10)
+
+        let step = sizeStepper()
+        // From 13 points to the largest, 32.
+        for _ in 0..<19 { step.incrementArrows.firstMatch.click() }
+        XCTAssertTrue(waitUntil(timeout: 5) { row() > rowHeight * 1.5 }, "rows kept their height, \(row())")
+        app.typeKey("w", modifierFlags: .command)
+
+        XCTAssertGreaterThan(element("place-menu").frame.height, place * 1.3, "the place menu")
+        let tabsNow = element("sidebar-tab-running").frame.height
+        XCTAssertGreaterThan(tabsNow, tabs, "the row of tabs")
+        XCTAssertLessThan(tabsNow, tabs * 1.3, "the row of tabs grew past its limit")
+
+        let large = try sidebarHeights()
+        for (tab, before) in standard {
+            let after = try XCTUnwrap(large[tab])
+            let shared = before.keys.filter { after[$0] != nil }
+            XCTAssertFalse(shared.isEmpty, "\(tab): nothing to compare")
+            for text in shared {
+                XCTAssertGreaterThan(after[text] ?? 0, (before[text] ?? 0) * 1.2, "\(tab): \(text) kept its size")
+            }
+        }
+        for header in ["Kernels", "Terminals"] {
+            XCTAssertNotNil(
+                large["running"]?.keys.first { $0.caseInsensitiveCompare(header) == .orderedSame },
+                "\(header) in \(large["running"] ?? [:])")
+        }
+
+        waitFor(element("sidebar-tab-files"), timeout: 5).click()
+        _ = sizeStepper()
+        element("interface-text-size-default").click()
+        XCTAssertTrue(waitUntil(timeout: 5) { abs(row() - rowHeight) < 1 }, "rows stayed large, \(row())")
+    }
+
+    /// The heights of what each tab shows, by text: its list's texts, and the
+    /// Find and Filter fields. Checks that every text in the sidebar is inside
+    /// it. One snapshot a tab: the reference's list is long.
+    private func sidebarHeights() throws -> [String: [String: CGFloat]] {
+        var heights: [String: [String: CGFloat]] = [:]
+        let lists = [
+            "files": "folder-sidebar", "find": "outline-navigator", "running": "running-list",
+            "recents": "recents-navigator", "reference": "reference-pages",
+        ]
+        for tab in ["files", "find", "running", "journals", "recents", "reference"] {
+            waitFor(element("sidebar-tab-\(tab)"), timeout: 5).click()
+            if let list = lists[tab] { waitFor(element(list), timeout: 15) }
+            pause()
+            let sidebar = try element("navigator-sidebar").snapshot()
+            for text in Self.all(in: sidebar) where text.elementType == .staticText && text.frame.width > 0 {
+                XCTAssertGreaterThanOrEqual(text.frame.minX, sidebar.frame.minX - 1, "\(tab): \(Self.name(text))")
+                XCTAssertLessThanOrEqual(text.frame.maxX, sidebar.frame.maxX + 1, "\(tab): \(Self.name(text))")
+            }
+            if let list = lists[tab] {
+                // A heading and a recent notebook are buttons, whose words
+                // are the button's own.
+                let types: [XCUIElement.ElementType] =
+                    ["find", "recents"].contains(tab) ? [.staticText, .button] : [.staticText]
+                for text in Self.all(in: try element(list).snapshot())
+                where types.contains(text.elementType) && text.frame.height > 0 && !Self.name(text).isEmpty {
+                    heights[tab, default: [:]][Self.name(text)] = text.frame.height
+                }
+            }
+            if tab == "journals" {
+                // None here: what it says instead, not the tab's own name.
+                for text in Self.all(in: sidebar)
+                where text.elementType == .staticText && Self.name(text) != "Journals"
+                    && Self.name(text).localizedCaseInsensitiveContains("journals") {
+                    heights[tab, default: [:]][Self.name(text)] = text.frame.height
+                }
+            }
+            if let field = ["find": "find-field", "reference": "reference-filter"][tab] {
+                heights[tab, default: [:]][field] = waitFor(element(field), timeout: 5).frame.height
+            }
+        }
+        // The files Find lists, over the headings.
+        element("sidebar-tab-find").click()
+        let find = waitFor(element("find-field"), timeout: 5)
+        find.click()
+        find.typeText("top")
+        let results = waitFor(element("find-results"), timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 10) { self.sidebarRow("top.ipynb", in: results).exists }, "Find lists the file")
+        for text in Self.all(in: try results.snapshot())
+        where text.elementType == .staticText && text.frame.height > 0 && !Self.name(text).isEmpty {
+            heights["results", default: [:]][Self.name(text)] = text.frame.height
+        }
+        find.typeKey("a", modifierFlags: .command)
+        find.typeKey(.delete, modifierFlags: [])
+        waitFor(element("outline-navigator"), timeout: 5)
+        return heights
+    }
+
+    private static func all(in element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+        element.children.flatMap { [$0] + all(in: $0) }
+    }
+
+    /// A text's words: a Mac's static text has them as its value.
+    private static func name(_ element: any XCUIElementSnapshot) -> String {
+        element.label.isEmpty ? element.value as? String ?? "" : element.label
+    }
+
+    /// Settings › Appearance, scrolled to the Sidebar size.
+    private func sizeStepper() -> XCUIElement {
+        app.typeKey(",", modifierFlags: .command)
+        let window = app.windows.containing(.any, identifier: "interface-text-size").firstMatch
+        let appearance = app.toolbars.buttons["Appearance"].firstMatch
+        waitFor(appearance, timeout: 10).click()
+        waitFor(window, timeout: 10)
+        let stepper = window.steppers.matching(identifier: "interface-text-size").firstMatch
+        waitFor(stepper, timeout: 5)
+        for _ in 0..<20 where !isHittableNow(stepper) {
+            window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -120)
+        }
+        return stepper
     }
 }
 #endif

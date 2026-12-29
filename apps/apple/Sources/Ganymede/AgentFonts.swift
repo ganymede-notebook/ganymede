@@ -88,7 +88,7 @@ struct AgentFonts: Equatable {
         return font.weight(Self.headlineWeight)
     }
 
-    private static var headlineWeight: Font.Weight {
+    static var headlineWeight: Font.Weight {
         #if os(macOS)
         .bold
         #else
@@ -109,6 +109,11 @@ struct AgentFonts: Equatable {
     /// grows with `buttonLabel`. One step up from 1.25 times the standard
     /// size, two from 1.6, no further than `large`.
     func controlSize(_ base: ControlSize) -> ControlSize {
+        Self.controlSize(base, scale: scale)
+    }
+
+    /// `controlSize` for text `scale` times its standard size.
+    static func controlSize(_ base: ControlSize, scale: Double) -> ControlSize {
         let ladder: [ControlSize] = [.mini, .small, .regular, .large]
         let steps = scale >= 1.6 ? 2 : scale >= 1.25 ? 1 : 0
         guard steps > 0, let index = ladder.firstIndex(of: base) else { return base }
@@ -155,7 +160,7 @@ struct AgentFonts: Equatable {
     }
 
     /// The style's point size at the platform's standard text size.
-    private static func standardPoints(_ style: Font.TextStyle) -> Double {
+    static func standardPoints(_ style: Font.TextStyle) -> Double {
         #if os(macOS)
         return Double(NSFont.preferredFont(forTextStyle: platformStyle(style)).pointSize)
         #else

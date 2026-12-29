@@ -227,6 +227,16 @@ describe('codeFontSetting', () => {
     localStorage.clear();
   });
 
+  it("ignores the Mac sidebar's size, which only the app keeps", () => {
+    const setting = { ...DEFAULT_CODE_FONT, font: 'iosevka', agentSize: 18 };
+    expect(parseCodeFont({ ...setting, interfaceSize: 20 })).toEqual(setting);
+    // The app's setting is not the browser's to save: the page keeps the key
+    // as it was given it.
+    const win = { ganymedeCodeFont: { font: 'iosevka', interfaceSize: 20 } };
+    expect(codeFontSetting(win).owner).toBe('app');
+    expect(win.ganymedeCodeFont).toEqual({ font: 'iosevka', interfaceSize: 20 });
+  });
+
   it('saves the Markdown size', () => {
     localStorage.clear();
     saveCodeFont({ ...DEFAULT_CODE_FONT, markdownSize: 20 });
