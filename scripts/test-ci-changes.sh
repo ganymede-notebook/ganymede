@@ -82,6 +82,8 @@ run_case "cli Cargo.toml"                     $PR true,false,true,false,false cr
 run_case "Cargo.lock"                         $PR true,true,true,false,false Cargo.lock
 run_case "wasm-smoke Cargo.lock"              $PR true,false,true,false,false e2e/wasm-smoke/Cargo.lock
 run_case "deny.toml"                          $PR true,true,true,false,false deny.toml
+run_case "release notes prompt"               $PR true,false,false,false,false scripts/release-notes-prompt.md
+run_case "release notes sample"               $PR true,false,false,false,false scripts/testdata/release-notes-sample.md
 run_case "site/install.sh"                    $PR true,false,false,false,false site/install.sh
 run_case "validation"                         $PR true,false,false,false,false validation/x.spec.mjs
 run_case "e2e"                                $PR true,false,false,false,false e2e/collab/x.py

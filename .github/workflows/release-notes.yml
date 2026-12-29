@@ -1,0 +1,103 @@
+name: Release notes
+
+# Readable notes for a release, written by an open-weight model from its
+# pull requests (#1500; docs/releasing.md, "Written release notes").
+# Started by hand, twice: a run with only a tag is a preview, with the notes
+# in its summary and artifact. A run with that preview's run ID puts those
+# same notes on the release page, so what is published is what was read.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v1.2.3
+        required: true
+        type: string
+      preview:
+        description: To publish, the run ID of the preview whose notes to use. Empty writes a new preview
+        type: string
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: release-notes-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  # Calls the model, so it can't write to the repository.
+  write:
+    if: inputs.preview == ''
+    runs-on: ubuntu-latest
+    # Two rounds of three 10-minute tries at most.
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Gather the pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: node scripts/release-notes.mjs source "$TAG" > "$RUNNER_TEMP/source.md"
+      - name: Write the notes
+        env:
+          RELEASE_NOTES_API_KEY: ${{ secrets.RELEASE_NOTES_API_KEY }}
+          RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL }}
+          RELEASE_NOTES_API_URL: ${{ vars.RELEASE_NOTES_API_URL }}
+        run: |
+          node scripts/release-notes.mjs write "$RUNNER_TEMP/source.md" > "$RUNNER_TEMP/notes.md"
+          # shellcheck disable=SC2016 # Markdown backticks in a printf format.
+          {
+            cat "$RUNNER_TEMP/notes.md"
+            printf '\n---\n\nTo publish these notes, run this workflow on main with the same tag and `preview` set to `%s`.\n' "$GITHUB_RUN_ID"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The source too when writing failed, to see what the model was given.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: release-notes
+          path: |
+            ${{ runner.temp }}/source.md
+            ${{ runner.temp }}/notes.md
+          retention-days: 30
+          overwrite: true
+
+  # Edits the release, so it doesn't get the model's key.
+  publish:
+    if: inputs.preview != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # Read the preview's run and download its artifact.
+      actions: read
+    steps:
+      - name: Publishing is from main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Publish from main: run the workflow on main."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Any run can upload an artifact named release-notes.
+      - name: Check the preview's run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ inputs.preview }}
+        run: node scripts/release-notes.mjs check-run "$PREVIEW"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+          run-id: ${{ inputs.preview }}
+          github-token: ${{ github.token }}
+      - name: Put the notes on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: node scripts/release-notes.mjs publish "$TAG" "$RUNNER_TEMP/release-notes/notes.md" "$RUNNER_TEMP/release-notes/source.md"
