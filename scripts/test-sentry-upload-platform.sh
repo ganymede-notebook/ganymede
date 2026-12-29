@@ -27,9 +27,10 @@ grep -q '^sentry-cli [0-9]' <<< "$out" || fail "the real CLI: no version"
 ! grep -q '::warning' <<< "$out" || fail "the real CLI: a warning"
 echo "ok: the real CLI runs"
 
-# The stub npx starts a node that never ends, a native process on Windows as
-# sentry-cli is. It gives up after 60 s, so that a survivor fails this test
-# and can't hang the job. It runs in $work and uses relative paths, which
+# The stub npx starts a node that starts another, as the real npx starts
+# sentry-cli; both are native processes on Windows, and neither ends. They
+# give up after 60 s, so that a survivor fails this test and can't hang the
+# job. It runs in $work and uses relative paths, which
 # mean the same to Git Bash and to node.
 mkdir "$work/bin"
 cat > "$work/bin/npx" <<'STUB'
@@ -41,9 +42,12 @@ STUB
 chmod +x "$work/bin/npx"
 cat > "$work/child.js" <<'STUB'
 require('node:fs').appendFileSync('pids', `${process.pid}\n`)
+if (!process.argv[2]) {
+  require('node:child_process').spawn(process.execPath, ['child.js', 'last'], { stdio: 'inherit' })
+}
 setTimeout(() => process.exit(1), 60000)
 STUB
-# Fails unless there was a child in each attempt and both are gone.
+# Fails unless there were two processes in each attempt and all are gone.
 cat > "$work/gone.js" <<'STUB'
 const pids = require('node:fs').readFileSync('pids', 'utf8').trim().split('\n').map(Number)
 const running = (pid) => {
@@ -56,8 +60,8 @@ const running = (pid) => {
 const check = (tries) => {
   const left = pids.filter(running)
   if (left.length && tries) return setTimeout(check, 100, tries - 1)
-  if (left.length || pids.length !== 2) {
-    console.log(`children: ${pids.join(' ')}; still running: ${left.join(' ') || 'none'}`)
+  if (left.length || pids.length !== 4) {
+    console.log(`processes: ${pids.join(' ')}; still running: ${left.join(' ') || 'none'}`)
     process.exit(1)
   }
 }

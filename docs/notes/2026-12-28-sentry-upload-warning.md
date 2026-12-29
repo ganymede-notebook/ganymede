@@ -23,6 +23,6 @@ connection and never answers can't use up a job's time. The CLI's upload
 waits for processing with `--wait-for 120`, which ends inside that limit.
 
 `scripts/test-sentry-upload-platform.sh` tries the upload script with the
-real CLI and with a hung `node` child, on all five targets in pull requests,
+real CLI and with hung `node` processes, on all five targets in pull requests,
 because a break there would only warn at a release. In Git Bash the script
 also ends native process trees with `taskkill`.
