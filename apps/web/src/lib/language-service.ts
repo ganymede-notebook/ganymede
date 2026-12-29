@@ -85,6 +85,8 @@ export type Definition = {
   spots: Span[];
   outside?: string;
   elsewhere?: { uri: string; line: number; character: number }[];
+  /** Opens the file the definition is in, where it isn't a cell and can be. */
+  open?(): void;
 };
 
 /** What a server says about `from`..`to` of the cell asked about. */
@@ -355,8 +357,8 @@ export interface LanguageService extends IDisposable {
   /**
    * Jump to the definition of the name at the cursor of `cell` (the active
    * cell by default); false when nothing happened: no answer, or a
-   * definition outside the notebook, which a language server's answer names
-   * in a message.
+   * definition outside the notebook, which a language server's answer opens
+   * or names in a message.
    */
   goToDefinition(cell?: Cell): Promise<boolean>;
   /**
@@ -581,6 +583,10 @@ export function createLanguageService(
       if (!sameSources(snap.cells, snap.texts)) return false;
       const found = answer.spots[0];
       if (!found) {
+        if (answer.open) {
+          answer.open();
+          return true;
+        }
         if (answer.outside !== undefined) {
           hooks.notify(`Defined in ${answer.outside}, outside this notebook.`, true);
         }

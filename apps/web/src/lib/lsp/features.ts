@@ -88,6 +88,8 @@ export interface Servers {
   connections(): LanguageServerConnection<NotebookDocument>[];
   /** Have the servers read `cells` now; null when there is nothing to read them. */
   show(cells: Query['cells']): Shown | null;
+  /** For cells: what opens the file a definition is in, where it can be. */
+  opens?(target: NonNullable<Definition['elsewhere']>[number]): (() => void) | undefined;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -883,9 +885,12 @@ export function createServerBackend(
       if (!asked.length) return null;
       const at = place(query);
       if (!at) return null;
-      const read = (result: unknown) => toDefinition(at.shown, result, !!file);
+      const read = (result: unknown) => toDefinition(at.shown, result, true);
       const method = 'textDocument/definition';
-      return (await first(asked, method, at.params, read, signal)).value ?? null;
+      const found = (await first(asked, method, at.params, read, signal)).value ?? null;
+      const target = found && !found.spots.length ? found.elsewhere?.[0] : undefined;
+      const open = target && servers.opens?.(target);
+      return open ? { ...found!, open } : found;
     },
 
     async references(query) {

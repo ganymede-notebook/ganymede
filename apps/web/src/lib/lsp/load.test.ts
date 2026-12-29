@@ -18,6 +18,7 @@ vi.mock('./cell-problems', async () => {
   return { attachCellProblems: client.attach };
 });
 
+const HOST = { list: () => Promise.resolve([]), open: () => {} };
 const BODY = {
   rootUri: 'file:///root',
   virtualDocumentsUri: 'file:///root/.virtual_documents',
@@ -28,6 +29,7 @@ const attach = () =>
     {} as Notebook,
     fakeSettings({ fetch: () => Promise.resolve(new Response(JSON.stringify(BODY))) }),
     () => 'a.ipynb',
+    HOST,
   );
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
@@ -64,7 +66,7 @@ describe('attachLanguageServers', () => {
     let connected!: () => void;
     const connecting = new Promise<void>(resolve => (connected = resolve));
     client.attach.mockReturnValue({ dispose: vi.fn(), backend: { connecting: () => connecting } });
-    const handle = attachLanguageServers(notebookOf('python'), settingsFor(BODY), () => 'a');
+    const handle = attachLanguageServers(notebookOf('python'), settingsFor(BODY), () => 'a', HOST);
     let settled = false;
     const settling = handle.settling()!.then(() => (settled = true));
     await settle();
@@ -78,7 +80,7 @@ describe('attachLanguageServers', () => {
   it.each([['typescript'], ['javascript'], [undefined]])(
     'has nothing to wait for in a %s notebook',
     name => {
-      const handle = attachLanguageServers(notebookOf(name), settingsFor(BODY), () => 'a');
+      const handle = attachLanguageServers(notebookOf(name), settingsFor(BODY), () => 'a', HOST);
       expect(handle.settling()).toBeUndefined();
       handle.dispose();
     },

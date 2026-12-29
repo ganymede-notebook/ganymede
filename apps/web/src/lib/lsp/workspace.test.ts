@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Text } from '@codemirror/state';
-import { documentUri, sameUri, textChange } from './workspace';
+import { sameUri, textChange } from './workspace';
 
 describe('textChange', () => {
   it.each([
@@ -39,12 +39,6 @@ describe('textChange', () => {
 });
 
 describe('document URIs', () => {
-  it('encodes each part of the path', () => {
-    expect(documentUri('file:///r/.virtual_documents/', 'a b/#1?/é%.ipynb')).toBe(
-      'file:///r/.virtual_documents/a%20b/%231%3F/%C3%A9%25.ipynb',
-    );
-  });
-
   it('knows a URI the server escaped its own way', () => {
     expect(sameUri('file:///x(1).ipynb', 'file:///x%281%29.ipynb')).toBe(true);
     expect(sameUri('file:///x.ipynb', 'file:///y.ipynb')).toBe(false);

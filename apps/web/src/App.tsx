@@ -2937,6 +2937,7 @@ export function App() {
                 onController={setController}
                 onLoadError={onLoadError}
                 onRenamed={followRename}
+                onOpenAt={openDefinition}
               />
             ) : waiting ? (
               <div className="pane-message" role="status">

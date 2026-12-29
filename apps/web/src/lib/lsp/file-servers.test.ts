@@ -28,8 +28,7 @@ import {
 } from './file-load';
 import { pathUnder, fileUri } from './file-uri';
 import { LANGUAGE_TIMEOUT_MS } from '../language-service';
-import { PROJECT_WAIT_MS } from './file-servers';
-import type { ListFolder } from './project';
+import { PROJECT_WAIT_MS, type ListFolder } from './project';
 import type { LanguageServerStatus } from './status';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -37,7 +36,6 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   workspaceFolders: true,
   servers: [
     { name: 'alpha', languages: ['typescript', 'typescriptreact'], mimeTypes: [] },
@@ -564,10 +562,7 @@ describe('definition', () => {
   it.each([
     ['file:///usr/lib/math.d.ts', 'Defined in lib/math.d.ts, outside the server’s folder.'],
     ['file:///root/nb.ipynb', 'Defined in nb.ipynb, which isn’t opened from here.'],
-    [
-      'file:///root/.virtual_documents/nb.ipynb',
-      'Defined in .virtual_documents/nb.ipynb, which isn’t opened from here.',
-    ],
+    ['file:///root/.venv/lib/six.py', 'Defined in .venv/lib/six.py, which isn’t opened from here.'],
   ])('names %s and opens nothing', async (uri, message) => {
     const { host, went } = await define('x', { uri, range: at });
     expect(went).toBe(false);
@@ -621,6 +616,31 @@ describe('rename', () => {
     expect(view.state.doc.toString()).toBe('let bee = bee;');
     undo(view);
     expect(view.state.doc.toString()).toBe('let a = a;');
+  });
+
+  // pyright finds the uses in an open notebook, and renames around them.
+  it.each([
+    ['refuses', 'file:///root/pkg/nb.ipynb', false, 'a = 1'],
+    ['makes', 'file:///root/pkg/other.py', true, 'bee = 1'],
+  ])('%s a Python rename by where its name is used', async (_, uri, renames, text) => {
+    const { view, language, host } = start('a = 1', 'pkg/moons.py');
+    const [py] = await ready(['py']);
+    cursor(view, 0);
+    const done = language.rename('bee');
+    await asked(py!, 'textDocument/rename');
+    const here = 'file:///root/pkg/moons.py';
+    py!.answer('textDocument/rename', {
+      changes: { [here]: [{ range: range(0, 0, 0, 1), newText: 'bee' }] },
+    });
+    await asked(py!, 'textDocument/references');
+    py!.answer('textDocument/references', [{ uri, range: range(1, 0, 1, 1) }]);
+    expect(await done).toBe(renames);
+    expect(view.state.doc.toString()).toBe(text);
+    expect(host.notify.mock.calls).toEqual(
+      renames
+        ? []
+        : [['Can’t rename: pkg/nb.ipynb uses it too, and would be left with the old name.']],
+    );
   });
 
   it('changes nothing when the file changed before the answer', async () => {

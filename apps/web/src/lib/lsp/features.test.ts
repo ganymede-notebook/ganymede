@@ -29,13 +29,12 @@ const { NotebookDocument } = await import('./notebook-document');
 
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   servers: [
     { name: 'pyright', languages: ['python'], mimeTypes: [] },
     { name: 'ruff', languages: ['python'], mimeTypes: [] },
   ],
 };
-const URI = 'file:///root/.virtual_documents/a%20b.ipynb';
+const URI = 'file:///root/a%20b.ipynb';
 const ALL = {
   textDocumentSync: 2,
   hoverProvider: true,
@@ -106,7 +105,11 @@ async function setup(
   cells = CELLS,
 ) {
   open(cells);
-  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path);
+  const opened = vi.fn();
+  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path, {
+    list: () => Promise.resolve([]),
+    open: opened,
+  });
   const session = fakeSession();
   const notify = vi.fn();
   const askName = vi.fn(async () => null as string | null);
@@ -128,6 +131,7 @@ async function setup(
     problems,
     session,
     notify,
+    opened,
     askName,
     pyright: FakeSocket.of('pyright'),
     ruff: FakeSocket.of('ruff'),
@@ -503,6 +507,26 @@ describe('go to definition', () => {
     expect(went).toBe(true);
     expect(notebook.activeCellIndex).toBe(0);
     expect(view(0).state.sliceDoc(7, 11)).toBe('math');
+  });
+
+  it('opens a module under the server’s folder', async () => {
+    const { went, notify, opened } = await go({
+      uri: 'file:///root/pkg/my%20moons.py',
+      range: range(3, 4, 9),
+    });
+    expect(went).toBe(true);
+    expect(opened).toHaveBeenCalledWith('pkg/my moons.py', { line: 3, character: 4 });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a notebook', 'file:///root/other.ipynb'],
+    ['a hidden file', 'file:///root/.venv/lib/six.py'],
+  ])('doesn’t open %s', async (_, uri) => {
+    const { went, notify, opened } = await go({ uri, range: range(0, 0, 1) });
+    expect(went).toBe(false);
+    expect(opened).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalled();
   });
 
   it('names a file outside the notebook', async () => {
@@ -1028,7 +1052,7 @@ describe('the document a question is about', () => {
     path = 'b.ipynb';
     ignore(service.hover(cell(0), 8));
     await flush();
-    const uri = 'file:///root/.virtual_documents/b.ipynb';
+    const uri = 'file:///root/b.ipynb';
     expect(asked(pyright)[0]).toMatchObject({ textDocument: { uri } });
     expect(pyright.of('textDocument/didOpen').at(-1).textDocument.uri).toBe(uri);
   });
