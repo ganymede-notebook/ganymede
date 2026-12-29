@@ -99,7 +99,10 @@ export type NativeHooks = {
  * `toggle-type-errors` turns type errors in TypeScript and JavaScript cells
  * on or off (#669). `toggle-live-markdown` does the same for the live
  * Markdown preview in Markdown cells (#672). `toggle-wrap-code` turns the
- * wrapping of long lines in cells on or off (#813).
+ * wrapping of long lines in cells on or off (#813). `toggle-emmet-tab` turns
+ * Emmet's Tab on or off, and `expand-abbreviation` and `wrap-with-abbreviation`
+ * (which takes the abbreviation, and without one asks for it) act at the
+ * cursor of the code cell or text file (#1526).
  * `window-active` takes `on` or `off`: whether the app's window for this page
  * is in front and key, which `document.hasFocus()` can't say in a web view
  * (journal notifications stay quiet for the journal in view, #1391).
@@ -181,6 +184,9 @@ export const PAGE_COMMANDS = {
   'rename-symbol': 'arg',
   'toggle-live-markdown': '',
   'toggle-wrap-code': '',
+  'toggle-emmet-tab': '',
+  'expand-abbreviation': '',
+  'wrap-with-abbreviation': 'arg',
   connect: '',
   search: 'arg',
   'clear-recents': '',
@@ -447,6 +453,8 @@ export type PageState = {
    * one's storage.
    */
   wrapCode?: boolean;
+  /** Expand Emmet Abbreviations with Tab (#1526), kept by the app as Wrap Code is. */
+  emmetTab?: boolean;
   /**
    * The 0-based index of the active cell in Notebook view, or the current
    * visible reading cell in Journal view (#913); null when no notebook is open

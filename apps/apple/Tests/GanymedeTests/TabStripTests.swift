@@ -239,4 +239,129 @@ final class TabStripTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(item.width, item.minWidth)
         }
     }
+
+    /// Tabs of every silhouette, the first one selected.
+    private func sizedTabs() -> [WorkspaceTabDescriptor] {
+        [
+            WorkspaceTabDescriptor(
+                id: UUID(),
+                kind: .notebook,
+                title: "Fremont Bridge",
+                toolTip: "2026-11-09-fremont-bridge.ipynb",
+                badge: TabLanguageBadge(code: "TS", palette: .typescript),
+                kernelKind: .idle,
+                kernelLabel: "Kernel idle"
+            ),
+            WorkspaceTabDescriptor(
+                id: UUID(),
+                kind: .notebook,
+                title: "DuckDB console",
+                toolTip: "duckdb-console.ipynb",
+                badge: TabLanguageBadge(code: "SQL", palette: .sql),
+                kernelKind: .working,
+                kernelLabel: "Kernel busy"
+            ),
+            .machine(id: UUID(), name: "m4mini"),
+            .machine(id: UUID(), name: "workmbp"),
+            .terminal(id: UUID(), title: "zsh"),
+        ]
+    }
+
+    /// Every point size of text and symbols, selected before not.
+    private func pointSizes(_ metrics: TabStripLayout.Metrics) -> [CGFloat] {
+        [
+            metrics.titleSize(isSelected: true, isMonospace: false),
+            metrics.titleSize(isSelected: false, isMonospace: false),
+            metrics.titleSize(isSelected: true, isMonospace: true),
+            metrics.titleSize(isSelected: false, isMonospace: true),
+            metrics.badgeTextSize(isSelected: true), metrics.badgeTextSize(isSelected: false),
+            metrics.referenceSymbolSize(isSelected: true), metrics.referenceSymbolSize(isSelected: false),
+            metrics.promptSize(isSelected: true), metrics.promptSize(isSelected: false),
+            metrics.machineSymbolSize, metrics.closeSymbolSize, metrics.warningSymbolSize,
+            metrics.plusSymbolSize,
+        ]
+    }
+
+    /// The interface's text size (#1451): at scale 1 nothing moves.
+    func testScaleOneIsTheStripAsItWas() {
+        let metrics = TabStripLayout.Metrics()
+        XCTAssertEqual(metrics.stripHeight, TabStripLayout.stripHeight)
+        XCTAssertEqual(metrics.topEdgeHeight, TabStripLayout.topEdgeHeight)
+        XCTAssertEqual(metrics.length(7.3), 7.3)
+        XCTAssertEqual(pointSizes(metrics), [13.5, 12.5, 13, 12, 8.5, 7.5, 12.5, 11.5, 12.5, 11.5, 12.5, 9, 9, 13])
+        let tabs = sizedTabs()
+        for width in [CGFloat(320), 600, 1040] {
+            XCTAssertEqual(TabStripLayout.Metrics(scale: 1, containerWidth: width), metrics)
+            XCTAssertEqual(
+                TabStripLayout.compute(tabs: tabs, selectedID: tabs[0].id, containerWidth: width, metrics: metrics),
+                TabStripLayout.compute(tabs: tabs, selectedID: tabs[0].id, containerWidth: width)
+            )
+        }
+    }
+
+    func testAtThirtyTwoPointsWidthsHeightsAndOverflowGrow() {
+        let scale = CGFloat(32.0 / 13.0)
+        let metrics = TabStripLayout.Metrics(scale: scale)
+        XCTAssertEqual(metrics.stripHeight, 113)
+        XCTAssertEqual(metrics.activeTabHeight, 98.5)
+        XCTAssertEqual(metrics.activeMinWidth, 394)
+        XCTAssertEqual(metrics.activeMaxWidth, 640)
+        XCTAssertEqual(metrics.newTabButtonSize, 74)
+        XCTAssertEqual(metrics.leadingPadding, 29.5)
+        XCTAssertEqual(pointSizes(metrics), pointSizes(TabStripLayout.Metrics()).map { $0 * scale })
+
+        let tabs = sizedTabs()
+        let detail = TabStripLayout.detailWidth(windowWidth: 1280, sidebarShown: true)
+        let standard = TabStripLayout.compute(tabs: tabs, selectedID: tabs[0].id, containerWidth: detail)
+        let large = TabStripLayout.compute(
+            tabs: tabs, selectedID: tabs[0].id, containerWidth: detail, metrics: metrics)
+        XCTAssertFalse(standard.overflows)
+        XCTAssertTrue(large.overflows)
+        XCTAssertEqual(large.availableWidth, detail - metrics.leadingPadding - metrics.trailingPadding)
+        XCTAssertEqual(
+            large.scrollAreaWidth + metrics.tabSpacing + metrics.newTabButtonSize,
+            large.availableWidth, accuracy: 0.5)
+        XCTAssertEqual(large.item(for: tabs[0].id)?.width, metrics.activeMinWidth)
+        for item in large.items {
+            XCTAssertGreaterThanOrEqual(item.width, item.minWidth)
+            XCTAssertTrue(item.truncatesTitle || item.id != tabs[0].id)
+        }
+        XCTAssertEqual(large.items.map(\.maxWidth), [
+            metrics.activeMaxWidth, metrics.inactiveNotebookMaxWidth, metrics.inactiveMachineMaxWidth,
+            metrics.inactiveMachineMaxWidth, metrics.inactiveTerminalMaxWidth,
+        ])
+    }
+
+    /// Text grows the strip only while the selected tab fits beside the + button.
+    func testLargeTextStopsGrowingWhereTheSelectedTabWouldNotFit() {
+        let scale = CGFloat(32.0 / 13.0)
+        let tabs = sizedTabs()
+        for width in stride(from: CGFloat(320), through: 1040, by: 37) {
+            let metrics = TabStripLayout.Metrics(scale: scale, containerWidth: width)
+            XCTAssertLessThanOrEqual(metrics.scale, scale)
+            XCTAssertGreaterThan(metrics.scale, 1)
+            let layout = TabStripLayout.compute(
+                tabs: tabs, selectedID: tabs[0].id, containerWidth: width, metrics: metrics)
+            XCTAssertLessThanOrEqual(
+                layout.item(for: tabs[0].id)?.width ?? .infinity, layout.scrollAreaWidth + 1, "at \(width)")
+        }
+        XCTAssertEqual(TabStripLayout.Metrics(scale: scale, containerWidth: 1040).scale, scale)
+        XCTAssertEqual(TabStripLayout.Metrics(scale: scale, containerWidth: 0).scale, scale)
+        XCTAssertEqual(TabStripLayout.Metrics(scale: 8.0 / 13.0, containerWidth: 100).scale, 8.0 / 13.0)
+    }
+
+    /// An empty strip's drop indicator sits where the first tab would, at the
+    /// strip's text size.
+    func testDropFallbackUsesTheStripsPadding() {
+        let strip = TabDragGeometry.TargetStrip(
+            windowID: 2,
+            stripFrame: CGRect(x: 100, y: 500, width: 600, height: 113),
+            tabFrames: [],
+            leadingPadding: 29.5
+        )
+        let outcome = TabDragGeometry.resolve(
+            pointer: CGPoint(x: 300, y: 550), sourceWindowID: 1, sourceTabID: UUID(),
+            sourceTabCount: 2, strips: [strip])
+        XCTAssertEqual(outcome, .dock(targetWindowID: 2, insertionIndex: 0, indicatorX: 129.5))
+    }
 }

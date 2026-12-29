@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { useCallback, useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetEmmetForTests } from '../lib/emmet/tab';
 import { reloadPage } from '../lib/reload';
 import type * as nbformat from '@jupyterlab/nbformat';
 import type { NotebookModel } from '@jupyterlab/notebook';
@@ -10,6 +11,8 @@ import { ServerConnection } from '@jupyterlab/services';
 import { Signal } from '@lumino/signaling';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { EditorView } from '@codemirror/view';
+import type { Extension } from '@codemirror/state';
+import { html } from '@codemirror/lang-html';
 import '../test/notebook-env';
 import { FakeSocket, diagnostic, fakeSettings } from '../test/fake-language-server';
 import { entry, fakeBackend, fakeServices } from '../test/fakes';
@@ -448,6 +451,38 @@ function giveActiveCell(notebook: { activeCellIndex?: number; widgets: unknown[]
   });
 }
 
+// jsdom lays nothing out; CodeMirror measures after scrolling to a cursor.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+
+/** Its editors are in the page, as the app's are. */
+const editorHolder = document.createElement('div');
+afterEach(() => {
+  editorHolder.replaceChildren();
+  editorHolder.remove();
+});
+/** The fake notebook's active cell, with an editor holding its source. */
+function giveActiveEditor(extensions: Extension[] = []) {
+  document.body.append(editorHolder);
+  const notebook = fakes.notebooks[0] as { widgets: { model: object }[] };
+  const cells = Object.getOwnPropertyDescriptor(notebook, 'widgets')!.get!;
+  const editors: Record<string, EditorView> = {};
+  Object.defineProperty(notebook, 'widgets', {
+    get: () =>
+      (cells.call(notebook) as { model: ICodeCellModel }[]).map(cell =>
+        Object.assign(cell, {
+          editor: {
+            editor: (editors[cell.model.id] ??= new EditorView({
+              doc: cell.model.sharedModel.getSource(),
+              extensions,
+              parent: editorHolder,
+            })),
+          },
+        }),
+      ),
+  });
+  giveActiveCell(notebook);
+}
+
 describe('NotebookPane', () => {
   it('reports the notebook’s metadata title, and a change to it (#867)', async () => {
     const named = structuredClone(NOTEBOOK);
@@ -694,6 +729,12 @@ describe('NotebookPane', () => {
     expect(c.command('delete')).toBe(false);
     expect(await c.goToDefinition()).toBe(false);
     expect(await c.renameSymbol('x')).toBe(false);
+    giveActiveEditor();
+    await act(async () => {
+      expect(await c.expandAbbreviation()).toBe(false);
+      expect(await c.wrapWithAbbreviation('div')).toBe(false);
+    });
+    expect(screen.queryByText(/Emmet|can be wrapped/)).not.toBeInTheDocument();
     expect(modelOf().cells.length).toBe(before);
     expect(fakes.sessions.length).toBeGreaterThan(0);
   });
@@ -2630,6 +2671,43 @@ describe('NotebookPane', () => {
     },
   );
 
+  it.each([
+    ['code', true],
+    ['markdown', false],
+  ])('gives Emmet’s command a %s cell’s editor: %s (#1526)', async (type, given) => {
+    const nb = structuredClone(NOTEBOOK);
+    if (type === 'markdown') {
+      nb.cells = [{ cell_type: 'markdown', id: 'm1', source: 'ul', metadata: {} }];
+    }
+    const { latest } = setup(vi.fn(async () => ({ path: 'moons/Io.ipynb', content: nb })));
+    await waitFor(() => expect(latest()?.cellCount).toBe(1));
+    giveActiveEditor();
+    await act(async () => {
+      expect(await latest()!.expandAbbreviation()).toBe(false);
+    });
+    // The editor here has no language, so Emmet says it found nothing.
+    expect(!!screen.queryByText(/no Emmet abbreviation/)).toBe(given);
+  });
+
+  it('wraps in a code cell with the abbreviation given, in edit mode (#1526)', async () => {
+    const nb = structuredClone(NOTEBOOK);
+    nb.cells = [{ ...nb.cells[0]!, source: '<p>x</p>' }];
+    const { latest } = setup(vi.fn(async () => ({ path: 'moons/Io.ipynb', content: nb })));
+    await waitFor(() => expect(latest()?.cellCount).toBe(1));
+    giveActiveEditor([html()]);
+    const notebook = fakes.notebooks[0] as unknown as {
+      mode?: string;
+      activeCell: { editor: { editor: EditorView } };
+    };
+    const view = notebook.activeCell.editor.editor;
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    await act(async () => {
+      expect(await latest()!.wrapWithAbbreviation('div.a')).toBe(true);
+    });
+    expect(view.state.doc.toString()).toBe('<div class="a"><p>x</p></div>');
+    expect(notebook.mode).toBe('edit');
+  });
+
   it('searches the cells for the app’s Find tab, and follows edits and a cleared field (#879)', async () => {
     const nb = structuredClone(NOTEBOOK);
     nb.cells = [
@@ -4194,6 +4272,11 @@ describe('NotebookPane on a connected machine that is away (#701)', () => {
   it('refuses a notebook command, and runs it when the machine is answering', async () => {
     const away = await inRoom(false);
     expect(away.latest()!.command('delete')).toBe(false);
+    giveActiveEditor();
+    await act(async () => {
+      expect(await away.latest()!.expandAbbreviation()).toBe(false);
+    });
+    expect(screen.queryByText(/Emmet/)).not.toBeInTheDocument();
     expect(fakes.execute).not.toHaveBeenCalled();
     away.unmount();
     const up = await inRoom(true);
@@ -5087,6 +5170,36 @@ describe('NotebookPane room reconnecting read-only (#702)', () => {
     };
     return { ...view, model, setLive, room, stop, closeForGood };
   }
+
+  it.each(
+    (['the room is lost', 'the journal shows'] as const).flatMap(why => [
+      [why, 'Expand', 'ul'] as const,
+      [why, 'Wrap', '<p>x</p>'] as const,
+    ]),
+  )('leaves the cell alone when %s while Emmet loads: %s (#1526)', async (why, name, text) => {
+    const { latest, setLive } = await joinWithLive();
+    giveActiveEditor([html()]);
+    const { activeCell } = fakes.notebooks[0] as unknown as {
+      activeCell: { editor: { editor: EditorView } };
+    };
+    const view = activeCell.editor.editor;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      selection: { anchor: text.length },
+    });
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('../lib/emmet/expand')));
+    const c = latest()!;
+    const done = name === 'Expand' ? c.expandAbbreviation() : c.wrapWithAbbreviation('div');
+    act(() => (why === 'the room is lost' ? setLive(false) : c.toggleJournal()));
+    await act(async () => {
+      arrive();
+      expect(await done).toBe(false);
+    });
+    resetEmmetForTests();
+    expect(view.state.doc.toString()).toBe(text);
+  });
 
   afterEach(() => vi.restoreAllMocks());
 

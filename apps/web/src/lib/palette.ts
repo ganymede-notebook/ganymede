@@ -39,8 +39,11 @@ export type PaletteEntry = {
 export type PaletteContext = {
   /** The open notebook's path, if any. */
   path?: string;
-  /** A text file open in the editor (#1488): Save, Download and Close are its. */
-  file?: { readOnly: boolean };
+  /**
+   * A text file open in the editor (#1488): Save, Download and Close are its, and
+   * what its language servers can do (#1513).
+   */
+  file?: { readOnly: boolean; definition?: boolean; rename?: boolean; format?: boolean };
   /** The folder new notebooks go in ('' for the root). */
   folder: string;
   /** The kernels a notebook can switch to. */
@@ -105,6 +108,7 @@ const LEFT_OUT = new Set([
   'tooltip:launch',
   'command-palette',
   'save',
+  'format-file',
   'show-shortcuts',
   // Listed below, one of them with a prompt, and the two with their state.
   'go-to-definition',
@@ -262,6 +266,16 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
         },
       ),
     ),
+    // Emmet (#1526), at the cursor of the code cell or the text file.
+    fixed('expand-abbreviation', {
+      disabled: context.file ? context.file.readOnly : !editCells,
+      ...(context.file ? { group: 'File' } : {}),
+    }),
+    fixed('wrap-with-abbreviation', {
+      disabled: context.file ? context.file.readOnly : !editCells,
+      prompt: 'Abbreviation',
+      ...(context.file ? { group: 'File' } : {}),
+    }),
     ...SHORTCUTS.filter(s => !LEFT_OUT.has(s.id)).map(s =>
       app(s.id, sentence(s.label), s.group === 'Notebook' ? 'Cell' : s.group, {
         disabled: READ_ONLY_SHORTCUTS.has(s.id) ? !cells : !editCells,
@@ -271,9 +285,19 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
       .filter(p => p !== context.path)
       // The folder tells two notebooks of one name apart, and filters.
       .map(p => app('open', `Open ${nameOf(p)}`, recentGroup(p), { arg: p, keys: '' })),
-    // Through the kernel's language service (#676); F12 and F2 in a cell by default.
-    app('go-to-definition', 'Go to Definition', 'Cell', { disabled: !cells }),
-    app('rename-symbol', 'Rename Symbol…', 'Cell', { disabled: !editCells, prompt: 'New name' }),
+    // Through the kernel's language service (#676) or a language server; F12
+    // and F2 in a cell or a text file by default.
+    app('go-to-definition', 'Go to Definition', context.file ? 'File' : 'Cell', {
+      disabled: context.file ? !context.file.definition : !cells,
+    }),
+    app('rename-symbol', 'Rename Symbol…', context.file ? 'File' : 'Cell', {
+      disabled: context.file ? !context.file.rename : !editCells,
+      prompt: 'New name',
+    }),
+    // Only where a language server can (#1513).
+    ...(context.file?.format
+      ? [app('format-file', 'Format File', 'File', { disabled: context.file.readOnly })]
+      : []),
     fixed('toggle-journal', {
       label: context.journal ? 'Open as Notebook' : 'View as Journal',
       disabled: !open,
@@ -297,6 +321,8 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
     fixed('toggle-live-markdown'),
     // Wraps long lines in cells instead of scrolling them sideways (#813); the page remembers which.
     fixed('toggle-wrap-code'),
+    // Whether Tab expands Emmet abbreviations (#1526); the page remembers which.
+    fixed('toggle-emmet-tab'),
     // The page's own sidebar and inspector (#1166). The apps draw their
     // sidebar, on the app's keys, and send their View commands as `app:`
     // below; the iPhone keeps the page's inspector, since it has no app

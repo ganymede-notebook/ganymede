@@ -92,6 +92,8 @@ function within<T>(promise: Promise<T>, what: string): Promise<T> {
 export class TextDocument {
   /** Told a new version from disk, at once, so no keystroke lands on the old one. */
   onReplace?: (text: string) => void;
+  /** Told of each save that reached the disk. */
+  onSaved?: () => void;
   private state: TextState;
   private readonly listeners = new Set<() => void>();
   private source: () => string = () => '';
@@ -372,6 +374,7 @@ export class TextDocument {
           // Edits made while saving stay unsaved.
           ...(this.edits === edits ? { dirty: false } : {}),
         });
+        this.onSaved?.();
       };
       try {
         done(await within(request, 'the save'));

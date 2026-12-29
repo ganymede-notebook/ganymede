@@ -1,10 +1,17 @@
 // A language server for the e2e run (language-servers.spec.ts): JSON-RPC on
 // stdin and stdout, one error on every `lspbad` in an open document, and
 // hover, signature help, definition and rename by looking the name up in the
-// text (#1476), and completion of two names of its own (#1486).
+// text (#1476), and completion of two names of its own (#1486). For text
+// files (#1513) it formats by trimming line ends, sends `lspother` and
+// `lspfar` to lsp-other.tsx, and renames `lspshared` there as well. Run with `second`, it
+// only marks `lspbad` and completes `lspsecond`. Given a file, it appends
+// what it is told about documents to it, a line of JSON each.
 import { Buffer } from 'node:buffer';
+import { appendFileSync } from 'node:fs';
 import process from 'node:process';
 
+const [, , role = 'first', log] = process.argv;
+const second = role === 'second';
 let buffer = Buffer.alloc(0);
 
 function send(message) {
@@ -21,8 +28,8 @@ function check({ uri, version }, text) {
         end: { line: i, character: match.index + match[0].length },
       },
       severity: 1,
-      source: 'fake',
-      message: 'lspbad is not allowed here',
+      source: second ? 'second' : 'fake',
+      message: second ? 'the second server objects too' : 'lspbad is not allowed here',
     })),
   );
   send({ method: 'textDocument/publishDiagnostics', params: { uri, version, diagnostics } });
@@ -64,6 +71,9 @@ function declaration(text, word) {
 function completions({ line, character }, text) {
   const typed = /\w*$/.exec((text.split('\n')[line] ?? '').slice(0, character))[0];
   const top = { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
+  if (second) {
+    return [{ label: 'lspsecond', kind: 3 }].filter(i => typed && i.label.startsWith(typed));
+  }
   return [
     {
       label: 'lspmax',
@@ -77,9 +87,23 @@ function completions({ line, character }, text) {
   ].filter(item => typed && item.label.startsWith(typed));
 }
 
+/** An edit for each line with space at its end, within `range` if one is given. */
+function trimmed(text, range) {
+  return text.split('\n').flatMap((line, i) => {
+    const start = line.trimEnd().length;
+    if (start === line.length || (range && (i < range.start.line || i > range.end.line))) return [];
+    const at = { start: { line: i, character: start }, end: { line: i, character: line.length } };
+    return [{ range: at, newText: '' }];
+  });
+}
+
+const sibling = (uri, name) => uri.slice(0, uri.lastIndexOf('/') + 1) + name;
+
 function language(method, uri, params) {
   const text = documents.get(uri) ?? '';
   if (method === 'textDocument/completion') return completions(params.position, text);
+  if (method === 'textDocument/formatting') return trimmed(text);
+  if (method === 'textDocument/rangeFormatting') return trimmed(text, params.range);
   if (method === 'textDocument/signatureHelp') {
     const { line, character } = params.position;
     const before = (text.split('\n')[line] ?? '').slice(0, character);
@@ -102,6 +126,13 @@ function language(method, uri, params) {
   if (method === 'textDocument/definition' && at.word === 'lsplib') {
     return { uri: 'file:///usr/lib/math/__init__.pyi', range: range(0, 0, 1) };
   }
+  if (method === 'textDocument/definition' && at.word === 'lspother') {
+    return { uri: sibling(uri, 'lsp-other.tsx'), range: range(1, 6, at.word.length) };
+  }
+  // Far down that file: the page has to scroll to it.
+  if (method === 'textDocument/definition' && at.word === 'lspfar') {
+    return { uri: sibling(uri, 'lsp-other.tsx'), range: range(499, 0, 3) };
+  }
   if (method === 'textDocument/hover') {
     return {
       contents: { kind: 'markdown', value: `**${at.word}** from fake\n\n<img src=x onerror=a>` },
@@ -114,15 +145,25 @@ function language(method, uri, params) {
   }
   if (method === 'textDocument/rename') {
     const edits = places(text, at.word).map(r => ({ range: r, newText: params.newName }));
-    return { changes: { [uri]: edits } };
+    const other = at.word === 'lspshared' ? { [sibling(uri, 'lsp-other.tsx')]: edits } : {};
+    return { changes: { [uri]: edits, ...other } };
   }
   return null;
 }
 
 function receive({ id, method, params }) {
-  if (method === 'initialize') {
+  if (log && method?.startsWith('textDocument/did')) {
+    const { uri } = params.textDocument;
+    const text = params.textDocument.text ?? params.contentChanges?.at(-1).text;
+    appendFileSync(log, `${JSON.stringify({ method: method.slice(13), uri, text })}\n`);
+  }
+  if (method === 'initialize' && second) {
+    send({ id, result: { capabilities: { textDocumentSync: 1, completionProvider: {} } } });
+  } else if (method === 'initialize') {
     const capabilities = {
-      textDocumentSync: 1,
+      textDocumentSync: { openClose: true, change: 1, save: {} },
+      documentFormattingProvider: true,
+      documentRangeFormattingProvider: true,
       hoverProvider: true,
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
       definitionProvider: true,

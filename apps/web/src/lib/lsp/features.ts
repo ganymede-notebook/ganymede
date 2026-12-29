@@ -26,6 +26,7 @@ import type {
 import { LANGUAGE_TIMEOUT_MS, wordAt } from '../language-service';
 import type { LanguageServerConnection, Reply } from './connection';
 import type { DocumentCell, NotebookDocument, Position } from './notebook-document';
+import { cutSnippet, plainSnippet } from './snippet';
 import { sameUri } from './workspace';
 
 /**
@@ -214,9 +215,14 @@ export function toSignatureHelp(raw: unknown): SignatureHelp | null {
   };
 }
 
-/** `Location`, `Location[]` or `LocationLink[]`, as places; null when there are none. */
-export function toDefinition(shown: Shown, raw: unknown): Definition | null {
+/**
+ * `Location`, `Location[]` or `LocationLink[]`, as places; null when there
+ * are none. With `keep`, the places in other files are given too, for the
+ * caller to open.
+ */
+export function toDefinition(shown: Shown, raw: unknown, keep = false): Definition | null {
   const spots: Span[] = [];
+  const elsewhere: NonNullable<Definition['elsewhere']> = [];
   let outside: string | undefined;
   for (const entry of Array.isArray(raw) ? raw : [raw]) {
     if (!isObject(entry)) continue;
@@ -226,6 +232,8 @@ export function toDefinition(shown: Shown, raw: unknown): Definition | null {
     if (typeof uri !== 'string') continue;
     if (!sameUri(uri, shown.uri)) {
       outside ??= fileAndFolder(uri);
+      const start = keep && isObject(range) ? position(range.start) : undefined;
+      if (start) elsewhere.push({ uri, ...start });
       continue;
     }
     const found = offsets(shown.document, range);
@@ -240,12 +248,40 @@ export function toDefinition(shown: Shown, raw: unknown): Definition | null {
     spots.push({ cell: indexOf(shown.document, at.cell), from, to });
   }
   if (!spots.length && outside === undefined) return null;
-  return { spots, ...(outside === undefined ? {} : { outside }) };
+  return {
+    spots,
+    ...(outside === undefined ? {} : { outside }),
+    ...(elsewhere.length ? { elsewhere } : {}),
+  };
 }
 
 const refusal = (message: string): RenameAnswer => ({ kind: 'error', message });
 
 const OPERATIONS: Record<string, string> = { create: 'create', rename: 'move', delete: 'delete' };
+
+/** How many files other than `uri` a `WorkspaceEdit` would change, create, move or delete. */
+function otherFiles(uri: string, edit: Record<string, unknown>): number {
+  const named: unknown[] = [];
+  if (Array.isArray(edit.documentChanges)) {
+    for (const change of edit.documentChanges as unknown[]) {
+      if (!isObject(change)) continue;
+      if (typeof change.kind === 'string') named.push(change.uri ?? change.oldUri, change.newUri);
+      else if (
+        Array.isArray(change.edits) &&
+        change.edits.length &&
+        isObject(change.textDocument)
+      ) {
+        named.push(change.textDocument.uri);
+      }
+    }
+  } else if (isObject(edit.changes)) {
+    for (const [name, list] of Object.entries(edit.changes)) {
+      if (Array.isArray(list) && list.length) named.push(name);
+    }
+  }
+  const files = named.filter((n): n is string => typeof n === 'string' && !sameUri(n, uri));
+  return files.filter((n, i) => files.findIndex(other => sameUri(n, other)) === i).length;
+}
 
 /**
  * Whether the edit puts whole lines above a command the server didn't read,
@@ -264,9 +300,19 @@ function above(cell: DocumentCell, from: number, to: number, text: string): bool
  * nothing, or can't be read. With `inserting`, lines may also be put above
  * a command.
  */
-export function toRenameEdits(shown: Shown, raw: unknown, inserting = false): RenameAnswer {
+export function toRenameEdits(
+  shown: Shown,
+  raw: unknown,
+  inserting = false,
+  /** A file's refusal of an edit that reaches `count` other files. */
+  others?: (count: number) => string,
+): RenameAnswer {
   if (!isObject(raw)) return null;
   const { document } = shown;
+  if (others) {
+    const count = otherFiles(shown.uri, raw);
+    if (count) return refusal(others(count));
+  }
   const files: [string, unknown][] = [];
   if (Array.isArray(raw.documentChanges)) {
     for (const change of raw.documentChanges as unknown[]) {
@@ -320,9 +366,18 @@ export function toRenameEdits(shown: Shown, raw: unknown, inserting = false): Re
   return { kind: 'edits', edits };
 }
 
-/** The word a completion at `cursor` of `source` goes on from starts here. */
-const wordStart = (source: string, cursor: number) =>
-  cursor - /[\p{ID_Continue}]*$/u.exec(source.slice(0, cursor))![0].length;
+/**
+ * The word a completion at `cursor` of `source` goes on from starts here.
+ * Only the text near the cursor is read: a file's line may be very long.
+ */
+function wordStart(source: string, cursor: number): number {
+  for (let span = 64; ; span *= 4) {
+    const from = Math.max(0, cursor - span);
+    const word = /[\p{ID_Continue}]*$/u.exec(source.slice(from, cursor))![0].length;
+    // One short of the whole may be half a character at the start.
+    if (!from || word < cursor - from - 1) return cursor - word;
+  }
+}
 
 /** `text` as it reads from `start`, when it replaces from `from`. */
 function fromWord(source: string, start: number, from: number, text: string): string {
@@ -335,6 +390,8 @@ function fromWord(source: string, start: number, from: number, text: string): st
  * Where a text that came without a range starts replacing: before the word
  * at the cursor, when it begins with what is there (`data.frame` after
  * `data.fr`), at the longest such text on the line that the server read.
+ * No further back than the text is long: more couldn't begin it, and each
+ * item of a list comes here.
  */
 function repeated(
   { source, masked }: DocumentCell,
@@ -342,7 +399,8 @@ function repeated(
   start: number,
   text: string,
 ): number {
-  const line = source.lastIndexOf('\n', cursor - 1) + 1;
+  const near = Math.max(0, cursor - text.length);
+  const line = near + source.slice(near, cursor).lastIndexOf('\n') + 1;
   for (let from = line; from < start; from++) {
     if (text.startsWith(source.slice(from, cursor)) && !masked?.masks(from, cursor)) return from;
   }
@@ -352,6 +410,18 @@ function repeated(
 /** Whether `cursor` of the cell is in, or right after, text the server didn't read. */
 const unread = ({ masked }: DocumentCell, cursor: number) =>
   !!masked && (masked.masks(cursor, cursor) || (cursor > 0 && masked.masks(cursor - 1, cursor)));
+
+/**
+ * The name of a cut snippet such as `sqrt()`: what is before its brackets,
+ * when that is the item's `filterText` or starts its label as a whole word.
+ */
+function bareName(text: string, filterText: string, label: string): string | undefined {
+  const at = text.search(/[([{<]/);
+  if (at <= 0) return undefined;
+  const name = text.slice(0, at).trimEnd();
+  const starts = label.startsWith(name) && !/^[\p{ID_Continue}$]/u.test(label.slice(name.length));
+  return name && (name === filterText || starts) ? name : undefined;
+}
 
 /** What a completion was asked about. */
 export interface Asked {
@@ -363,6 +433,11 @@ export interface Asked {
 
 /** A server's `completionItem/resolve`, or nothing where it has none. */
 type Resolve = (item: object) => Promise<unknown>;
+
+/** A resolve the server answered with an error, apart from one nothing answered. */
+class Refused {
+  constructor(readonly code: number | undefined) {}
+}
 
 /** `detail` and `documentation`, as the text of the panel. */
 const describe = (item: Record<string, unknown>): string =>
@@ -390,14 +465,17 @@ function additional(
 /**
  * One server's answer to `textDocument/completion` (a list, or
  * `CompletionItem[]`), in its `sortText` order. An item is left out when it
- * can't be used as it says: a snippet, a range that isn't around the cursor
- * on its own line or that touches IPython syntax, or edits elsewhere that
- * can't all be made. Null when nothing is left.
+ * can't be used as it says: a range that isn't around the cursor on its own
+ * line or that touches IPython syntax, or edits elsewhere that can't all be
+ * made. A snippet is cut at its first stop for a cell; with `fills`, for an
+ * editor that fills one in, it goes in as its plain text and keeps its
+ * source. Null when nothing is left.
  */
 export function toCompletions(
   asked: Asked,
   raw: unknown,
   resolve?: Resolve,
+  fills = false,
 ): CompletionEntry[] | null {
   const list = Array.isArray(raw) ? raw : isObject(raw) ? raw.items : undefined;
   if (!Array.isArray(list)) return null;
@@ -433,7 +511,7 @@ export function toCompletions(
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   const entries = sorted.flatMap(({ item, label }): CompletionEntry[] => {
-    if ((item.insertTextFormat ?? defaults.insertTextFormat) === 2) return [];
+    const isSnippet = (item.insertTextFormat ?? defaults.insertTextFormat) === 2;
     const edit = isObject(item.textEdit) ? item.textEdit : undefined;
     // A null range is no range.
     const editRange = edit ? (edit.range ? edit.range : edit) : (defaults.editRange ?? undefined);
@@ -447,7 +525,17 @@ export function toCompletions(
       if (typeof newText !== 'string') return [];
       text = newText;
     } else {
-      replaced.from = repeated(cell, cursor, start, text);
+      replaced.from = repeated(cell, cursor, start, isSnippet ? plainSnippet(text) : text);
+    }
+    const snippet = isSnippet && fills ? text : undefined;
+    let caret: number | undefined;
+    if (isSnippet) {
+      if (fills) text = plainSnippet(text);
+      else {
+        const cut = cutSnippet(text);
+        text = cut.text;
+        if (cut.caret < text.length) caret = cut.caret;
+      }
     }
     const main = { from: replaced.from, to: replaced.to };
     let edits = additional(asked, item.additionalTextEdits, main);
@@ -468,22 +556,32 @@ export function toCompletions(
         ? { ...item, data: defaults.data }
         : item;
     let refused = false;
+    const insertText = fromWord(source, start, replaced.from, text);
+    const filterText = typeof item.filterText === 'string' ? item.filterText : label;
+    const name = isSnippet && !fills ? bareName(insertText, filterText, label) : undefined;
     return [
       {
         label: shownLabel,
-        insertText: fromWord(source, start, replaced.from, text),
+        insertText,
+        ...(name === undefined ? {} : { name }),
         ...(kind ? { type: kind } : {}),
         ...(docs ? { documentation: docs } : {}),
         ...(deprecated ? { deprecated } : {}),
         server: {
           ...main,
           text,
-          filterText: typeof item.filterText === 'string' ? item.filterText : label,
+          ...(snippet === undefined ? {} : { snippet }),
+          ...(caret === undefined ? {} : { caret }),
+          ...(typeof item.detail === 'string' && item.detail ? { detail: item.detail } : {}),
+          filterText,
           edits: () => (refused ? null : edits),
           ...(resolve
             ? {
                 async resolve() {
                   const resolved = await resolve({ ...original });
+                  if (resolved instanceof Refused) {
+                    return { documentation: '', error: { code: resolved.code } };
+                  }
                   if (!isObject(resolved)) return null;
                   if (!edits!.length) {
                     // Sent only now, they may be about a later text; what
@@ -518,9 +616,18 @@ interface Outcome<T> {
   silent: number;
 }
 
+/** How a text file's editor asks differently from a notebook's cells (#1513). */
+export interface FileAsks {
+  /** How long a server has to complete: there is no completer's deadline. */
+  completionTimeout: number;
+  /** A rename that reaches `count` other files is refused with this. */
+  others(count: number): string;
+}
+
 export function createServerBackend(
   servers: Servers,
   timeout = LANGUAGE_TIMEOUT_MS,
+  file?: FileAsks,
 ): LanguageBackend {
   /** The requests out which the next one of their kind overtakes. */
   const latest: {
@@ -623,18 +730,26 @@ export function createServerBackend(
 
     async completion(query): Promise<Completions | null> {
       const signal = overtaking('completion');
-      const asked = able('completion');
+      const { trigger } = query;
+      // A character asks the servers that say it does, and no other.
+      const asked = able('completion').filter(c => {
+        if (trigger === undefined) return true;
+        const characters = c.capability(PROVIDERS.completion).triggerCharacters;
+        return Array.isArray(characters) && characters.includes(trigger);
+      });
       if (!asked.length) return null;
       const at = place(query);
       if (!at || unread(at.cell, query.cursor)) return null;
       const about: Asked = { shown: at.shown, cell: at.cell, cursor: query.cursor };
-      const params = () => ({ ...at.params(), context: { triggerKind: 1 } });
+      const context =
+        trigger === undefined ? { triggerKind: 1 } : { triggerKind: 2, triggerCharacter: trigger };
+      const params = () => ({ ...at.params(), context });
       const answers = await Promise.all(
         asked.map(async connection => {
           const reply = await connection.request(
             'textDocument/completion',
             params(),
-            COMPLETION_TIMEOUT_MS,
+            file?.completionTimeout ?? COMPLETION_TIMEOUT_MS,
             signal,
           );
           if (reply?.kind !== 'result') return [];
@@ -643,21 +758,27 @@ export function createServerBackend(
             connection.capability(PROVIDERS.completion).resolveProvider;
           const resolve: Resolve | undefined = offered
             ? async item => {
-                const resolved = await connection.request(
+                const reply = await connection.request(
                   'completionItem/resolve',
                   item,
                   LANGUAGE_TIMEOUT_MS,
                 );
-                return resolved?.kind === 'result' ? resolved.result : null;
+                if (reply?.kind === 'error') return new Refused(reply.code);
+                return reply?.result ?? null;
               }
             : undefined;
-          return toCompletions(about, reply.result, resolve) ?? [];
+          return toCompletions(about, reply.result, resolve, !!file) ?? [];
         }),
       );
-      // Each name once: the first by server name, then by its own order.
+      // Each once, the first by server name, then by its own order. A cell's
+      // by name; a file's by what it shows and does, so that each of two
+      // imports of one name can be chosen.
       const names = new Set<string>();
       const items = answers.flat().filter(item => {
-        const name = item.insertText.trim();
+        const { label, insertText, server } = item;
+        const name = file
+          ? JSON.stringify([label, server.detail, insertText, server.edits()])
+          : (item.name ?? insertText).trim();
         if (names.has(name)) return false;
         names.add(name);
         return true;
@@ -703,7 +824,7 @@ export function createServerBackend(
       if (!asked.length) return null;
       const at = place(query);
       if (!at) return null;
-      const read = (result: unknown) => toDefinition(at.shown, result);
+      const read = (result: unknown) => toDefinition(at.shown, result, !!file);
       const method = 'textDocument/definition';
       return (await first(asked, method, at.params, read, signal)).value ?? null;
     },
@@ -758,7 +879,7 @@ export function createServerBackend(
       const at = place(query);
       if (!at) return 'unanswered';
       const params = () => ({ ...at.params(), newName: query.newName });
-      const read = (result: unknown) => toRenameEdits(at.shown, result);
+      const read = (result: unknown) => toRenameEdits(at.shown, result, false, file?.others);
       const outcome = await first(asked, 'textDocument/rename', params, read);
       if (outcome.value) {
         // The server never saw the uses in IPython syntax, so it can't

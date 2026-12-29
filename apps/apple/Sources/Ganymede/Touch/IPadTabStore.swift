@@ -1084,6 +1084,7 @@ final class IPadTabStore {
         guard let kept = sessions.first(where: { $0.id == keptID }) else { return }
         for session in sessions where session.id != keptID {
             session.pageTab?.retireWebView()
+            session.editorTab?.document.close()
         }
         sessions = [kept]
         selectedID = kept.id

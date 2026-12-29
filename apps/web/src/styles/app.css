@@ -4061,6 +4061,63 @@ button {
   font-family: var(--jp-code-font-family, monospace);
 }
 
+/* Completion in a text file (#1513): CodeMirror's list, as the cells' completer. */
+.file-editor .cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--jp-layout-color1);
+  color: var(--jp-content-font-color1);
+  border: var(--jp-border-width) solid var(--jp-border-color1);
+  box-shadow: var(--jp-elevation-z6);
+}
+.file-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  min-width: 250px;
+  max-height: 240px;
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-code-font-size);
+}
+.file-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 8px 0 0;
+}
+.file-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--jp-brand-color1);
+  color: white;
+}
+.file-editor .cm-completionLabel {
+  padding-left: 6px;
+}
+.file-editor .cm-completionMatchedText {
+  text-decoration: none;
+  font-weight: bold;
+}
+.file-editor .cm-completion-deprecated .cm-completionLabel {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+.file-editor .cm-completion-type {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: white;
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  line-height: 22px;
+  text-align: center;
+}
+.file-editor .cm-tooltip.cm-completionInfo {
+  max-width: 400px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 8px;
+  background: var(--jp-layout-color1);
+  color: var(--jp-content-font-color1);
+  border: var(--jp-border-width) solid var(--jp-border-color1);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
 /* ---------- Data files (#671, src/components/DataPane.tsx) ---------- */
 
 .data-pane {
@@ -6500,6 +6557,11 @@ button {
 .text-notice > span {
   flex: 1;
   min-width: 14em;
+}
+
+/* One that reports no failure. */
+.text-notice.info {
+  border-color: var(--separator);
 }
 
 .file-editor {

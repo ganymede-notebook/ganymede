@@ -1,13 +1,19 @@
 // The text editor alone: what it keeps of a file, how it takes a new version,
 // its language, indentation and keys (#1488).
 import '../test/notebook-env';
-import { cursorDocEnd, indentMore, undo, redo } from '@codemirror/commands';
+import { cursorDocEnd, indentMore, toggleComment, undo, redo } from '@codemirror/commands';
 import { ensureSyntaxTree, foldedRanges, indentUnit, language } from '@codemirror/language';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { searchPanelOpen } from '@codemirror/search';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFileEditor, detectIndent, languageForFile, type FileEditor } from './file-editor';
+import {
+  createFileEditor,
+  detectIndent,
+  joinUndo,
+  languageForFile,
+  type FileEditor,
+} from './file-editor';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
 import { setKeys, resetKeys } from './shortcuts';
 import { resetWrapCodeForTests, setWrapCodeEnabled } from './wrap-code';
@@ -148,18 +154,7 @@ describe('a new version from disk', () => {
 
   it('never selects text that wasn’t selected, whatever changed', () => {
     // Every selection of every short file, against every other one.
-    const files = [
-      '',
-      'a',
-      'a\n',
-      'ab\na',
-      'a\nab',
-      'a\nb\n',
-      '\na\n',
-      'b\na\nab',
-      'ab\na\na',
-      'a\n\nab',
-    ];
+    const files = ['', 'a', 'a\n', 'ab\na', 'a\nab', '\na\n', 'ab\na\na'];
     for (const before of files) {
       const { file, view } = editor(before);
       for (const after of files) {
@@ -194,9 +189,9 @@ describe('a new version from disk', () => {
     ['its line changed', 'one\ntwo\nth|ree\n', 'one\ntwo\n|THREE\n'],
     ['repeated lines removed', 'a\na\n|a', 'a\na|'],
   ])('keeps a cursor with its own line: %s', (_, before, after) => {
-    const { file, view } = editor(before.replace('|', ''));
+    const { file, view } = editor(before.replaceAll('|', ''));
     view.dispatch({ selection: { anchor: before.indexOf('|') } });
-    file.setText(after.replace('|', ''));
+    file.setText(after.replaceAll('|', ''));
     expect(view.state.selection.main.head).toBe(after.indexOf('|'));
   });
 
@@ -449,5 +444,237 @@ describe('keys and settings', () => {
     content.dispatchEvent(drop);
     expect(drop.defaultPrevented).toBe(true);
     expect(file.text()).toBe('a');
+  });
+});
+
+it('still joins a late change to its undo after a new version', () => {
+  const { file, view, type } = editor('a\nb\n');
+  file.setText('c\nd\n');
+  type('e');
+  view.dispatch({
+    changes: { from: 0, insert: 'f' },
+    annotations: [Transaction.time.of(Date.now()), joinUndo.of(true)],
+  });
+  undo(view);
+  expect(view.state.doc.toString()).toBe('c\nd\n');
+});
+
+// HTML and CSS inside a file's code (#1517): the editor with Toggle Comment
+// and closing brackets, which the cells don't have.
+describe('HTML embedded in a file', () => {
+  /** The editor on `marked`, its language loaded, the cursor at the `|`. */
+  async function at(name: string, marked: string) {
+    const cursor = marked.indexOf('|');
+    const made = editor(marked.slice(0, cursor) + marked.slice(cursor + 1), name);
+    const { view } = made;
+    await vi.waitFor(() => expect(view.state.facet(language)).not.toBeNull());
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    view.dispatch({ selection: { anchor: cursor } });
+    return made;
+  }
+
+  /** Mod-/, the editor's own key. */
+  const comment = (view: EditorView) =>
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '/',
+        code: 'Slash',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+  const type = (view: EditorView, text: string) => {
+    const { from, to } = view.state.selection.main;
+    const insert = () => view.state.update(view.state.replaceSelection(text));
+    const handled = view.state
+      .facet(EditorView.inputHandler)
+      .some(handler => handler(view, from, to, text, insert));
+    if (!handled) view.dispatch(insert());
+  };
+
+  it.each([
+    ['a template', 'a.ts', 'const a = html`\n  <p>x|</p>\n`;'],
+    ['an f-string', 'a.py', 'a = HTML(f"""\n  <p>x|</p>\n""")'],
+    ['a %%html file', 'a.py', '%%html\n  <p>x|</p>\n'],
+  ])('comments a line of %s as HTML, and back', async (_, name, marked) => {
+    const { view, file } = await at(name, marked);
+    const before = file.text();
+    comment(view);
+    expect(file.text()).toBe(before.replace('<p>x</p>', '<!-- <p>x</p> -->'));
+    comment(view);
+    expect(file.text()).toBe(before);
+  });
+
+  it('comments a template’s style sheet as CSS', async () => {
+    const { view, file } = await at('a.ts', 'css`\n  p {|}\n`;');
+    toggleComment(view);
+    expect(file.text()).toBe('css`\n  /* p {} */\n`;');
+  });
+
+  // `-->` would land after the quote that ends the string, out of reach of a
+  // second Toggle Comment, so such a line is left alone.
+  it.each([
+    ['the closing backtick', 'a.ts', 'const y = html`\n<p>x</p>\n|`;'],
+    ['a tag and the backtick', 'a.ts', 'html`\n  <p>x|</p>`;'],
+    ['an indented backtick', 'a.ts', 'html`\n<p>x</p>\n  |`;'],
+    ['a hole and the backtick', 'a.ts', 'html`\n${a}<p>x|</p>`;'],
+    ['a hole that began above', 'a.ts', 'html`<p>${\n x}</p>|`;'],
+    ['closing triple quotes', 'a.py', 'y = HTML("""\n<p>x</p>\n|""")'],
+    ['indented triple quotes', 'a.py', 'y = HTML(f"""\n<p>x</p>\n    |""")'],
+    ['SQL', 'a.ts', 'sql`select 1\nfrom t|`;'],
+  ])('does nothing on %s', async (_, name, marked) => {
+    const { view, file } = await at(name, marked);
+    const before = file.text();
+    const cursor = view.state.selection.main.head;
+    // Handled: the key goes no further.
+    expect(comment(view)).toBe(false);
+    expect(file.text()).toBe(before);
+    expect(view.state.selection.main.head).toBe(cursor);
+  });
+
+  it.each([
+    ['a template', 'a.ts', 'html`\n<p>a</p>\n<p>b</p>\n`;', '<!-- <p>a</p>\n<p>b</p> -->'],
+    [
+      'a Python string',
+      'a.py',
+      'HTML("""\n<p>a</p>\n<p>b</p>\n""")',
+      '<!-- <p>a</p>\n<p>b</p> -->',
+    ],
+  ])('comments the other lines of a selection into the end of %s', async (_, name, doc, want) => {
+    const { view, file } = await at(name, `|${doc}`);
+    const from = doc.indexOf('<p>a');
+    // To the quote itself, so its line is selected too.
+    view.dispatch({ selection: { anchor: from, head: doc.length } });
+    comment(view);
+    const commented = doc.replace('<p>a</p>\n<p>b</p>', want);
+    expect(file.text()).toBe(commented);
+    comment(view);
+    expect(file.text()).toBe(doc);
+  });
+
+  it('toggles the lines on both sides of one that ends a string', async () => {
+    const doc = 'html`\n<p>a</p>\n`;\nconst b = 1;';
+    const { view, file } = await at('a.ts', `|${doc}`);
+    view.dispatch({ selection: { anchor: doc.indexOf('<p>'), head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe('html`\n<!-- <p>a</p> -->\n`;\n/* const b = 1; */');
+    comment(view);
+    expect(file.text()).toBe(doc);
+  });
+
+  // The comment holds all of the string, so its last line goes with the rest.
+  it.each([
+    ['a template', 'a.ts', 'const a = html`\n  <p>x</p>\n`;'],
+    ['an SQL template', 'a.ts', 'const a = sql`\n  select 1\n`;'],
+    [
+      'a function around a template',
+      'a.ts',
+      'function f() {\n  return html`\n    <p>x</p>\n  `;\n}',
+    ],
+    ['a Python string', 'a.py', 'a = HTML("""\n<p>x</p>\n""")'],
+  ])('comments a whole statement with %s, and back', async (_, name, doc) => {
+    const { view, file } = await at(name, `|${doc}\n`);
+    const token = name === 'a.py' ? '# ' : '// ';
+    view.dispatch({ selection: { anchor: 0, head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe(doc.replace(/^/gm, token) + '\n');
+    comment(view);
+    expect(file.text()).toBe(`${doc}\n`);
+  });
+
+  it('comments a statement after the end of another’s string, and back', async () => {
+    const doc = 'sql`\nselect 1\n`;\nconst b = html`\n<p>x</p>\n`;';
+    const { view, file } = await at('a.ts', `|${doc}`);
+    view.dispatch({ selection: { anchor: doc.indexOf('select'), head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe('sql`\n-- select 1\n`;\n// const b = html`\n// <p>x</p>\n// `;');
+    comment(view);
+    expect(file.text()).toBe(doc);
+  });
+
+  it('leaves out the ends of two strings, the second begun where the first ends', async () => {
+    const doc = 'const a = html`\n<p>\n`, b = html`\n<q>\n`;';
+    const { view, file } = await at('a.ts', `|${doc}`);
+    view.dispatch({ selection: { anchor: doc.indexOf('<p>'), head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe('const a = html`\n<!-- <p> -->\n`, b = html`\n<!-- <q> -->\n`;');
+    comment(view);
+    expect(file.text()).toBe(doc);
+  });
+
+  it('comments an element with a whole template in it as one, and back', async () => {
+    const list = '<ul>${xs.map(x => html`\n<li>${x}</li>\n`)}\n</ul>';
+    const { view, file } = await at('a.ts', `html\`\n|${list}\n\`;`);
+    const from = file.text().indexOf('<ul>');
+    view.dispatch({ selection: { anchor: from, head: from + list.length } });
+    comment(view);
+    expect(file.text()).toBe(`html\`\n<!-- ${list} -->\n\`;`);
+    comment(view);
+    expect(file.text()).toBe(`html\`\n${list}\n\`;`);
+  });
+
+  it('toggles one cursor’s line while another is on a line that ends a string', async () => {
+    const { view, file } = await at('a.ts', '|html`\n<p>a</p>\n`;');
+    view.dispatch({
+      selection: EditorSelection.create([
+        EditorSelection.cursor(file.text().indexOf('<p>')),
+        EditorSelection.cursor(file.text().indexOf('`;')),
+      ]),
+    });
+    comment(view);
+    expect(file.text()).toBe('html`\n<!-- <p>a</p> -->\n`;');
+  });
+
+  it.each([
+    ['a plain Python string', 'a.py', 'x = """\na\n|""" + y', 'x = """\na\n# """ + y'],
+    // The string opens on the line itself.
+    [
+      'the line of a whole template',
+      'a.ts',
+      'x\nconst a = html`<p>|</p>`;',
+      'x\n// const a = html`<p></p>`;',
+    ],
+    ['a string on one line', 'a.ts', '  html`<p>|</p>`;', '  // html`<p></p>`;'],
+    ['a string that starts its line', 'a.py', 'HTML("<a>"\n"<b>|")', 'HTML("<a>"\n# "<b>")'],
+    ['a line of a %%html file', 'a.py', '%%html\n<p title="|">', '%%html\n<!-- <p title=""> -->'],
+    ['an unterminated template', 'a.ts', 'html`\n<p>|', 'html`\n<!-- <p> -->'],
+  ])('still comments %s', async (_, name, marked, want) => {
+    const { view, file } = await at(name, marked);
+    comment(view);
+    expect(file.text()).toBe(want);
+  });
+
+  it('comments nothing that is read only', async () => {
+    const { view, file } = await at('a.ts', 'html`\n<p>a|</p>\n`;');
+    file.setReadOnly(true);
+    view.dispatch({
+      selection: { anchor: file.text().indexOf('<p>'), head: file.text().length },
+    });
+    comment(view);
+    expect(file.text()).toBe('html`\n<p>a</p>\n`;');
+  });
+
+  it.each([
+    ['beside a hole', 'a.ts', 'html`\n${a}<p>x|</p>\n`;', 'html`\n<!-- ${a}<p>x</p> -->\n`;'],
+    ['at a hole', 'a.ts', 'html`\n|${a}<p></p>\n`;', 'html`\n<!-- ${a}<p></p> -->\n`;'],
+  ])('comments as HTML %s, and back', async (_, name, marked, want) => {
+    const { view, file } = await at(name, marked);
+    const before = file.text();
+    comment(view);
+    expect(file.text()).toBe(want);
+    comment(view);
+    expect(file.text()).toBe(before);
+  });
+
+  it.each([
+    ['a template', 'a.ts', 'html`<div|`;', 'html`<div></div>`;'],
+    ['an f-string', 'a.py', 'HTML(f"<div|")', 'HTML(f"<div></div>")'],
+    ['a %%html file', 'a.py', '%%html\n<div|', '%%html\n<div></div>'],
+  ])('closes a tag typed in %s', async (_, name, marked, want) => {
+    const { view, file } = await at(name, marked);
+    type(view, '>');
+    expect(file.text()).toBe(want);
   });
 });

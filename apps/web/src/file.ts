@@ -4,7 +4,7 @@
  * `lib/file-page.ts` for what it and the app say to each other. The theme and
  * code font arrive as they do for the app's notebook page and reference
  * (`window.ganymedeTheme`, `window.ganymedeCodeFont`); `window.ganymedeWrapCode`
- * is the Wrap Code switch.
+ * is the Wrap Code switch and `window.ganymedeEmmetTab` Emmet's Tab.
  */
 // The code font's size and family for `.cm-editor`, as notebook cells get them.
 import '@jupyterlab/codemirror/style/base.css';
@@ -13,6 +13,7 @@ import dark from '@jupyterlab/theme-dark-extension/style/variables.css?inline';
 import { onThemeChange, startTheme } from './lib/app-theme';
 import { startCodeFont } from './lib/code-font';
 import { createFilePage, type FileBridge, type FileMessage } from './lib/file-page';
+import { setEmmetTabEnabled } from './lib/emmet/settings';
 import { setWrapCodeEnabled } from './lib/wrap-code';
 
 import './styles/app.css';
@@ -22,7 +23,11 @@ declare global {
   interface Window {
     /** Set by the Apple apps before the page loads. */
     ganymedeWrapCode?: unknown;
-    __ganymedeFile?: FileBridge & { setWrap(on: boolean): void };
+    ganymedeEmmetTab?: unknown;
+    __ganymedeFile?: FileBridge & {
+      setWrap(on: boolean): void;
+      setEmmetTab(on: boolean): void;
+    };
   }
 }
 
@@ -42,6 +47,7 @@ onThemeChange(({ scheme }) => {
 startTheme();
 startCodeFont();
 setWrapCodeEnabled(window.ganymedeWrapCode === true);
+setEmmetTabEnabled(window.ganymedeEmmetTab !== false);
 
 const root = document.getElementById('file-root')!;
 const page = createFilePage(root, post);
@@ -59,6 +65,7 @@ window.__ganymedeFile = {
   text: page.text,
   command: page.command,
   setWrap: setWrapCodeEnabled,
+  setEmmetTab: setEmmetTabEnabled,
 };
 
 // The on-screen keyboard of an iPad or iPhone covers the page rather than

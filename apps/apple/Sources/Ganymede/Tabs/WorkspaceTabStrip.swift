@@ -137,7 +137,8 @@ private struct TabChipFramesPreferenceKey: PreferenceKey {
 /// alongside distinct silhouettes for inactive notebooks, outlined machine
 /// capsules, and dark mono terminal chips; supports in-strip drag-reorder,
 /// drag-out to detach into a new window, cross-window docking, and native
-/// window dragging across empty trough space.
+/// window dragging across empty trough space. Its text, symbols and lengths
+/// follow the interface's text size (#1451).
 struct WorkspaceTabStrip: View {
     let tabs: [WorkspaceTabDescriptor]
     let selectedID: UUID?
@@ -152,6 +153,7 @@ struct WorkspaceTabStrip: View {
     @Environment(\.appTheme) private var appTheme
     @State private var stripSize: CGSize = .zero
     @State private var anchorBox = StripAnchorBox()
+    @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
 
     private var dragCoordinator: TabDragCoordinator { TabDragCoordinator.shared }
     private var palette: TabStripPalette { TabStripPalette(colorScheme: colorScheme, theme: appTheme) }
@@ -161,18 +163,21 @@ struct WorkspaceTabStrip: View {
         let isDockHighlighted = anchorBox.view?.window.map {
             dragCoordinator.isTargetHighlight(windowNumber: $0.windowNumber)
         } ?? false
+        let metrics = stripMetrics(width: stripSize.width)
 
         GeometryReader { geo in
+            let metrics = stripMetrics(width: geo.size.width)
             let layout = TabStripLayout.compute(
                 tabs: tabs,
                 selectedID: selectedID,
                 containerWidth: geo.size.width,
-                textWidth: Self.measureTitle
+                metrics: metrics,
+                textWidth: { Self.measureTitle($0, isSelected: $1, isMonospace: $2, metrics: metrics) }
             )
-            HStack(alignment: .bottom, spacing: TabStripLayout.tabSpacing) {
+            HStack(alignment: .bottom, spacing: metrics.tabSpacing) {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .bottom, spacing: TabStripLayout.tabSpacing) {
+                        HStack(alignment: .bottom, spacing: metrics.tabSpacing) {
                             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                                 let width = layout.item(for: tab.id)?.width
                                 TabChipView(
@@ -183,6 +188,7 @@ struct WorkspaceTabStrip: View {
                                     isDragging: dragCoordinator.isDragging(tabID: tab.id),
                                     allocatedWidth: width,
                                     palette: palette,
+                                    metrics: metrics,
                                     onSelect: { onSelect(tab.id) },
                                     onClose: { onClose(tab.id) },
                                     onCloseOthers: { onCloseOthers(tab.id) },
@@ -204,45 +210,50 @@ struct WorkspaceTabStrip: View {
                                     Rectangle()
                                         .fill(palette.separatorColor)
                                         .frame(
-                                            width: TabStripLayout.separatorWidth,
-                                            height: 18
+                                            width: metrics.separatorWidth,
+                                            height: metrics.length(18)
                                         )
-                                        .padding(.horizontal, TabStripLayout.separatorHorizontalMargin)
-                                        .padding(.bottom, 11)
+                                        .padding(.horizontal, metrics.separatorHorizontalMargin)
+                                        .padding(.bottom, metrics.length(11))
                                         .accessibilityHidden(true)
                                 }
                             }
                         }
-                        .frame(height: TabStripLayout.stripHeight, alignment: .bottom)
+                        .frame(height: metrics.stripHeight, alignment: .bottom)
                     }
-                    .frame(width: layout.scrollAreaWidth, height: TabStripLayout.stripHeight)
+                    .frame(width: layout.scrollAreaWidth, height: metrics.stripHeight)
                     .onChange(of: selectedID) { _, id in
                         guard let id else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
                             proxy.scrollTo(id, anchor: .center)
                         }
                     }
+                    // Resized tabs can leave the selected one out of sight.
+                    .onChange(of: metrics) { _, _ in
+                        guard let selectedID else { return }
+                        DispatchQueue.main.async { proxy.scrollTo(selectedID, anchor: .center) }
+                    }
                 }
 
-                plusButton
+                plusButton(metrics)
 
                 // Empty trailing trough space acts as a native window drag region (#905).
                 WindowDragArea()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.leading, TabStripLayout.leadingPadding)
-            .padding(.trailing, TabStripLayout.trailingPadding)
-            .frame(width: geo.size.width, height: TabStripLayout.stripHeight, alignment: .bottomLeading)
+            .padding(.leading, metrics.leadingPadding)
+            .padding(.trailing, metrics.trailingPadding)
+            .frame(width: geo.size.width, height: metrics.stripHeight, alignment: .bottomLeading)
             .onChange(of: geo.size, initial: true) { _, newSize in
                 stripSize = newSize
             }
         }
         .coordinateSpace(name: "TabStripSpace")
-        .frame(height: TabStripLayout.stripHeight)
+        .frame(height: metrics.stripHeight)
         .background(
             ZStack {
                 palette.troughBackground
-                StripAnchorRepresentable(box: anchorBox, tabs: tabs) { window in
+                StripAnchorRepresentable(box: anchorBox, tabs: tabs, leadingPadding: metrics.leadingPadding) { window in
                     registerStrip(in: window)
                 }
             }
@@ -251,7 +262,7 @@ struct WorkspaceTabStrip: View {
             if let x = localDropX {
                 Capsule()
                     .fill(palette.accentFillColor)
-                    .frame(width: 2.5, height: TabStripLayout.stripHeight - 10)
+                    .frame(width: 2.5, height: metrics.stripHeight - metrics.length(10))
                     .offset(x: max(2, min(x - 1.25, max(2, stripSize.width - 4.5))))
                     .allowsHitTesting(false)
             }
@@ -277,6 +288,11 @@ struct WorkspaceTabStrip: View {
         .accessibilityAddTraits(.isTabBar)
         .accessibilityLabel("Open tabs")
         .accessibilityIdentifier("workspace-tab-strip")
+        .followingInterfaceSize($fonts)
+    }
+
+    private func stripMetrics(width: CGFloat) -> TabStripLayout.Metrics {
+        TabStripLayout.Metrics(scale: CGFloat(fonts.scale), containerWidth: width)
     }
 
     private func registerStrip(in window: NSWindow) {
@@ -299,7 +315,8 @@ struct WorkspaceTabStrip: View {
             return TabDragGeometry.TargetStrip(
                 windowID: win.windowNumber,
                 stripFrame: stripScreenRect,
-                tabFrames: slots
+                tabFrames: slots,
+                leadingPadding: box.latestLeadingPadding
             )
         }
     }
@@ -332,8 +349,9 @@ struct WorkspaceTabStrip: View {
         return localPoint.x
     }
 
-    private var plusButton: some View {
-        Menu {
+    @ViewBuilder
+    private func plusButton(_ metrics: TabStripLayout.Metrics) -> some View {
+        let menu = Menu {
             Button("New Notebook Tab", action: newMenu.onNewNotebook)
             Button("New DuckDB Console", action: newMenu.onNewConsole)
             Button("New Terminal Tab", action: newMenu.onNewTerminal)
@@ -345,23 +363,35 @@ struct WorkspaceTabStrip: View {
             }
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: metrics.plusSymbolSize, weight: .medium))
                 .foregroundStyle(palette.plusColor)
-                .frame(width: TabStripLayout.newTabButtonSize, height: TabStripLayout.newTabButtonSize)
+                .frame(width: metrics.newTabButtonSize, height: metrics.newTabButtonSize)
                 .contentShape(Circle())
         }
-        .menuStyle(.borderlessButton)
+        Group {
+            // A borderless menu draws its label at its own size; a plain
+            // button keeps the label's (#1451).
+            if metrics.scale == 1 {
+                menu.menuStyle(.borderlessButton)
+            } else {
+                menu.menuStyle(.button).buttonStyle(.plain)
+            }
+        }
         .menuIndicator(.hidden)
         .fixedSize()
-        .padding(.bottom, 6)
+        .padding(.bottom, metrics.length(6))
         .help("New tab")
         .accessibilityLabel("New tab")
         .accessibilityIdentifier("workspace-tab-new")
     }
 
     /// Measures title width using the actual AppKit system / mono fonts.
-    private static func measureTitle(_ title: String, isSelected: Bool, isMonospace: Bool) -> CGFloat {
-        let size: CGFloat = isSelected ? 13.5 : (isMonospace ? 12.0 : 12.5)
+    static func measureTitle(
+        _ title: String, isSelected: Bool, isMonospace: Bool, metrics: TabStripLayout.Metrics
+    ) -> CGFloat {
+        // A selected terminal's title is measured at the other tabs' size, a
+        // little larger than it is drawn.
+        let size = metrics.titleSize(isSelected: isSelected, isMonospace: isMonospace && !isSelected)
         let weight: NSFont.Weight = isSelected ? .semibold : .regular
         let font: NSFont = isMonospace
             ? NSFont.monospacedSystemFont(ofSize: size, weight: weight)
@@ -380,6 +410,7 @@ private final class StripAnchorBox {
     var registeredWindowNumber: Int?
     var latestTabs: [WorkspaceTabDescriptor] = []
     var latestTabFrames: [UUID: CGRect] = [:]
+    var latestLeadingPadding = TabStripLayout.leadingPadding
 }
 
 /// Flipped `NSView` matching SwiftUI's top-left coordinate system so strip and
@@ -404,6 +435,7 @@ private final class StripAnchorNSView: NSView {
 private struct StripAnchorRepresentable: NSViewRepresentable {
     let box: StripAnchorBox
     let tabs: [WorkspaceTabDescriptor]
+    let leadingPadding: CGFloat
     let onWindow: (NSWindow) -> Void
 
     func makeNSView(context: Context) -> StripAnchorNSView {
@@ -411,6 +443,7 @@ private struct StripAnchorRepresentable: NSViewRepresentable {
         view.onWindow = onWindow
         box.view = view
         box.latestTabs = tabs
+        box.latestLeadingPadding = leadingPadding
         return view
     }
 
@@ -418,6 +451,7 @@ private struct StripAnchorRepresentable: NSViewRepresentable {
         view.onWindow = onWindow
         box.view = view
         box.latestTabs = tabs
+        box.latestLeadingPadding = leadingPadding
         if let window = view.window, box.registeredWindowNumber != window.windowNumber {
             onWindow(window)
         }
@@ -442,7 +476,7 @@ private struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: DragView, context: Context) {}
 }
 
-private struct TabChipView: View {
+struct TabChipView: View {
     let tab: WorkspaceTabDescriptor
     let isSelected: Bool
     let canClose: Bool
@@ -450,6 +484,7 @@ private struct TabChipView: View {
     let isDragging: Bool
     let allocatedWidth: CGFloat?
     let palette: TabStripPalette
+    let metrics: TabStripLayout.Metrics
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -457,38 +492,39 @@ private struct TabChipView: View {
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
 
-    @State private var hovering = false
+    /// Given only by tests, which have no pointer.
+    @State var hovering = false
 
     private var activeShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
-            topLeadingRadius: TabStripLayout.activeCornerRadius,
+            topLeadingRadius: metrics.activeCornerRadius,
             bottomLeadingRadius: 0,
             bottomTrailingRadius: 0,
-            topTrailingRadius: TabStripLayout.activeCornerRadius,
+            topTrailingRadius: metrics.activeCornerRadius,
             style: .continuous
         )
     }
 
     private var chipHeight: CGFloat {
-        if isSelected { return TabStripLayout.activeTabHeight }
+        if isSelected { return metrics.activeTabHeight }
         switch tab.kind {
-        case .notebook, .editor, .reference: return TabStripLayout.inactiveNotebookHeight
-        case .machine, .terminal: return TabStripLayout.inactiveCapsuleHeight
+        case .notebook, .editor, .reference: return metrics.inactiveNotebookHeight
+        case .machine, .terminal: return metrics.inactiveCapsuleHeight
         }
     }
 
     private var bottomInset: CGFloat {
         if isSelected { return 0 }
         switch tab.kind {
-        case .notebook, .editor, .reference: return 4
-        case .machine, .terminal: return 5
+        case .notebook, .editor, .reference: return metrics.length(4)
+        case .machine, .terminal: return metrics.length(5)
         }
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: metrics.length(4)) {
             Button(action: onSelect) {
-                HStack(spacing: isSelected ? 9 : 7) {
+                HStack(spacing: metrics.length(isSelected ? 9 : 7)) {
                     leadingMark
                     Text(tab.title)
                         .font(titleFont)
@@ -511,9 +547,9 @@ private struct TabChipView: View {
             if canClose && hovering {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: metrics.closeSymbolSize, weight: .bold))
                         .foregroundStyle(titleColor.opacity(0.75))
-                        .frame(width: 14, height: 14)
+                        .frame(width: metrics.length(14), height: metrics.length(14))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -521,7 +557,7 @@ private struct TabChipView: View {
                 .accessibilityLabel("Close \(tab.title)")
             }
         }
-        .padding(.horizontal, isSelected ? 18 : 12)
+        .padding(.horizontal, metrics.length(isSelected ? 18 : 12))
         .frame(width: allocatedWidth, height: chipHeight, alignment: .leading)
         .background(tabBackground)
         .contentShape(Rectangle())
@@ -550,10 +586,11 @@ private struct TabChipView: View {
     }
 
     private var titleFont: Font {
-        if tab.kind == .terminal {
-            return .system(size: isSelected ? 13 : 12, weight: isSelected ? .semibold : .regular, design: .monospaced)
-        }
-        return .system(size: isSelected ? 13.5 : 12.5, weight: isSelected ? .semibold : .regular)
+        let isMonospace = tab.kind == .terminal
+        return .system(
+            size: metrics.titleSize(isSelected: isSelected, isMonospace: isMonospace),
+            weight: isSelected ? .semibold : .regular,
+            design: isMonospace ? .monospaced : .default)
     }
 
     private var titleColor: Color {
@@ -570,32 +607,35 @@ private struct TabChipView: View {
         switch tab.kind {
         case .notebook, .editor:
             if let badge = tab.badge {
-                let side: CGFloat = isSelected ? 18 : 15
+                let side = metrics.length(isSelected ? 18 : 15)
                 Text(badge.code)
-                    .font(.system(size: isSelected ? 8.5 : 7.5, weight: .bold))
+                    .font(.system(size: metrics.badgeTextSize(isSelected: isSelected), weight: .bold))
+                    .lineLimit(1)
                     .foregroundStyle(Color.white)
                     .frame(width: side, height: side)
                     .background(
-                        RoundedRectangle(cornerRadius: isSelected ? 5 : 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: metrics.length(isSelected ? 5 : 4), style: .continuous)
                             .fill(palette.badgeColor(badge, selected: isSelected))
                     )
                     .accessibilityHidden(true)
             }
         case .reference:
             Image(systemName: "books.vertical")
-                .font(.system(size: isSelected ? 12.5 : 11.5, weight: .medium))
+                .font(.system(size: metrics.referenceSymbolSize(isSelected: isSelected), weight: .medium))
                 .foregroundStyle(
                     isSelected ? palette.activeText(for: .reference) : palette.inactiveNotebookText
                 )
                 .accessibilityHidden(true)
         case .machine:
             Image(systemName: tab.machineSymbol)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: metrics.machineSymbolSize, weight: .medium))
                 .foregroundStyle(isSelected ? palette.activeText(for: .machine) : palette.inactiveMachineText)
                 .accessibilityHidden(true)
         case .terminal:
             Text(">_")
-                .font(.system(size: isSelected ? 12.5 : 11.5, weight: .semibold, design: .monospaced))
+                .font(.system(
+                    size: metrics.promptSize(isSelected: isSelected), weight: .semibold, design: .monospaced))
+                .fixedSize()
                 .foregroundStyle(palette.terminalPrompt(selected: isSelected))
                 .accessibilityHidden(true)
         }
@@ -608,19 +648,21 @@ private struct TabChipView: View {
             case .working:
                 ProgressView()
                     .controlSize(.mini)
-                    .frame(width: 10, height: 10)
+                    // Drawn by AppKit, which has only its own sizes.
+                    .scaleEffect(metrics.scale)
+                    .frame(width: metrics.length(10), height: metrics.length(10))
             case .missing:
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9))
+                    .font(.system(size: metrics.warningSymbolSize))
                     .foregroundStyle(Color.orange)
             case .idle:
                 Circle()
                     .fill(palette.readyColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: metrics.length(7), height: metrics.length(7))
             case .stopped:
                 Circle()
                     .fill(Color.secondary.opacity(0.7))
-                    .frame(width: 7, height: 7)
+                    .frame(width: metrics.length(7), height: metrics.length(7))
             }
         }
         .help(label)
@@ -636,20 +678,20 @@ private struct TabChipView: View {
                 palette.activeSurface(for: tab.kind)
                 Rectangle()
                     .fill(palette.topEdgeColor(for: tab.topEdgeTone))
-                    .frame(height: TabStripLayout.topEdgeHeight)
+                    .frame(height: metrics.topEdgeHeight)
             }
             .clipShape(activeShape)
         } else {
             switch tab.kind {
             case .notebook, .editor, .reference:
-                RoundedRectangle(cornerRadius: TabStripLayout.inactiveNotebookCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.inactiveNotebookCornerRadius, style: .continuous)
                     .fill(hovering ? Color.primary.opacity(0.06) : Color.clear)
             case .machine:
                 Capsule()
                     .fill(hovering ? palette.readyColor.opacity(0.1) : Color.clear)
                     .overlay(Capsule().strokeBorder(palette.machineCapsuleBorder, lineWidth: 1))
             case .terminal:
-                RoundedRectangle(cornerRadius: TabStripLayout.inactiveTerminalCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: metrics.inactiveTerminalCornerRadius, style: .continuous)
                     .fill(palette.terminalChipBackground)
             }
         }
@@ -661,27 +703,45 @@ private struct TabChipView: View {
 struct MachineSurfaceHeader: View {
     let name: String
     let reachable: Bool
+    /// Told the status text's width, which the tests read.
+    var onStatusWidth: (CGFloat) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appTheme) private var appTheme
+    @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
     private var palette: TabStripPalette { TabStripPalette(colorScheme: colorScheme, theme: appTheme) }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(name)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(palette.activeText(for: .machine))
-            Text(reachable ? "connected machine" : "offline · reconnecting")
-                .font(.system(size: 12))
-                .foregroundStyle(palette.machineHeaderSecondaryText)
+        let scale = CGFloat(fonts.scale)
+        let title = Text(name)
+            .font(.system(size: 18 * scale, weight: .bold))
+            .foregroundStyle(palette.activeText(for: .machine))
+        let status = Text(reachable ? "connected machine" : "offline · reconnecting")
+            .font(.system(size: 12 * scale))
+            .foregroundStyle(palette.machineHeaderSecondaryText)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { onStatusWidth($0) })
+        HStack(spacing: fonts.length(10)) {
+            // While a size is set, the status goes under a name that leaves it
+            // no room. Unset, they lay out as they did.
+            if fonts.size == nil {
+                title
+                status
+            } else {
+                InterfaceWrapLayout(spacing: fonts.length(10)) {
+                    title
+                    status
+                }
+                .lineLimit(1)
+            }
             Spacer(minLength: 0)
             Circle()
                 .fill(reachable ? palette.readyColor : Color.red)
-                .frame(width: 7, height: 7)
+                .frame(width: fonts.length(7), height: fonts.length(7))
                 .accessibilityLabel(reachable ? "Machine connected" : "Machine offline")
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
+        .padding(.horizontal, fonts.length(24))
+        .padding(.vertical, fonts.length(12))
+        .followingInterfaceSize($fonts)
         .background(palette.activeSurface(for: .machine))
         .overlay(alignment: .bottom) {
             Rectangle()

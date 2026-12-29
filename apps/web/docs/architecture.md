@@ -538,6 +538,21 @@ the apps' own windows use too:
   notebook when saving, renaming and deleting. Leaving differs: a notebook is
   saved first, a text file with unsaved edits is asked about first.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+[Language servers in the file](apps-code.md#language-servers-in-text-files)
+are a fourth piece, which the file editor doesn't know about.
+[`src/lib/lsp/file-load.ts`](../src/lib/lsp/file-load.ts) loads with the pane
+and asks `lsp/status`; only for a file a server matches does it load
+[`src/lib/lsp/file-servers.ts`](../src/lib/lsp/file-servers.ts), which takes
+the editor's view and a way to connect (`ServerSource`), so an editor page of
+the apps can supply its own. It shows the file to each server as a document
+of one part, under the file's own URI, over the connections and requests
+cells use (`connection.ts`, `features.ts`). `@codemirror/lsp-client`'s editor
+extensions aren't used: they take one server for an editor.
+
 The pane and the editor load on demand. The apps have their own editor
 windows: on the app's own server, or its mount of a connected machine, the
 sidebar and Open as Text go to those instead. Those windows show

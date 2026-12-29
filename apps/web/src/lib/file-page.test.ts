@@ -2,7 +2,7 @@
 // (ganymede#1502); e2e/file-page.spec.ts runs the built page.
 import '../test/notebook-env';
 import { EditorView } from '@codemirror/view';
-import { searchPanelOpen } from '@codemirror/search';
+import { SearchQuery, searchPanelOpen, setSearchQuery } from '@codemirror/search';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFilePage, TEXT_DELAY_MS, type FileMessage, type FilePage } from './file-page';
 
@@ -87,6 +87,63 @@ describe('the file page', () => {
     vi.advanceTimersByTime(TEXT_DELAY_MS);
     expect(of('text')).toEqual([]);
     expect(page.text()).toEqual({ generation: 2, revision: 0, text: 'europa\n' });
+  });
+
+  it('tells of an edit at once after a new text, though it told of one just before', () => {
+    open();
+    type('a');
+    open('europa\n', 2);
+    type('b');
+    expect(of('edited').at(-1)).toEqual({ type: 'edited', generation: 2, revision: 1 });
+  });
+
+  it('takes the name and read-only with a text, first and later', () => {
+    const content = { text: 'a', name: 'io.py', readOnly: true, generation: 1 };
+    page.set(content);
+    expect(view().state.readOnly).toBe(true);
+    page.set({ ...content, name: 'europa.md', readOnly: false, generation: 2 });
+    expect(view().state.readOnly).toBe(false);
+    expect(view().contentDOM.getAttribute('aria-label')).toBe('europa.md');
+  });
+
+  it('finds the next and the previous', () => {
+    open('io a io b io');
+    page.command('find');
+    view().dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'io' })) });
+    const at = () => view().state.selection.main.from;
+    view().dispatch({ selection: { anchor: 0 } });
+    page.command('find-next');
+    page.command('find-next');
+    expect(at()).toBe(5);
+    page.command('find-previous');
+    expect(at()).toBe(0);
+  });
+
+  it('leaves undo to the find field while it has the focus', () => {
+    const native = vi.fn(() => true);
+    document.execCommand = native;
+    open();
+    page.command('find');
+    const field = parent.querySelector<HTMLInputElement>('.cm-search input[name=search]')!;
+    field.focus();
+    expect(of('history').at(-1)).toEqual({ type: 'history', canUndo: true, canRedo: true });
+    type('a');
+    page.command('undo');
+    page.command('redo');
+    expect(native.mock.calls).toEqual([['undo'], ['redo']]);
+    expect(page.text()!.text).toBe('io\na');
+    page.command('focus');
+    expect(document.activeElement).toBe(view().contentDOM);
+    expect(of('history').at(-1)).toEqual({ type: 'history', canUndo: true, canRedo: false });
+    page.command('undo');
+    expect(page.text()!.text).toBe('io\n');
+  });
+
+  it('says what there is to undo only when that changes', () => {
+    open();
+    type('a');
+    type('b');
+    expect(of('history')).toHaveLength(1);
   });
 
   it('refuses a text from disk over edits newer than the app knows', () => {

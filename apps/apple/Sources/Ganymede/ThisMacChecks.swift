@@ -499,6 +499,10 @@ final class ThisMacChecks {
             // Owed since this check was asked: it asked without it.
             if owed.providerWrites != self.providerRestart.writes
                 || owed.settingsWrites != self.settingsRestart.writes {
+                // `handle` may have marked the process as handled after
+                // `settingsChanged` forgot it. Not after a `Later`: a server
+                // out of date for another reason too would be asked about again.
+                if self.settingsRestart.isWanted { self.handledStale.removeAll() }
                 self.checkStaleBackgroundServer()
             }
         }
@@ -693,14 +697,17 @@ final class ThisMacChecks {
         settingsRestart.settle(ifWrites: owed.settingsWrites)
     }
 
-    /// Whether the person said yes; `Later` settles the owed restart.
-    private func ask(
-        _ stale: StaleBackgroundServer, _ question: StaleServerQuestion, owed: OwedRestarts
-    ) async -> Bool {
+    /// Whether the person said yes; `Later` settles the owed restarts.
+    private func ask(_ stale: StaleBackgroundServer, _ question: StaleServerQuestion) async -> Bool {
         guard let askToRestart else { return false }
+        // A `Later` answers for every write made before the question, also
+        // one made since the check began, but none made while it is open.
+        let providerWrites = providerRestart.writes
+        let settingsWrites = settingsRestart.writes
         if await askToRestart(stale, question) { return true }
         consent = nil
-        attempted(owed)
+        providerRestart.settle(ifWrites: providerWrites)
+        settingsRestart.markAttempted(ifWrites: settingsWrites)
         return false
     }
 
@@ -721,7 +728,7 @@ final class ThisMacChecks {
             } else {
                 question = .restart(kernels: kernels, terminals: terminals)
             }
-            guard await ask(stale, question, owed: owed) else { return }
+            guard await ask(stale, question) else { return }
             // The question may have stood for minutes.
             let running = await kernelList(stale)?.count
             let open = await terminalCount(stale)
@@ -748,7 +755,7 @@ final class ThisMacChecks {
         var stale = stale
         var terminals = terminals
         while !consent(for: stale).covers(terminals: terminals) {
-            guard await ask(stale, .endsTerminals(terminals), owed: owed) else { return false }
+            guard await ask(stale, .endsTerminals(terminals)) else { return false }
             var yes = consent(for: stale)
             yes.terminals = terminals
             consent = yes
@@ -888,7 +895,7 @@ final class ThisMacChecks {
                     server, endKernels: true, owed: owed)
                 return
             }
-            guard await ask(server, .endsKernels(count), owed: owed) else { return }
+            guard await ask(server, .endsKernels(count)) else { return }
             var yes = consent(for: server)
             yes.kernels = count
             consent = yes

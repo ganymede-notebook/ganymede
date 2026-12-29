@@ -417,6 +417,17 @@ describe('keys for the palette’s commands (#1169)', () => {
     expect(keysFor('palette:show-shortcuts')).toEqual([['Alt F6']]);
   });
 
+  it('drops Format File’s default when the person gave its key to another command', () => {
+    expect(keysFor('format-file')).toEqual([['Alt Shift F']]);
+    setKeys('palette:run-all', [['Alt Shift F']]);
+    try {
+      expect(keysFor('format-file')).toEqual([]);
+    } finally {
+      resetKeys();
+    }
+    expect(keysFor('format-file')).toEqual([['Alt Shift F']]);
+  });
+
   it('drops the notebook’s `?` default when the person gave it to another command row (#1170)', () => {
     expect(keysFor('show-shortcuts')).toEqual([['H'], ['Shift /']]);
     setKeys('edit-mode', [['Enter'], ['Shift /']]);

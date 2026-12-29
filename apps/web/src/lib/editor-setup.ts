@@ -13,11 +13,12 @@ import {
   ybinding,
   type IEditorLanguage,
 } from '@jupyterlab/codemirror';
+import { historyBreak } from './emmet/settings';
 import { IS_MAC } from './shortcuts';
-import { withDuckdbSql } from './sql-languages';
+import { withEmbeddedLanguages } from './sql-languages';
 
 export const editorLanguages = new EditorLanguageRegistry();
-for (const language of withDuckdbSql(EditorLanguageRegistry.getDefaultLanguages())) {
+for (const language of withEmbeddedLanguages(EditorLanguageRegistry.getDefaultLanguages())) {
   editorLanguages.addLanguage(language);
 }
 
@@ -72,6 +73,7 @@ export function sharedModelBinding(
   };
   return [
     ybinding({ ytext: shared.ysource, undoManager }),
+    historyBreak.of(() => undoManager?.stopCapturing()),
     EditorView.domEventHandlers({
       keydown: (event, view) => {
         const action = historyActionForKeydown(event);

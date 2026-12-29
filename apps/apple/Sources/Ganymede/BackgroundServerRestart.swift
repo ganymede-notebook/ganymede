@@ -389,14 +389,24 @@ final class MenuBarServerRestart {
         // With nothing to lose, a full restart also picks up a changed
         // LaunchAgent plist.
         guard let server = read, server.restartsInPlace, !found.isNothing,
-              !(server.pid == restartedInPlace && isUpdateReady())
+              !needsFullForUpdate(server)
         else {
             return await fullAskingIfLost(read, found)
+        }
+        // A server that doesn't list its kernels isn't asked to restart: the
+        // request could time out after 30 s, and the person be asked again.
+        if found.kernels == nil {
+            return await fullAskingIfLost(server, found, inPlaceOnceCounted: true)
         }
         if found.kernels?.busy == true {
             return await fullAfterBusy(server, found)
         }
         return await inPlace(server, terminals: found.terminals)
+    }
+
+    /// Whether `server` still has an update waiting after a restart in place.
+    private func needsFullForUpdate(_ server: RunningBackgroundServer) -> Bool {
+        server.pid == restartedInPlace && isUpdateReady()
     }
 
     private func losses(of server: RunningBackgroundServer?) async -> Losses {
@@ -418,9 +428,11 @@ final class MenuBarServerRestart {
         return now?.process == server?.process
     }
 
-    private func fullAskingIfLost(_ server: RunningBackgroundServer?, _ found: Losses) async -> Step {
+    private func fullAskingIfLost(
+        _ server: RunningBackgroundServer?, _ found: Losses, inPlaceOnceCounted: Bool = false
+    ) async -> Step {
         if found.isNothing { return .done(await full()) }
-        return await fullAfterQuestion(server, found) {
+        return await fullAfterQuestion(server, found, inPlaceOnceCounted: inPlaceOnceCounted) {
             .stale(.restart(kernels: $0.kernels?.count, terminals: $0.terminals))
         }
     }
@@ -432,9 +444,10 @@ final class MenuBarServerRestart {
     }
 
     /// Asks, and again if by the yes more would be lost than the question
-    /// showed.
+    /// showed. `inPlaceOnceCounted`: when the server lists kernels by then,
+    /// goes on in place to keep them, with what the yes covered.
     private func fullAfterQuestion(
-        _ server: RunningBackgroundServer?, _ found: Losses,
+        _ server: RunningBackgroundServer?, _ found: Losses, inPlaceOnceCounted: Bool = false,
         _ question: (Losses) -> MenuBarRestartQuestion
     ) async -> Step {
         var shown = found
@@ -443,6 +456,15 @@ final class MenuBarServerRestart {
             // The question may have stood for minutes.
             let now = await losses(of: server)
             guard await isSame(server) else { return .startOver }
+            if inPlaceOnceCounted, let server, !needsFullForUpdate(server),
+               let kernels = now.kernels, kernels.count > 0 {
+                if kernels.busy { return await fullAfterBusy(server, now) }
+                // An uncounted question said that restarting stops the kernels.
+                let consent = RestartConsent(
+                    process: server.process, terminals: shown.terminals,
+                    kernels: shown.kernels?.count ?? .max)
+                return await inPlace(server, terminals: now.terminals, consent: consent)
+            }
             if RestartConsent.covers(shown: shown.kernels?.count, now: now.kernels?.count),
                RestartConsent.covers(shown: shown.terminals, now: now.terminals) {
                 return .done(await full())
@@ -451,8 +473,10 @@ final class MenuBarServerRestart {
         }
     }
 
-    private func inPlace(_ server: RunningBackgroundServer, terminals first: Int?) async -> Step {
-        var consent = RestartConsent(process: server.process)
+    private func inPlace(
+        _ server: RunningBackgroundServer, terminals first: Int?, consent given: RestartConsent? = nil
+    ) async -> Step {
+        var consent = given ?? RestartConsent(process: server.process)
         var terminals = first
         var endKernels = false
         var underWay = 0

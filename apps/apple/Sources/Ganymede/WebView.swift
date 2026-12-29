@@ -1413,8 +1413,10 @@ extension WebViewCoordinator {
     /// The page's `state` message. Only the page itself may send it.
     func received(state message: WKScriptMessage) {
         if message.frameInfo.isMainFrame, let state = PageState(body: message.body) {
-            EditorWrapCode.heard(
+            EditorSwitch.wrapCode.heard(
                 state.wrapCode, previous: page?.state.wrapCode, defaults: UITestHarness.defaults)
+            EditorSwitch.emmetTab.heard(
+                state.emmetTab, previous: page?.state.emmetTab, defaults: UITestHarness.defaults)
             page?.update(state)
             kernels.showing(notebook: state.path)
             // Applied, so no later load needs them (#1232).

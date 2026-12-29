@@ -13,7 +13,8 @@ import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import type { TextDocument } from '../lib/text-document';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
-import { TextPane } from './TextPane';
+import { FakeSocket, statusSettings } from '../test/fake-language-server';
+import { TextPane, type TextEmmet } from './TextPane';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
@@ -23,7 +24,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function open(text = 'one\n', props: { onShowData?(): void } = {}, writable = true) {
+async function open(
+  text = 'one\n',
+  props: { onShowData?(): void; onEmmet?(emmet: TextEmmet | undefined): void } = {},
+  writable = true,
+) {
   const disk = textFiles();
   disk.write('notes.txt', text, writable);
   const backend = fakeBackend({ contents: disk.contents } as unknown as ServiceManager.IManager);
@@ -59,6 +64,18 @@ describe('TextPane', () => {
     expect(doc().path).toBe('notes.txt');
     view.unmount();
     expect(onDocument).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('gives the page Emmet’s commands for the file, and says what they can’t do (#1526)', async () => {
+    let emmet: TextEmmet | undefined;
+    const onEmmet = vi.fn((given: TextEmmet | undefined) => (emmet = given));
+    const { view } = await open('plain words\n', { onEmmet });
+    expect(await act(() => emmet!.expand())).toBe(false);
+    expect(screen.getByRole('alert')).toHaveTextContent('no Emmet abbreviation');
+    expect(await act(() => emmet!.wrap('div'))).toBe(false);
+    expect(screen.getByRole('alert')).toHaveTextContent('Only HTML and JSX');
+    view.unmount();
+    expect(onEmmet).toHaveBeenLastCalledWith(undefined);
   });
 
   it('marks unsaved edits and saves them with Save', async () => {
@@ -222,5 +239,127 @@ describe('TextPane', () => {
     await open('a,b\n', { onShowData });
     await userEvent.click(screen.getByRole('button', { name: 'Show Data' }));
     expect(onShowData).toHaveBeenCalled();
+  });
+});
+
+/** A pane on a server with a language server for TypeScript. */
+async function withServer(
+  kind: 'ganymede' | 'browser' = 'ganymede',
+  { position = { line: 0, character: 4 }, inPageKernels = false } = {},
+) {
+  FakeSocket.all = [];
+  const disk = textFiles();
+  disk.write('a.ts', 'let a\n', true);
+  const serverSettings = statusSettings([{ name: 'ts', languages: ['typescript'] }]);
+  const fetched = vi.spyOn(serverSettings, 'fetch');
+  const contents = Object.assign(disk.contents, { serverSettings });
+  const backend = fakeBackend(
+    {
+      contents,
+      // With kernels in the page, the services' own server is the page's.
+      serverSettings: inPageKernels ? statusSettings([]) : serverSettings,
+    } as unknown as ServiceManager.IManager,
+    kind === 'browser' ? { kind } : undefined,
+  );
+  let taken = false;
+  const takePosition = () => (taken ? undefined : ((taken = true), position));
+  const pane = (path: string) => (
+    <TextPane backend={backend} path={path} onDocument={() => {}} takePosition={takePosition} />
+  );
+  const view = render(pane('a.ts'));
+  await screen.findByRole('textbox', { name: 'a.ts' });
+  const editor = () =>
+    EditorView.findFromDOM(view.container.querySelector<HTMLElement>('.cm-editor')!)!;
+  return { disk, view, editor, pane, fetched };
+}
+
+async function started() {
+  await waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+  const socket = FakeSocket.all[0]!;
+  act(() =>
+    socket.start({ result: { capabilities: { textDocumentSync: 1, renameProvider: true } } }),
+  );
+  await waitFor(() => expect(socket.methods()).toContain('textDocument/didOpen'));
+  return socket;
+}
+
+describe('TextPane and language servers (#1513)', () => {
+  it('tells the servers of a save, a rename and the closing', async () => {
+    const { view, editor, pane } = await withServer();
+    const socket = await started();
+    act(() => editor().dispatch({ changes: { from: 0, insert: ' ' }, userEvent: 'input.type' }));
+    await userEvent.click(save());
+    await waitFor(() => expect(socket.methods()).toContain('textDocument/didSave'));
+    view.rerender(pane('b.ts'));
+    await waitFor(() => expect(socket.of('textDocument/didOpen')).toHaveLength(2));
+    expect(socket.of('textDocument/didOpen')[1].textDocument.uri).toBe('file:///root/b.ts');
+    view.unmount();
+    expect(socket.of('textDocument/didClose').at(-1).textDocument.uri).toBe('file:///root/b.ts');
+    expect(socket.readyState).toBe(socket.CLOSED);
+  });
+
+  it('shows the position it opens at, and a server’s refusal until dismissed', async () => {
+    const { editor } = await withServer();
+    expect(editor().state.selection.main.head).toBe(4);
+    const socket = await started();
+    act(() => void fireEvent.keyDown(editor().contentDOM, { key: 'F2', keyCode: 113 }));
+    const input = await screen.findByRole('textbox', { name: 'New name' });
+    await userEvent.type(input, 'b{Enter}', { initialSelectionStart: 0, initialSelectionEnd: 1 });
+    await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(1));
+    const edit = { changes: { 'file:///root/other.ts': [{}] } };
+    await act(async () => socket.answer('textDocument/rename', edit));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Can’t rename: it would also change another file.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks the in-browser backend for no servers', async () => {
+    const { fetched } = await withServer('browser');
+    await new Promise(r => setTimeout(r, 30));
+    expect(fetched).not.toHaveBeenCalled();
+    expect(FakeSocket.all).toEqual([]);
+  });
+
+  it('asks the server the files are on, with kernels in the page', async () => {
+    await withServer('ganymede', { inPageKernels: true });
+    await started();
+  });
+
+  it.each([
+    [{ line: 9, character: 0 }, 6],
+    [{ line: 0, character: 99 }, 5],
+  ])('opens at the nearest place to %j', async (position, head) => {
+    const { editor } = await withServer('ganymede', { position });
+    expect(editor().state.selection.main.head).toBe(head);
+  });
+
+  it('takes the focus for a definition’s place on a touch screen', async () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as MediaQueryList);
+    await withServer();
+    expect(screen.getByRole('textbox', { name: 'a.ts' })).toHaveFocus();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['never starts', false],
+    ['never answers', true],
+  ])('lets a file be typed in and saved while its server %s', async (_, starts) => {
+    const { disk, editor } = await withServer();
+    await waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    if (starts) await started();
+    const type = (insert: string) =>
+      act(() => editor().dispatch({ changes: { from: 0, insert }, userEvent: 'input.type' }));
+    type('x.');
+    type('(');
+    await userEvent.click(save());
+    await waitFor(() => expect(disk.read('a.ts')).toBe('(x.let a\n'));
+    type('y');
+    expect(editor().state.doc.toString()).toBe('y(x.let a\n');
   });
 });

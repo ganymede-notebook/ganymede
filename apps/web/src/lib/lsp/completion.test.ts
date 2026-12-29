@@ -164,12 +164,64 @@ describe('toCompletions', () => {
     expect(one({ label: 'a=', filterText: 'a', documentation: 'd' })!.server.filterText).toBe('a');
   });
 
-  it('leaves out a snippet, whether the item or the list says it is one', () => {
-    expect(one({ label: 'a', insertTextFormat: 2 })).toBeUndefined();
-    expect(one({ label: 'a' }, about(), { insertTextFormat: 2 })).toBeUndefined();
-    expect(
-      one({ label: 'a', insertTextFormat: 1 }, about(), { insertTextFormat: 2 }),
-    ).toBeDefined();
+  it('cuts a snippet for a cell, whether the item or the list says it is one', () => {
+    const text = 'sqrt(${1:x})$0';
+    for (const found of [
+      one({ label: 'sqrt', insertText: text, insertTextFormat: 2 }),
+      one({ label: 'sqrt', insertText: text }, about(), { insertTextFormat: 2 }),
+    ]) {
+      expect(found!.insertText).toBe('sqrt()');
+      expect(found!.server).toMatchObject({ text: 'sqrt()', caret: 5 });
+      expect(found!.server.snippet).toBeUndefined();
+    }
+    const item = { label: 'sqrt', insertText: text, insertTextFormat: 2 };
+    const filled = toCompletions(about(), [item], undefined, true)![0]!;
+    expect(filled.server).toMatchObject({ text: 'sqrt(x)', snippet: text });
+    expect(filled.server.caret).toBeUndefined();
+    const plain = one({ label: 'a', insertText: 'a$1', insertTextFormat: 1 }, about(), {
+      insertTextFormat: 2,
+    });
+    expect(plain!.server.text).toBe('a$1');
+    expect(plain!.server.snippet).toBeUndefined();
+  });
+
+  it.each([
+    ['a call', { label: 'sqrt', insertText: 'sqrt($1)' }, 'sqrt'],
+    ['a call with nothing to stop at inside', { label: 'now', insertText: 'now()$0' }, 'now'],
+    ['a label with its parameters', { label: 'f(x)', insertText: 'f(${1:x})' }, 'f'],
+    ['a filterText', { label: '•sqrt', filterText: 'sqrt', insertText: 'sqrt($1)' }, 'sqrt'],
+    ['a macro', { label: 'vec!', insertText: 'vec![$1]' }, 'vec!'],
+    ['another name’s call', { label: 'main', insertText: 'def($1)' }, undefined],
+    ['a longer name’s call', { label: 'printf', insertText: 'print($1)' }, undefined],
+    ['a subscript', { label: 'key', insertText: '["${1:key}"]' }, undefined],
+    ['no brackets', { label: 'sqrt', insertText: 'sqrt$0' }, undefined],
+  ])('names %s by what is before the brackets', (_, item, name) => {
+    expect(one({ ...item, insertTextFormat: 2 })!.name).toBe(name);
+  });
+
+  it('reads only the text near the cursor, however long the line', () => {
+    const work = (length: number) => {
+      const at = ask(`x = [${'ab,'.repeat(length)}sq|`);
+      const list = Array.from({ length: 20 }, (_, i) => ({ label: `sqrt${i}` }));
+      let read = 0;
+      const { slice } = String.prototype;
+      const spy = vi.spyOn(String.prototype, 'slice').mockImplementation(function (
+        this: string,
+        ...range
+      ) {
+        const out = slice.apply(this, range);
+        read += out.length;
+        return out;
+      });
+      const tried = vi.spyOn(String.prototype, 'startsWith');
+      const found = toCompletions(at, list);
+      const calls = tried.mock.calls.length;
+      spy.mockRestore();
+      tried.mockRestore();
+      expect(found).toHaveLength(20);
+      return { read, calls };
+    };
+    expect(work(100_000)).toEqual(work(100));
   });
 
   it.each([
@@ -476,7 +528,7 @@ describe('Tab with no kernel', () => {
   it('declares what it does with items', async () => {
     const { pyright } = await setup();
     const { completion } = pyright.of('initialize')[0].capabilities.textDocument;
-    expect(completion.completionItem.snippetSupport).toBe(false);
+    expect(completion.completionItem.snippetSupport).toBe(true);
     expect(completion.completionItem.documentationFormat).toEqual(['plaintext']);
     expect(completion.completionItem.insertReplaceSupport).toBe(true);
     expect(completion.completionItem.resolveSupport.properties).toEqual([
@@ -631,6 +683,51 @@ describe('with a kernel', () => {
     expect(text()).toBe('math.sqrt');
   });
 
+  it.each([
+    ['', {}],
+    [' with the text to replace', { range: range(2, 5, 7) }],
+  ])('lists a function once though a server sends it as a snippet%s', async (_, ranged) => {
+    const { tab, pyright, ruff, text, view } = await both({
+      ruff: COMPLETES,
+    });
+    await tab();
+    const snippet = 'sqrt(${1:x})$0';
+    pyright.answer(METHOD, [
+      {
+        label: 'sqrt',
+        documentation: 'the root',
+        insertTextFormat: 2,
+        ...('range' in ranged
+          ? { textEdit: { range: ranged.range, newText: snippet } }
+          : { insertText: snippet }),
+      },
+    ]);
+    ruff.answer(METHOD, [{ label: 'sqrt' }]);
+    await flush();
+    expect(names()).toEqual(['sq_live', 'sqrt']);
+    // The kernel's row, which shows the server's documentation.
+    await vi.advanceTimersByTimeAsync(0);
+    press('ArrowDown');
+    await flush();
+    pyright.answer('completionItem/resolve', { label: 'sqrt', documentation: 'the root' });
+    await flush();
+    expect(panel()).toBe('the root');
+    await choose('sqrt');
+    expect(text()).toBe('math.sqrt');
+    expect(view().state.selection.main.head).toBe(9);
+  });
+
+  it('lists one row for a snippet and a plain item of two servers', async () => {
+    const { tab, pyright, ruff, text } = await setup({ cells: ['sq'], ruff: COMPLETES });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt', insertText: 'sqrt($1)', insertTextFormat: 2 }]);
+    ruff.answer(METHOD, [{ label: 'sqrt' }, { label: 'sqz' }]);
+    await flush();
+    expect(names()).toEqual(['sqrt', 'sqz']);
+    await choose('sqrt');
+    expect(text()).toBe('sqrt()');
+  });
+
   it('gives a kernel’s item without documentation the server’s', async () => {
     const kernel = kernelFor(['sq_live', 'sqrt'], 5, 7);
     const { tab, pyright } = await setup({ kernel });
@@ -759,6 +856,60 @@ describe('choosing a server’s item', () => {
     expect(view().state.selection.main.head).toBe(8);
   });
 
+  const PUSH = { label: 'push', insertText: 'push(${1:value})$0', insertTextFormat: 2 };
+
+  it('cuts a snippet at its first stop, the cursor there, as one that opens a call', async () => {
+    const { tab, pyright, text, view } = await setup({ cells: ['xs.pu'] });
+    await tab();
+    pyright.answer(METHOD, [PUSH]);
+    await flush();
+    const dispatched = vi.spyOn(view(), 'dispatch');
+    await choose('push');
+    expect(text()).toBe('xs.push()');
+    expect(view().state.selection.main.head).toBe(8);
+    expect(dispatched).toHaveBeenCalledWith(
+      expect.objectContaining({ userEvent: 'input.complete.call' }),
+    );
+  });
+
+  it('cuts one the same where its server resolves nothing', async () => {
+    const pyright = { textDocumentSync: 1, completionProvider: {} };
+    const made = await setup({ cells: ['xs.pu'], pyright });
+    await made.tab();
+    made.pyright.answer(METHOD, [PUSH]);
+    await flush();
+    pick('push');
+    await flush();
+    expect(made.text()).toBe('xs.push()');
+    expect(made.view().state.selection.main.head).toBe(8);
+  });
+
+  it('keeps the cursor in the call where an import goes with it', async () => {
+    const { tab, pyright, text, view } = await setup({ cells: ['import os', 'pu'] });
+    await tab();
+    pyright.answer(METHOD, [
+      { ...PUSH, additionalTextEdits: [{ range: range(0, 9), newText: '\nimport heapq' }] },
+    ]);
+    await flush();
+    await choose('push');
+    expect([text(0), text(1)]).toEqual(['import os\nimport heapq', 'push()']);
+    expect(view().state.selection.main.head).toBe(5);
+  });
+
+  it('keeps the cursor in the call where the import can’t be made', async () => {
+    const { tab, pyright, text, view, notify } = await setup({ cells: ['import os', 'pu'] });
+    await tab();
+    pyright.answer(METHOD, [
+      { ...PUSH, additionalTextEdits: [{ range: range(0, 9), newText: '\nimport heapq' }] },
+    ]);
+    await flush();
+    notebook.widgets[0]!.model.sharedModel.setSource('import io');
+    await choose('push');
+    expect(text(1)).toBe('push()');
+    expect(view().state.selection.main.head).toBe(5);
+    expect(notify).toHaveBeenCalled();
+  });
+
   /** `deque` with an import for the first cell, after `import os`. */
   const DEQUE = {
     label: 'deque',
@@ -873,6 +1024,27 @@ describe('choosing a server’s item', () => {
     await flush();
     await choose('deque');
     expect(text(1)).toBe(expected);
+    expect(notify.mock.calls).toEqual([
+      ['Nothing was inserted: the cell changed while the list was open.'],
+    ]);
+  });
+
+  it.each([
+    ['longer', 'x = 12'],
+    ['as long', 'x = 2'],
+  ])('and so when it changed after the cursor, the cell now %s', async (_, line) => {
+    const { tab, pyright, text, notify, cursorAt } = await setup({
+      cells: ['deq\nx = 1'],
+      pyright: { textDocumentSync: 1, completionProvider: { resolveProvider: false } },
+    });
+    cursorAt(3);
+    await tab();
+    pyright.answer(METHOD, [{ label: 'deque' }]);
+    await flush();
+    notebook.widgets[0]!.model.sharedModel.updateSource(4, 9, line);
+    await flush();
+    await choose('deque');
+    expect(text(0)).toBe(`deq\n${line}`);
     expect(notify.mock.calls).toEqual([
       ['Nothing was inserted: the cell changed while the list was open.'],
     ]);

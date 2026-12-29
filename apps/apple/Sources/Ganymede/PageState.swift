@@ -499,6 +499,9 @@ struct PageState: Decodable, Equatable {
     /// The cells' Wrap Code switch, which text files follow too (#1502);
     /// absent from a page older than that.
     var wrapCode: Bool?
+    /// Expand Emmet Abbreviations with Tab, which text files follow too
+    /// (#1526); absent from a page older than that.
+    var emmetTab: Bool?
     /// The 0-based active cell index in Notebook view, or the current reading
     /// cell index in Journal view (#913); absent from a page older than that.
     var activeCell: Int?

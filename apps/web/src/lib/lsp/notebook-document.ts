@@ -4,6 +4,9 @@
  * one is known in the next. It keeps where each cell is in that text, to
  * send the server's positions back to their cells.
  *
+ * A text file open in the editor (`file-servers.ts`, #1513) is the same
+ * thing with one cell, sent as it is.
+ *
  * Offsets are UTF-16 units, as CodeMirror and the protocol count them, and
  * line breaks are `\n`, as a cell's editor has them.
  */
@@ -60,18 +63,20 @@ export class NotebookDocument {
   constructor(
     cells: Iterable<{ id: string; source: string }>,
     adapter: LanguageAdapter | undefined,
+    /** A file: its one text is sent as it is, with nothing added or rewritten. */
+    { file = false } = {},
   ) {
     const out: DocumentCell[] = [];
     let text = '';
     for (const cell of cells) {
-      const source = cell.source.replace(/\r\n?/g, '\n');
+      const source = file ? cell.source : cell.source.replace(/\r\n?/g, '\n');
       const masked = adapter?.mask(source);
       if (out.length) text += '\n\n';
       out.push({ id: cell.id, source, from: text.length, masked });
       text += masked?.text ?? source;
     }
     // A file ends in a newline: servers report one that doesn't.
-    if (text && !text.endsWith('\n')) text += '\n';
+    if (!file && text && !text.endsWith('\n')) text += '\n';
     this.text = text;
     this.cells = out;
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) this.lines.push(i + 1);

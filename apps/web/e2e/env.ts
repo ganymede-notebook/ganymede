@@ -28,4 +28,10 @@ export const CONFIG_FILE = (process.env.E2E_CONFIG_FILE ??= join(
   `ganymede-ui-e2e-${process.pid}.toml`,
 ));
 
+/** What the run's first language server was told about documents (fake-lsp.mjs). */
+export const LSP_LOG = (process.env.E2E_LSP_LOG ??= join(
+  tmpdir(),
+  `ganymede-ui-e2e-${process.pid}.lsp.log`,
+));
+
 export const FIXTURE = 'Galilean moons.ipynb';

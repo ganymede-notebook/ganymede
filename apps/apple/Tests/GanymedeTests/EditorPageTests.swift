@@ -244,6 +244,41 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(page.closed)
     }
 
+    func testClosingTheOtherIPadTabsTearsTheirPagesDown() {
+        let store = IPadTabStore(editorDocumentFactory: { EditorDocument($0, local: { nil }) })
+        let ids = ["io.txt", "europa.txt"].map { store.openEditor(request: EditorRequest(path: $0)) }
+        let pages = ids.map { id in
+            let document = store.allEditorTabs.first { $0.id == id }!.document
+            let page = StandInPage(document)
+            document.attach(page: page)
+            return page
+        }
+
+        store.closeOtherTabs(keeping: ids[1])
+
+        XCTAssertTrue(pages[0].closed)
+        XCTAssertFalse(pages[1].closed)
+    }
+
+    func testSaysWhenThePageCouldNotShowTheText() async throws {
+        let document = try await loadedDocument()
+        let page = StandInPage(document)
+        page.shows = false
+        document.attach(page: page)
+        // Its process ended: it starts again, which isn't a failure.
+        page.ready = false
+        document.pageReady()
+        XCTAssertNil(document.problem)
+
+        page.ready = true
+        document.pageReady()
+        XCTAssertNotNil(document.problem)
+
+        page.shows = true
+        document.pageReady()
+        XCTAssertNil(document.problem)
+    }
+
     /// The real web view, with a small page standing in for `file.html`: the
     /// bundle's scheme, the messages and the calls.
     func testTheWebViewShowsTellsAndGivesItsText() async throws {
@@ -312,8 +347,8 @@ final class EditorPageTests: XCTestCase {
     func testTheEditorFollowsTheCellsWrapSwitch() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "EditorPageTests-\(UUID().uuidString)"))
         func heard(_ wrap: Bool?, previous: Bool?) -> Bool {
-            EditorWrapCode.heard(wrap, previous: previous, defaults: defaults, center: NotificationCenter())
-            return EditorWrapCode.isOn(in: defaults)
+            EditorSwitch.wrapCode.heard(wrap, previous: previous, defaults: defaults, center: NotificationCenter())
+            return EditorSwitch.wrapCode.isOn(in: defaults)
         }
         XCTAssertFalse(heard(nil, previous: nil))
         XCTAssertTrue(heard(true, previous: nil))
@@ -321,6 +356,24 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(heard(false, previous: nil))
         XCTAssertTrue(heard(false, previous: false))
         XCTAssertFalse(heard(false, previous: true))
+    }
+
+    func testTheEditorFollowsTheCellsEmmetSwitchWhichStartsOn() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "EditorPageTests-\(UUID().uuidString)"))
+        func heard(_ on: Bool?, previous: Bool?) -> Bool {
+            EditorSwitch.emmetTab.heard(on, previous: previous, defaults: defaults, center: NotificationCenter())
+            return EditorSwitch.emmetTab.isOn(in: defaults)
+        }
+        XCTAssertTrue(heard(nil, previous: nil))
+        XCTAssertFalse(heard(false, previous: nil))
+        // Another notebook, never switched, says on.
+        XCTAssertFalse(heard(true, previous: nil))
+        XCTAssertEqual(EditorSwitch.emmetTab.pageScript(in: defaults), "window.ganymedeEmmetTab = false;")
+        XCTAssertFalse(EditorSwitch.wrapCode.isOn(in: defaults))
+        XCTAssertTrue(heard(true, previous: false))
+        XCTAssertEqual(
+            EditorSwitch.emmetTab.updateScript(in: defaults),
+            "window.ganymedeEmmetTab = true; window.__ganymedeFile?.setEmmetTab(true);")
     }
 }
 
@@ -333,6 +386,9 @@ private final class StandInPage: EditorPage {
     private(set) var text = ""
     private(set) var name = ""
     private(set) var closed = false
+    var ready = true
+    /// False for a page whose editor fails to show a text.
+    var shows = true
     /// False for a page that is hung: it never replies.
     var answers = true
     /// Runs once the text has been given, as typing right after would.
@@ -343,6 +399,7 @@ private final class StandInPage: EditorPage {
     }
 
     func show(_ content: EditorPageContent, reply: @escaping @MainActor (EditorPageShown?) -> Void) {
+        guard shows else { return reply(nil) }
         if let after = content.unlessEditedAfter, revision > after {
             return reply(EditorPageShown(accepted: false, revision: revision))
         }

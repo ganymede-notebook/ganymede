@@ -85,9 +85,27 @@ export function createFilePage(
     }, TEXT_DELAY_MS);
   };
 
+  /** The find or replace field, while it has the focus: undo there is its own. */
+  const field = () => {
+    const active = document.activeElement;
+    return active instanceof HTMLInputElement && active.type === 'text' && parent.contains(active);
+  };
+  const history = { canUndo: false, canRedo: false };
+  let toldHistory = 'false false';
+  // The app's menu can't ask a field what it has to undo, so there both are on.
+  const tellHistory = () => {
+    const canUndo = history.canUndo || field();
+    const canRedo = history.canRedo || field();
+    if (toldHistory === `${canUndo} ${canRedo}`) return;
+    toldHistory = `${canUndo} ${canRedo}`;
+    post({ type: 'history', canUndo, canRedo });
+  };
+  parent.addEventListener('focusin', tellHistory);
+  parent.addEventListener('focusout', tellHistory);
+
   const commands: Record<FileCommand, (editor: FileEditor) => void> = {
-    undo: e => e.undo(),
-    redo: e => e.redo(),
+    undo: e => (field() ? void document.execCommand('undo') : e.undo()),
+    redo: e => (field() ? void document.execCommand('redo') : e.redo()),
     find: e => e.find(),
     'find-next': e => e.findNext(),
     'find-previous': e => e.findPrevious(),
@@ -111,7 +129,10 @@ export function createFilePage(
           readOnly: content.readOnly,
           onEdit,
           onSave: () => post({ type: 'save' }),
-          onHistory: (canUndo, canRedo) => post({ type: 'history', canUndo, canRedo }),
+          onHistory: (canUndo, canRedo) => {
+            Object.assign(history, { canUndo, canRedo });
+            tellHistory();
+          },
         });
       }
       // Last: if the editor fails to show the text, the one it still has must
@@ -138,6 +159,8 @@ export function createFilePage(
     editor: () => editor,
     dispose() {
       stopTimer();
+      parent.removeEventListener('focusin', tellHistory);
+      parent.removeEventListener('focusout', tellHistory);
       editor?.dispose();
       editor = undefined;
     },

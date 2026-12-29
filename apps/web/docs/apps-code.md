@@ -3,7 +3,8 @@
 Help the apps give while you write: type errors, signatures, definitions
 and renames for TypeScript, the TypeScript the in-app kernel runs,
 problems, completion, hover and the rest from language servers for other
-languages, and the live Markdown preview.
+languages and in text files, highlighting of HTML, CSS and SQL written
+inside code, and the live Markdown preview.
 
 ## Type errors
 
@@ -76,7 +77,8 @@ and the app connects again.
 What isn't available:
 
 - TypeScript and JavaScript cells use the kernel's language service only,
-  for these and for what follows.
+  for these and for what follows. [Text files](#language-servers-in-text-files)
+  in those languages use the servers.
 - The in-browser backend has no language servers, and neither does the
   server inside the iPad and iPhone app, which can't start processes. A
   notebook on a connected machine uses that machine's servers.
@@ -106,7 +108,9 @@ statement in `%time f(x)` does complete from a server.
 With a kernel, one list holds the kernel's names, then what only the
 servers have, then the words of the cell, each name once. The kernel's
 item stays where both have a name, and shows the server's documentation
-if it has none of its own. Every server is asked, and one that fails or
+if it has none of its own. A server's snippet `sqrt()` has the name `sqrt`
+here: beside the kernel's `sqrt` there is one row, and it inserts the
+kernel's name. Every server is asked, and one that fails or
 has not answered within 0.9 seconds is left out; a kernel that has not
 answered within a second is left out too.
 
@@ -138,7 +142,11 @@ imports.
 
 The list opens on Tab only, and typing narrows it without asking again, so
 a list a server calls incomplete stays as it was; close it and press Tab
-to ask anew. Snippet items are not offered.
+to ask anew. A snippet item is inserted up to its first field, with the
+brackets and quotes open there closed and the cursor between them: a
+method offered as `push(value)` goes in as `push()`, and signature help
+opens as when you type `(`. Only
+[text files](#language-servers-in-text-files) fill in fields.
 
 ## Signatures, definitions and renames
 
@@ -196,9 +204,10 @@ lands on text it wasn't made for.
 > [!NOTE]
 > **Unreleased.** A rename is of the name the cursor was on when you asked,
 > wherever the cursor is by the time the new name is entered. If a cell
-> changes in between, nothing is renamed and a notice says so. The latest
-> release renames what the cells say by then, and drops the rename
-> without a notice if the cursor moved.
+> changes in between, or a cell the rename would change is locked, nothing
+> is renamed and a notice says so. The latest release renames what the
+> cells say by then, locked ones included, and drops the rename without a
+> notice if the cursor moved.
 
 ### With a language server
 
@@ -240,6 +249,86 @@ definition or rename. An answer about text that has changed since is not
 used, and a server that doesn't answer within 10 seconds is treated as
 not answering.
 
+## Language servers in text files
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+A [text file](apps-mac.md#text-files) open in the page's editor gets help
+from the language servers its Ganymede server runs, the same ones and the
+same setup as [for notebooks](#problems-from-language-servers). Every server
+whose `languages` or `mime_types` matches the file is used. The file's
+language id goes by its name: `typescript` (`.ts`), `typescriptreact`
+(`.tsx`), `javascript` (`.js`), `javascriptreact` (`.jsx`), `python`, `html`,
+`css`, `scss`, `json`, `jsonc`, `yaml`, `toml`, `rust`, `shellscript`,
+`markdown`, `cpp` (`.cpp`, `.cc`, `.hpp` and the like), `csharp` (`.cs`),
+`fsharp` (`.fs`) and `objective-cpp` (`.mm`), or else the name of the editor's language, such as `go`. For
+TypeScript, HTML and CSS:
+
+```sh
+npm install -g typescript-language-server typescript@5 vscode-langservers-extracted
+```
+
+```toml
+[language_servers.typescript-language-server]
+argv = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "typescriptreact", "javascript", "javascriptreact"]
+
+[language_servers.vscode-html]
+argv = ["vscode-html-language-server", "--stdio"]
+languages = ["html"]
+
+[language_servers.vscode-css]
+argv = ["vscode-css-language-server", "--stdio"]
+languages = ["css", "scss"]
+```
+
+- **Problems** are underlined as you type, from every server. **Show or Hide
+  Type Errors** hides them.
+- **Completion** lists as you type a name or a character a server asks on,
+  and on Tab after text; Enter or Tab takes the highlighted item, and Tab
+  still indents when no list is open and nothing is before the cursor on the
+  line. Typing a number asks nothing. While you type a name, the list opens
+  only when something in it starts with what you've typed (Tab also finds
+  names by letters further on), and Enter starts a new line where the
+  highlighted item is already typed out and brings no import. A character
+  asks only the servers that list it, and is named to them. Every server is
+  asked otherwise, and one that hasn't answered within 3 seconds is left
+  out. The documentation of the highlighted item shows beside the
+  list. A snippet's fields are filled in one by one with Tab. An item's
+  automatic import is made with it, in one step of undo. Where the server
+  sends the import only when asked about the item, the name goes in at once
+  and the import when the answer comes, as its own step of undo if you have
+  typed or moved since. A notice says when it can't be made, or when
+  asking the server for it fails. Two items of one
+  name from different places are both listed.
+- **Hover, signature help, go to definition and rename** work as
+  [in cells](#with-a-language-server), with the same keys and clicks: where a
+  server finds definitions, ⌘-click (Ctrl-click off the Mac) goes to one
+  instead of adding a cursor, and Alt-drag still makes a rectangular
+  selection. The first server by name that has an answer is used.
+- **A definition in another file** under the server's folder opens that file
+  at the place, asking about unsaved edits first. A message names a file
+  outside the folder, and neither a notebook nor anything hidden (a `.venv`,
+  say) is opened this way.
+- **A rename changes this file only.** When it would change others too,
+  nothing changes and a message says how many.
+- **Format File**, in the Command Palette and on its
+  [key](shortcuts.md), formats the selection, or else the whole file, with
+  the file's indentation, as one step of undo, leaving the cursor with its
+  text. Where nearly every line of a long file is rewritten, the cursor keeps
+  its line and column instead. The first server by name that can does it.
+
+The servers read what is in the editor, saved or not, and are told of saves,
+renames and closing. A file that is read-only gets problems, hover and go to
+definition only. A connected machine's file uses that machine's servers.
+Nothing connects, and nothing changes, for a file no server matches, on the
+in-browser backend, in multi-root mode, or on an older Ganymede or a stock
+Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
+language servers. References, renames across files and workspace folders
+aren't available.
+
 ## TypeScript in the in-app kernel
 
 The in-app kernel (iPad, iPhone, and the Mac's in-app kernel) and the
@@ -265,6 +354,110 @@ if a package has no types or fetching fails, it falls back silently to
 `any`. TypeScript 6 is the last version that runs in a web page, so syntax
 or library types newer than it are unknown here, while the Mac's Node
 kernels may use a newer TypeScript.
+
+## HTML, CSS and SQL inside code
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Some of what a cell holds is another language, and is highlighted as
+that language, in the cell editor, the expanded source view, code fences
+in Markdown cells and the reference pages. In the browser it is too in
+the file editor and in code in the agent's replies; the Mac, iPad and
+iPhone apps draw those two with their own highlighter, which leaves the
+text a string. It needs no kernel and no language server.
+
+- **TypeScript and JavaScript:** a template tagged `html` or `css`
+  (`` html`…` ``, `` ganymede.html`…` ``), with `${…}` left as
+  TypeScript. [SQL templates](apps-duckdb.md) are
+  highlighted too, and one cell can hold all three.
+- **Python:** a string passed first to a function named `HTML` or `html`
+  (`display.HTML("…")`), or to a function named `css`. A method named
+  `css`, such as `response.css("div.a")`, takes a selector and stays a
+  string. Taken are raw, byte and triple-quoted strings, adjacent
+  strings, and f-strings, whose `{…}` stay Python. A keyword argument
+  (`HTML(data="…")`), a string joined with `+` or `.format`, and a
+  string kept in a variable first are left as strings, and so are
+  t-strings.
+- **Python cell magics:** the body of a cell that starts with `%%html`,
+  `%%javascript` (or `%%js`), `%%css` or `%%sql`.
+
+Embedded HTML is highlighted as an HTML file is: `<style>` and `style`
+attributes as CSS, `<script>` as JavaScript. The HTML and CSS around a
+`${…}` or `{…}` read as if a name stood there, except where the hole is
+alone on its line and could be a whole CSS declaration (a mixin). A tag
+you type inside closes itself, and in a text file Toggle
+Comment comments in the embedded language. It comments whole lines, so
+it leaves alone a line that starts inside the embedded text and holds the
+quote that closes the string: the comment would take the quote in. With
+a selection, the other lines are toggled (except Python lines after the
+string, where the selection starts inside it), and a selection that takes
+in the line the string starts on is commented whole. A string with thousands of holes
+or escapes stays a plain string. There is no completion for the embedded
+language.
+
+## Emmet abbreviations
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Type an [Emmet](https://docs.emmet.io/abbreviations/syntax/) abbreviation
+and press Tab: `ul>li.item*3` writes the list, `m10` writes `margin: 10px;`
+and `df` writes `display: flex;`. The cursor lands in the first place to
+type, Tab goes to the next, Shift+Tab goes back and Esc leaves those places.
+One undo gives the abbreviation back. It needs no language server and no
+kernel, in code cells and in text files, in the browser and in the apps. In
+the expanded source view Tab moves the focus, and Emmet is not there.
+
+Tab expands:
+
+- in HTML: an `.html` file, a `%%html` cell, and HTML inside code
+  ([above](#html-css-and-sql-inside-code))
+- in CSS, where a declaration can start: a `.css` file, a `<style>` element,
+  a `style` attribute, and CSS inside code
+- in JSX (`.jsx` and `.tsx` files and cells), in the text between tags, with
+  `className`, `htmlFor` and self-closed tags
+
+In HTML and JSX, the text before the cursor must be a tag's name, an Emmet
+snippet's, or have Emmet's operators: `.card`, `#main`, `ul>li` and
+`item*3` expand, while `hello`, `e.g`, `example.com` and a word ending a
+sentence don't. A word that is also a tag, such as `a` or `main`, does.
+In HTML and CSS nothing expands where a template language's expression or
+tag (two braces, or a brace and `%`) is open before the cursor on its line,
+after any `${…}` there.
+In CSS it must be one of Emmet's abbreviations for a property. Directly in
+`@media`, `@supports`, `@container`, `@layer`, `@scope` or
+`@starting-style`, or an at-rule Emmet's Tab doesn't know, rules are
+written, so declarations expand only in a rule there. Everywhere else Tab
+does what it did before: in code, comments, strings, inside a tag or `<script>`, in an unquoted `style` attribute, in a
+CSS selector or value, in XML and SVG files, and after `<`. With a completion
+list open, Tab expands nothing, and Tab and Shift+Tab leave the places of an
+expansion to the list.
+
+Where JSX could be written in code, as after `return (`, Tab leaves the text
+alone, since `div.card` there may be an expression. Use **Expand
+Abbreviation** for it. With text selected it does nothing but say so. In
+JSX an abbreviation that would write `<!` (a comment or a doctype) is left
+as it is.
+
+The [Command Palette](shortcuts.md#command-palette) has **Expand
+Abbreviation**, and **Wrap with Abbreviation…**, which puts the selection,
+or else the cursor's line, inside what you type (`ul>li*` makes an item of
+each line). Wrap takes HTML and JSX whose two ends are in the same element
+and the same string, so it doesn't split an element or take code with it,
+and otherwise says to select whole elements. Neither has a key until you
+give it one. **Expand Emmet Abbreviations with Tab**, on unless you turn it off, is there too.
+It covers text files; in the apps' own text editor, which has no palette,
+the two commands are not available.
+
+Inside a string the result is written for that string: the other quote for
+attributes, braces doubled in an f-string, `${` and backticks escaped in a
+template, one line in a string that can't hold two. An abbreviation with a
+backslash escape other than a quote's or `$`'s is left as it is, and so is a
+`style` attribute that needs quotes in a one-line raw Python string whose
+own quote is the only one left.
 
 ## Live Markdown preview
 

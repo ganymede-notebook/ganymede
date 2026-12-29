@@ -63,6 +63,8 @@ function controller(over: Partial<NotebookController> = {}): NotebookController 
     goToCell: vi.fn(() => true),
     goToDefinition: vi.fn(async () => true),
     renameSymbol: vi.fn(async () => true),
+    expandAbbreviation: vi.fn(async () => true),
+    wrapWithAbbreviation: vi.fn(async () => true),
     ...over,
   };
 }

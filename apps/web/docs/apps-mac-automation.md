@@ -318,7 +318,8 @@ reports a problem starting. While a kernel is running a cell, they don't wait:
 they ask, and **Restart Server** in that question restarts fully, which is also
 the way out when a kernel hangs. With no kernel and no terminal they restart
 fully without asking, and a server that can't restart in place is restarted
-fully, after asking when anything would be lost. So is one that still shows
+fully, after asking when anything would be lost. So is one that doesn't list its
+kernels by the time you answer, and one that still shows
 **Restart to Update** after a restart in place. Each question offers
 **Restart Server** or **Cancel**; **Cancel** is the default when the new
 version may not start. If the server isn't back within 60 seconds, or its

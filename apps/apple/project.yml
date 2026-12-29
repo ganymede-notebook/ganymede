@@ -21,7 +21,7 @@ packages:
   swift-nio:
     url: https://github.com/apple/swift-nio
     exactVersion: 2.104.0
-  # The text editor's highlighting (#122): Neon (BSD-3) on tree-sitter
+  # The highlighting of the agent's code blocks (#122): Neon (BSD-3) on tree-sitter
   # (MIT). Neon's main branch is not tagged, so it is pinned to a commit.
   # Neon asks for SwiftTreeSitter's main branch, and SwiftPM refuses a
   # second, different requirement on the same package, so it follows main.
@@ -738,6 +738,11 @@ targets:
       - path: Sources/Ganymede/Terminal/TerminalTarget.swift
       - path: Sources/Ganymede/PanelController.swift
       - path: Sources/Ganymede/InspectorController.swift
+      # The inspector, which follows the interface's text size (#1451), and
+      # what it takes from other files.
+      - path: Sources/Ganymede/Inspector.swift
+      - path: Sources/Ganymede/FillButton.swift
+      - path: Sources/Ganymede/Pasteboard.swift
       - path: Sources/Ganymede/AgentInspector.swift
       - path: Sources/Ganymede/AgentMarkdown.swift
       # The agent panel's text size (#1445).
@@ -838,6 +843,9 @@ targets:
       - path: Sources/Ganymede/Tabs/WorkspaceTabHandoff.swift
       - path: Sources/Ganymede/Tabs/TabStripLayout.swift
       - path: Sources/Ganymede/Tabs/TabDragGeometry.swift
+      # The Mac tab strip and its drag image, hosted (#1451).
+      - path: Sources/Ganymede/Tabs/WorkspaceTabStrip.swift
+      - path: Sources/Ganymede/Tabs/TabDragCoordinator.swift
       - path: Sources/Ganymede/Tabs/TabOverviewState.swift
       - path: Sources/Ganymede/Tabs/RestorableTabSet.swift
       # What a saved tab set restores to (#1224).
@@ -948,6 +956,11 @@ targets:
       - path: Sources/Ganymede/Terminal/TerminalTarget.swift
       - path: Sources/Ganymede/PanelController.swift
       - path: Sources/Ganymede/InspectorController.swift
+      # The inspector, which follows the interface's text size (#1451), and
+      # what it takes from other files.
+      - path: Sources/Ganymede/Inspector.swift
+      - path: Sources/Ganymede/FillButton.swift
+      - path: Sources/Ganymede/Pasteboard.swift
       - path: Sources/Ganymede/AgentInspector.swift
       - path: Sources/Ganymede/AgentMarkdown.swift
       # The agent panel's text size (#1445).

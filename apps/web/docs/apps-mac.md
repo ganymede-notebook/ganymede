@@ -499,8 +499,10 @@ machine, the apps open their window). The apps and the browser use the same
 editor. It highlights by the file's name as cells do, HTML and CSS included,
 with line numbers, folding, find and replace (⌘F or Ctrl+F, next and
 previous with ⌘G and ⇧⌘G), undo, several cursors, paired brackets and quotes,
-and indentation read from the file. Tab indents; Escape then Tab leaves the
-editor. Long lines wrap when the cells' **Wrap Code** switch is on.
+and indentation read from the file. Tab indents, or expands an
+[Emmet abbreviation](apps-code.md#emmet-abbreviations) in HTML, CSS and JSX;
+Escape then Tab leaves the editor. Markdown and
+plain text always wrap; code follows the cells' **Wrap Code** switch.
 **Save** (or ⌘S, Ctrl+S) writes the file with the line endings and byte order
 mark it had. A file that changes on disk reloads, or, with unsaved edits,
 asks which version to keep.
@@ -516,7 +518,9 @@ The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file
 and switching server ask first: **Save**, **Don't Save** or **Cancel**. A
 save that fails keeps the file open and says why. Closing the page asks too.
-Markdown and plain text always wrap; code follows Wrap Code.
+With language servers on the Ganymede server, the editor also shows problems,
+completes, explains and formats
+([language servers in text files](apps-code.md#language-servers-in-text-files)).
 Duplicating the file, and renaming it to `.ipynb`, save it first. A file over 10 MB or one that isn't UTF-8 text
 says so and isn't opened, and a file the server won't let you write opens
 read-only. Files over a million characters open without highlighting.
@@ -687,26 +691,44 @@ Code in the panel (code blocks, inline code, language labels, and what tool,
 approval and edit cards show) is in the code font, with its style and
 ligatures. Its size follows the agent text, not the code font's size.
 
-### Sidebar text
+### Sidebar, inspector and tab text
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
 > the latest release.
 
-Sidebar, also in Settings > Appearance, sets the size of the text and symbols
-in the window's sidebar, from 8 to 32 points of body text (13 is standard).
-Open windows change at once. Rows, section headers, the name at the top, the
-folder line at the foot, the place menu and the Find and Filter fields follow
-it. The tab strip's symbols and name stop growing at 15 points, the system
-draws folder arrows and the Contents checkbox at their own size, and a name
-that doesn't fit its row is cut short. In the Running tab, a kernel's name and
-memory show only where there is room for them. The notice about a missing start
-folder stops growing at 18 points. A size also picks the sidebar's
-row size (small below 12 points, large from 15). Use Default Size goes back to
-the sidebar's own fonts, and Sidebar icon size in System Settings > Appearance
-applies again, as it does while no size is set. The agent panel keeps its own
-size, and the inspectors don't follow this one. ⌘+, ⌘− and ⌘0 change the code
-font only. iPad and iPhone have no such setting.
+Sidebar, Inspector and Tabs, also in Settings > Appearance, sets the size of the
+text and symbols in the window's sidebar, Variables inspector and tab strip,
+from 8 to 32 points of body text (13 is standard). Open windows change at once.
+In the sidebar, rows, section headers, the name at the top, the folder line at
+the foot, the place menu and the Find and Filter fields follow it. The sidebar's
+row of navigator buttons stops growing at 15 points, the system draws folder
+arrows and the Contents checkbox at their own size, and a name that doesn't fit
+its row is cut short. In the Running tab, a kernel's name and memory show only
+where there is room for them. The notice about a missing start folder stops
+growing at 18 points. A size also picks the sidebar's row size (small below 12
+points, large from 15).
+
+In the inspector, the filter, sort and expand controls, the rows, the pinned
+watches, the expression bar and its result, the breadcrumbs and the pagers
+follow it, and so does the column of icons a filled area folds into. What a
+narrow row has no room for wraps to the next line, and names and values that
+don't fit are still cut short. Rows indent no further than at 18 points, and
+less where a narrow inspector would leave a name no room. While a size is set, a
+row's Focus and Open in Modal buttons show over its end under the pointer. The
+system draws the titles of the inspector's tab picker at its own size.
+
+In the tab strip, tabs, their marks, the + button, a connected machine's page
+header and the preview of a dragged tab follow the size. Tabs get wider and
+taller with it, titles that don't fit are cut short, and the strip scrolls when
+its tabs don't fit. Where the window is too narrow for the selected tab at the
+chosen size, the strip stops growing at the size that fits.
+
+Use Default Size goes back to the standard sizes, and Sidebar icon size in
+System Settings > Appearance applies again, as it does while no size is set. The
+Agent tab keeps its own size. The icons in a row over or under the terminal
+panel don't follow this one. ⌘+, ⌘− and ⌘0 change the code font only. iPad and
+iPhone have no such setting.
 
 Ganymede > Agent Settings… (⌥⌘,) and Kernel > Manage Remotes… open those
 Settings tabs, as do the command palette's Settings… and Connect to a

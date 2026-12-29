@@ -873,6 +873,8 @@ describe('App', () => {
       goToCell,
       goToDefinition,
       renameSymbol,
+      expandAbbreviation: vi.fn(async () => true),
+      wrapWithAbbreviation: vi.fn(async () => true),
       outline: [{ level: 1, text: 'Io', cell: 2, ran: true }],
       activeCell: 2,
       cellCount: 14,
@@ -995,6 +997,11 @@ describe('App', () => {
     expect(await run('review-recovery')).toBe(true);
     expect(mocks.controller.reviewRecovery).toHaveBeenCalledTimes(1);
     expect(await run('rename-symbol', 'refused')).toBe(false);
+    // Emmet at the active cell's cursor (#1526).
+    expect(await run('expand-abbreviation')).toBe(true);
+    expect(mocks.controller.expandAbbreviation).toHaveBeenCalledOnce();
+    expect(await run('wrap-with-abbreviation', 'ul>li*')).toBe(true);
+    expect(mocks.controller.wrapWithAbbreviation).toHaveBeenLastCalledWith('ul>li*');
     expect(await run('run-all')).toBe(true);
     expect(runAll).toHaveBeenCalled();
     expect(await run('clear-outputs')).toBe(true);
@@ -2178,7 +2185,15 @@ describe('App', () => {
     });
     await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: true }));
     act(() => setWrapCodeEnabled(false));
-    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: false }));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: false, emmetTab: true }));
+    await act(async () => {
+      await window.ganymede!.command('toggle-emmet-tab');
+    });
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: false }));
+    // Switched back in another window.
+    localStorage.clear();
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: true }));
     resetWrapCodeForTests();
     vi.unstubAllGlobals();
   });
@@ -2286,6 +2301,16 @@ describe('App', () => {
     expect(localStorage.getItem('ganymede-ui:wrap-code')).toBe('on');
     expect(await window.ganymede!.command('toggle-wrap-code')).toBe(true);
     expect(localStorage.getItem('ganymede-ui:wrap-code')).toBeNull();
+  });
+
+  it('turns Emmet’s Tab off and on from the app (#1526)', async () => {
+    localStorage.removeItem('ganymede-ui:emmet-tab');
+    render(<App />);
+    await waitFor(() => expect(window.ganymede).toBeDefined());
+    expect(await window.ganymede!.command('toggle-emmet-tab')).toBe(true);
+    expect(localStorage.getItem('ganymede-ui:emmet-tab')).toBe('off');
+    expect(await window.ganymede!.command('toggle-emmet-tab')).toBe(true);
+    expect(localStorage.getItem('ganymede-ui:emmet-tab')).toBeNull();
   });
 
   it('reads the variables for the app’s inspector and expands them for it (#249)', async () => {
@@ -2991,7 +3016,9 @@ describe('App', () => {
 
     // Browser Agent panel renders lazily too, and Jump to cell clamps append index === cellCount.
     expect(await run('toggle-agent')).toBe(true);
-    expect(await screen.findByRole('log', { name: 'Agent transcript' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('log', { name: 'Agent transcript' }, { timeout: 10_000 }),
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Jump to cell' }));
     expect(goToCell).toHaveBeenCalledWith(1);
 
@@ -3011,7 +3038,7 @@ describe('App', () => {
     expect(mocks.createAgentSession).toHaveBeenCalledTimes(1);
     expect(originalStorageKey).toContain('Users/me/project/Io.ipynb');
     vi.unstubAllGlobals();
-  });
+  }, 20_000);
 
   it('gives the agent no publish hook on the in-app backend, and refuses run all with no pane hook (#1150)', async () => {
     saveAgentSettings({ ...DEFAULT_SETTINGS, enabled: true });
@@ -3733,7 +3760,10 @@ describe('App', () => {
     const remote = render(<App />);
     // It opens in the page's editor instead (#1488).
     await userEvent.click(await screen.findByText('notes.md'));
-    await waitFor(() => expect(document.querySelector('.text-pane')).not.toBeNull());
+    // The pane's chunk may load here first.
+    await waitFor(() => expect(document.querySelector('.text-pane')).not.toBeNull(), {
+      timeout: 10_000,
+    });
     expect(opened).toEqual([{ path: 'notes.md' }]);
     // Nor do the app's renames and deletes move its Recents (#240).
     const gone = JSON.stringify({ from: 'notes.md', to: null });
@@ -3767,7 +3797,7 @@ describe('App', () => {
       }),
     );
     vi.unstubAllGlobals();
-  });
+  }, 20_000);
 
   it('opens CSV, TSV, JSON and Parquet files in the data view, in a browser too (#671)', async () => {
     localStorage.setItem('ganymede-ui:backend', JSON.stringify({ kind: 'ganymede', url: '' }));
@@ -7719,6 +7749,17 @@ describe('API Reference in the browser (#1178)', () => {
     expect(frames()).toHaveLength(1);
     expect(document.querySelector('.content')).toHaveClass('reference-open');
     resetAppKeyboardForTests();
+  });
+
+  it('keeps the reference as the app turns Emmet’s Tab off (#1526)', async () => {
+    await start({ kernelName: 'cdp' });
+    await window.ganymede!.command('show-reference');
+    await waitFor(() => expect(enabled()).toBe(true));
+    await act(async () => {
+      expect(await window.ganymede!.command('toggle-emmet-tab')).toBe(true);
+    });
+    expect(frames()).toHaveLength(1);
+    localStorage.removeItem('ganymede-ui:emmet-tab');
   });
 
   it('keeps the reference when the notebook refuses the cell', async () => {

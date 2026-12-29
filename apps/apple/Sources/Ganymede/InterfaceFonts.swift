@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The interface's text size (#1451, `CodeFontSetting.interfaceSize`): the
 /// size of body text, which every other text and symbol scales with. The Mac
-/// window's sidebar follows it. Unset, views keep the system's own fonts.
+/// window's sidebar, Variables inspector and tab strip follow it. Unset, views
+/// keep their own fonts.
 struct InterfaceFonts: Equatable {
     /// Points for body text; nil keeps the system's own fonts.
     var size: Double?
@@ -45,6 +46,23 @@ struct InterfaceFonts: Equatable {
     /// room to grow further.
     func capped(at points: Double) -> InterfaceFonts {
         InterfaceFonts(size: size.map { min($0, points) })
+    }
+
+    /// A control size for this text, as `AgentFonts` steps it.
+    func controlSize(_ base: ControlSize) -> ControlSize {
+        AgentFonts.controlSize(base, scale: scale)
+    }
+
+    /// How far a variable's row is indented for each level. It stops growing
+    /// at 18 points: deep rows have no room for more.
+    var depthIndent: CGFloat { capped(at: 18).length(12) }
+
+    /// A row of views: an `HStack`, or while a size is set one that wraps what
+    /// doesn't fit. One `AnyLayout` for both, so its views keep their state.
+    func rowLayout(spacing: CGFloat) -> AnyLayout {
+        size == nil
+            ? AnyLayout(HStackLayout(spacing: spacing))
+            : AnyLayout(InterfaceWrapLayout(spacing: spacing))
     }
 
     /// The sidebar rows' size for this text, which sets their height and
@@ -190,7 +208,124 @@ struct InterfaceTitleRow<Trailing: View>: View {
     }
 }
 
+/// One view indented by `indent`, or by less where that would leave it under
+/// `room` points of the width.
+struct InterfaceIndentLayout: Layout {
+    var indent: CGFloat
+    var room: CGFloat
+
+    private func inset(_ width: CGFloat?) -> CGFloat {
+        guard let width else { return indent }
+        return min(indent, max(0, width - room))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let inset = self.inset(proposal.width)
+        let size = subviews.first?.sizeThatFits(
+            ProposedViewSize(width: proposal.width.map { max(0, $0 - inset) }, height: proposal.height)
+        ) ?? .zero
+        return CGSize(width: size.width + inset, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let inset = self.inset(bounds.width)
+        subviews.first?.place(
+            at: CGPoint(x: bounds.minX + inset, y: bounds.minY),
+            proposal: ProposedViewSize(width: max(0, bounds.width - inset), height: bounds.height)
+        )
+    }
+}
+
+/// Views in a row, starting another for what doesn't fit the width, each
+/// centered in its row. One marked `interfaceFills` also takes the room its
+/// row has left.
+struct InterfaceWrapLayout: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat = 4
+
+    struct Fill {
+        /// The width it needs in a row; nil for the width of its content.
+        var minimum: CGFloat?
+    }
+
+    struct FillKey: LayoutValueKey {
+        static let defaultValue: Fill? = nil
+    }
+
+    private struct Row {
+        var items: [(index: Int, width: CGFloat)] = []
+        var width: CGFloat = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let available = proposal.width ?? .infinity
+        let rows = self.rows(of: subviews, width: available)
+        let fills = subviews.contains { $0[FillKey.self] != nil }
+        let width = fills && available.isFinite ? available : rows.map(\.width).max() ?? 0
+        let heights = rows.map { height(of: $0, in: subviews) }
+        let gaps = lineSpacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: width, height: heights.reduce(0, +) + gaps)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(of: subviews, width: bounds.width) {
+            let height = self.height(of: row, in: subviews)
+            var x = bounds.minX
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: y + height / 2),
+                    anchor: .leading,
+                    proposal: ProposedViewSize(width: item.width, height: nil)
+                )
+                x += item.width + spacing
+            }
+            y += height + lineSpacing
+        }
+    }
+
+    /// The rows for `width`, with what is left of each shared by those that
+    /// fill. A view wider than the whole row gets the row's width.
+    private func rows(of subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for index in subviews.indices {
+            let wanted = subviews[index][FillKey.self]?.minimum ?? subviews[index].sizeThatFits(.unspecified).width
+            let needed = min(wanted, width)
+            if !row.items.isEmpty, row.width + spacing + needed > width {
+                rows.append(row)
+                row = Row()
+            }
+            row.width += (row.items.isEmpty ? 0 : spacing) + needed
+            row.items.append((index, needed))
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        guard width.isFinite else { return rows }
+        return rows.map { row in
+            var row = row
+            let filling = row.items.indices.filter { subviews[row.items[$0].index][FillKey.self] != nil }
+            let spare = max(0, width - row.width)
+            for position in filling {
+                row.items[position].width += spare / CGFloat(filling.count)
+            }
+            return row
+        }
+    }
+
+    private func height(of row: Row, in subviews: Subviews) -> CGFloat {
+        row.items.map { item in
+            subviews[item.index].sizeThatFits(ProposedViewSize(width: item.width, height: nil)).height
+        }.max() ?? 0
+    }
+}
+
 extension View {
+    /// Takes the room left in its row of an `InterfaceWrapLayout`, needing
+    /// `minimum` points of it, or its content's width. Nothing elsewhere.
+    func interfaceFills(minimum: CGFloat? = nil) -> some View {
+        layoutValue(key: InterfaceWrapLayout.FillKey.self, value: InterfaceWrapLayout.Fill(minimum: minimum))
+    }
+
     /// The interface's font for `style`. Nothing while no size is set: the
     /// view keeps the font it inherits.
     func interfaceText(_ style: Font.TextStyle = .body, weight: Font.Weight? = nil) -> some View {

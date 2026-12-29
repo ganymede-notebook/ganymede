@@ -14,6 +14,7 @@ import {
 } from '@jupyterlab/codemirror';
 import { highlightTree } from '@lezer/highlight';
 import { MAX_HIGHLIGHTED_CODE_LENGTH } from './highlight-limits';
+import { withEmbeddedLanguages } from './sql-languages';
 
 export { MAX_HIGHLIGHTED_CODE_LENGTH };
 
@@ -28,7 +29,8 @@ let cachedLanguages: EditorLanguageRegistry | undefined;
 export function notebookLanguageRegistry(): EditorLanguageRegistry {
   if (!cachedLanguages) {
     const languages = new EditorLanguageRegistry();
-    for (const lang of EditorLanguageRegistry.getDefaultLanguages()) {
+    // With the same embedded SQL, HTML and CSS as cells.
+    for (const lang of withEmbeddedLanguages(EditorLanguageRegistry.getDefaultLanguages())) {
       languages.addLanguage(lang);
     }
     cachedLanguages = languages;

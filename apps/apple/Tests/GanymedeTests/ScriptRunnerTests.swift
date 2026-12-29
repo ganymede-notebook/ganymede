@@ -348,6 +348,25 @@ final class ScriptRunnerTests: XCTestCase {
         XCTAssertEqual(tracker.bytesProduced, 0, "Oversized Content-Length must abort before reading any body bytes")
     }
 
+    /// A stall longer than all the ticks together doesn't use them up (#1524).
+    func testAStallCostsAWaitOneTick() async throws {
+        let queue = DispatchQueue(label: "ScriptRunnerTests.stall")
+        let answered = AtomicCounter()
+        let expired = AtomicCounter()
+        queue.suspend()
+        countTicks(3, on: queue, while: { answered.value == 0 }, then: { expired.increment() })
+        try await Task.sleep(for: .milliseconds(500)) // allow-sleep: the stall itself
+        queue.resume()
+        // The callback the stall held up, due before a second tick.
+        await withCheckedContinuation { done in
+            queue.asyncAfter(deadline: .now() + .milliseconds(20)) {
+                answered.increment()
+                done.resume()
+            }
+        }
+        XCTAssertEqual(expired.value, 0)
+    }
+
     func testFetchAllowsBodyless1xxHEAD204And304WithOversizedContentLength() async throws {
         let oversized = DeviceBridge.maxBinaryBytes + 1024
         let headID = UUID().uuidString
@@ -686,6 +705,31 @@ private final class AtomicCounter: @unchecked Sendable {
     }
 }
 
+/// How many ticks a stream test waits for cancellation before it gives up:
+/// 10 s of running time. The fetch's own request timeout, 20 s, also ends a
+/// stream, and a stall doesn't stretch it, so this stays well below.
+private let fallbackTicks = 100
+
+/// Calls `expired` after `ticks` ticks of 100 ms on `queue`, unless a tick
+/// finds `isWaiting` false, which ends the chain. Each tick schedules the next,
+/// so a stall of the process costs one tick rather than its whole length, and
+/// callbacks that the stall delayed still get to run (#1524).
+private func countTicks(
+    _ ticks: Int,
+    on queue: DispatchQueue,
+    while isWaiting: @escaping @Sendable () -> Bool,
+    then expired: @escaping @Sendable () -> Void
+) {
+    queue.asyncAfter(deadline: .now() + .milliseconds(100)) {
+        guard isWaiting() else { return }
+        if ticks > 1 {
+            countTicks(ticks - 1, on: queue, while: isWaiting, then: expired)
+        } else {
+            expired()
+        }
+    }
+}
+
 private final class CountingStreamTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var _bytesProduced = 0
@@ -730,8 +774,8 @@ private final class CountingStreamTracker: @unchecked Sendable {
     }
 
     /// Waits for CFNetwork's asynchronous `URLProtocol.stopLoading()` callback
-    /// up to `timeout`, returning `true` once observed.
-    func waitUntilStopped(timeout: Duration = .seconds(5)) async -> Bool {
+    /// for up to `ticks` ticks (see `countTicks`), returning `true` once observed.
+    func waitUntilStopped(ticks: Int = fallbackTicks) async -> Bool {
         if stopLoadingCalled { return true }
         return await withCheckedContinuation { continuation in
             let id = UUID()
@@ -747,11 +791,18 @@ private final class CountingStreamTracker: @unchecked Sendable {
                 continuation.resume(returning: true)
                 return
             }
-            Task.detached { [weak self] in
-                try? await Task.sleep(for: timeout)
+            countTicks(ticks, on: .global()) { [weak self] in
+                self?.isStopWaiterPending(id) ?? false
+            } then: { [weak self] in
                 self?.expireStopWaiter(id)
             }
         }
+    }
+
+    private func isStopWaiterPending(_ id: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopWaiters[id] != nil
     }
 
     private func expireStopWaiter(_ id: UUID) {
@@ -767,9 +818,11 @@ private final class CountingStreamTracker: @unchecked Sendable {
 ///
 /// Chunk `0` waits until `onResponseAllowed` (or `stopLoading()`), and chunk
 /// `i + 1` waits until `onBytesAccepted` reaches the cumulative bytes already
-/// emitted (or `stopLoading()`). A generous `fallbackTimeout` drains the
-/// stream if production code stops cancelling so broken guards fail cleanly
-/// instead of hanging (#1037).
+/// emitted (or `stopLoading()`). If production code stops cancelling, a wait
+/// gives up after `fallbackTicks` ticks and the stream drains, so broken guards
+/// fail cleanly instead of hanging (#1037). The ticks count time in which the
+/// process ran: a wall-clock timeout came due during a simulator stall and
+/// fired before the delegate's late callback (#1524).
 private final class CountingStreamGate: @unchecked Sendable {
     private let lock = NSLock()
     private var responseAllowed = false
@@ -779,12 +832,6 @@ private final class CountingStreamGate: @unchecked Sendable {
     private var waiterToken = 0
     private var pendingRequiredBytes = 0
     private var pendingResume: (() -> Void)?
-    private var pendingTimeout: DispatchWorkItem?
-    private let fallbackTimeout: TimeInterval
-
-    init(fallbackTimeout: TimeInterval = 5.0) {
-        self.fallbackTimeout = fallbackTimeout
-    }
 
     var fellBackToTimeout: Bool {
         lock.lock()
@@ -829,13 +876,18 @@ private final class CountingStreamGate: @unchecked Sendable {
         let token = waiterToken
         pendingRequiredBytes = bytesEmitted
         pendingResume = { queue.async(execute: action) }
-        let timeoutWork = DispatchWorkItem { [weak self] in
+        lock.unlock()
+        countTicks(fallbackTicks, on: queue) { [weak self] in
+            self?.isPending(token: token) ?? false
+        } then: { [weak self] in
             self?.fireFallbackTimeout(token: token)
         }
-        pendingTimeout = timeoutWork
-        let delay = fallbackTimeout
-        lock.unlock()
-        queue.asyncAfter(deadline: .now() + delay, execute: timeoutWork)
+    }
+
+    private func isPending(token: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return waiterToken == token && pendingResume != nil
     }
 
     private func isReadyLocked(for requiredBytes: Int) -> Bool {
@@ -850,10 +902,7 @@ private final class CountingStreamGate: @unchecked Sendable {
             return nil
         }
         pendingResume = nil
-        let timeout = pendingTimeout
-        pendingTimeout = nil
         lock.unlock()
-        timeout?.cancel()
         return resume
     }
 
@@ -865,7 +914,6 @@ private final class CountingStreamGate: @unchecked Sendable {
         }
         releasedByFallback = true
         pendingResume = nil
-        pendingTimeout = nil
         lock.unlock()
         resume()
     }
