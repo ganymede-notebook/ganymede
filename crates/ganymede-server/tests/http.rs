@@ -9289,6 +9289,241 @@ async fn mcp_scratch_timeout_while_queued_interrupts_nothing() {
     );
 }
 
+/// The text of a failed tool call.
+fn mcp_error(v: &Value) -> String {
+    assert!(mcp_failed(v), "{v}");
+    v["error"]["message"]
+        .as_str()
+        .or_else(|| v["result"]["content"][0]["text"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// An app on `dir` with `n.ipynb` open, its state, and a session on it.
+async fn mcp_opened(dir: &std::path::Path) -> (AppState, axum::Router, String) {
+    let st = state(dir);
+    let app = mcp_app_on(st.clone(), dir);
+    let sid = mcp_connect(&app, "agent").await;
+    mcp_text(&mcp_tool(&app, &sid, "notebook_open", json!({"path": "n.ipynb"})).await);
+    (st, app, sid)
+}
+
+/// What `notebook_read` shows, without the mark, which differs by read.
+async fn mcp_cells(app: &axum::Router, sid: &str) -> String {
+    let read = mcp_text(&mcp_tool(app, sid, "notebook_read", json!({})).await);
+    read.rsplit_once("@@read ").unwrap().0.to_string()
+}
+
+/// The notebook on disk once its first cell has an execution count.
+async fn mcp_saved_run(file: &std::path::Path) -> Value {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Ok(s) = std::fs::read_to_string(file) {
+                let nb: Value = serde_json::from_str(&s).unwrap();
+                if nb["cells"]
+                    .as_array()
+                    .and_then(|c| c.last())
+                    .is_some_and(|c| c["execution_count"].is_number())
+                {
+                    return nb;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the cell's run was saved")
+}
+
+/// `kernel_inspect` gives the kernel's documentation without ANSI codes,
+/// and changes neither the notebook nor the execution count.
+#[tokio::test]
+async fn mcp_kernel_inspect_returns_the_kernels_documentation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, app, sid) = mcp_opened(dir.path()).await;
+    mcp_text(&mcp_tool(&app, &sid, "cell_run", json!({"source": "first"})).await);
+    let file = dir.path().join("n.ipynb");
+    mcp_saved_run(&file).await;
+    let on_disk = std::fs::read_to_string(&file).unwrap();
+    let cells = mcp_cells(&app, &sid).await;
+
+    let out = mcp_text(&mcp_tool(&app, &sid, "kernel_inspect", json!({"name": " echo\n"})).await);
+    assert_eq!(
+        out,
+        "@@inspect {\"name\":\"echo\",\"mime\":\"text/plain\"}\n\
+         Signature: echo(text)\ncursor_pos 4\n"
+    );
+    assert_eq!(mcp_cells(&app, &sid).await, cells);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
+    mcp_text(&mcp_tool(&app, &sid, "cell_run", json!({"source": "second"})).await);
+    let read = mcp_cells(&app, &sid).await;
+    assert!(read.contains("\"execution_count\":2"), "{read}");
+}
+
+/// The cursor is at the name's end in code points, not bytes.
+#[tokio::test]
+async fn mcp_kernel_inspect_counts_the_cursor_in_code_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, app, sid) = mcp_opened(dir.path()).await;
+    let out = mcp_text(&mcp_tool(&app, &sid, "kernel_inspect", json!({"name": "écho"})).await);
+    assert!(out.contains("cursor_pos 4\n"), "{out}");
+}
+
+#[tokio::test]
+async fn mcp_kernel_inspect_puts_long_documentation_in_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, app, sid) = mcp_opened(dir.path()).await;
+    let out = mcp_text(&mcp_tool(&app, &sid, "kernel_inspect", json!({"name": "long"})).await);
+    assert!(out.contains("the rest is in the file]"), "{out}");
+    let head: Value = serde_json::from_str(
+        out.lines()
+            .next()
+            .unwrap()
+            .strip_prefix("@@inspect ")
+            .unwrap(),
+    )
+    .unwrap();
+    let file = std::fs::read_to_string(head["path"].as_str().unwrap()).unwrap();
+    assert_eq!(file, "documentation\n".repeat(1000));
+}
+
+#[tokio::test]
+async fn mcp_kernel_inspect_starts_a_kernel_when_none_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("n.ipynb"),
+        json!({"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}).to_string(),
+    )
+    .unwrap();
+    let st = state(dir.path());
+    let app = mcp_app_on(st.clone(), dir.path());
+    let sid = mcp_connect(&app, "agent").await;
+    assert!(st.sessions.list().is_empty());
+    let out = mcp_text(
+        &mcp_tool(
+            &app,
+            &sid,
+            "kernel_inspect",
+            json!({"name": "echo", "path": "n.ipynb"}),
+        )
+        .await,
+    );
+    assert!(out.contains("Signature: echo(text)"), "{out}");
+    assert_eq!(st.sessions.list().len(), 1);
+}
+
+#[tokio::test]
+async fn mcp_kernel_inspect_fails_on_what_the_kernel_cannot_describe() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, app, sid) = mcp_opened(dir.path()).await;
+    let inspect = |name: &'static str| {
+        let (app, sid) = (&app, &sid);
+        async move { mcp_error(&mcp_tool(app, sid, "kernel_inspect", json!({"name": name})).await) }
+    };
+    let unknown = inspect("nothing.here").await;
+    assert!(
+        unknown.contains("nothing by the name nothing.here"),
+        "{unknown}"
+    );
+    assert!(unknown.contains("imported"), "{unknown}");
+    let failed = inspect("bad").await;
+    assert!(failed.contains("TypeError: cannot look up"), "{failed}");
+    assert!(!failed.contains('\u{1b}'), "{failed:?}");
+    let died = inspect("die").await;
+    assert!(died.contains("kernel died"), "{died}");
+}
+
+/// An empty name is refused before a kernel starts.
+#[tokio::test]
+async fn mcp_kernel_inspect_refuses_an_empty_name_without_a_kernel() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(dir.path());
+    let app = mcp_app_on(st.clone(), dir.path());
+    let sid = mcp_connect(&app, "agent").await;
+    let v = mcp_tool(
+        &app,
+        &sid,
+        "kernel_inspect",
+        json!({"name": " \n ", "path": "n.ipynb"}),
+    )
+    .await;
+    assert!(mcp_error(&v).contains("name is empty"), "{v}");
+    assert!(st.sessions.list().is_empty());
+}
+
+/// A kernel may run code to look a name up, so the modes that run nothing
+/// refuse, and start no kernel.
+#[tokio::test]
+async fn mcp_kernel_inspect_is_refused_without_execution() {
+    for (read_only, no_execute) in [(true, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("n.ipynb"),
+            json!({"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}).to_string(),
+        )
+        .unwrap();
+        let mut st = state(dir.path());
+        st.mcp = Some(Arc::new(ganymede_server::mcp::McpState::new(
+            ganymede_server::mcp::McpOptions {
+                read_only,
+                no_execute,
+                ..Default::default()
+            },
+        )));
+        let app = build_router(st.clone());
+        let sid = mcp_connect(&app, "agent").await;
+        let v = mcp_tool(
+            &app,
+            &sid,
+            "kernel_inspect",
+            json!({"name": "echo", "path": "n.ipynb"}),
+        )
+        .await;
+        assert!(mcp_error(&v).contains("execution is turned off"), "{v}");
+        assert!(st.sessions.list().is_empty());
+    }
+}
+
+/// A kernel busy with a cell doesn't answer in time: the call fails, and
+/// the cell runs on, not interrupted.
+#[tokio::test]
+async fn mcp_kernel_inspect_times_out_without_interrupting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = state(dir.path());
+    st.mcp = Some(Arc::new(
+        ganymede_server::mcp::McpState::new(ganymede_server::mcp::McpOptions {
+            outputs_dir: Some(dir.path().join("spill")),
+            ..Default::default()
+        })
+        .with_inspect_timeout(Duration::from_secs(1)),
+    ));
+    let app = build_router(st);
+    let sid = mcp_connect(&app, "agent").await;
+    mcp_text(&mcp_tool(&app, &sid, "notebook_open", json!({"path": "n.ipynb"})).await);
+    let out = mcp_text(
+        &mcp_tool(
+            &app,
+            &sid,
+            "cell_run",
+            json!({"source": "sleep 4000", "timeout": 1}),
+        )
+        .await,
+    );
+    assert!(out.contains("still running"), "{out}");
+
+    let v = mcp_tool(&app, &sid, "kernel_inspect", json!({"name": "echo"})).await;
+    let failed = mcp_error(&v);
+    assert!(failed.contains("hasn't answered in 1 seconds"), "{failed}");
+    assert!(failed.contains("running cell"), "{failed}");
+    assert!(failed.contains("Try again"), "{failed}");
+
+    let nb = mcp_saved_run(&dir.path().join("n.ipynb")).await;
+    let outputs = nb["cells"].as_array().unwrap().last().unwrap()["outputs"].to_string();
+    assert!(!outputs.contains("KeyboardInterrupt"), "{outputs}");
+    let out = mcp_text(&mcp_tool(&app, &sid, "kernel_inspect", json!({"name": "echo"})).await);
+    assert!(out.contains("Signature: echo(text)"), "{out}");
+}
+
 /// nbformat 4.4 notebooks keep no cell ids on disk, but the tools address
 /// cells by the ids the document gives them.
 #[tokio::test]

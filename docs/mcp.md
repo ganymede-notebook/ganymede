@@ -342,6 +342,7 @@ isn't reported to the agent as someone else's edit.
 | `cell_clear_outputs` | Clear a code cell's outputs and keep them out of the notebook when it runs again; `keep: true` undoes it (see [Outputs](#outputs)). |
 | `cell_delete`, `cell_move` | Delete a cell, or move it after another. |
 | `kernel_control` | Interrupt, restart, or shut down the kernel. |
+| `kernel_inspect` | What a name is and its documentation, from the notebook's kernel (see [Looking up a name](#looking-up-a-name)). |
 | `notebook_run_all` | Restart the kernel and run every code cell in order. A run that restarted, finished and ran every cell with no error stamps the notebook as run from a clean kernel (see [Run from a clean kernel](rooms.md#run-from-a-clean-kernel)). |
 | `kernelspecs_list`, `notebooks_list` | The kernels available, and the notebooks in a directory. |
 | `cell_snapshot` | Cells as Markdown to show a person: code, images saved as files, tables, text (see [Snapshots](#snapshots)). |
@@ -372,6 +373,29 @@ Cells run through the server, as the
 [execute endpoint](rooms.md#running-cells-into-a-room) runs
 them: outputs go into the document as they arrive, and a person watching
 the notebook sees them live.
+
+### Looking up a name
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+`kernel_inspect` asks the notebook's kernel what a name is, with the
+Jupyter protocol's `inspect_request`, so the answer matches the installed
+version. cdp-kernel answers with the declared signature and the doc
+comment (description, parameters, examples), ipykernel with the
+docstring. A library's names are known once a cell has imported it.
+
+```sh
+ganymede mcp call kernel_inspect '{"name": "ganymede.table", "path": "journal/flake.ipynb"}'
+```
+
+It runs no cell and leaves the notebook and its execution count as they
+are. It starts the notebook's kernel when none is running, and a kernel
+may run code to look up a dotted name (a Python property), so
+`--read-only` and `--no-execute` refuse it. Kernels answer in turn: while
+a cell runs, the call fails after 30 seconds without interrupting the
+cell.
 
 ### The app link
 
