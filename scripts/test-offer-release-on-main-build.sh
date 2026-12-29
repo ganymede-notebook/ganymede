@@ -12,7 +12,7 @@ mkdir "$work/bin"
 
 # RELEASE and MAIN are the build numbers the two feeds offer ("none" for a
 # feed without one); ASSETS is the tag and assets main-build lists, empty
-# when it doesn't exist; DOWNLOAD_FAILS names a tag whose download fails. An
+# when it doesn't exist (needs jq); DOWNLOAD_FAILS names a tag whose download fails. An
 # upload over a listed feed needs --clobber, as with the real gh, which
 # deletes the old asset first: with UPLOAD_FAILS=1 the feed is then gone.
 cat > "$work/bin/gh" <<'STUB'
@@ -23,10 +23,17 @@ feed() {
   if [[ $1 == none ]]; then echo "<rss/>"; else echo "      <sparkle:version>$1</sparkle:version>"; fi > "$2/appcast.xml"
 }
 case "$*" in
-  "api repos/o/r/releases"*) printf '%b' "$ASSETS" ;;
+  "api repos/o/r/releases --paginate --jq "*)
+    # The script's own filter, on main-build (when it exists) and a release.
+    printf '%b' "$ASSETS" | jq -Rn '[inputs] |
+      [{tag_name: "v1.2.3", assets: [{name: "appcast.xml"}]}] +
+      if length == 0 then [] else [{tag_name: .[0], assets: [.[1:][] | {name: .}]}] end' |
+      jq -r "${!#}" ;;
   "release download $DOWNLOAD_FAILS "*) echo "download failed"; exit 1 ;;
   "release download v1.2.3 "*) feed "$RELEASE" "${!#}" ;;
-  "release download main-build "*) feed "$MAIN" "${!#}" ;;
+  "release download main-build "*)
+    [[ $ASSETS == *appcast.xml* ]] || { echo "no assets match the file pattern"; exit 1; }
+    feed "$MAIN" "${!#}" ;;
   "release upload main-build "*)
     if [[ $ASSETS == *appcast.xml* && " $* " != *" --clobber "* ]]; then
       echo "asset under the same name already exists: [appcast.xml]"
