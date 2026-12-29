@@ -121,6 +121,53 @@ describe('preparing', () => {
     await refused(made, ['a.py', 'b.py'], /^b\.py isn’t as the language server read it/);
   });
 
+  // The server read `server`, another editor's unsaved text; the disk has `plume()`.
+  it('takes unsaved edits elsewhere that leave the renamed places where they are', async () => {
+    const made = disk({ 'a.py': 'plume()\n' });
+    const server = 'plume()\nx = 1\n';
+    const out = await prepareRename(made.backend, {
+      files: files('a.py'),
+      oldName: server.slice(0, 5),
+    });
+    expect(out[0]!.text).toBe('spew()\n');
+  });
+
+  it('refuses unsaved edits elsewhere that move a renamed place', async () => {
+    // The server, having read `# new\nplume()`, names the second line.
+    const made = disk({ 'a.py': 'plume()\n' });
+    await expect(
+      prepareRename(made.backend, {
+        files: [{ path: 'a.py', edits: [at(1, 0)] }],
+        oldName: 'plume',
+      }),
+    ).rejects.toThrow(/^a\.py isn’t as the language server read it/);
+  });
+
+  it('gives up on a read nothing answers', async () => {
+    const made = disk({ 'a.py': 'plume' });
+    made.contents.get.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    const preparing = expect(
+      prepareRename(made.backend, { files: files('a.py'), oldName: 'plume' }),
+    ).rejects.toThrow('a.py couldn’t be read: The server didn’t answer the read.');
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    await preparing;
+  });
+
+  it('reads no further once a file is refused', async () => {
+    const paths = Array.from({ length: 12 }, (_, i) => `${String(i).padStart(2, '0')}.py`);
+    const made = disk(Object.fromEntries(paths.map(p => [p, p === '00.py' ? 'other' : 'plume'])));
+    const get = made.contents.get.getMockImplementation()!;
+    made.contents.get.mockImplementation(async (path, options) => {
+      // The first is refused while the others' reads are under way.
+      if (path !== '00.py') await new Promise(r => setTimeout(r, 5));
+      return get(path, options);
+    });
+    await refused(made, paths, /^00\.py/);
+    await new Promise(r => setTimeout(r, 40));
+    expect(new Set(made.contents.get.mock.calls.map(c => c[0])).size).toBe(4);
+  });
+
   it('refuses a read-only file', async () => {
     const made = disk({ 'a.py': 'plume' });
     made.chmod('a.py', false);
@@ -209,6 +256,15 @@ describe('writing', () => {
     expect(await applying).toMatchObject({ written: [], failed: { path: 'a.py', unsure: true } });
   });
 
+  it('knows a look nothing answered wrote nothing', async () => {
+    const made = await ready();
+    made.contents.get.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    const applying = writeFiles(made.backend, made.files, go);
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    expect((await applying).failed).toMatchObject({ path: 'a.py', unsure: false });
+  });
+
   it('writes nothing more once it is told to stop', async () => {
     const made = await ready();
     const stopped = () => (made.contents.save.mock.calls.length ? 'closed.' : undefined);
@@ -231,7 +287,19 @@ describe('what is said afterwards', () => {
       { written: ['a.py'], failed, left: ['d.py', 'e.py'] },
       'Renamed in a.py, but not in c.py, d.py and e.py. c.py: it changed on disk.',
     ],
-    [{ written: [], failed, left: [] }, 'Nothing was renamed: not in c.py: it changed on disk.'],
+    [{ written: [], failed, left: ['d.py'] }, 'Nothing was renamed: c.py changed on disk.'],
+    [
+      { written: [], failed: { path: 'c.py', why: 'No room' }, left: [] },
+      'Nothing was renamed: c.py: No room',
+    ],
+    [
+      {
+        written: [],
+        failed: { path: 'a.py', why: 'The server didn’t answer the save.', unsure: true },
+        left: ['d.py'],
+      },
+      'Nothing was renamed, but a.py may have changed: the server didn’t answer the save.',
+    ],
     [
       { written: ['a.py'], failed: { ...failed, unsure: true }, left: ['d.py'] },
       'Renamed in a.py, but not in d.py; c.py may have changed. c.py: it changed on disk.',
@@ -431,6 +499,20 @@ describe('the whole rename', () => {
     expect(s.host.written).not.toHaveBeenCalled();
   });
 
+  it('keeps the change, and says so, when the save of this file may have landed', async () => {
+    const s = await setUp();
+    s.contents.save.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    const renaming = renameAcross(s.host, s.plan());
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    expect(await renaming).toBe(false);
+    expect(s.revert).not.toHaveBeenCalled();
+    expect(s.contents.save).toHaveBeenCalledTimes(1);
+    expect(s.host.notify).toHaveBeenCalledWith(
+      'No other file was written. main.py may have changed on disk: the server didn’t answer the save. The change is still here, unsaved.',
+    );
+  });
+
   it.each([
     ['its editor is gone', (s: Awaited<ReturnType<typeof setUp>>) => s.leave()],
     ['it was moved', (s: Awaited<ReturnType<typeof setUp>>) => s.document.relocate('new.py')],
@@ -445,8 +527,7 @@ describe('the whole rename', () => {
     await renameAcross(s.host, s.plan());
     expect(s.contents.save).toHaveBeenCalledTimes(1);
     expect(s.read('lib.py')).toBe('plume = 1\n');
-    if (s.host.gone()) expect(s.host.notify).not.toHaveBeenCalled();
-    else expect(s.host.notify.mock.calls[0]![0]).toContain('not in lib.py');
+    expect(s.host.notify.mock.calls[0]![0]).toContain('not in lib.py');
   });
 
   it('says nothing to a pane that is gone', async () => {

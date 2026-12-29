@@ -64,7 +64,7 @@ import { NotebookDocument, type Position } from './notebook-document';
 import { findProject, hasProjects } from './project';
 import { codeMirrorSnippet } from './snippet';
 import type { LanguageServerStatus } from './status';
-import { sameUri } from './workspace';
+import { decodedUri, sameUri } from './workspace';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
@@ -725,20 +725,45 @@ export function attachFileServers(
       host.notify(changed);
       return false;
     }
-    const answer = await backend.rename({ ...query, newName: name });
-    if (disposed) return false;
-    if (answer === 'unanswered') {
-      host.notify(unanswered);
-      return false;
-    }
-    // A language server's backend always says something.
-    if (answer?.kind !== 'edits') {
-      host.notify(`Can’t rename: ${answer?.message}`);
-      return false;
-    }
-    if (view.state.doc !== doc) {
-      host.notify(changed);
-      return false;
+    /** The servers' edits for the new name; null once the person is told why not. */
+    const ask = async () => {
+      const answer = await backend.rename({ ...query, newName: name });
+      if (disposed) return null;
+      if (answer === 'unanswered') {
+        host.notify(unanswered);
+        return null;
+      }
+      // A language server's backend always says something.
+      if (answer?.kind !== 'edits') {
+        host.notify(`Can’t rename: ${answer?.message}`);
+        return null;
+      }
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return null;
+      }
+      return answer;
+    };
+    let answer = await ask();
+    if (!answer) return false;
+    // A server that watches nothing (pyright) may have planned another file
+    // from text since changed on disk, missing uses in it: it is told to
+    // read the files again, and asked again.
+    const told = new Set<string>();
+    for (let round = 0; ; round++) {
+      const unread: string[] = (answer.files ?? [])
+        .map(f => f.uri)
+        .filter(uri => !told.has(decodedUri(uri)));
+      if (!unread.length) break;
+      // The third answer still names a new one.
+      if (round === 2) {
+        host.notify('Nothing was renamed: the files keep changing.');
+        return false;
+      }
+      for (const uri of unread) told.add(decodedUri(uri));
+      for (const connection of connections.values()) connection.changedOnDisk(unread);
+      answer = await ask();
+      if (!answer) return false;
     }
     if (!answer.edits.length && !answer.files) return false;
     if (view.state.readOnly) {

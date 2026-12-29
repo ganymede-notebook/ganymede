@@ -168,10 +168,21 @@ export const fileCount = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
 /** What to tell the person once writing has stopped: every file accounted for. */
 export function outcome({ written, failed, left }: Applied): { message: string; info?: boolean } {
   if (!failed) return { message: `Renamed in ${fileCount(written.length)}.`, info: true };
-  const done = written.length ? `Renamed in ${listed(written)}` : 'Nothing was renamed';
+  if (!written.length) {
+    const why = failed.why.replace(/^The /, 'the ');
+    if (failed.unsure) {
+      return { message: `Nothing was renamed, but ${failed.path} may have changed: ${why}` };
+    }
+    // Most reasons are about the file: it is named in place of "it".
+    const reason = why.startsWith('it ')
+      ? `${failed.path}${why.slice(2)}`
+      : `${failed.path}: ${why}`;
+    return { message: `Nothing was renamed: ${reason}` };
+  }
+  const done = `Renamed in ${listed(written)}`;
   const unsure = failed.unsure ? `; ${failed.path} may have changed` : '';
   const others = failed.unsure ? left : [failed.path, ...left];
-  const not = others.length ? `${written.length ? ', but' : ':'} not in ${listed(others)}` : '';
+  const not = others.length ? `, but not in ${listed(others)}` : '';
   // With one file unchanged, whose reason it is needs no saying.
   const why =
     others.length === 1 && !unsure ? `: ${failed.why}` : `. ${failed.path}: ${failed.why}`;
@@ -191,6 +202,7 @@ export interface RenameHost {
   writing(path: string): void;
   /** The asking and writing are over: the editor is the person's again. */
   close(): void;
+  /** Reaches the person even once the editor is gone. */
   notify(message: string, info?: boolean): void;
   /** Files were written: what was found in them before is stale. */
   written(): void;
@@ -238,8 +250,14 @@ export async function renameAcross(host: RenameHost, rename: ProjectRename): Pro
     if (!(await document.save())) {
       const { conflict, problem: failed } = document.snapshot();
       host.close();
-      const undone = revert();
-      if (!host.gone()) {
+      if (document.saveMayLand) {
+        // The change stays: a save that lands then matches the editor.
+        const here = host.gone() ? '' : ' The change is still here, unsaved.';
+        host.notify(
+          `No other file was written. ${rename.path} may have changed on disk: the server didn’t answer the save.${here}`,
+        );
+      } else {
+        const undone = revert();
         const reason = conflict
           ? `${rename.path} ${conflict === 'deleted' ? 'was deleted' : 'changed'} on disk.`
           : (failed ?? `${rename.path} wasn’t saved.`);
@@ -264,10 +282,9 @@ export async function renameAcross(host: RenameHost, rename: ProjectRename): Pro
   const { failed } = applied;
   rename.wrote([...applied.written, ...(failed?.unsure ? [failed.path] : [])]);
   host.close();
-  if (!host.gone()) {
-    const { message, info } = outcome(applied);
-    host.notify(message, info);
-    host.written();
-  }
+  // Told even with the editor gone: files were written, or weren't.
+  const { message, info } = outcome(applied);
+  host.notify(message, info);
+  host.written();
   return applied.written.length > 0;
 }

@@ -496,19 +496,62 @@ describe('references in a text file (#1541)', () => {
     const edit = (name: string, line: number, from: number) => [
       { range: at(name, line, from).range, newText: 'bee' },
     ];
-    await act(async () =>
-      socket.answer('textDocument/rename', {
-        changes: {
-          'file:///root/main.ts': edit('main.ts', 0, 4),
-          'file:///root/lib.ts': edit('lib.ts', 1, 6),
-        },
-      }),
-    );
+    // Asked again once the server has read the other file.
+    for (const times of [1, 2]) {
+      await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(times));
+      await act(async () =>
+        socket.answer('textDocument/rename', {
+          changes: {
+            'file:///root/main.ts': edit('main.ts', 0, 4),
+            'file:///root/lib.ts': edit('lib.ts', 1, 6),
+          },
+        }),
+      );
+    }
     const ask = await screen.findByRole('dialog', { name: 'Rename area to bee in 2 files?' });
     await userEvent.click(within(ask).getByRole('button', { name: 'Rename' }));
     await screen.findByText('Renamed in 2 files.');
     expect(panel()).toBeNull();
     expect(disk.read('main.ts')).toBe('use(bee)\n');
     expect(disk.read('lib.ts')).toBe('const x = 1\nconst bee = 2\n');
+  });
+});
+
+describe('a rename of several files whose pane closes (#1542)', () => {
+  it('still says what was written', async () => {
+    const { disk } = await open();
+    const socket = await server();
+    act(() => editorView()!.dispatch({ selection: { anchor: 4 } }));
+    const picker = await palette();
+    await userEvent.click(picker.getByRole('option', { name: /Rename Symbol/ }));
+    await userEvent.keyboard('bee{Enter}');
+    const edit = (line: number, from: number) => [
+      {
+        range: { start: { line, character: from }, end: { line, character: from + 4 } },
+        newText: 'bee',
+      },
+    ];
+    const changes = {
+      'file:///root/main.ts': edit(0, 4),
+      'file:///root/lib.ts': edit(1, 6),
+    };
+    for (const times of [1, 2]) {
+      await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(times));
+      await act(async () => socket.answer('textDocument/rename', { changes }));
+    }
+    const save = disk.contents.save.getMockImplementation()!;
+    let finish!: () => void;
+    disk.contents.save.mockImplementation(async (path, body) => {
+      if (path === 'lib.ts') await new Promise<void>(resolve => (finish = resolve));
+      return save(path, body);
+    });
+    const ask = await screen.findByRole('dialog');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(finish).toBeDefined());
+    // As from a menu or a key: the sheet covers the sidebar.
+    fireEvent.click(screen.getByRole('button', { name: 'data.csv', hidden: true }));
+    await waitFor(() => expect(document.querySelector('.text-pane')).toBeNull());
+    await act(async () => finish());
+    expect(await screen.findByText('Renamed in 2 files.')).toBeInTheDocument();
   });
 });

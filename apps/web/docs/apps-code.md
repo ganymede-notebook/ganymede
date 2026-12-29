@@ -326,18 +326,26 @@ languages = ["css", "scss"]
 - **A rename that reaches other files** asks first: it lists the files, this
   one first, with the number of changes in each. **Rename** saves all of them
   at once, this file's other unsaved edits included; **Cancel** (or `Esc`)
-  changes nothing. Undo in the editor covers only this file. Every other file
-  is read and checked before you are asked, and the whole rename is refused,
-  naming the file, when one isn't as the language server read it (changed, or
-  with unsaved edits in another tab), is read-only, is outside the server's
-  folder, hidden or a notebook, when the server would create, move or delete
-  a file, or when more than 200 other files would change. This file is saved
-  first; if it can't be, no other file is written. The others are written one
-  at a time, stopping at the first that fails, and a message names the files
-  changed and those not. Line endings, a byte order mark and a missing final
-  newline stay as they were. An open References list is closed. A rename
-  within the file is made as before, unsaved and without asking. A rename
-  waits for the search for the file’s project first, as Find References does.
+  changes nothing. Undo in the editor covers only this file. Before asking,
+  the language server is told to read the other files again, so one changed
+  on disk since is renamed from its new text, and every one is read and
+  checked. The whole rename is refused, naming the file, when a place to
+  rename doesn't read the old name (the file changed again, or unsaved edits
+  in another tab moved or altered it), when a file is read-only, outside the
+  server's folder, hidden or a notebook, when the server would create, move
+  or delete a file, when more than 200 other files would change, or when the
+  server keeps naming further files. Unsaved edits elsewhere that leave the
+  renamed places as they are don't stop it: that editor then says the file
+  changed on disk, and keeps its edits until you choose. This file is saved
+  first; if it can't be, no other file is written (if the server doesn't
+  answer that save, the change stays in the editor, as the file may have
+  been written). The others are written one at a time, stopping at the first
+  that fails, and a message names the files changed and those not. Reloading
+  or closing the page while they are written asks first. Line endings, a byte
+  order mark and a missing final newline stay as they were. An open
+  References list is closed. A rename within the file is made as before,
+  unsaved and without asking. A rename waits for the search for the file's
+  project first, as Find References does.
 - **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
   where the name at the cursor is used, its declaration included, under the
   editor: by file, this one first, each place with its line. The first server

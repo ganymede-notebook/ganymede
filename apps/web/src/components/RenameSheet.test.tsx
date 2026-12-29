@@ -10,7 +10,7 @@ const FILES = [
   { path: 'pkg/plumes.py', places: 1 },
 ];
 
-function open(writing?: string) {
+function open(writing?: string, own = true, files = FILES) {
   const onRename = vi.fn();
   const onCancel = vi.fn();
   const behind = vi.fn();
@@ -19,7 +19,8 @@ function open(writing?: string) {
     <RenameSheet
       oldName="plume"
       newName="eruption"
-      files={FILES}
+      files={files}
+      own={own}
       writing={writing}
       onRename={onRename}
       onCancel={onCancel}
@@ -40,6 +41,17 @@ describe('RenameSheet', () => {
     ).toEqual(['pkg/moons.py2 changes', 'pkg/plumes.py1 change']);
     expect(dialog).toHaveTextContent('All are saved now');
     expect(dialog).toHaveTextContent('Undo covers only this file.');
+  });
+
+  it.each([
+    [FILES, 'All are saved now.'],
+    [FILES.slice(0, 1), 'It is saved now.'],
+  ])('says nothing of this file when it has no change: %j', (files, said) => {
+    open(undefined, false, files);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(said);
+    expect(dialog).not.toHaveTextContent('Undo');
+    expect(dialog).not.toHaveTextContent('unsaved');
   });
 
   it('renames on Enter, its default', async () => {

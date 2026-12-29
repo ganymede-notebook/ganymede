@@ -4,7 +4,7 @@
 // text (#1476), and completion of two names of its own (#1486). For text
 // files (#1513) it formats by trimming line ends, sends `lspother` and
 // `lspfar` to lsp-other.tsx, renames `lspshared` there as well (in that
-// file as it first read it), and finds references in the document and in that file beside it (#1541). Run with `second`, it
+// file as it last read it), and finds references in the document and in that file beside it (#1541). Run with `second`, it
 // only marks `lspbad` and completes `lspsecond`. The first also takes
 // workspace folders (#1538): a folder whose pyproject.toml says
 // `forbid = "<word>"` makes that word an error in the files under it. Given a
@@ -123,8 +123,8 @@ function trimmed(text, range) {
 }
 
 /**
- * The files a rename has read, as it first found them: a server that hasn't
- * heard of a later change.
+ * The files a rename has read from disk, as it found them until told they
+ * changed, as pyright keeps them. An open document is read as it is.
  */
 const seen = new Map();
 
@@ -196,7 +196,10 @@ function language(method, uri, params) {
     const edits = source =>
       places(source, at.word).map(r => ({ range: r, newText: params.newName }));
     const beside = sibling(uri, 'lsp-other.tsx');
-    const other = at.word === 'lspshared' ? { [beside]: edits(firstRead(beside)) } : {};
+    const other =
+      at.word === 'lspshared'
+        ? { [beside]: edits(documents.get(beside) ?? firstRead(beside)) }
+        : {};
     return { changes: { [uri]: edits(text), ...other } };
   }
   return null;
@@ -229,6 +232,10 @@ function receive({ id, method, params }) {
   } else if (method === 'textDocument/didOpen') {
     documents.set(params.textDocument.uri, params.textDocument.text);
     check(params.textDocument, params.textDocument.text);
+  } else if (method === 'textDocument/didClose') {
+    documents.delete(params.textDocument.uri);
+  } else if (method === 'workspace/didChangeWatchedFiles') {
+    for (const { uri } of params.changes) seen.delete(uri);
   } else if (method === 'textDocument/didChange') {
     documents.set(params.textDocument.uri, params.contentChanges.at(-1).text);
     check(params.textDocument, params.contentChanges.at(-1).text);

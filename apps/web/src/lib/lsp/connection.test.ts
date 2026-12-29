@@ -463,3 +463,34 @@ describe('the workspace folder', () => {
     expect(socket().of('textDocument/didOpen')).toEqual([]);
   });
 });
+
+describe('files written outside the editor', () => {
+  const WATCHED = 'workspace/didChangeWatchedFiles';
+
+  it('are told to a ready server, as changed', async () => {
+    const c = connect();
+    socket().start();
+    await flush();
+    c.changedOnDisk(['file:///v/b.py']);
+    await flush();
+    expect(socket().of(WATCHED)).toEqual([{ changes: [{ uri: 'file:///v/b.py', type: 2 }] }]);
+  });
+
+  it('are not told when there are none', async () => {
+    const c = connect();
+    socket().start();
+    await flush();
+    c.changedOnDisk([]);
+    await flush();
+    expect(socket().of(WATCHED)).toEqual([]);
+  });
+
+  it('are not told to a server that isn’t ready', async () => {
+    const c = connect();
+    // No socket is open yet, so there is no client to tell.
+    c.changedOnDisk(['file:///v/b.py']);
+    socket().start();
+    await flush();
+    expect(socket().of(WATCHED)).toEqual([]);
+  });
+});

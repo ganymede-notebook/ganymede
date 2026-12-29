@@ -6,6 +6,8 @@ type Props = {
   oldName: string;
   newName: string;
   files: RenamedFile[];
+  /** Whether the open file is one of them, the first. */
+  own: boolean;
   /** The file being written, once the person has said yes. */
   writing?: string;
   onRename(): void;
@@ -13,7 +15,7 @@ type Props = {
 };
 
 /** Asked before a rename changes and saves several files (#1542). */
-export function RenameSheet({ oldName, newName, files, writing, onRename, onCancel }: Props) {
+export function RenameSheet({ oldName, newName, files, own, writing, onRename, onCancel }: Props) {
   const headingId = useId();
   const sheet = useRef<HTMLDivElement>(null);
   const rename = useRef<HTMLButtonElement>(null);
@@ -59,8 +61,11 @@ export function RenameSheet({ oldName, newName, files, writing, onRename, onCanc
           ))}
         </ul>
         <p>
-          All are saved now, this file’s other unsaved edits included if it has any, and Undo covers
-          only this file.
+          {own
+            ? 'All are saved now, this file’s other unsaved edits included if it has any, and Undo covers only this file.'
+            : files.length === 1
+              ? 'It is saved now.'
+              : 'All are saved now.'}
         </p>
         {busy && <p role="status">Saving {writing}…</p>}
         <div className="sheet-buttons">

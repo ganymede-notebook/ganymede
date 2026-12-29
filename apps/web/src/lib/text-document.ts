@@ -177,6 +177,9 @@ export class TextDocument {
     return this.state.dirty;
   }
 
+  /** The last save wasn't answered in time: it may still reach the disk. */
+  saveMayLand = false;
+
   /** As the notebook's controller has it; a timed-out save here stays `dirty`. */
   readonly saveUnconfirmed = false;
 
@@ -367,6 +370,7 @@ export class TextDocument {
     const edits = this.edits;
     const content = this.text();
     const write = ++this.writes;
+    this.saveMayLand = false;
     this.set({ saving: true });
     try {
       // A deleted file is written again only while it is still gone.
@@ -406,6 +410,7 @@ export class TextDocument {
       } catch (e) {
         // A write that lands after all is our own, not a change on disk.
         if (e instanceof Timeout) {
+          this.saveMayLand = true;
           request.then(
             saved => {
               // Also once discarded: the delete may fail, and this is on disk.

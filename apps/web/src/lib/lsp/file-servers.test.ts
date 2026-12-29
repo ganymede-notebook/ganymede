@@ -591,16 +591,25 @@ describe('definition', () => {
   });
 });
 
-/** Rename the `a` at the start of `let a = a` to `bee`, and answer it. */
-async function renamed(edit: unknown) {
+/**
+ * Rename the `a` at the start of `let a = a` to `bee`, and answer each time
+ * it is asked, the last answer as often as needed.
+ */
+async function renamed(...answers: unknown[]) {
   const made = start('let a = a;');
   const [alpha, beta] = await ready(['alpha', 'beta']);
   cursor(made.view, 4);
-  const done = made.language.rename('bee');
-  await asked(alpha!, 'textDocument/rename');
-  alpha!.answer('textDocument/rename', edit);
-  beta!.answer('textDocument/rename', null);
-  return { ...made, did: await done };
+  let over = false;
+  const done = made.language.rename('bee').finally(() => (over = true));
+  for (let times = 1; !over; times++) {
+    await vi.waitFor(() =>
+      expect(over || alpha!.asked('textDocument/rename').length >= times).toBe(true),
+    );
+    if (over) break;
+    alpha!.answer('textDocument/rename', answers[Math.min(times, answers.length) - 1]);
+    beta!.answer('textDocument/rename', null);
+  }
+  return { ...made, alpha: alpha!, did: await done };
 }
 
 const uses = [4, 8].map(from => ({ range: range(0, from, 0, from + 1), newText: 'bee' }));
@@ -1512,13 +1521,90 @@ describe('a rename and other files', () => {
     expect(plan.files).toEqual([{ path: 'src/o o.ts', edits: raw }]);
   });
 
+  it('has the servers read the other files again, and takes the second answer', async () => {
+    const stale = { changes: { [URI]: uses, [other('o.ts')]: [uses[0]] } };
+    const fresh = { changes: { [URI]: uses, [other('o.ts')]: uses } };
+    const { host, alpha } = await renamed(stale, fresh);
+    expect(planned(host).mock.calls[0]![0].files[0]!.edits).toEqual(raw);
+    const said = alpha
+      .methods()
+      .filter(m => m === 'textDocument/rename' || m === 'workspace/didChangeWatchedFiles');
+    expect(said).toEqual([
+      'textDocument/rename',
+      'workspace/didChangeWatchedFiles',
+      'textDocument/rename',
+    ]);
+    expect(alpha.of('workspace/didChangeWatchedFiles')).toEqual([
+      { changes: [{ uri: other('o.ts'), type: 2 }] },
+    ]);
+  });
+
+  const naming = (...names: string[]) => ({
+    changes: Object.fromEntries([[URI, uses], ...names.map(n => [other(n), uses])]),
+  });
+
+  it('asks a third time when the second answer names another file', async () => {
+    const { host, alpha } = await renamed(naming('o.ts'), naming('o.ts', 'p.ts'));
+    expect(alpha.asked('textDocument/rename')).toHaveLength(3);
+    expect(alpha.of('workspace/didChangeWatchedFiles').at(-1)).toEqual({
+      changes: [{ uri: other('p.ts'), type: 2 }],
+    });
+    expect(planned(host).mock.calls[0]![0].files.map(f => f.path)).toEqual([
+      'src/o.ts',
+      'src/p.ts',
+    ]);
+  });
+
+  it('refuses when the third answer names yet another', async () => {
+    const { host, did, view, alpha } = await renamed(
+      naming('o.ts'),
+      naming('o.ts', 'p.ts'),
+      naming('o.ts', 'p.ts', 'q.ts'),
+    );
+    expect(did).toBe(false);
+    expect(alpha.asked('textDocument/rename')).toHaveLength(3);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(view.state.doc.toString()).toBe('let a = a;');
+    expect(host.notify).toHaveBeenCalledWith('Nothing was renamed: the files keep changing.');
+  });
+
+  it('changes nothing when this file changed before the second answer', async () => {
+    const { view, language, host } = start('let a = a;');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 4);
+    const done = language.rename('bee');
+    for (const times of [1, 2]) {
+      await asked(alpha!, 'textDocument/rename', times);
+      if (times === 2) type(view, '!');
+      alpha!.answer('textDocument/rename', naming('o.ts'));
+      beta!.answer('textDocument/rename', null);
+    }
+    expect(await done).toBe(false);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(
+      'The file changed while renaming, so nothing was renamed.',
+    );
+  });
+
+  it('refuses two other files that are one path', async () => {
+    const { host, did } = await renamed({
+      changes: { [URI]: uses, [other('o.ts')]: uses, 'file:///root/src//o.ts': uses },
+    });
+    expect(did).toBe(false);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(
+      'Can’t rename: it would also change src/o.ts under two names.',
+    );
+  });
+
   it('tells every server which files were written', async () => {
     const { host } = await renamed({ changes: { [URI]: uses, [other('o.ts')]: uses } });
     const [plan] = planned(host).mock.calls[0]!;
     plan.wrote(['src/a.ts', 'src/o o.ts']);
     for (const name of ['alpha', 'beta']) {
+      // After the one that had it read them again.
       await vi.waitFor(() =>
-        expect(FakeSocket.of(name).of('workspace/didChangeWatchedFiles')).toEqual([
+        expect(FakeSocket.of(name).of('workspace/didChangeWatchedFiles').slice(1)).toEqual([
           {
             changes: [
               { uri: URI, type: 2 },

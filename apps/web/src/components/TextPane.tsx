@@ -34,6 +34,8 @@ type Props = {
   onCursor?(cursor: TextCursor | undefined): void;
   /** Where a name is used, to list; undefined takes an earlier list away. */
   onReferences?(found: FoundReferences | undefined): void;
+  /** What a rename of several files came to, once this pane is gone. */
+  onRenameNotice?(message: string): void;
   /** Open another file at a position: a definition that is in it. */
   onOpenAt?(path: string, position: Position): void;
   /** The position to show in the file, asked for once as it opens. */
@@ -81,6 +83,7 @@ export function TextPane({
   onEmmet,
   onCursor,
   onReferences,
+  onRenameNotice,
   onOpenAt,
   takePosition,
 }: Props) {
@@ -99,12 +102,22 @@ export function TextPane({
     oldName: string;
     newName: string;
     files: RenamedFile[];
+    own: boolean;
     writing?: string;
     answer(yes: boolean): void;
   }>();
   // As the page is now, for the editor made once.
-  const page = useRef({ onLanguage, onEmmet, onCursor, onReferences, onOpenAt, takePosition });
-  page.current = { onLanguage, onEmmet, onCursor, onReferences, onOpenAt, takePosition };
+  const callbacks = {
+    onLanguage,
+    onEmmet,
+    onCursor,
+    onReferences,
+    onRenameNotice,
+    onOpenAt,
+    takePosition,
+  };
+  const page = useRef(callbacks);
+  page.current = callbacks;
   const { loaded, dirty, readOnly, conflict, problem, saving } = state;
 
   useEffect(() => {
@@ -144,6 +157,25 @@ export function TextPane({
       }
       busy = true;
       const { oldName, newName } = rename;
+      const own = rename.here > 0;
+      /** While files are written, a reload or a closing of the page waits. */
+      let release: (() => void) | undefined;
+      const hold = () => {
+        if (release) return;
+        let done!: () => void;
+        const written = new Promise<boolean>(resolve => (done = () => resolve(true)));
+        const unguard = guardReload(() => written);
+        const ask = (e: BeforeUnloadEvent) => {
+          e.preventDefault();
+          e.returnValue = '';
+        };
+        window.addEventListener('beforeunload', ask);
+        release = () => {
+          unguard();
+          window.removeEventListener('beforeunload', ask);
+          done();
+        };
+      };
       try {
         return await renameAcross(
           {
@@ -151,8 +183,11 @@ export function TextPane({
             document: doc,
             gone: () => gone,
             ask: files =>
-              new Promise<boolean>(answer => setRenaming({ oldName, newName, files, answer })),
-            writing: path => setRenaming(r => r && { ...r, writing: path }),
+              new Promise<boolean>(answer => setRenaming({ oldName, newName, files, own, answer })),
+            writing: path => {
+              hold();
+              setRenaming(r => r && { ...r, writing: path });
+            },
             close: () => {
               if (gone) return;
               // At once: undo refuses a locked editor, and it takes no focus.
@@ -160,12 +195,16 @@ export function TextPane({
               setRenaming(undefined);
               made.focus();
             },
-            notify: (message, info) => setNotice({ message, info }),
+            notify: (message, info) => {
+              if (gone) page.current.onRenameNotice?.(message);
+              else setNotice({ message, info });
+            },
             written: () => page.current.onReferences?.(undefined),
           },
           rename,
         );
       } finally {
+        release?.();
         busy = false;
       }
     };
@@ -353,6 +392,7 @@ export function TextPane({
           oldName={renaming.oldName}
           newName={renaming.newName}
           files={renaming.files}
+          own={renaming.own}
           writing={renaming.writing}
           onRename={() => renaming.answer(true)}
           onCancel={() => renaming.answer(false)}
