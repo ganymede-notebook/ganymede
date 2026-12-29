@@ -31,8 +31,23 @@ newline: in an indented or quoted Markdown fence, a range that starts
 after it is parsed out of place.
 
 `css` is often a method that takes a selector (`response.css("div.a")`),
-so in Python it counts only by itself or on `display`, `IPython.display`
-or `ganymede`.
+so in Python only a function named `css` counts, not a method.
+
+A hole left out of the text made what follows it read as the missing
+token: in `<a href=${u} class="b">`, `class` became the value of `href`.
+In HTML and CSS a hole now keeps its first character (`$` or `{`), and
+`StandInParser` gives the embedded parser an input that reads it as `x`.
+A hole alone on its line gets none where it may be a CSS mixin, or `x`
+would join the next declaration. The parser ends a name where the text
+goes on, so a tag name that is a hole spans all of it, and closes with
+it. `autoCloseTags` asks what language is before the `>`, which after a
+hole is the host's, so a second input handler closes that case.
+
+Nothing inside a `%%html` body is looked at, so when the magic line was
+taken away the parser reused a large call below it with nothing
+embedded. The Python parse now drops the fragments of a tree whose magic
+was another. A node it reuses inside a new `%%html` body can keep what it
+embedded before, under the body's own tree, where nothing draws it.
 
 JupyterLab's Python support is one plugin that marks builtins. It walks
 the whole of every embedded tree it meets, on each change and scroll,
@@ -43,6 +58,11 @@ after that change: in an `HTML("""…""")` cell 6.8 to 4.0 ms at 10 kB,
 25 to 4.5 ms at 61 kB and 45 to 6.4 ms at 305 kB (the same text outside
 `HTML`: 2.8 to 3.4 ms); in a 61 kB `%%html` cell 28 to 7 ms, and at
 305 kB 27 to 30 ms, where `%%time` with the same text takes 24.
+
+With the stand-ins, measured the same way, before and after them: an
+f-string with 1,000 holes 6.7 and 9.5 ms, with 2,400 holes 10.7 and
+13.0 ms; without holes the times are within a few milliseconds of those
+above.
 
 The HTML, CSS and JavaScript parsers were already in the startup chunks,
 through Markdown. The rules are a chunk of their own (5 kB) that loads
@@ -58,10 +78,13 @@ they show is the colors and closing tags. The file editor (#1488) has
 both.
 
 Toggle Comment comments whole lines, so on the line that ends a template
-or a string the closing quote goes inside the markers, and `-->` or `*/`
-lands in the host's code. CodeMirror's commands take the comment tokens
-from the language and have no way to bound the range; only a command of
-our own would. Toggle Comment again takes it out.
+or a string the closing quote would go inside the markers, and `-->` or
+`*/` would land in the host's code, where a second Toggle Comment doesn't
+find it. CodeMirror's commands take the comment tokens from the language
+and have no way to bound the range, so `toggle-comment.ts` puts a command
+before theirs on `Mod-/` in the file editor: it never comments a line
+that starts inside embedded text and holds the closing quote, and toggles
+the other selected lines. SQL templates are included.
 
 The agent's code and the reference pages use a registry of their own,
 which now wraps the same languages, so they also highlight SQL templates.

@@ -371,24 +371,27 @@ reference pages. It needs no kernel and no language server.
   TypeScript. [SQL templates](apps-duckdb.md) are
   highlighted too, and one cell can hold all three.
 - **Python:** a string passed first to a function named `HTML` or `html`
-  (`display.HTML("…")`), or to `css` by itself or as `display.css`,
-  `IPython.display.css` or `ganymede.css`. Another object's `css`, such
-  as `response.css("div.a")`, takes a selector and stays a string. Taken
-  are raw, byte and triple-quoted strings,
-  adjacent strings, and f-strings, whose `{…}` stay Python. A keyword
-  argument (`HTML(data="…")`), a string joined with `+` or `.format`,
-  and a string kept in a variable first are left as strings, and so are
+  (`display.HTML("…")`), or to a function named `css`. A method named
+  `css`, such as `response.css("div.a")`, takes a selector and stays a
+  string. Taken are raw, byte and triple-quoted strings, adjacent
+  strings, and f-strings, whose `{…}` stay Python. A keyword argument
+  (`HTML(data="…")`), a string joined with `+` or `.format`, and a
+  string kept in a variable first are left as strings, and so are
   t-strings.
 - **Python cell magics:** the body of a cell that starts with `%%html`,
   `%%javascript` (or `%%js`), `%%css` or `%%sql`.
 
 Embedded HTML is highlighted as an HTML file is: `<style>` and `style`
-attributes as CSS, `<script>` as JavaScript. A tag you type inside
-closes itself, and in the file editor Toggle Comment comments in the
-embedded language. It comments whole lines: on a line that also ends the
-string, `-->` lands after the closing quote, and Toggle Comment again
-takes it out. A string with thousands of holes or escapes stays a plain
-string. There is no completion for the embedded language.
+attributes as CSS, `<script>` as JavaScript. The HTML and CSS around a
+`${…}` or `{…}` read as if a name stood there, except where the hole is
+alone on its line and could be a whole CSS declaration (a mixin). A tag
+you type inside closes itself, and in the file editor Toggle Comment
+comments in the embedded language. It comments whole lines, so it leaves
+alone a line that starts inside the embedded text and holds the quote
+that closes the string: the comment would take the quote in. With a
+selection, the other lines are toggled. A string with thousands of holes
+or escapes stays a plain string. There is no completion for the embedded
+language.
 
 ## Live Markdown preview
 

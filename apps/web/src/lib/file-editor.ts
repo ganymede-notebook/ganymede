@@ -54,6 +54,7 @@ import { jupyterTheme } from '@jupyterlab/codemirror';
 import { editorLanguages } from './editor-setup';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
 import { matches } from './shortcuts';
+import { toggleCommentBesideQuotes } from './toggle-comment';
 import { wrapCode } from './wrap-code';
 
 export type FileEditorOptions = {
@@ -323,6 +324,8 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).
         keymap.of([
           ...closeBracketsKeymap,
+          // Before `defaultKeymap`'s Toggle Comment, which it leaves most lines to.
+          { key: 'Mod-/', run: toggleCommentBesideQuotes },
           ...defaultKeymap,
           ...SEARCH_KEYS,
           ...historyKeymap,
