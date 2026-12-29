@@ -62,6 +62,9 @@ export const PALETTE_COMMANDS: readonly PaletteCommand[] = [
   { id: 'expand-source', label: 'Expand Source', group: 'Cell' },
   // Asks for the number, so its key opens the palette on that prompt.
   { id: 'go-to-cell-number', label: 'Go to Cell…', group: 'Cell' },
+  // Emmet (#1526), in a code cell or a text file.
+  { id: 'expand-abbreviation', label: 'Expand Abbreviation', group: 'Cell' },
+  { id: 'wrap-with-abbreviation', label: 'Wrap with Abbreviation…', group: 'Cell' },
 
   { id: 'interrupt', label: 'Interrupt Kernel', group: 'Kernel' },
   { id: 'restart', label: 'Restart Kernel', group: 'Kernel' },
@@ -76,6 +79,7 @@ export const PALETTE_COMMANDS: readonly PaletteCommand[] = [
   { id: 'toggle-type-errors', label: 'Show or Hide Type Errors', group: 'View' },
   { id: 'toggle-live-markdown', label: 'Show or Hide Live Markdown Preview', group: 'View' },
   { id: 'toggle-wrap-code', label: 'Wrap Code', group: 'View' },
+  { id: 'toggle-emmet-tab', label: 'Expand Emmet Abbreviations with Tab', group: 'View' },
 
   { id: 'agent-stop', label: 'Stop Agent', group: 'Agent' },
   { id: 'agent-reset', label: 'New Agent Conversation', group: 'Agent' },

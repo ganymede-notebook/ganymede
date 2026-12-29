@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SessionContext } from '@jupyterlab/apputils';
 import type * as nbformat from '@jupyterlab/nbformat';
+import type { CodeMirrorEditor } from '@jupyterlab/codemirror';
+import type { EditorView } from '@codemirror/view';
+import { expandAbbreviationIn, wrapWithAbbreviationIn } from '../lib/emmet/tab';
 import { type Notebook, NotebookActions, NotebookModel } from '@jupyterlab/notebook';
 import type { ISharedNotebook, NotebookChange, YNotebook } from '@jupyter/ydoc';
 import type { Contents, Kernel, KernelSpec } from '@jupyterlab/services';
@@ -405,6 +408,13 @@ export type NotebookController = {
    * changed.
    */
   renameSymbol(newName?: string): Promise<boolean>;
+  /** Expand the Emmet abbreviation at the active code cell's cursor (#1526). */
+  expandAbbreviation(): Promise<boolean>;
+  /**
+   * Wrap the active code cell's selection or line with an Emmet abbreviation,
+   * asking for it unless it is given (#1526).
+   */
+  wrapWithAbbreviation(abbreviation?: string): Promise<boolean>;
 };
 
 type Props = {
@@ -2463,6 +2473,15 @@ export function NotebookPane({
     // owns this notebook (#839): shows what it had and does nothing that edits
     // or runs until editable again.
     const away = () => (!!open.room && !isRoomLive(open.room)) || readOnlyRef.current;
+    const emmetFailed = (message: string) => setNotice({ kind: 'failed', message, actions: [] });
+    /** `act` on the active code cell's editor, in edit mode. */
+    const onCodeCell = (act: (view: EditorView) => Promise<boolean>) => {
+      const cell = notebook.activeCell;
+      const view = (cell?.editor as CodeMirrorEditor | null | undefined)?.editor;
+      if (journal || away() || cell?.model.type !== 'code' || !view) return Promise.resolve(false);
+      notebook.mode = 'edit';
+      return act(view);
+    };
     const restartKernel = async () => {
       const kernel = session.session?.kernel;
       // A dead kernel can't restart (it disposed its connection): start
@@ -2962,6 +2981,9 @@ export function NotebookPane({
         journal ? Promise.resolve(false) : open.language.service.goToDefinition(),
       renameSymbol: newName =>
         journal || away() ? Promise.resolve(false) : open.language.service.rename(newName),
+      expandAbbreviation: () => onCodeCell(view => expandAbbreviationIn(view, emmetFailed)),
+      wrapWithAbbreviation: abbreviation =>
+        onCodeCell(view => wrapWithAbbreviationIn(view, emmetFailed, abbreviation)),
       isJournal,
       journal,
       toggleJournal: () => {

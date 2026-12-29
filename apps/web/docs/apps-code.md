@@ -397,6 +397,53 @@ in the line the string starts on is commented whole. A string with thousands of 
 or escapes stays a plain string. There is no completion for the embedded
 language.
 
+## Emmet abbreviations
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Type an [Emmet](https://docs.emmet.io/abbreviations/syntax/) abbreviation
+and press Tab: `ul>li.item*3` writes the list, `m10` writes `margin: 10px;`
+and `df` writes `display: flex;`. The cursor lands in the first place to
+type, Tab goes to the next, Shift+Tab goes back and Esc leaves those places.
+One undo gives the abbreviation back. It needs no language server and no
+kernel, in code cells and in [text files](#language-servers-in-text-files)
+opened in the browser.
+
+Tab expands:
+
+- in HTML: an `.html` file, a `%%html` cell, and HTML inside code
+  ([above](#html-css-and-sql-inside-code))
+- in CSS, where a declaration can start: a `.css` file, a `<style>` element,
+  a `style` attribute, and CSS inside code
+- in JSX (`.jsx` and `.tsx` files and cells), in the text between tags, with
+  `className`, `htmlFor` and self-closed tags
+
+In HTML and JSX, the text before the cursor must be a tag's name, an Emmet
+snippet's, or have Emmet's operators: `.card`, `#main`, `ul>li` and
+`item*3` expand, while `hello`, `e.g`, `example.com` and a word ending a
+sentence don't. A word that is also a tag, such as `a` or `main`, does.
+In CSS it must be one of Emmet's abbreviations for a property. Everywhere
+else Tab does what it did before: in code, comments, strings, inside a tag
+or `<script>`, in a CSS selector or value, and after `<`. With a completion
+list open, Tab expands nothing.
+
+Where JSX could be written in code, as after `return (`, Tab leaves the text
+alone, since `div.card` there may be an expression. Use **Expand
+Abbreviation** for it.
+
+The [Command Palette](shortcuts.md#command-palette) has **Expand
+Abbreviation**, and **Wrap with Abbreviation…**, which puts the selection,
+or else the cursor's line, inside what you type (`ul>li*` makes an item of
+each line). Neither has a key until you give it one. **Expand Emmet
+Abbreviations with Tab**, on unless you turn it off, is there too.
+
+Inside a string the result is written for that string: the other quote for
+attributes, braces doubled in an f-string, `${` and backticks escaped in a
+template, one line in a string that can't hold two. An abbreviation with a
+backslash escape other than a quote's or `$`'s is left as it is.
+
 ## Live Markdown preview
 
 A Markdown cell can render as you type, the way Obsidian's live preview

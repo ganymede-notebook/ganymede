@@ -872,6 +872,8 @@ describe('App', () => {
       goToCell,
       goToDefinition,
       renameSymbol,
+      expandAbbreviation: vi.fn(async () => true),
+      wrapWithAbbreviation: vi.fn(async () => true),
       outline: [{ level: 1, text: 'Io', cell: 2, ran: true }],
       activeCell: 2,
       cellCount: 14,
@@ -994,6 +996,11 @@ describe('App', () => {
     expect(await run('review-recovery')).toBe(true);
     expect(mocks.controller.reviewRecovery).toHaveBeenCalledTimes(1);
     expect(await run('rename-symbol', 'refused')).toBe(false);
+    // Emmet at the active cell's cursor (#1526).
+    expect(await run('expand-abbreviation')).toBe(true);
+    expect(mocks.controller.expandAbbreviation).toHaveBeenCalledOnce();
+    expect(await run('wrap-with-abbreviation', 'ul>li*')).toBe(true);
+    expect(mocks.controller.wrapWithAbbreviation).toHaveBeenLastCalledWith('ul>li*');
     expect(await run('run-all')).toBe(true);
     expect(runAll).toHaveBeenCalled();
     expect(await run('clear-outputs')).toBe(true);
@@ -2254,6 +2261,16 @@ describe('App', () => {
     expect(localStorage.getItem('ganymede-ui:wrap-code')).toBe('on');
     expect(await window.ganymede!.command('toggle-wrap-code')).toBe(true);
     expect(localStorage.getItem('ganymede-ui:wrap-code')).toBeNull();
+  });
+
+  it('turns Emmet’s Tab off and on from the app (#1526)', async () => {
+    localStorage.removeItem('ganymede-ui:emmet-tab');
+    render(<App />);
+    await waitFor(() => expect(window.ganymede).toBeDefined());
+    expect(await window.ganymede!.command('toggle-emmet-tab')).toBe(true);
+    expect(localStorage.getItem('ganymede-ui:emmet-tab')).toBe('off');
+    expect(await window.ganymede!.command('toggle-emmet-tab')).toBe(true);
+    expect(localStorage.getItem('ganymede-ui:emmet-tab')).toBeNull();
   });
 
   it('reads the variables for the app’s inspector and expands them for it (#249)', async () => {
@@ -7692,6 +7709,17 @@ describe('API Reference in the browser (#1178)', () => {
     expect(frames()).toHaveLength(1);
     expect(document.querySelector('.content')).toHaveClass('reference-open');
     resetAppKeyboardForTests();
+  });
+
+  it('keeps the reference as the app turns Emmet’s Tab off (#1526)', async () => {
+    await start({ kernelName: 'cdp' });
+    await window.ganymede!.command('show-reference');
+    await waitFor(() => expect(enabled()).toBe(true));
+    await act(async () => {
+      expect(await window.ganymede!.command('toggle-emmet-tab')).toBe(true);
+    });
+    expect(frames()).toHaveLength(1);
+    localStorage.removeItem('ganymede-ui:emmet-tab');
   });
 
   it('keeps the reference when the notebook refuses the cell', async () => {

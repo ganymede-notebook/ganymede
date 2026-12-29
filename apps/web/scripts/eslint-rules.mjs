@@ -83,6 +83,7 @@ export const STORAGE_MODULES = [
     'code-font',
     'console-recents',
     'crash-reports',
+    'emmet/settings',
     'journal',
     'journal-notify-settings',
     'markdown-preview',

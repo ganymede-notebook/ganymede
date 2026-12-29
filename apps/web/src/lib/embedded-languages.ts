@@ -6,6 +6,7 @@ import { EditorState, Prec } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { NodeProp, parseMixed, Parser } from '@lezer/common';
 import type { Input, PartialParse, SyntaxNode, SyntaxNodeRef, TreeFragment } from '@lezer/common';
+import { JS_ESCAPES, PYTHON_OPENING, pythonEscapes } from './host-strings';
 import { pythonBuiltins } from './python-builtin';
 import { duckdbSql } from './sql-highlight';
 
@@ -125,9 +126,6 @@ function textRanges(
   return out;
 }
 
-/** An escape that stands for its second character has a group. */
-const JS_ESCAPES = /\\(?:([\\'"`$\r\n])|[^])/g;
-
 function templateText(node: SyntaxNode, language: EmbeddedLanguage, read: Read): Range[] {
   const end = isClosed(node, '`', read) ? node.to - 1 : node.to;
   // SQL has no structure a missing name would break.
@@ -191,19 +189,13 @@ function magic(text: string): { language: EmbeddedLanguage; end: number } | null
 
 /** A Python string's content; f-strings' `{…}` are Python, `{{` and `}}` are braces. */
 function pythonText(node: SyntaxNode, read: Read): Range[] {
-  const opening = /^([a-z]*)("""|'''|"|')/i.exec(read(node.from, Math.min(node.to, node.from + 8)));
+  const opening = PYTHON_OPENING.exec(read(node.from, Math.min(node.to, node.from + 8)));
   if (!opening) return [];
   const [open, prefix, quote] = opening;
   const end = isClosed(node, quote!, read) ? node.to - quote!.length : node.to;
   const raw = /r/i.test(prefix!);
   const format = /f/i.test(prefix!);
-  const skip = raw
-    ? format
-      ? /([{}])[{}]/g
-      : null
-    : format
-      ? /\\(?:([\\'"\r\n])|[^{}])|([{}])[{}]/g
-      : /\\(?:([\\'"\r\n])|[^])/g;
+  const skip = pythonEscapes(raw, format);
   const from = node.from + open.length;
   return textRanges(node, from, end, 'FormatReplacement', skip, read, true);
 }

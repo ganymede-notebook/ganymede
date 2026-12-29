@@ -52,6 +52,7 @@ import {
 } from '@codemirror/view';
 import { jupyterTheme } from '@jupyterlab/codemirror';
 import { editorLanguages } from './editor-setup';
+import { emmetKeys } from './emmet/tab';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
 import { matches } from './shortcuts';
 import { toggleCommentBesideQuotes } from './toggle-comment';
@@ -319,6 +320,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         search({ top: true }),
         jupyterTheme,
         wrapCode(),
+        emmetKeys(),
         prose.of(wrapsProse(name)),
         tableKeys(options.onSave),
         // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).

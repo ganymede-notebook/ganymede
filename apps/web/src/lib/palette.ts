@@ -266,6 +266,16 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
         },
       ),
     ),
+    // Emmet (#1526), at the cursor of the code cell or the text file.
+    fixed('expand-abbreviation', {
+      disabled: context.file ? context.file.readOnly : !editCells,
+      ...(context.file ? { group: 'File' } : {}),
+    }),
+    fixed('wrap-with-abbreviation', {
+      disabled: context.file ? context.file.readOnly : !editCells,
+      prompt: 'Abbreviation',
+      ...(context.file ? { group: 'File' } : {}),
+    }),
     ...SHORTCUTS.filter(s => !LEFT_OUT.has(s.id)).map(s =>
       app(s.id, sentence(s.label), s.group === 'Notebook' ? 'Cell' : s.group, {
         disabled: READ_ONLY_SHORTCUTS.has(s.id) ? !cells : !editCells,
@@ -311,6 +321,8 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
     fixed('toggle-live-markdown'),
     // Wraps long lines in cells instead of scrolling them sideways (#813); the page remembers which.
     fixed('toggle-wrap-code'),
+    // Whether Tab expands Emmet abbreviations (#1526); the page remembers which.
+    fixed('toggle-emmet-tab'),
     // The page's own sidebar and inspector (#1166). The apps draw their
     // sidebar, on the app's keys, and send their View commands as `app:`
     // below; the iPhone keeps the page's inspector, since it has no app

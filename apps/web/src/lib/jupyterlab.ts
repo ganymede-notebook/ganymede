@@ -108,6 +108,8 @@ import {
 } from './editor-setup';
 import { liveMarkdownPreview, liveMarkdownResolver } from './markdown-preview';
 import { wrapCode } from './wrap-code';
+import { attachCellEmmet } from './emmet/cells';
+import { emmetPreload } from './emmet/tab';
 
 const languages = editorLanguages;
 const themes = editorThemes;
@@ -169,6 +171,12 @@ const extensions = createEditorExtensions(registry => {
   registry.addExtension({
     name: 'wrap-code',
     factory: () => EditorExtensionRegistry.createImmutableExtension(wrapCode()),
+  });
+
+  // Emmet (#1526): its library loads once an editor has somewhere to use it.
+  registry.addExtension({
+    name: 'emmet',
+    factory: () => EditorExtensionRegistry.createImmutableExtension(emmetPreload()),
   });
 });
 
@@ -599,6 +607,8 @@ export function attachEditing(
 ): IDisposable {
   const disposables = new DisposableSet();
   const id = notebook.id;
+  // Emmet's Tab and its fields (#1526), ahead of the key bindings below.
+  disposables.add(attachCellEmmet(notebook, () => options.canEdit?.() !== false));
 
   // Completion. The manager keeps one completer per notebook (by widget id)
   // and disposes it with the notebook; point it at the active cell's editor

@@ -14,7 +14,7 @@ import type { TextDocument } from '../lib/text-document';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
 import { FakeSocket, statusSettings } from '../test/fake-language-server';
-import { TextPane } from './TextPane';
+import { TextPane, type TextEmmet } from './TextPane';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect ??= () => new DOMRect();
@@ -24,7 +24,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function open(text = 'one\n', props: { onShowData?(): void } = {}, writable = true) {
+async function open(
+  text = 'one\n',
+  props: { onShowData?(): void; onEmmet?(emmet: TextEmmet | undefined): void } = {},
+  writable = true,
+) {
   const disk = textFiles();
   disk.write('notes.txt', text, writable);
   const backend = fakeBackend({ contents: disk.contents } as unknown as ServiceManager.IManager);
@@ -60,6 +64,18 @@ describe('TextPane', () => {
     expect(doc().path).toBe('notes.txt');
     view.unmount();
     expect(onDocument).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('gives the page Emmet’s commands for the file, and says what they can’t do (#1526)', async () => {
+    let emmet: TextEmmet | undefined;
+    const onEmmet = vi.fn((given: TextEmmet | undefined) => (emmet = given));
+    const { view } = await open('plain words\n', { onEmmet });
+    expect(await act(() => emmet!.expand())).toBe(false);
+    expect(screen.getByRole('alert')).toHaveTextContent('no Emmet abbreviation');
+    expect(await act(() => emmet!.wrap('div'))).toBe(false);
+    expect(screen.getByRole('alert')).toHaveTextContent('Only HTML and JSX');
+    view.unmount();
+    expect(onEmmet).toHaveBeenLastCalledWith(undefined);
   });
 
   it('marks unsaved edits and saves them with Save', async () => {

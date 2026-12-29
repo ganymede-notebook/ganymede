@@ -448,6 +448,21 @@ function giveActiveCell(notebook: { activeCellIndex?: number; widgets: unknown[]
   });
 }
 
+/** The fake notebook's active cell, with an editor holding its source. */
+function giveActiveEditor() {
+  const notebook = fakes.notebooks[0] as { widgets: { model: object }[] };
+  const cells = Object.getOwnPropertyDescriptor(notebook, 'widgets')!.get!;
+  Object.defineProperty(notebook, 'widgets', {
+    get: () =>
+      (cells.call(notebook) as { model: ICodeCellModel }[]).map(cell =>
+        Object.assign(cell, {
+          editor: { editor: new EditorView({ doc: cell.model.sharedModel.getSource() }) },
+        }),
+      ),
+  });
+  giveActiveCell(notebook);
+}
+
 describe('NotebookPane', () => {
   it('reports the notebook’s metadata title, and a change to it (#867)', async () => {
     const named = structuredClone(NOTEBOOK);
@@ -694,6 +709,12 @@ describe('NotebookPane', () => {
     expect(c.command('delete')).toBe(false);
     expect(await c.goToDefinition()).toBe(false);
     expect(await c.renameSymbol('x')).toBe(false);
+    giveActiveEditor();
+    await act(async () => {
+      expect(await c.expandAbbreviation()).toBe(false);
+      expect(await c.wrapWithAbbreviation('div')).toBe(false);
+    });
+    expect(screen.queryByText(/Emmet|can be wrapped/)).not.toBeInTheDocument();
     expect(modelOf().cells.length).toBe(before);
     expect(fakes.sessions.length).toBeGreaterThan(0);
   });
@@ -2630,6 +2651,24 @@ describe('NotebookPane', () => {
     },
   );
 
+  it.each([
+    ['code', true],
+    ['markdown', false],
+  ])('gives Emmet’s command a %s cell’s editor: %s (#1526)', async (type, given) => {
+    const nb = structuredClone(NOTEBOOK);
+    if (type === 'markdown') {
+      nb.cells = [{ cell_type: 'markdown', id: 'm1', source: 'ul', metadata: {} }];
+    }
+    const { latest } = setup(vi.fn(async () => ({ path: 'moons/Io.ipynb', content: nb })));
+    await waitFor(() => expect(latest()?.cellCount).toBe(1));
+    giveActiveEditor();
+    await act(async () => {
+      expect(await latest()!.expandAbbreviation()).toBe(false);
+    });
+    // The editor here has no language, so Emmet says it found nothing.
+    expect(!!screen.queryByText(/no Emmet abbreviation/)).toBe(given);
+  });
+
   it('searches the cells for the app’s Find tab, and follows edits and a cleared field (#879)', async () => {
     const nb = structuredClone(NOTEBOOK);
     nb.cells = [
@@ -4194,6 +4233,11 @@ describe('NotebookPane on a connected machine that is away (#701)', () => {
   it('refuses a notebook command, and runs it when the machine is answering', async () => {
     const away = await inRoom(false);
     expect(away.latest()!.command('delete')).toBe(false);
+    giveActiveEditor();
+    await act(async () => {
+      expect(await away.latest()!.expandAbbreviation()).toBe(false);
+    });
+    expect(screen.queryByText(/Emmet/)).not.toBeInTheDocument();
     expect(fakes.execute).not.toHaveBeenCalled();
     away.unmount();
     const up = await inRoom(true);

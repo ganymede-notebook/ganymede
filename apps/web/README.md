@@ -662,6 +662,12 @@ picture, and the Ganymede site shows it at
   > **Unreleased.** Completion from language servers is available only from
   > a build of `main` (HEAD), not in the latest release.
 
+  Tab expands [Emmet abbreviations](docs/apps-code.md#emmet-abbreviations)
+  where HTML, CSS and JSX are written, in cells and in text files.
+
+  > **Unreleased.** Emmet is available only from a build of `main` (HEAD),
+  > not in the latest release.
+
 - **Shell** (`src/components/`, `src/styles/app.css`). Unified toolbar,
   translucent source-list sidebar, sheets, segmented controls, system fonts
   and the navy/cream/orange palette (`#2b3a67`, `#f4e9d8`, `#f9a03f`), light

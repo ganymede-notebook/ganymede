@@ -54,6 +54,13 @@ it is when you rebind it.
 > **Unreleased.** Format File is available only from a build of `main`
 > (HEAD), not in the latest release.
 
+Expand Abbreviation, Wrap with Abbreviation… and Expand Emmet Abbreviations
+with Tab are [Emmet's](apps-code.md#emmet-abbreviations).
+
+> [!NOTE]
+> **Unreleased.** Emmet is available only from a build of `main` (HEAD),
+> not in the latest release.
+
 The palette also lists commands the menus and buttons already run: Close
 Notebook and Clear Recent Notebooks (when you have recents), Restart Kernel
 and Run All Cells, Shut Down Kernel, Shut Down Other Kernels, Refresh Kernel
@@ -152,6 +159,13 @@ them set, with the editor's own for the rest: `⌘Z` / `Ctrl+Z` undoes,
 `⌘D` / `Ctrl+D` adds the next match of the selection as another cursor, and
 `⌘`-click / `Ctrl`-click adds a cursor. `Tab` indents. To move the focus out
 of the editor with the keyboard, press `Esc`, then `Tab`.
+
+After an [Emmet abbreviation](apps-code.md#emmet-abbreviations) in HTML, CSS
+or JSX, in a text file or a code cell, `Tab` expands it.
+
+> [!NOTE]
+> **Unreleased.** Expanding Emmet abbreviations is available only from a
+> build of `main` (HEAD), not in the latest release.
 
 With a [language server](apps-code.md#language-servers-in-text-files) for the
 file, `⌘`-click / `Ctrl`-click and `F12` go to the definition, `F2` renames,
