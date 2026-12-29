@@ -3,7 +3,8 @@
  * (languages, theme, code font, wrap setting) with what a file needs besides:
  * line numbers, folding, find and replace, undo and indentation read from the
  * text. No React and no backend: it holds text, so the page and, later, the
- * apps' own windows can use it.
+ * apps' own windows can use it. Language servers are not here: whoever has
+ * the editor adds them to its view (`lsp/file-load.ts`, #1513).
  *
  * It keeps what the file had that CodeMirror would lose: the line endings, a
  * missing last newline and a byte order mark. `text()` of an unedited editor is
@@ -66,6 +67,8 @@ export type FileEditorOptions = {
 };
 
 export type FileEditor = {
+  /** CodeMirror's own, to add to (language servers) and to move about in. */
+  readonly view: EditorView;
   /** The file as it would be saved. */
   text(): string;
   /**
@@ -351,6 +354,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
     (format.bom ? '\uFEFF' : '') + view.state.doc.sliceString(0, view.state.doc.length, format.eol);
 
   return {
+    view,
     text,
     setText(next) {
       if (next === text()) return;

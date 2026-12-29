@@ -62,8 +62,15 @@ export type Query = {
   cursor: number;
 };
 
-/** Where a name is defined: places in cells, and the file it is in elsewhere. */
-export type Definition = { spots: Span[]; outside?: string };
+/**
+ * Where a name is defined: places in cells, and the file it is in elsewhere.
+ * A text file's editor is also given the places in other files, to open.
+ */
+export type Definition = {
+  spots: Span[];
+  outside?: string;
+  elsewhere?: { uri: string; line: number; character: number }[];
+};
 
 /** What a server says about `from`..`to` of the cell asked about. */
 export type Hover = { markdown: boolean; text: string; from: number; to: number };
@@ -84,6 +91,8 @@ export type ServerCompletion = {
   text: string;
   /** What typing narrows the list by. */
   filterText: string;
+  /** The snippet `text` is the plain text of, when it is one. */
+  snippet?: string;
   /**
    * The edits that go with it elsewhere (an automatic import), in the
    * query's cells; null when they can't all be made.

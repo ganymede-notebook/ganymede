@@ -33,7 +33,7 @@ import { documentUri, textChange } from './workspace';
 const SEVERITIES = ['error', 'warning', 'info', 'hint'] as const;
 
 /** A server's marks on one cell, and the text of the cell they are about. */
-interface Marks {
+export interface Marks {
   source: string;
   diagnostics: Diagnostic[];
 }
@@ -79,7 +79,7 @@ export function cellDiagnostics(document: NotebookDocument, raw: unknown[]): Map
 }
 
 /** `marks` moved to where their text is in `source`, edited since. */
-function moved(marks: Marks, source: string): Diagnostic[] {
+export function moved(marks: Marks, source: string): Diagnostic[] {
   if (marks.source === source) return marks.diagnostics;
   const changes = textChange(marks.source, source);
   return marks.diagnostics.flatMap(d => {

@@ -13,6 +13,7 @@ import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import type { TextDocument } from '../lib/text-document';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
+import { FakeSocket, statusSettings } from '../test/fake-language-server';
 import { TextPane } from './TextPane';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -222,5 +223,80 @@ describe('TextPane', () => {
     await open('a,b\n', { onShowData });
     await userEvent.click(screen.getByRole('button', { name: 'Show Data' }));
     expect(onShowData).toHaveBeenCalled();
+  });
+});
+
+/** A pane on a server with a language server for TypeScript. */
+async function withServer(kind: 'ganymede' | 'browser' = 'ganymede') {
+  FakeSocket.all = [];
+  const disk = textFiles();
+  disk.write('a.ts', 'let a\n', true);
+  const serverSettings = statusSettings([{ name: 'ts', languages: ['typescript'] }]);
+  const fetched = vi.spyOn(serverSettings, 'fetch');
+  const contents = Object.assign(disk.contents, { serverSettings });
+  const backend = fakeBackend(
+    { contents, serverSettings } as unknown as ServiceManager.IManager,
+    kind === 'browser' ? { kind } : undefined,
+  );
+  const position = { line: 0, character: 4 };
+  let taken = false;
+  const takePosition = () => (taken ? undefined : ((taken = true), position));
+  const pane = (path: string) => (
+    <TextPane backend={backend} path={path} onDocument={() => {}} takePosition={takePosition} />
+  );
+  const view = render(pane('a.ts'));
+  await screen.findByRole('textbox', { name: 'a.ts' });
+  const editor = () =>
+    EditorView.findFromDOM(view.container.querySelector<HTMLElement>('.cm-editor')!)!;
+  return { disk, view, editor, pane, fetched };
+}
+
+async function started() {
+  await waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+  const socket = FakeSocket.all[0]!;
+  act(() =>
+    socket.start({ result: { capabilities: { textDocumentSync: 1, renameProvider: true } } }),
+  );
+  await waitFor(() => expect(socket.methods()).toContain('textDocument/didOpen'));
+  return socket;
+}
+
+describe('TextPane and language servers (#1513)', () => {
+  it('tells the servers of a save, a rename and the closing', async () => {
+    const { view, editor, pane } = await withServer();
+    const socket = await started();
+    act(() => editor().dispatch({ changes: { from: 0, insert: ' ' }, userEvent: 'input.type' }));
+    await userEvent.click(save());
+    await waitFor(() => expect(socket.methods()).toContain('textDocument/didSave'));
+    view.rerender(pane('b.ts'));
+    await waitFor(() => expect(socket.of('textDocument/didOpen')).toHaveLength(2));
+    expect(socket.of('textDocument/didOpen')[1].textDocument.uri).toBe('file:///root/b.ts');
+    view.unmount();
+    expect(socket.of('textDocument/didClose').at(-1).textDocument.uri).toBe('file:///root/b.ts');
+    expect(socket.readyState).toBe(socket.CLOSED);
+  });
+
+  it('shows the position it opens at, and a server’s refusal until dismissed', async () => {
+    const { editor } = await withServer();
+    expect(editor().state.selection.main.head).toBe(4);
+    const socket = await started();
+    act(() => void fireEvent.keyDown(editor().contentDOM, { key: 'F2', keyCode: 113 }));
+    const input = await screen.findByRole('textbox', { name: 'New name' });
+    await userEvent.type(input, 'b{Enter}', { initialSelectionStart: 0, initialSelectionEnd: 1 });
+    await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(1));
+    const edit = { changes: { 'file:///root/other.ts': [{}] } };
+    await act(async () => socket.answer('textDocument/rename', edit));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Can’t rename: it would also change another file.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks the in-browser backend for no servers', async () => {
+    const { fetched } = await withServer('browser');
+    await new Promise(r => setTimeout(r, 30));
+    expect(fetched).not.toHaveBeenCalled();
+    expect(FakeSocket.all).toEqual([]);
   });
 });

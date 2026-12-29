@@ -164,12 +164,20 @@ describe('toCompletions', () => {
     expect(one({ label: 'a=', filterText: 'a', documentation: 'd' })!.server.filterText).toBe('a');
   });
 
-  it('leaves out a snippet, whether the item or the list says it is one', () => {
-    expect(one({ label: 'a', insertTextFormat: 2 })).toBeUndefined();
-    expect(one({ label: 'a' }, about(), { insertTextFormat: 2 })).toBeUndefined();
-    expect(
-      one({ label: 'a', insertTextFormat: 1 }, about(), { insertTextFormat: 2 }),
-    ).toBeDefined();
+  it('takes a snippet as its plain text, whether the item or the list says it is one', () => {
+    const text = 'sqrt(${1:x})$0';
+    for (const found of [
+      one({ label: 'sqrt', insertText: text, insertTextFormat: 2 }),
+      one({ label: 'sqrt', insertText: text }, about(), { insertTextFormat: 2 }),
+    ]) {
+      expect(found!.insertText).toBe('sqrt(x)');
+      expect(found!.server).toMatchObject({ text: 'sqrt(x)', snippet: text });
+    }
+    const plain = one({ label: 'a', insertText: 'a$1', insertTextFormat: 1 }, about(), {
+      insertTextFormat: 2,
+    });
+    expect(plain!.server.text).toBe('a$1');
+    expect(plain!.server.snippet).toBeUndefined();
   });
 
   it.each([
@@ -476,7 +484,7 @@ describe('Tab with no kernel', () => {
   it('declares what it does with items', async () => {
     const { pyright } = await setup();
     const { completion } = pyright.of('initialize')[0].capabilities.textDocument;
-    expect(completion.completionItem.snippetSupport).toBe(false);
+    expect(completion.completionItem.snippetSupport).toBe(true);
     expect(completion.completionItem.documentationFormat).toEqual(['plaintext']);
     expect(completion.completionItem.insertReplaceSupport).toBe(true);
     expect(completion.completionItem.resolveSupport.properties).toEqual([

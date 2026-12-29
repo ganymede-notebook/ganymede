@@ -26,6 +26,7 @@ import type {
 import { LANGUAGE_TIMEOUT_MS, wordAt } from '../language-service';
 import type { LanguageServerConnection, Reply } from './connection';
 import type { DocumentCell, NotebookDocument, Position } from './notebook-document';
+import { plainSnippet } from './snippet';
 import { sameUri } from './workspace';
 
 /**
@@ -214,9 +215,14 @@ export function toSignatureHelp(raw: unknown): SignatureHelp | null {
   };
 }
 
-/** `Location`, `Location[]` or `LocationLink[]`, as places; null when there are none. */
-export function toDefinition(shown: Shown, raw: unknown): Definition | null {
+/**
+ * `Location`, `Location[]` or `LocationLink[]`, as places; null when there
+ * are none. With `keep`, the places in other files are given too, for the
+ * caller to open.
+ */
+export function toDefinition(shown: Shown, raw: unknown, keep = false): Definition | null {
   const spots: Span[] = [];
+  const elsewhere: NonNullable<Definition['elsewhere']> = [];
   let outside: string | undefined;
   for (const entry of Array.isArray(raw) ? raw : [raw]) {
     if (!isObject(entry)) continue;
@@ -226,6 +232,8 @@ export function toDefinition(shown: Shown, raw: unknown): Definition | null {
     if (typeof uri !== 'string') continue;
     if (!sameUri(uri, shown.uri)) {
       outside ??= fileAndFolder(uri);
+      const start = keep && isObject(range) ? position(range.start) : undefined;
+      if (start) elsewhere.push({ uri, ...start });
       continue;
     }
     const found = offsets(shown.document, range);
@@ -240,12 +248,40 @@ export function toDefinition(shown: Shown, raw: unknown): Definition | null {
     spots.push({ cell: indexOf(shown.document, at.cell), from, to });
   }
   if (!spots.length && outside === undefined) return null;
-  return { spots, ...(outside === undefined ? {} : { outside }) };
+  return {
+    spots,
+    ...(outside === undefined ? {} : { outside }),
+    ...(elsewhere.length ? { elsewhere } : {}),
+  };
 }
 
 const refusal = (message: string): RenameAnswer => ({ kind: 'error', message });
 
 const OPERATIONS: Record<string, string> = { create: 'create', rename: 'move', delete: 'delete' };
+
+/** How many files other than `uri` a `WorkspaceEdit` would change, create, move or delete. */
+function otherFiles(uri: string, edit: Record<string, unknown>): number {
+  const named: unknown[] = [];
+  if (Array.isArray(edit.documentChanges)) {
+    for (const change of edit.documentChanges as unknown[]) {
+      if (!isObject(change)) continue;
+      if (typeof change.kind === 'string') named.push(change.uri ?? change.oldUri, change.newUri);
+      else if (
+        Array.isArray(change.edits) &&
+        change.edits.length &&
+        isObject(change.textDocument)
+      ) {
+        named.push(change.textDocument.uri);
+      }
+    }
+  } else if (isObject(edit.changes)) {
+    for (const [name, list] of Object.entries(edit.changes)) {
+      if (Array.isArray(list) && list.length) named.push(name);
+    }
+  }
+  const files = named.filter((n): n is string => typeof n === 'string' && !sameUri(n, uri));
+  return files.filter((n, i) => files.findIndex(other => sameUri(n, other)) === i).length;
+}
 
 /**
  * Whether the edit puts whole lines above a command the server didn't read,
@@ -264,9 +300,19 @@ function above(cell: DocumentCell, from: number, to: number, text: string): bool
  * nothing, or can't be read. With `inserting`, lines may also be put above
  * a command.
  */
-export function toRenameEdits(shown: Shown, raw: unknown, inserting = false): RenameAnswer {
+export function toRenameEdits(
+  shown: Shown,
+  raw: unknown,
+  inserting = false,
+  /** A file's refusal of an edit that reaches `count` other files. */
+  others?: (count: number) => string,
+): RenameAnswer {
   if (!isObject(raw)) return null;
   const { document } = shown;
+  if (others) {
+    const count = otherFiles(shown.uri, raw);
+    if (count) return refusal(others(count));
+  }
   const files: [string, unknown][] = [];
   if (Array.isArray(raw.documentChanges)) {
     for (const change of raw.documentChanges as unknown[]) {
@@ -390,9 +436,10 @@ function additional(
 /**
  * One server's answer to `textDocument/completion` (a list, or
  * `CompletionItem[]`), in its `sortText` order. An item is left out when it
- * can't be used as it says: a snippet, a range that isn't around the cursor
- * on its own line or that touches IPython syntax, or edits elsewhere that
- * can't all be made. Null when nothing is left.
+ * can't be used as it says: a range that isn't around the cursor on its own
+ * line or that touches IPython syntax, or edits elsewhere that can't all be
+ * made. A snippet goes in as its plain text, and keeps its source for an
+ * editor that fills it in. Null when nothing is left.
  */
 export function toCompletions(
   asked: Asked,
@@ -433,7 +480,7 @@ export function toCompletions(
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
   const entries = sorted.flatMap(({ item, label }): CompletionEntry[] => {
-    if ((item.insertTextFormat ?? defaults.insertTextFormat) === 2) return [];
+    const isSnippet = (item.insertTextFormat ?? defaults.insertTextFormat) === 2;
     const edit = isObject(item.textEdit) ? item.textEdit : undefined;
     // A null range is no range.
     const editRange = edit ? (edit.range ? edit.range : edit) : (defaults.editRange ?? undefined);
@@ -447,8 +494,10 @@ export function toCompletions(
       if (typeof newText !== 'string') return [];
       text = newText;
     } else {
-      replaced.from = repeated(cell, cursor, start, text);
+      replaced.from = repeated(cell, cursor, start, isSnippet ? plainSnippet(text) : text);
     }
+    const snippet = isSnippet ? text : undefined;
+    if (isSnippet) text = plainSnippet(text);
     const main = { from: replaced.from, to: replaced.to };
     let edits = additional(asked, item.additionalTextEdits, main);
     if (!edits) return [];
@@ -478,6 +527,7 @@ export function toCompletions(
         server: {
           ...main,
           text,
+          ...(snippet === undefined ? {} : { snippet }),
           filterText: typeof item.filterText === 'string' ? item.filterText : label,
           edits: () => (refused ? null : edits),
           ...(resolve
@@ -518,9 +568,18 @@ interface Outcome<T> {
   silent: number;
 }
 
+/** How a text file's editor asks differently from a notebook's cells (#1513). */
+export interface FileAsks {
+  /** How long a server has to complete: there is no completer's deadline. */
+  completionTimeout: number;
+  /** A rename that reaches `count` other files is refused with this. */
+  others(count: number): string;
+}
+
 export function createServerBackend(
   servers: Servers,
   timeout = LANGUAGE_TIMEOUT_MS,
+  file?: FileAsks,
 ): LanguageBackend {
   /** The requests out which the next one of their kind overtakes. */
   const latest: {
@@ -634,7 +693,7 @@ export function createServerBackend(
           const reply = await connection.request(
             'textDocument/completion',
             params(),
-            COMPLETION_TIMEOUT_MS,
+            file?.completionTimeout ?? COMPLETION_TIMEOUT_MS,
             signal,
           );
           if (reply?.kind !== 'result') return [];
@@ -703,7 +762,7 @@ export function createServerBackend(
       if (!asked.length) return null;
       const at = place(query);
       if (!at) return null;
-      const read = (result: unknown) => toDefinition(at.shown, result);
+      const read = (result: unknown) => toDefinition(at.shown, result, !!file);
       const method = 'textDocument/definition';
       return (await first(asked, method, at.params, read, signal)).value ?? null;
     },
@@ -758,7 +817,7 @@ export function createServerBackend(
       const at = place(query);
       if (!at) return 'unanswered';
       const params = () => ({ ...at.params(), newName: query.newName });
-      const read = (result: unknown) => toRenameEdits(at.shown, result);
+      const read = (result: unknown) => toRenameEdits(at.shown, result, false, file?.others);
       const outcome = await first(asked, 'textDocument/rename', params, read);
       if (outcome.value) {
         // The server never saw the uses in IPython syntax, so it can't

@@ -133,6 +133,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'rename-symbol', label: 'Rename Symbol…', group: 'Edit mode', keys: [['F2']] },
 
   { id: 'save', label: 'Save', group: 'App', keys: [['Accel S']] },
+  // A text file in the editor, by its language server (#1513); bound in
+  // `lsp/file-servers.ts`.
+  { id: 'format-file', label: 'Format File', group: 'App', keys: [['Alt Shift F']] },
   {
     id: 'command-palette',
     label: 'Command palette',

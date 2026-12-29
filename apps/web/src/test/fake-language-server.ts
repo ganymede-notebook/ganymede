@@ -99,6 +99,21 @@ export const fakeSettings = (options: Partial<ServerConnection.ISettings> = {}) 
     ...options,
   });
 
+/** A server with these language servers, as `lsp/status` says, on stand-in sockets. */
+export const statusSettings = (servers: { name: string; languages: string[] }[]) =>
+  fakeSettings({
+    fetch: () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            rootUri: 'file:///root',
+            virtualDocumentsUri: 'file:///root/.virtual_documents',
+            specs: Object.fromEntries(servers.map(s => [s.name, { languages: s.languages }])),
+          }),
+        ),
+      ),
+  });
+
 /** A diagnostic as a server sends it. */
 export const diagnostic = (
   line: number,

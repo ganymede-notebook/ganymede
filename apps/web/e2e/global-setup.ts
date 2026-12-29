@@ -12,6 +12,7 @@ import {
   GANYMEDE_PORT,
   GANYMEDE_URL,
   KERNEL,
+  LSP_LOG,
   ROOT_DIR,
   TOKEN,
 } from './env';
@@ -42,12 +43,20 @@ export default async function globalSetup() {
   mkdirSync(ROOT_DIR, { recursive: true });
   cpSync(FIXTURES, ROOT_DIR, { recursive: true });
 
-  // A stand-in language server for Python (language-servers.spec.ts). With
-  // --config, the developer's own ganymede.toml isn't read.
-  const argv = [process.execPath, join(HERE, 'fake-lsp.mjs')];
+  // A stand-in language server for Python (language-servers.spec.ts) and for
+  // text files, with a second one beside it for .tsx
+  // (text-language-servers.spec.ts). No notebook here is TSX or HTML, so the
+  // cells of other specs get the Python one alone. With --config, the
+  // developer's own ganymede.toml isn't read.
+  const server = (name: string, languages: string[], ...args: string[]) => {
+    const argv = [process.execPath, join(HERE, 'fake-lsp.mjs'), ...args];
+    return `[language_servers.${name}]\nargv = ${JSON.stringify(argv)}\nlanguages = ${JSON.stringify(languages)}\n`;
+  };
+  rmSync(LSP_LOG, { force: true });
   writeFileSync(
     CONFIG_FILE,
-    `[language_servers.fake]\nargv = ${JSON.stringify(argv)}\nlanguages = ["python"]\n`,
+    server('fake', ['python', 'typescriptreact', 'html'], 'first', LSP_LOG) +
+      server('fake-second', ['typescriptreact'], 'second'),
   );
 
   const child = spawn(
@@ -98,5 +107,6 @@ export default async function globalSetup() {
     }
     rmSync(ROOT_DIR, { recursive: true, force: true });
     rmSync(CONFIG_FILE, { force: true });
+    rmSync(LSP_LOG, { force: true });
   };
 }

@@ -37,7 +37,8 @@ and the ⋯ menu's Cell Type changes a cell's type with the mouse.
 `⇧⌘P` (`Ctrl+Shift+P` on Windows and Linux) opens the command palette:
 every command in the tables below that works outside a cell editor, plus
 Go to Definition and Rename Symbol… (the `F12` and `F2` of a code cell,
-[described here](apps-code.md#signatures-definitions-and-renames)), New
+[described here](apps-code.md#signatures-definitions-and-renames)), Format File
+(for a text file whose language server can format), New
 Notebook, Save, Rename…, Download, Publish as Web Page…, Export as
 Markdown, Export as Script, Trust, Run All, Run with Parameters…, Clear
 All Outputs, Interrupt, Restart, a Change Kernel entry for each kernel,
@@ -147,6 +148,11 @@ them set, with the editor's own for the rest: `⌘Z` / `Ctrl+Z` undoes,
 `⌘D` / `Ctrl+D` adds the next match of the selection as another cursor, and
 `⌘`-click / `Ctrl`-click adds a cursor. `Tab` indents. To move the focus out
 of the editor with the keyboard, press `Esc`, then `Tab`.
+
+With a [language server](apps-code.md#language-servers-in-text-files) for the
+file, `⌘`-click / `Ctrl`-click and `F12` go to the definition, `F2` renames,
+`⌥⇧F` / `Alt+Shift+F` formats the file or the selection, and `Tab` after some
+text completes it.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
@@ -277,6 +283,7 @@ origin across launches, so changes there last.
 | Action           | Mac   | Windows, Linux |
 | ---------------- | ----- | -------------- |
 | Save             | `⌘S`  | `Ctrl+S`       |
+| Format File      | `⌥⇧F` | `Alt+Shift+F`  |
 | Command palette  | `⌘⇧P` | `Ctrl+Shift+P` |
 | Toggle Sidebar   | `⌃⌥S` | `Ctrl+Alt+S`   |
 | Toggle Inspector | `⌃⌥0` | `Ctrl+Alt+0`   |
