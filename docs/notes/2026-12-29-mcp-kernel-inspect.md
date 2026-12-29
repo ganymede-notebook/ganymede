@@ -14,6 +14,12 @@ and a kernel may run code to look a name up. It waits 30 seconds, then
 fails without interrupting the kernel, since a shell request behind a
 running cell waits for that cell.
 
+Checked with cdp-kernel's main and Node 24: `ganymede.table` returns the
+whole reference entry, with parameters and example. The first lookups
+don't, because cdp-kernel's language service is still loading and it
+answers from the runtime alone. The server can't tell, since it knows no
+language, so the tool's description says to ask again.
+
 Left out: listing or searching names, `detail_level` 1, images from the
 reply, and a mention in the journal plugin's skill, which ships apart from
 the server and may meet one without the tool. The server's `journal`

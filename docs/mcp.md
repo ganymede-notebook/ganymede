@@ -385,6 +385,9 @@ Jupyter protocol's `inspect_request`, so the answer matches the installed
 version. cdp-kernel answers with the declared signature and the doc
 comment (description, parameters, examples), ipykernel with the
 docstring. A library's names are known once a cell has imported it.
+cdp-kernel loads the documentation on the first lookup: until that is
+done, a few seconds later, it answers with what the running code shows,
+such as the function's own signature. Ask again for the rest.
 
 ```sh
 ganymede mcp call kernel_inspect '{"name": "ganymede.table", "path": "journal/flake.ipynb"}'
