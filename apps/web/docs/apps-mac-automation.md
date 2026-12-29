@@ -318,7 +318,8 @@ reports a problem starting. While a kernel is running a cell, they don't wait:
 they ask, and **Restart Server** in that question restarts fully, which is also
 the way out when a kernel hangs. With no kernel and no terminal they restart
 fully without asking, and a server that can't restart in place is restarted
-fully, after asking when anything would be lost. Each question offers
+fully, after asking when anything would be lost. So is one that still shows
+**Restart to Update** after a restart in place. Each question offers
 **Restart Server** or **Cancel**; **Cancel** is the default when the new
 version may not start. If the server isn't back within 60 seconds, or its
 process ends, the menu says so.
@@ -329,8 +330,10 @@ in place when it can, waiting for a busy kernel and asking before anything ends.
 Until then, Settings › MCP and **Background Server** say that the server still
 uses the earlier settings, so turning MCP off or narrowing it takes effect for
 the background server only once it has restarted. After **Later**, it uses the
-earlier settings until you choose **Restart Server** in the menu bar. An
-unsigned build can't check the server and restarts it fully, kernels included.
+earlier settings until you choose **Restart Server** in the menu bar. A server
+the app can't check (an unsigned build, one listening on all addresses, or one
+started from another copy of the app) is restarted fully without asking, kernels
+included.
 
 When a verified background
 server advertises `kernel_providers_socket` in its `jpserver-<pid>.json`
