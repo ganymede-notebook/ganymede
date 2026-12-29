@@ -2,8 +2,9 @@
  * Problems from the notebook's language servers (#1461), as marks on its
  * code cells like the type errors of a TypeScript notebook
  * (`type-errors.ts`), whose kernel's language service is used instead for
- * TypeScript and JavaScript. The "Show or Hide Type Errors" switch turns
- * these off too.
+ * TypeScript and JavaScript. The "Show or Hide Type Errors" switch hides
+ * these marks too; the connections stay, since hover, signature help, go to
+ * definition and rename (`features.ts`, #1476) use them.
  *
  * The servers read the code cells as one document
  * (`notebook-document.ts`), so a name from one cell is known in the next.
@@ -23,6 +24,8 @@ import {
 } from '../type-errors';
 import { ADAPTERS } from './adapters';
 import { LanguageServerConnection } from './connection';
+import type { LanguageBackend, Query } from '../language-service';
+import { createServerBackend, type Shown } from './features';
 import { NotebookDocument, type Position } from './notebook-document';
 import { type LanguageServerStatus, serversFor } from './status';
 import { documentUri, textChange } from './workspace';
@@ -92,7 +95,7 @@ export function attachCellProblems(
   status: LanguageServerStatus,
   path: () => string,
   delay = TYPE_ERRORS_DELAY_MS,
-): IDisposable {
+): IDisposable & { backend: LanguageBackend } {
   const model = notebook.model!;
   /** By server name, in name order. */
   const connections = new Map<string, LanguageServerConnection<NotebookDocument>>();
@@ -105,6 +108,8 @@ export function attachCellProblems(
   /** The shared model each code cell's watcher is on. */
   const watched = new Map<string, { shared: object; unwatch: () => void }>();
   let language = '';
+  /** The document the connections were last given. */
+  let shown: Shown | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
@@ -131,7 +136,8 @@ export function attachCellProblems(
       return;
     }
     const source = view.state.doc.toString();
-    const diagnostics = [...connections.keys()].flatMap(name => {
+    const names = typeErrorsEnabled() ? [...connections.keys()] : [];
+    const diagnostics = names.flatMap(name => {
       const marks = found.get(name)?.get(id);
       return marks ? moved(marks, source) : [];
     });
@@ -155,20 +161,52 @@ export function attachCellProblems(
     for (const id of marks.keys()) mark(id);
   };
 
-  const sync = () => {
-    clearTimeout(timer);
-    timer = undefined;
-    if (disposed || model.isDisposed || !connections.size) return;
+  const give = ({ uri, document }: Shown) => {
+    shown = { uri, document };
+    for (const connection of connections.values()) {
+      connection.show({ uri, languageId: language, text: document.text, snapshot: document });
+    }
+  };
+
+  const read = (cells: Query['cells']): Shown => ({
+    uri: documentUri(status.virtualDocumentsUri, path()),
+    document: new NotebookDocument(cells, ADAPTERS.get(language)),
+  });
+
+  const codeCells = () => {
     const cells = [];
     for (const cell of model.cells) {
       if (cell.type === 'code') cells.push({ id: cell.id, source: cell.sharedModel.getSource() });
     }
-    const snapshot = new NotebookDocument(cells, ADAPTERS.get(language));
-    const uri = documentUri(status.virtualDocumentsUri, path());
-    for (const connection of connections.values()) {
-      connection.show({ uri, languageId: language, text: snapshot.text, snapshot });
-    }
+    return cells;
   };
+
+  const sync = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (disposed || model.isDisposed || !connections.size) return;
+    give(read(codeCells()));
+  };
+
+  const backend = createServerBackend({
+    connections: () => [...connections.values()],
+    // Now, without waiting for the pause after an edit.
+    show(cells) {
+      if (disposed || !connections.size) return null;
+      const next = read(cells);
+      const same =
+        shown?.uri === next.uri &&
+        shown.document.text === next.document.text &&
+        shown.document.cells.length === next.document.cells.length &&
+        next.document.cells.every((c, i) => {
+          const before = shown!.document.cells[i]!;
+          return before.id === c.id && before.source === c.source;
+        });
+      // Given again, the same text would set the marks again.
+      if (!same) give(next);
+      return shown!;
+    },
+  });
 
   const schedule = () => {
     if (!connections.size) return;
@@ -183,19 +221,17 @@ export function attachCellProblems(
       forget(name);
     }
     connections.clear();
+    shown = undefined;
   };
 
-  /** Connect to the servers the notebook's language and the switch ask for. */
+  /** Connect to the servers the notebook's language asks for. */
   const update = () => {
     if (disposed || model.isDisposed) return;
     const info = model.getMetadata('language_info') as
       { name?: unknown; mimetype?: unknown } | undefined;
     const name = typeof info?.name === 'string' ? info.name.toLowerCase() : '';
     const mimeType = typeof info?.mimetype === 'string' ? info.mimetype : undefined;
-    const wanted =
-      typeErrorsEnabled() && name && !LANGUAGES.test(name)
-        ? serversFor(status, name, mimeType)
-        : [];
+    const wanted = name && !LANGUAGES.test(name) ? serversFor(status, name, mimeType) : [];
     if (name === language && wanted.join('\n') === [...connections.keys()].join('\n')) return;
     disconnect();
     language = name;
@@ -247,11 +283,15 @@ export function attachCellProblems(
 
   model.cells.changed.connect(onCells);
   model.metadataChanged.connect(update);
-  const unswitch = onTypeErrorsSwitch(update);
+  // The switch hides the marks, or brings back the ones the servers last sent.
+  const unswitch = onTypeErrorsSwitch(() => {
+    for (const marks of found.values()) for (const id of marks.keys()) mark(id);
+  });
   watch();
   update();
 
   return {
+    backend,
     get isDisposed() {
       return disposed;
     },

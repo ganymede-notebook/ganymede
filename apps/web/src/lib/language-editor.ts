@@ -1,28 +1,34 @@
 /**
- * The editor side of signature help, go to definition and rename (#676):
- * what each code cell's CodeMirror adds, and the little input that asks
- * for a new name. The comm and the requests are `language-service.ts`.
+ * The editor side of hover, signature help, go to definition and rename
+ * (#676, #1476): what each code cell's CodeMirror adds, and the little input
+ * that asks for a new name. The requests are `language-service.ts`.
  *
  * - Signature help is a tooltip above the cursor: it opens when `(` or `,`
  *   is typed, asks again as the cursor or text moves while it shows, and
  *   closes on Escape, on losing focus, or when the cursor leaves the call
- *   (the kernel answers null).
- * - Cmd-click (Ctrl-click elsewhere) and F12 go to the definition. In a
- *   cell the kernel answers for, the click replaces CodeMirror's
- *   add-a-cursor click; Alt-drag still selects a rectangle.
+ *   (the answer is null).
+ * - Resting the pointer on a name shows what a language server says about
+ *   it. The kernel has no hover.
+ * - Cmd-click (Ctrl-click elsewhere) and F12 go to the definition. Where
+ *   one is answered, the click replaces CodeMirror's add-a-cursor click;
+ *   Alt-drag still selects a rectangle.
  * - F2 renames the symbol. F12 and F2 are the defaults of the shortcuts
  *   table's `go-to-definition` and `rename-symbol`, so a rebinding applies.
  */
 import { Prec, StateEffect, StateField } from '@codemirror/state';
-import { EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
+import { EditorView, hoverTooltip, keymap, showTooltip, type Tooltip } from '@codemirror/view';
 import type { ISessionContext } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
 import type { CodeMirrorEditor } from '@jupyterlab/codemirror';
 import type { Notebook } from '@jupyterlab/notebook';
+import { MimeModel, type IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import { type IDisposable } from '@lumino/disposable';
 import {
   createLanguageService,
+  LANGUAGE_TIMEOUT_MS,
   signatureParts,
+  type Hover,
+  type LanguageBackend,
   type LanguageHooks,
   type LanguageService,
   type SignatureHelp,
@@ -57,6 +63,31 @@ export function signatureDom(sig: SignatureHelp): HTMLElement {
     dom.append(doc);
   }
   return dom;
+}
+
+/**
+ * A hover's content: Markdown through the renderer Markdown cells use, which
+ * sanitizes it, and plain text as text.
+ */
+export function hoverDom(
+  hover: Hover,
+  rendermime: IRenderMimeRegistry,
+): { dom: HTMLElement; destroy(): void } {
+  const dom = document.createElement('div');
+  dom.className = 'cm-hover-help';
+  if (!hover.markdown) {
+    const text = document.createElement('div');
+    text.className = 'cm-hover-text';
+    text.textContent = hover.text;
+    dom.append(text);
+    return { dom, destroy: () => {} };
+  }
+  const renderer = rendermime.createRenderer('text/markdown');
+  dom.append(renderer.node);
+  renderer
+    .renderModel(new MimeModel({ data: { 'text/markdown': hover.text }, trusted: false }))
+    .catch((e: unknown) => console.warn('Couldn’t show a hover:', e));
+  return { dom, destroy: () => renderer.dispose() };
 }
 
 const setSignature = StateEffect.define<Tooltip | null>();
@@ -119,7 +150,12 @@ function typedArgument(update: {
  * What a code cell's editor gets: `service` answers for `cell`.
  * Exported for the tests.
  */
-export function languageExtension(service: LanguageService, cell: Cell) {
+export function languageExtension(
+  service: LanguageService,
+  cell: Cell,
+  /** Renders a hover's Markdown; without it there is no hover. */
+  rendermime?: IRenderMimeRegistry,
+) {
   let epoch = 0;
   /** A request is out and its answer not read yet. */
   let pendingRequest = false;
@@ -175,13 +211,28 @@ export function languageExtension(service: LanguageService, cell: Cell) {
   return [
     signatureField,
     signatureHelp,
+    hoverTooltip(
+      async (_view, pos) => {
+        if (!rendermime) return null;
+        const hover = await service.hover(cell, pos);
+        if (!hover) return null;
+        return {
+          pos: hover.from,
+          end: hover.to,
+          above: true,
+          create: () => hoverDom(hover, rendermime),
+        };
+      },
+      { hideOnChange: true },
+    ),
     EditorView.domEventHandlers({
       blur: (_e, view) => {
         hide(view);
         return false;
       },
       mousedown: (e, view) => {
-        if (e.button !== 0 || !(IS_MAC ? e.metaKey : e.ctrlKey) || !service.available) return false;
+        if (e.button !== 0 || !(IS_MAC ? e.metaKey : e.ctrlKey) || !service.can('definition'))
+          return false;
         const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
         if (pos === null) return false;
         e.preventDefault();
@@ -194,12 +245,11 @@ export function languageExtension(service: LanguageService, cell: Cell) {
     Prec.highest(
       EditorView.domEventHandlers({
         keydown: e => {
-          if (!service.available) return false;
-          if (matches(e, 'go-to-definition')) {
+          if (matches(e, 'go-to-definition') && service.can('definition')) {
             void service.goToDefinition(cell);
             return true;
           }
-          if (matches(e, 'rename-symbol')) {
+          if (matches(e, 'rename-symbol') && service.can('rename')) {
             // After the key's event has bubbled: the notebook's own keydown
             // handler puts the focus back in the editor, which would take it
             // from the input.
@@ -278,13 +328,15 @@ export interface LanguageFeatures extends IDisposable {
 
 /**
  * Give the code cells of `notebook` signature help, go to definition and
- * rename while their kernel answers the language comm. `notify` shows a
- * message the person should see: a refusal.
+ * rename while their kernel answers the language comm, or else, with hover,
+ * while one of `servers` is ready. `notify` shows a message the person should
+ * see: a refusal, or where a definition is.
  */
 export function attachLanguageFeatures(
   notebook: Notebook,
   session: ISessionContext,
-  notify: (message: string) => void,
+  notify: LanguageHooks['notify'],
+  servers?: () => LanguageBackend | undefined,
 ): LanguageFeatures {
   let prompt: { cancel(): void } | undefined;
   const hooks: LanguageHooks = {
@@ -296,7 +348,7 @@ export function attachLanguageFeatures(
     },
     notify,
   };
-  const service = createLanguageService(notebook, session, hooks);
+  const service = createLanguageService(notebook, session, hooks, LANGUAGE_TIMEOUT_MS, servers);
   const injected = new WeakSet<Cell>();
   let disposed = false;
 
@@ -307,7 +359,9 @@ export function attachLanguageFeatures(
       injected.add(cell);
       void cell.ready.then(() => {
         if (disposed || cell.isDisposed) return;
-        (cell.editor as CodeMirrorEditor | null)?.injectExtension(languageExtension(service, cell));
+        (cell.editor as CodeMirrorEditor | null)?.injectExtension(
+          languageExtension(service, cell, notebook.rendermime),
+        );
       });
     }
   };

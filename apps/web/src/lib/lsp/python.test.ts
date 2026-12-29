@@ -262,3 +262,20 @@ describe('maskPython', () => {
     expect(ignored('zz', 'zz', { code: 'reportUndefinedVariable', source: 'Pyright' })).toBe(false);
   });
 });
+
+describe('maskPython’s masks', () => {
+  it('knows the text written over, up to where Python starts again', () => {
+    const { masks } = maskPython('%time f(x)');
+    expect([masks(0, 0), masks(4, 4), masks(3, 7)]).toEqual([true, true, true]);
+    expect([masks(5, 5), masks(5, 10), masks(8, 8)]).toEqual([false, false, false]);
+    // Before it, nothing is.
+    const later = maskPython('x\n!ls').masks;
+    expect([later(0, 0), later(1, 1), later(2, 2), later(0, 2)]).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(maskPython('%%bash\nls').masks(8, 8)).toBe(true);
+  });
+});

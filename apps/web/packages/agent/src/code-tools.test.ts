@@ -501,6 +501,20 @@ describe('code_definition', () => {
     expect(unavailable.text).toContain('Go to definition is not available');
   });
 
+  it('says the notebook changed while it looked, not that there is no definition', async () => {
+    const notebook = notebookWith([{ type: 'code', source: 'const total = 1;' }]);
+    const answer = await run(
+      'code_definition',
+      { cell: 0, line: 1, column: 7 },
+      target({
+        notebook: () => notebook,
+        languageService: () => languageWith({ definition: 'changed' }),
+      }),
+    );
+    expect(answer.error).toBe(true);
+    expect(answer.text).toContain('The notebook changed while looking');
+  });
+
   it('fails a Markdown cell, a bad line or column, and a missing notebook', async () => {
     const notebook = notebookWith([
       { type: 'markdown', source: '# Notes' },

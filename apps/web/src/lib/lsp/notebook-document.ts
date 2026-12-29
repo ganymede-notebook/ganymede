@@ -18,6 +18,17 @@ export interface MaskedCell {
   text: string;
   /** Whether a diagnostic on `from`..`to` of the cell is no mistake in a notebook. */
   ignores(diagnostic: DiagnosticFacts, from: number, to: number): boolean;
+  /**
+   * Whether `from`..`to` of the cell touches text written over for the
+   * server; an empty range, whether the character at it is.
+   */
+  masks(from: number, to: number): boolean;
+  /**
+   * Where text the server doesn't read as it is names `name` (a rename
+   * would leave that use behind): the offset of the first use, or
+   * undefined when there is none.
+   */
+  uses(name: string): number | undefined;
 }
 
 export interface DiagnosticFacts {
@@ -74,6 +85,19 @@ export class NotebookDocument {
     const next = this.lines[line + 1];
     const end = next === undefined ? this.text.length : next - 1;
     return Math.min(end, start + Math.max(0, character));
+  }
+
+  /** The position of `offset`, kept inside the text. */
+  positionAt(offset: number): Position {
+    const at = Math.min(this.text.length, Math.max(0, offset));
+    let low = 0;
+    let high = this.lines.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (this.lines[mid]! <= at) low = mid;
+      else high = mid - 1;
+    }
+    return { line: low, character: at - this.lines[low]! };
   }
 
   /**

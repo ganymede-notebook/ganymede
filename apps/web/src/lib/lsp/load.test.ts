@@ -41,13 +41,16 @@ describe('attachLanguageServers', () => {
     expect(client.attach).not.toHaveBeenCalled();
   });
 
-  it('disposes the client it started', async () => {
+  it('disposes the client it started, and hands on its backend until then', async () => {
     const dispose = vi.fn();
-    client.attach.mockReturnValue({ dispose });
+    const backend = {};
+    client.attach.mockReturnValue({ dispose, backend });
     const handle = attach();
     await vi.waitFor(() => expect(client.attach).toHaveBeenCalled());
     expect(dispose).not.toHaveBeenCalled();
+    expect(handle.backend()).toBe(backend);
     handle.dispose();
+    expect(handle.backend()).toBeUndefined();
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(handle.isDisposed).toBe(true);
   });

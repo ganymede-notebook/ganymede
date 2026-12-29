@@ -38,7 +38,10 @@ export function ProblemNotice({
     places?.gateway.includes(s.name) ? places.remote?.name : undefined;
   const notAnswering = notAnsweringLine(places?.remote, machine);
   return (
-    <div className={`pane-notice problem-${problem.kind}`} role="alert">
+    <div
+      className={`pane-notice problem-${problem.kind}`}
+      role={problem.kind === 'info' ? 'status' : 'alert'}
+    >
       <div className="pane-notice-text">
         <span className="pane-notice-message">{problem.message}</span>
         {problem.hint && <span className="pane-notice-hint">{problem.hint}</span>}

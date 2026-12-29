@@ -758,7 +758,7 @@ describe('rename', () => {
     expect(text(0)).toBe(CELL0);
   });
 
-  it('asks for what the notebook says after the name was typed', async () => {
+  it('renames nothing, and says so, when the text changed while the name was typed', async () => {
     const k = start({ answer: () => EDITS })!;
     await settle();
     cursorAt(0, T0.utf16[0] + 2);
@@ -768,18 +768,14 @@ describe('rename', () => {
     await settle();
     cell(2).model.sharedModel.setSource('console.log(total, total) // edited');
     typed('sum');
-    expect(await done).toBe(true);
-    expect(k.comms[0]!.sent).toEqual([
-      expect.objectContaining({
-        op: 'rename',
-        cells: [CELL0, 'console.log(total, total) // edited'],
-        newName: 'sum',
-      }),
-    ]);
-    expect(text(2)).toBe('console.log(sum, sum) // edited');
+    expect(await done).toBe(false);
+    expect(k.comms[0]!.sent).toEqual([]);
+    expect(hooks.notify).toHaveBeenCalledWith(
+      'The notebook changed while renaming, so nothing was renamed.',
+    );
   });
 
-  it('asks nothing when the cursor moved while the name was typed', async () => {
+  it('renames where the cursor was, though it moved while the name was typed', async () => {
     const k = start({ answer: () => EDITS })!;
     await settle();
     cursorAt(0, T0.utf16[0] + 2);
@@ -789,9 +785,14 @@ describe('rename', () => {
     await settle();
     cursorAt(0, 3);
     typed('sum');
-    expect(await done).toBe(false);
-    expect(k.comms[0]!.sent).toEqual([]);
-    expect(text(0)).toBe(CELL0);
+    expect(await done).toBe(true);
+    expect(k.comms[0]!.sent).toEqual([
+      expect.objectContaining({
+        op: 'rename',
+        cursor: [...CELL0.slice(0, T0.utf16[0] + 2)].length,
+        newName: 'sum',
+      }),
+    ]);
   });
 
   it('does nothing when the service is disposed while the name was typed', async () => {
@@ -806,6 +807,7 @@ describe('rename', () => {
     typed('sum');
     expect(await done).toBe(false);
     expect(k.comms[0]!.sent).toEqual([]);
+    expect(hooks.notify).not.toHaveBeenCalled();
   });
 
   it('applies nothing from an answer that arrives as the service is disposed', async () => {

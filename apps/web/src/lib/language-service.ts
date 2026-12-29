@@ -13,9 +13,13 @@
  *   `{ error }`.
  *
  * `cells` is the notebook's code cells, in order, as they read now; `cell`
- * an index into it. Only code cells of a kernel that answers the comm are
- * served: any other asks nothing and shows nothing. The comm's lifecycle is
- * the one of type errors (`kernel-comm.ts`).
+ * an index into it. The comm's lifecycle is the one of type errors
+ * (`kernel-comm.ts`).
+ *
+ * What is asked sits behind `LanguageBackend`: the kernel while its comm is
+ * open, else the notebook's language servers when one is ready (#1476,
+ * `lsp/features.ts`, which loads on demand). With neither, nothing is asked
+ * and nothing shows. Only code cells are served.
  */
 import type { ISessionContext } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
@@ -34,7 +38,12 @@ export const LANGUAGE_TIMEOUT_MS = 10_000;
 export type SignatureHelp = {
   label: string;
   documentation: string;
-  parameters: { label: string; documentation: string }[];
+  parameters: {
+    label: string;
+    documentation: string;
+    /** Where it is in the signature's label, when the answer says. */
+    span?: [number, number];
+  }[];
   /** The index in `parameters` of the argument at the cursor; may be past the end. */
   activeParameter: number;
 };
@@ -45,6 +54,37 @@ export type CellEdit = Span & { text: string };
 
 export type RenameAnswer =
   { kind: 'edits'; edits: CellEdit[] } | { kind: 'error'; message: string } | null;
+
+/** The code cells as they read now, one of them, and a UTF-16 cursor in it. */
+export type Query = {
+  cells: { id: string; source: string }[];
+  cell: number;
+  cursor: number;
+};
+
+/** Where a name is defined: places in cells, and the file it is in elsewhere. */
+export type Definition = { spots: Span[]; outside?: string };
+
+/** What a server says about `from`..`to` of the cell asked about. */
+export type Hover = { markdown: boolean; text: string; from: number; to: number };
+
+/** Before a rename: the name it would change, why it can't, or nothing to say. */
+export type Prepared = { name: string } | { error: string } | 'unanswered' | null;
+
+export type Feature = 'hover' | 'signature' | 'definition' | 'rename';
+
+/** What answers the service's questions: the kernel, or the language servers. */
+export interface LanguageBackend {
+  readonly available: boolean;
+  /** Whether it has the feature at all; taken to when this is left out. */
+  offers?(feature: Feature): boolean;
+  signature(query: Query): Promise<SignatureHelp | null>;
+  definition(query: Query, signal?: AbortSignal): Promise<Definition | null>;
+  prepareRename?(query: Query): Promise<Prepared>;
+  /** `'unanswered'` when nothing came back, null when it can't tell. */
+  rename(query: Query & { newName: string }): Promise<RenameAnswer | 'unanswered'>;
+  hover?(query: Query): Promise<Hover | null>;
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
 
@@ -85,6 +125,14 @@ export function signatureParts(sig: SignatureHelp): {
   after: string;
 } {
   const whole = { before: sig.label, active: '', after: '' };
+  const span = sig.parameters[sig.activeParameter]?.span;
+  if (span) {
+    return {
+      before: sig.label.slice(0, span[0]),
+      active: sig.label.slice(...span),
+      after: sig.label.slice(span[1]),
+    };
+  }
   let at = Math.max(sig.label.indexOf('('), 0);
   for (let i = 0; i < sig.parameters.length; i++) {
     const found = sig.label.indexOf(sig.parameters[i]!.label, at);
@@ -203,32 +251,42 @@ export function applyEdits(cells: Cell[], edits: CellEdit[]): void {
 export type LanguageHooks = {
   /** The new name for the symbol at the cursor of `cell`, or null when it was cancelled. */
   askName(cell: Cell, current: string): Promise<string | null>;
-  /** A message for the person: a refusal, or that the answer can't be used. */
-  notify(message: string): void;
+  /**
+   * A message for the person: a refusal, or that the answer can't be used;
+   * with `info`, one that reports no failure.
+   */
+  notify(message: string, info?: boolean): void;
 };
 
 export interface LanguageService extends IDisposable {
-  /** A kernel answers the comm now. */
+  /** A kernel answers the comm now, or a language server is ready. */
   readonly available: boolean;
+  /** Whether what answers now has the feature. */
+  can(feature: Feature): boolean;
+  /** What a language server says about `cursor` of `cell`; a kernel says nothing. */
+  hover(cell: Cell, cursor: number): Promise<Hover | null>;
   /** The signature of the call the cursor of `cell` is in, null for none or no answer. */
   signature(cell: Cell, cursor: number): Promise<SignatureHelp | null>;
   /**
    * Jump to the definition of the name at the cursor of `cell` (the active
    * cell by default); false when nothing happened: no answer, or a
-   * definition outside the notebook.
+   * definition outside the notebook, which a language server's answer names
+   * in a message.
    */
   goToDefinition(cell?: Cell): Promise<boolean>;
   /**
    * Where the name at code-point `cursor` of `cell` is defined, for the
    * agent's `code_definition` (#1151): code-point positions and indexes
-   * into the notebook's code cells. `'unavailable'` when the comm isn't
-   * open; null when there is no answer or no definition.
+   * into the notebook's code cells. `'unavailable'` when there is no comm
+   * and no ready server that offers definitions; `'changed'` when the code
+   * cells changed while it looked; null when there is no answer or no
+   * definition.
    */
   definitionAt(
     cell: Cell,
     cursor: number,
     signal?: AbortSignal,
-  ): Promise<DefinitionSpot[] | null | 'unavailable'>;
+  ): Promise<DefinitionSpot[] | null | 'unavailable' | 'changed'>;
   /**
    * Rename the name at the cursor of `cell` (the active cell by default),
    * asking for the new name unless `newName` is given; false when nothing
@@ -246,6 +304,8 @@ export function createLanguageService(
   session: ISessionContext,
   hooks: LanguageHooks,
   timeout = LANGUAGE_TIMEOUT_MS,
+  /** The language servers, once their client has loaded. */
+  servers: () => LanguageBackend | undefined = () => undefined,
 ): LanguageService {
   let nextRequest = 0;
   const pending = new Map<
@@ -319,6 +379,42 @@ export function createLanguageService(
       }
     });
 
+  /** A query's text as the comm takes it: the sources, and code points. */
+  const sent = ({ cells, cell, cursor }: Query) => ({
+    cells: cells.map(c => c.source),
+    cell,
+    cursor: offsetToCodePoint(cells[cell]!.source, cursor),
+  });
+
+  const kernel: LanguageBackend = {
+    get available() {
+      return link.isOpen;
+    },
+    async signature(query) {
+      const { cells, cell, cursor } = sent(query);
+      const data = await ask('signature', { code: cells[cell]!, cursor });
+      return data ? toSignature(data.signature) : null;
+    },
+    async definition(query, signal) {
+      const payload = sent(query);
+      const data = await ask('definition', payload, signal);
+      const spots = data ? toLocations(payload.cells, data.locations) : null;
+      return spots ? { spots } : null;
+    },
+    async rename(query) {
+      const payload = sent(query);
+      const data = await ask('rename', { ...payload, newName: query.newName });
+      return data ? toRenameAnswer(payload.cells, data) : 'unanswered';
+    },
+  };
+
+  /** The kernel while its comm is open, else the servers when one is ready. */
+  const backend = (): LanguageBackend | undefined => {
+    if (link.isOpen) return kernel;
+    const other = servers();
+    return other?.available ? other : undefined;
+  };
+
   /** The code cells, in order. */
   const codeCells = () => notebook.widgets.filter(w => w.model.type === 'code');
   const source = (cell: Cell) => cell.model.sharedModel.getSource();
@@ -332,57 +428,82 @@ export function createLanguageService(
     );
   };
 
+  const query = (cells: Cell[], texts: string[], cell: number, cursor: number): Query => ({
+    cells: cells.map((c, i) => ({ id: c.model.id, source: texts[i]! })),
+    cell,
+    cursor,
+  });
+
+  /** `cell` and the cells around it as they read now, for a question at `cursor`. */
+  const read = (cell: Cell, cursor: number) => {
+    const cells = codeCells();
+    const index = cells.indexOf(cell);
+    if (index < 0) return null;
+    const texts = cells.map(source);
+    return { cells, texts, query: query(cells, texts, index, cursor) };
+  };
+
   /** What a definition or rename request sends, and what the answer is read against. */
   const snapshot = (cell: Cell | undefined) => {
     const target = cell ?? notebook.activeCell;
     const view = target && viewOf(target);
-    if (!link.isOpen || !servable(target) || !view) return null;
-    const cells = codeCells();
-    const index = cells.indexOf(target);
-    if (index < 0) return null;
-    const texts = cells.map(source);
+    const answering = backend();
+    if (!answering || !servable(target) || !view) return null;
     const head = view.state.selection.main.head;
-    return {
-      target,
-      view,
-      cells,
-      texts,
-      index,
-      head,
-      cursor: offsetToCodePoint(texts[index]!, head),
-    };
+    const now = read(target, head);
+    return now && { ...now, target, view, head, answering };
   };
 
   const service: LanguageService = {
     get available() {
-      return link.isOpen;
+      return !!backend();
     },
     get isDisposed() {
       return disposed;
     },
 
+    can(feature) {
+      const answering = backend();
+      return !!answering && (answering.offers?.(feature) ?? true);
+    },
+
     async signature(cell, cursor) {
-      if (!link.isOpen || !servable(cell)) return null;
-      const code = source(cell);
-      const data = await ask('signature', { code, cursor: offsetToCodePoint(code, cursor) });
-      return data ? toSignature(data.signature) : null;
+      const answering = backend();
+      if (!answering || !servable(cell)) return null;
+      const now = read(cell, cursor);
+      if (!now) return null;
+      const found = await answering.signature(now.query);
+      // The kernel's is about this cell's text alone, which the editor follows.
+      if (answering !== kernel && !sameSources(now.cells, now.texts)) return null;
+      return found;
+    },
+
+    async hover(cell, cursor) {
+      const answering = backend();
+      if (!answering?.hover || !servable(cell)) return null;
+      const now = read(cell, cursor);
+      if (!now) return null;
+      const found = await answering.hover(now.query);
+      return !disposed && sameSources(now.cells, now.texts) ? found : null;
     },
 
     async goToDefinition(cell) {
       const snap = snapshot(cell);
       if (!snap) return false;
-      const data = await ask('definition', {
-        cells: snap.texts,
-        cell: snap.index,
-        cursor: snap.cursor,
-      });
-      if (!data || disposed) return false;
+      const answer = await snap.answering.definition(snap.query);
+      if (!answer || disposed) return false;
       // The text moved on: the offsets are for what was sent.
       if (!sameSources(snap.cells, snap.texts)) return false;
-      const found = toLocations(snap.texts, data.locations)?.[0];
-      const target = found && snap.cells[found.cell];
+      const found = answer.spots[0];
+      if (!found) {
+        if (answer.outside !== undefined) {
+          hooks.notify(`Defined in ${answer.outside}, outside this notebook.`, true);
+        }
+        return false;
+      }
+      const target = snap.cells[found.cell];
       const view = target && viewOf(target);
-      if (!found || !target || !view) return false;
+      if (!target || !view) return false;
       notebook.mode = 'command';
       notebook.deselectAll();
       notebook.activeCellIndex = notebook.widgets.indexOf(target);
@@ -398,29 +519,49 @@ export function createLanguageService(
     },
 
     async definitionAt(cell, cursor, signal) {
-      if (!link.isOpen) return 'unavailable';
+      const answering = backend();
+      if (!answering || !service.can('definition')) return 'unavailable';
       if (!servable(cell)) return null;
-      const cells = codeCells();
-      const index = cells.indexOf(cell);
-      if (index < 0) return null;
-      const texts = cells.map(source);
-      const code = texts[index]!;
+      const code = source(cell);
       if (!Number.isInteger(cursor) || cursor < 0 || cursor > codePointLength(code)) return null;
-      const data = await ask('definition', { cells: texts, cell: index, cursor }, signal);
-      if (!data || disposed) return null;
-      const found = toLocations(texts, data.locations);
-      if (!found) return null;
-      return found.map(spot => ({
+      const now = read(cell, codePointToOffset(code, cursor));
+      if (!now) return null;
+      const answer = await answering.definition(now.query, signal);
+      if (disposed) return null;
+      // The text moved on: the offsets are for what was sent.
+      if (!sameSources(now.cells, now.texts)) return 'changed';
+      if (!answer) return null;
+      return answer.spots.map(spot => ({
         cell: spot.cell,
-        start: offsetToCodePoint(texts[spot.cell]!, spot.from),
-        end: offsetToCodePoint(texts[spot.cell]!, spot.to),
+        start: offsetToCodePoint(now.texts[spot.cell]!, spot.from),
+        end: offsetToCodePoint(now.texts[spot.cell]!, spot.to),
       }));
     },
 
     async rename(newName, cell) {
       const snap = snapshot(cell);
       if (!snap) return false;
-      const current = wordAt(snap.texts[snap.index]!, snap.head);
+      let current = wordAt(snap.texts[snap.query.cell]!, snap.head);
+      const unanswered = 'Nothing was renamed: the language service didn’t answer.';
+      const changed = 'The notebook changed while renaming, so nothing was renamed.';
+      // A server says first what it would rename, or why it can't.
+      if (snap.answering.prepareRename) {
+        const prepared = await snap.answering.prepareRename(snap.query);
+        if (disposed) return false;
+        if (prepared === 'unanswered') {
+          hooks.notify(unanswered);
+          return false;
+        }
+        if (prepared && 'error' in prepared) {
+          hooks.notify(`Can’t rename: ${prepared.error}`);
+          return false;
+        }
+        if (!sameSources(snap.cells, snap.texts)) {
+          hooks.notify(changed);
+          return false;
+        }
+        if (prepared) current = prepared.name;
+      }
       let name = newName;
       if (name === undefined) {
         const asked = await hooks.askName(snap.target, current);
@@ -429,21 +570,24 @@ export function createLanguageService(
       }
       name = name.trim();
       if (!name || name === current) return false;
-      // The text may have changed while the name was typed: ask for what is there now.
-      const now = snapshot(snap.target);
-      if (!now || now.head !== snap.head) return false;
-      const data = await ask('rename', {
-        cells: now.texts,
-        cell: now.index,
-        cursor: now.cursor,
-        newName: name,
-      });
       if (disposed) return false;
-      if (!data) {
-        hooks.notify('Nothing was renamed: the language service didn’t answer.');
+      // Where the cursor was when it was asked for, wherever it is now; but
+      // only in the text that was there then.
+      if (!sameSources(snap.cells, snap.texts)) {
+        hooks.notify(changed);
         return false;
       }
-      const answer = toRenameAnswer(now.texts, data);
+      const answering = backend();
+      if (!answering) {
+        hooks.notify(unanswered);
+        return false;
+      }
+      const answer = await answering.rename({ ...snap.query, newName: name });
+      if (disposed) return false;
+      if (answer === 'unanswered') {
+        hooks.notify(unanswered);
+        return false;
+      }
       if (!answer) {
         hooks.notify('Rename isn’t available yet: the language service can’t tell.');
         return false;
@@ -452,12 +596,12 @@ export function createLanguageService(
         hooks.notify(`Can’t rename: ${answer.message}`);
         return false;
       }
-      if (!sameSources(now.cells, now.texts)) {
-        hooks.notify('The notebook changed while renaming, so nothing was renamed.');
+      if (!sameSources(snap.cells, snap.texts)) {
+        hooks.notify(changed);
         return false;
       }
       if (!answer.edits.length) return false;
-      applyEdits(now.cells, answer.edits);
+      applyEdits(snap.cells, answer.edits);
       return true;
     },
 

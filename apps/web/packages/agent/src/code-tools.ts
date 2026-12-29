@@ -7,9 +7,9 @@
 // need no approval: `code_check` goes through the type-errors comm the
 // app's own type errors use, and `code_inspect` / `code_complete` through
 // `kernel.requestInspect` / `requestComplete`, as the editor's tooltip and
-// completer do. `code_definition` goes through the TypeScript language
-// service the app runs for go-to-definition. All of them fail, rather than
-// guess, when the kernel doesn't serve them.
+// completer do. `code_definition` goes through whatever the app runs for
+// go-to-definition: the kernel's TypeScript language service, or a language
+// server. All of them fail, rather than guess, when nothing serves them.
 
 import { type Kernel, type KernelMessage } from '@jupyterlab/services';
 import type { ISharedNotebook } from '@jupyter/ydoc';
@@ -50,8 +50,12 @@ const NO_TYPE_CHECK =
   'cdp-kernel notebook with type errors on (View > Show or Hide Type Errors).';
 
 const NO_DEFINITION =
-  'Go to definition is not available on this kernel: it needs a TypeScript or JavaScript ' +
-  'cdp-kernel notebook.';
+  'Go to definition is not available for this notebook: it needs a TypeScript or JavaScript ' +
+  'cdp-kernel, or a language server for its language that finds definitions.';
+
+const CHANGED =
+  'The notebook changed while looking for the definition, so there is no answer. ' +
+  'Read the cell again, then retry.';
 
 const STOPPED = 'The request was stopped.';
 
@@ -331,6 +335,7 @@ export function createCodeTools(target: CodeToolTarget) {
       const answer = await service.definition(args.cell, cursor, context.abortSignal);
       if (context.abortSignal?.aborted) return fail(STOPPED);
       if (answer === 'unavailable') return fail(NO_DEFINITION);
+      if (answer === 'changed') return fail(CHANGED);
       if (!answer || answer.length === 0) return text('No definition found in the notebook.');
       return text(clip(answer.map(spot => describeSpot(notebook, spot)).join('\n')));
     },

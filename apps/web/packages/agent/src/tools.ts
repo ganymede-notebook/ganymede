@@ -128,10 +128,11 @@ export interface NotebookTarget {
   onNotebookMutated?(): void;
   /**
    * The kernel's language service for the code tools (#1151): type checks and
-   * go-to-definition for a TypeScript or JavaScript cdp-kernel notebook.
-   * Returns undefined when the open notebook's kernel isn't one the app
-   * serves those for, so `code_check` and `code_definition` fail with what
-   * the kernel needs rather than guess.
+   * go-to-definition for a TypeScript or JavaScript cdp-kernel notebook,
+   * and go-to-definition from a language server for other languages. Returns
+   * undefined when the app serves neither for the open notebook, so
+   * `code_check` and `code_definition` fail with what they need rather than
+   * guess.
    */
   languageService?(): AgentLanguageService | undefined;
   /**
