@@ -878,6 +878,27 @@ describe('choosing a server’s item', () => {
     ]);
   });
 
+  it.each([
+    ['longer', 'x = 12'],
+    ['as long', 'x = 2'],
+  ])('and so when it changed after the cursor, the cell now %s', async (_, line) => {
+    const { tab, pyright, text, notify, cursorAt } = await setup({
+      cells: ['deq\nx = 1'],
+      pyright: { textDocumentSync: 1, completionProvider: { resolveProvider: false } },
+    });
+    cursorAt(3);
+    await tab();
+    pyright.answer(METHOD, [{ label: 'deque' }]);
+    await flush();
+    notebook.widgets[0]!.model.sharedModel.updateSource(4, 9, line);
+    await flush();
+    await choose('deque');
+    expect(text(0)).toBe(`deq\n${line}`);
+    expect(notify.mock.calls).toEqual([
+      ['Nothing was inserted: the cell changed while the list was open.'],
+    ]);
+  });
+
   it('leaves a locked cell alone: the name goes in without its import', async () => {
     const { tab, pyright, text, notify } = await setup({ cells: ['import os', 'deq'] });
     notebook.widgets[0]!.model.setMetadata('editable', false);
