@@ -280,7 +280,7 @@ export function wrapWith(
   if (!out.match(marks)) return null;
   // The stand-ins go back as the lines, past the host's encoding of the rest.
   const snippet = template(out, ctx.host).replace(marks, (_, i) =>
-    lines[Number(i)]!.replace(/[{}]/g, '\\$&'),
+    Array.from(lines[Number(i)]!, c => (c === '{' || c === '}' ? `\\${c}` : c)).join(''),
   );
   return { from, to, template: snippet };
 }
