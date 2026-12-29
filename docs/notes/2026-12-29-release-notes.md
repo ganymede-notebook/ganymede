@@ -22,9 +22,11 @@ for users with an open-weight model on OpenRouter
 
 The model's answer is checked before anything is published: pull request
 numbers against the source's own headings (a description's line that looks
-like one is escaped), and no links, mentions or HTML outside code. A code
-span has to close on its own line, so a stray backtick can't hide what
-follows it from the checks.
+like one is escaped), and no links, mentions, HTML or tables outside code.
+The checks don't parse all of Markdown. What they can't read for sure is
+blocked: a code span that doesn't close on its line, a code block opened on
+a list or quote line, a fence that may or may not close a list item's
+block.
 
 The request uses `node:https`, not `fetch`, which gives up on a response
 after five minutes; the timeout here is ten.

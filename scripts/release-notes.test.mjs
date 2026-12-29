@@ -154,6 +154,76 @@ test('versions compare as numbers', () => {
   assert.equal(compareVersions('v1.2.3', '1.2.3'), 0)
 })
 
+test('code in a description hides neither a comment nor a heading', () => {
+  const section = (text) => whatChanges(`## What changes\n\n${text}\n\n## Verification\n\nchecked`)
+  for (const text of [
+    'Writes `<!--` first. <!-- x --> Then more.',
+    'A span `<!--\nwrapped` here -->.',
+    '```md\n## Title\n<!-- kept -->\n```\nafter',
+    '- a:\n\n    ~~~~\n    ~~~\n    ## Title <!--\n    ~~~~\nafter -->',
+    '``a ` <!--`` b -->',
+  ]) {
+    assert.equal(section(text), text.replace('<!-- x -->', ''), text)
+  }
+  // A stray or escaped backtick is not code, and a comment can hold a fence.
+  assert.equal(section('a ` b <!-- c --> d'), 'a ` b  d')
+  assert.equal(section('a \\` b <!-- c --> ` d'), 'a \\` b  ` d')
+  assert.equal(section('a\n<!--\n```\n## b\n-->\nc'), 'a\n\nc')
+  assert.equal(whatChanges('```\n## What changes\nno\n```\n## What changes\nyes'), 'yes')
+  assert.equal(whatChanges('## What changes <!-- say\nwhat -->\nyes'), 'yes')
+})
+
+test('pull requests without a "What changes" section are listed', async () => {
+  const said = []
+  await input(repository(), (line) => said.push(line))
+  assert.deepEqual(said, ['Warning: no "What changes" section in #12; the notes may miss what they did.'])
+})
+
+test('a release of only bot pull requests is an error', async () => {
+  const routes = repository({
+    'repos/ganymede-notebook/ganymede/releases/tags/v1.2.0': { body: link(13) },
+  })
+  await assert.rejects(input(routes), /every pull request in v1\.2\.0 is a bot's/)
+})
+
+test('the first release leaves the kernel notes out, and says so', async () => {
+  const routes = repository({
+    'repos/ganymede-notebook/ganymede/releases?per_page=100': lines([{ tag_name: 'v1.2.0', draft: false }]),
+  })
+  const said = []
+  assert.doesNotMatch(await input(routes, (line) => said.push(line)), /cdp-kernel/)
+  assert.match(said.join('\n'), /No release before v1\.2\.0/)
+})
+
+test('a kernel pin that is not a version is an error', async () => {
+  const routes = repository({
+    'repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.2.0': manifest('@ganymede-notebook/cdp-kernel', '*'),
+  })
+  await assert.rejects(input(routes), /no cdp-kernel version in apps\/web\/package\.json at v1\.2\.0/)
+})
+
+test('draft releases are neither the previous release nor kernel notes', async () => {
+  const published = (tag_name) => ({ tag_name, draft: false, body: tag_name })
+  const draft = (tag_name) => ({ tag_name, draft: true, body: tag_name })
+  const routes = repository({
+    'repos/ganymede-notebook/ganymede/releases?per_page=100': lines([draft('v1.1.5'), published('v1.1.0')]),
+    'repos/ganymede-notebook/cdp-kernel/releases?per_page=100': lines([draft('v0.10.5'), published('v0.10.0')]),
+  })
+  const text = await input(routes)
+  assert.deepEqual([...text.matchAll(/cdp-kernel (v\S+)$/gm)].map((m) => m[1]), ['v0.10.0'])
+})
+
+test('line endings are plain in the source', async () => {
+  const routes = repository({
+    'repos/ganymede-notebook/cdp-kernel/releases?per_page=100': lines([
+      { tag_name: 'v0.10.0', draft: false, body: 'one\r\ntwo\rthree\r\n' },
+    ]),
+  })
+  const text = await input(routes)
+  assert.ok(text.includes('one\ntwo\nthree\n'))
+  assert.doesNotMatch(text, /\r/)
+})
+
 // --- checks ---
 
 const problems = (text) => check(`## Runs\n\n${text}`, SOURCE).blocking
@@ -169,11 +239,26 @@ test('what is never published', () => {
     ['a (#12)', /#12 is not a pull request/],
     ['see https://example.com', /URL/],
     ['see www.example.com', /URL/],
+    ['write mailto:someone', /URL/],
     ['[here](x)', /link/],
     ['[here][1]', /link/],
     ['[1]: /x', /link/],
     ['![a](b)', /link/],
     ['other/repo#11', /link/],
+    ['- [docs]: //evil.example', /link/],
+    ['> [docs]: //evil.example', /link/],
+    ['1. [docs]: /x', /link/],
+    ['see GH-1', /link/],
+    ['_GH-1_', /link/],
+    ['&commat;octocat', /HTML entity/],
+    ['&#64;octocat', /HTML entity/],
+    ['&#x40;octocat', /HTML entity/],
+    ['| a | b |\n|---|---|\n| `x | <img> |` |', /table/],
+    ['a | b\n:-- | --:', /table/],
+    ['> a\n> |-', /table/],
+    ['| a |\n:-:', /table/],
+    ['_@octocat_', /@mention/],
+    ['me@example.com', /@mention or email/],
     ['<b>bold</b>', /HTML/],
     ['</p>', /HTML/],
     ['<!-- hidden -->', /HTML/],
@@ -182,6 +267,16 @@ test('what is never published', () => {
     ['(@org/team)', /@mention/],
     ['```\ncode', /code block is not closed/],
     ['- a\n  ```\n<img>\n  ```', /code block is not closed/],
+    ['- a\n  ```sh\n  cmd\n```\n- b (#11)', /code block is not closed/],
+    ['- a\n\n  ```\n  x\n     ```\n<img>\n  ```', /code block is not closed/],
+    // In a list item, the five-space fence closes the block.
+    ['- a\n\n  ```\n  x\n     ```\n  <img>\n  ```', /code block is not closed/],
+    ['- a ` b\r- <img> ` c', /HTML/],
+    ['- ~~~\n  x\n  ~~~\n\n  <img>\n  ~~~', /list or quote line/],
+    ['> ~~~\n> x', /list or quote line/],
+    ['1. ```\n   x', /list or quote line/],
+    // Not a fence: a backtick fence has no backtick after it.
+    ['```a`b\n<img>\n```', /HTML/],
     ['a `span', /code span is not closed/],
     // A stray backtick on one line can't hide the next one's HTML.
     ['- a ` b\n- <img src=x> ` c', /HTML/],
@@ -205,6 +300,14 @@ test('code is not read as links, HTML or mentions', () => {
     '``a ` <b>``',
     '```sh\ncurl https://x.invalid <a> @b #99 `\n```',
     '- a:\n\n  ~~~\n  <p>\n\n  ~~~',
+    // Only the same character, at least as many, with nothing after, closes.
+    '```\n~~~\n<a>\n```',
+    '````\n```\n<a>\n````',
+    '```\n```sh\n<a>\n```',
+    '```\n    ```\n<a>\n```',
+    '``` <a> ```',
+    'a\n\n---\n\n* * *\n\n- a-b: c | d',
+    'AT&T, R & D; and `&amp; a@b.c GH-1 [x]: y`',
   ]) {
     assert.deepEqual(problems(text), [], text)
   }
@@ -231,8 +334,8 @@ const completion = (content, finish_reason = 'stop') => ({
 const servers = []
 after(() => servers.forEach((s) => s.close()))
 
-// A server that gives `answers` in order, each [status, body], 'drop' or
-// 'hang'.
+// A server that gives `answers` in order, each [status, body], 'drop',
+// 'hang', or 'cut' and 'stall', which stop partway through the answer.
 async function model(...answers) {
   const requests = []
   const server = http.createServer((request, response) => {
@@ -243,6 +346,10 @@ async function model(...answers) {
       const next = answers.shift() ?? [500, {}]
       if (next === 'drop') return request.socket.destroy()
       if (next === 'hang') return
+      if (next === 'cut' || next === 'stall') {
+        response.writeHead(200)
+        return response.write('{', () => next === 'cut' && request.socket.destroy())
+      }
       response.writeHead(next[0]).end(typeof next[1] === 'string' ? next[1] : JSON.stringify(next[1]))
     })
   })
@@ -251,7 +358,7 @@ async function model(...answers) {
   const env = { RELEASE_NOTES_API_KEY: KEY, RELEASE_NOTES_API_URL: `http://127.0.0.1:${server.address().port}/api/v1/` }
   const said = []
   const waits = []
-  const options = { env, log: (line) => said.push(line), wait: async (attempt) => waits.push(attempt) }
+  const options = { env, log: (line) => said.push(line), sleep: async (ms) => waits.push(ms) }
   return { requests, env, said, waits, options, run: (more) => write(SOURCE, { ...options, ...more }) }
 }
 
@@ -286,6 +393,18 @@ test('the model is a variable, and an empty one is unset', async () => {
   }
 })
 
+test('the API is OpenRouter unless a variable says otherwise', async () => {
+  for (const env of [{}, { RELEASE_NOTES_API_URL: '' }]) {
+    const sent = []
+    const send = async (url) => {
+      sent.push(url.href)
+      return { status: 200, text: JSON.stringify(completion(NOTES)) }
+    }
+    await write(SOURCE, { env: { ...env, RELEASE_NOTES_API_KEY: KEY }, send, log: () => {} })
+    assert.deepEqual(sent, ['https://openrouter.ai/api/v1/chat/completions'])
+  }
+})
+
 test('a missing or empty key names the secret', async () => {
   for (const env of [{}, { RELEASE_NOTES_API_KEY: '' }]) {
     await assert.rejects(write(SOURCE, { env }), /RELEASE_NOTES_API_KEY is not set: add the repository secret/)
@@ -297,7 +416,7 @@ test('a network error, 429 and 5xx are tried again, with a growing wait', async 
     const { run, requests, waits } = await model(failure, failure, ok)
     assert.equal(await run(), `${NOTES}\n`)
     assert.equal(requests.length, 3)
-    assert.deepEqual(waits, [1, 2])
+    assert.deepEqual(waits, [5_000, 30_000])
   }
   const { run, requests } = await model([503, { error: { message: 'busy' } }], [503, {}], [503, { error: { message: 'busy' } }], ok)
   await assert.rejects(run(), /HTTP 503: busy/)
@@ -308,6 +427,22 @@ test('a request that takes too long is given up and tried again', async () => {
   const { run, requests } = await model('hang', ok)
   assert.equal(await run({ timeout: 200 }), `${NOTES}\n`)
   assert.equal(requests.length, 2)
+})
+
+// The test's own limit fails these if the request is left waiting.
+test('an answer that stops partway is tried again', { timeout: 20_000 }, async () => {
+  for (const [answer, timeout] of [['cut', undefined], ['stall', 200]]) {
+    const { run, requests } = await model(answer, ok)
+    assert.equal(await run({ timeout }), `${NOTES}\n`)
+    assert.equal(requests.length, 2)
+  }
+})
+
+test('the last failure says how long it waited', { timeout: 20_000 }, async () => {
+  for (const answer of ['hang', 'stall']) {
+    const { run } = await model(answer, answer, answer)
+    await assert.rejects(run({ timeout: 200 }), /no answer in 0\.2 seconds/)
+  }
 })
 
 test('another status fails at once, without the key', async () => {
@@ -360,6 +495,27 @@ test('an unknown name that stays, and a long answer, are warnings', async () => 
   assert.equal(await run(), `${notes}\n`)
   assert.ok(said.includes('Warning: `h.gone` is not in the source; check it.'))
   assert.match(said.at(-1), /words, over 700/)
+})
+
+test('a first answer with only warnings is kept when the correction fails', async () => {
+  const first = `${NOTES} \`h.gone\``
+  for (const [second, why] of [
+    [[401, { error: { message: `bad ${KEY}` } }], /HTTP 401: bad \[key\]/],
+    [[200, completion(NOTES, 'length')], /finish_reason length/],
+    [[200, completion(`${NOTES} (#99)`)], /#99 is not a pull request/],
+  ]) {
+    const { run, said } = await model([200, completion(first)], second)
+    assert.equal(await run(), `${first}\n`)
+    const kept = said.find((line) => line.startsWith('Warning: keeping the first answer'))
+    assert.match(kept, why)
+    assert.ok(said.includes('Warning: `h.gone` is not in the source; check it.'))
+    assert.ok(!said.join().includes(KEY))
+  }
+})
+
+test('a first answer with a blocking problem is not kept', async () => {
+  const { run } = await model([200, completion(`${NOTES} (#99)`)], [401, {}])
+  await assert.rejects(run(), /HTTP 401/)
 })
 
 test('write prints only the notes, and puts the rest in the summary too', async () => {
@@ -423,6 +579,11 @@ test('a marker without its folded list is left alone', () => {
   assert.throws(() => composeBody(`${MARKER}\n\n${LIST}`, NOTES), /by hand/)
 })
 
+test('a closing tag before the folded list is not its end', () => {
+  const body = `${MARKER}\n\nnotes\n</details>\n<details><summary>All pull requests</summary>\n\n${LIST}`
+  assert.throws(() => splitBody(body), /by hand/)
+})
+
 test('a body over 125,000 characters, or notes with a blocking problem, are not written', async () => {
   await assert.rejects(published('x'.repeat(125_000)), /limit is 125000/)
   const { gh, calls } = fakeGh({})
@@ -453,14 +614,16 @@ else {
 `,
     )
     chmodSync(join(dir, 'gh'), 0o755)
+    const summary = join(dir, 'summary.md')
     const run = (...args) =>
       spawnSync(process.execPath, [script, ...args], {
         encoding: 'utf8',
-        env: { PATH: `${dir}${delimiter}${process.env.PATH}` },
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, GITHUB_STEP_SUMMARY: summary },
       })
     const made = run('source', 'v1.2.0')
     assert.equal(made.status, 0, made.stderr)
     assert.deepEqual([...sourceNumbers(made.stdout)], [11, 12])
+    assert.match(readFileSync(summary, 'utf8'), /no "What changes" section in #12/)
     writeFileSync(join(dir, 'source.md'), made.stdout)
     writeFileSync(join(dir, 'notes.md'), NOTES)
     const done = run('publish', 'v1.2.0', join(dir, 'notes.md'), join(dir, 'source.md'))

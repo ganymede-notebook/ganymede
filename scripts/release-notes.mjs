@@ -103,13 +103,19 @@ export function pullNumbers(body) {
   return [...new Set([...links].map((m) => Number(m[1])))]
 }
 
+// In order: an escaped character, a fenced block, a code span, a stray
+// backtick run, an HTML comment, the start of a section. Matching them in one
+// pass keeps the last two from being found inside code.
+const MARKDOWN =
+  /\\.|^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,}).*$[\s\S]*?(?:^[ \t]*\1[`~]*[ \t]*$|(?![\s\S]))|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*(?:\n|#|```|~~~))[\s\S])*?(?<!`)\2(?!`)|`+|<!--[\s\S]*?-->|^## /gm
+
 export function whatChanges(body) {
-  const text = (body ?? '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '')
-  const heading = /^## What changes[ \t]*$/m.exec(text)
-  if (!heading) return ''
-  const rest = text.slice(heading.index + heading[0].length)
-  const next = rest.search(/^## /m)
-  return (next < 0 ? rest : rest.slice(0, next)).trim()
+  const text = (body ?? '').replace(/\r\n?/g, '\n').replace(MARKDOWN, (token) => (token.startsWith('<!--') ? '' : token))
+  const sections = [...text.matchAll(MARKDOWN)].filter((m) => m[0] === '## ').map((m) => m.index)
+  const heading = /^## What changes[ \t]*$/
+  const at = sections.findIndex((i) => heading.test(text.slice(i).split('\n', 1)[0]))
+  if (at < 0) return ''
+  return text.slice(sections[at], sections[at + 1]).replace(/^.*/, '').trim()
 }
 
 // Only this script writes `### Pull request #N` at the start of a line, so
@@ -185,9 +191,14 @@ export async function source(tag, { gh = runGh, log = console.error } = {}) {
   const pulls = (await mapFew(numbers, (n) => getJson(gh, `repos/${REPO}/pulls/${n}`))).filter((p) => p.user?.type !== 'Bot')
   if (pulls.length === 0) throw new Error(`every pull request in ${tag} is a bot's: nothing to write from`)
   const parts = [`# Ganymede ${tag}\n\n## Pull requests\n`]
+  const undescribed = []
   for (const pull of pulls) {
-    const changes = escapeHeadings(whatChanges(pull.body)) || '(no description)'
-    parts.push(`### Pull request #${pull.number}: ${pull.title}\n\n${changes}\n`)
+    const changes = escapeHeadings(whatChanges(pull.body))
+    if (!changes) undescribed.push(`#${pull.number}`)
+    parts.push(`### Pull request #${pull.number}: ${pull.title}\n\n${changes || '(no description)'}\n`)
+  }
+  if (undescribed.length) {
+    log(`Warning: no "What changes" section in ${undescribed.join(', ')}; the notes may miss what they did.`)
   }
   for (const kernel of await kernelNotes(gh, tag, log)) {
     const notes = escapeHeadings((kernel.body ?? '').replace(/\r\n?/g, '\n').trim())
@@ -198,25 +209,28 @@ export async function source(tag, { gh = runGh, log = console.error } = {}) {
 
 // --- checks ---
 
-// The text outside code, the code spans, and what is left open. A code span
-// must close on its own line, so that a stray backtick can't hide what
-// follows it from the checks.
+// The text outside code, the code spans, and the code that can't be read for
+// sure. This is not all of Markdown: what it can't tell apart is a problem. A
+// code span must close on its own line, and a code block may not open on a
+// list or quote line.
 function splitCode(markdown) {
   const prose = []
   const spans = []
   const unclosed = []
   let fence = null
-  for (const line of markdown.split(/\r?\n/)) {
+  for (const line of markdown.split(/\r\n?|\n/)) {
     const indent = line.length - line.trimStart().length
     if (fence) {
-      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
-      if (close && close[1][0] === fence.mark[0] && close[1].length >= fence.mark.length) {
+      const run = /^ *(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1]
+      const closes = run && run[0] === fence.mark[0] && run.length >= fence.mark.length
+      if (closes && indent >= fence.indent && indent <= 3) {
         fence = null
         continue
       }
-      // In a list item, a line indented less than the fence ends the item,
-      // and the block with it.
-      if (!line.trim() || indent >= fence.indent) continue
+      // A line indented less than the fence may end a list item, and the block
+      // with it. In a list item, a closing fence may be indented past 3.
+      const inItem = closes && fence.indent && indent > 3 && indent <= fence.indent + 3
+      if (!inItem && (!line.trim() || indent >= fence.indent)) continue
       unclosed.push('a code block is not closed')
       fence = null
     }
@@ -224,6 +238,9 @@ function splitCode(markdown) {
     if (open) {
       fence = { indent: open[1].length, mark: open[2] }
       continue
+    }
+    if (/^[ \t]*(?:(?:[-+*>]|\d+[.)])[ \t]*)+(?:```[^`]*$|~~~)/.test(line)) {
+      unclosed.push('a code block opens on a list or quote line')
     }
     let out = ''
     for (let i = 0; i < line.length; ) {
@@ -261,9 +278,13 @@ export function check(notes, source) {
     if (!listed.has(Number(n))) blocking.add(`#${n} is not a pull request in this release`)
   }
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:/i.test(prose)) blocking.add('it has a URL')
-  if (/\]\(|\]\[|^ {0,3}\[[^\]]*\]:/m.test(prose) || /[\w.-]+\/[\w.-]+#\d/.test(prose)) blocking.add('it has a link')
+  // `]:` is a link definition wherever it is; GitHub links GH-1 as #1.
+  if (/\]\(|\]\[|\]:|(?<![A-Za-z0-9])GH-\d/i.test(prose) || /[\w.-]+\/[\w.-]+#\d/.test(prose)) blocking.add('it has a link')
   if (/<[a-z/!]/i.test(prose)) blocking.add('it has HTML (write a placeholder such as <name> in code formatting)')
-  if (/(?<![A-Za-z0-9_])@[A-Za-z0-9]/.test(prose)) blocking.add('it has an @mention (write a package name in code formatting)')
+  if (/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i.test(prose)) blocking.add('it has an HTML entity (write the character itself)')
+  // A table's delimiter row: its cells would split code spans.
+  if (/^(?=.*-)(?=.*[|:])[ \t>|:*+-]*$/m.test(prose)) blocking.add('it has a table (use a list)')
+  if (/@[A-Za-z0-9]/.test(prose)) blocking.add('it has an @mention or email address (write a package name in code formatting)')
   if (!/^## \S/m.test(prose)) blocking.add('it has no "## " heading')
   // publish finds the folded list by these, so not even in code.
   if (notes.includes(MARKER) || notes.includes(SUMMARY)) blocking.add('it has the written-notes marker or the folded list\'s summary')
@@ -297,7 +318,7 @@ function post(url, headers, body, timeout) {
 }
 
 // One chat completion, retried on a network error, 429 and 5xx.
-async function complete(messages, { url, key, model, timeout, wait }) {
+async function complete(messages, { url, key, model, timeout, send, sleep }) {
   const redact = (text) => String(text).replaceAll(key, '[key]')
   const body = JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 60000 })
   const headers = { authorization: `Bearer ${key}`, 'content-type': 'application/json' }
@@ -305,7 +326,7 @@ async function complete(messages, { url, key, model, timeout, wait }) {
     let failure
     let retry = true
     try {
-      const { status, text } = await post(url, headers, body, timeout)
+      const { status, text } = await send(url, headers, body, timeout)
       let data
       try {
         data = JSON.parse(text)
@@ -320,7 +341,7 @@ async function complete(messages, { url, key, model, timeout, wait }) {
       failure = error.message || error.code
     }
     if (!retry || attempt === ATTEMPTS) throw new Error(redact(`the model's API failed: ${failure}`))
-    await wait(attempt)
+    await sleep(WAITS_MS[attempt - 1])
   }
 }
 
@@ -340,12 +361,13 @@ export async function write(input, options = {}) {
     env = process.env,
     log = console.error,
     timeout = TIMEOUT_MS,
-    wait = (attempt) => new Promise((resolve) => setTimeout(resolve, WAITS_MS[attempt - 1])),
+    send = post,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   } = options
   const key = env.RELEASE_NOTES_API_KEY
   if (!key) throw new Error('RELEASE_NOTES_API_KEY is not set: add the repository secret of that name (docs/releasing.md)')
   const base = (env.RELEASE_NOTES_API_URL || DEFAULT_URL).replace(/\/+$/, '')
-  const request = { url: new URL(`${base}/chat/completions`), key, model: env.RELEASE_NOTES_MODEL || DEFAULT_MODEL, timeout, wait }
+  const request = { url: new URL(`${base}/chat/completions`), key, model: env.RELEASE_NOTES_MODEL || DEFAULT_MODEL, timeout, send, sleep }
   const messages = [
     { role: 'system', content: readFileSync(PROMPT, 'utf8') },
     { role: 'user', content: input },
@@ -369,10 +391,18 @@ export async function write(input, options = {}) {
         content: `These are the problems with your notes:\n\n${problems.map((p) => `- ${p}`).join('\n')}\n\nReturn the whole corrected notes, and nothing else.`,
       },
     )
-    notes = await ask()
-    found = check(notes, input)
+    // A first answer with only warnings is kept if the correction fails.
+    try {
+      const second = await ask()
+      const again = check(second, input)
+      if (again.blocking.length) throw new Error(`the notes can't be published: ${again.blocking.join('; ')}`)
+      notes = second
+      found = again
+    } catch (error) {
+      if (found.blocking.length) throw error
+      log(`Warning: keeping the first answer, as the correction failed: ${error.message}`)
+    }
   }
-  if (found.blocking.length) throw new Error(`the notes can't be published: ${found.blocking.join('; ')}`)
   for (const name of found.unknown) log(`Warning: \`${name}\` is not in the source; check it.`)
   if (found.long) log(`Warning: the notes are ${found.long} words, over ${WORD_LIMIT}.`)
   return `${notes}\n`
@@ -405,7 +435,7 @@ const USAGE = 'usage: release-notes.mjs source TAG | write SOURCE_FILE | publish
 
 async function main([command, ...args]) {
   const read = (path) => readFileSync(path, 'utf8')
-  if (command === 'source' && args.length === 1) process.stdout.write(await source(args[0]))
+  if (command === 'source' && args.length === 1) process.stdout.write(await source(args[0], { log: report }))
   else if (command === 'write' && args.length === 1) process.stdout.write(await write(read(args[0]), { log: report }))
   else if (command === 'publish' && args.length === 3) await publish(args[0], read(args[1]), read(args[2]))
   else throw new Error(USAGE)

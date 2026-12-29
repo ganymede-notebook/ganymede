@@ -569,7 +569,9 @@ gh workflow run release-notes.yml -f tag=vX.Y.Z -f preview=<run ID> --repo ganym
 
 The model writes something different each time, so publishing uses the
 preview's notes as they are and doesn't call it again. A preview can be
-published for 30 days, from `main` only. The notes go at the top of the
+published for 30 days, from `main` only; the preview itself may run on any
+branch, to try a prompt. The run ID must be a successful run of this
+workflow. The notes go at the top of the
 page, and the pull request list is folded under "All pull requests".
 Publishing again replaces the notes and keeps the list. To change a few
 words, edit the release on GitHub.
@@ -579,12 +581,15 @@ key. Two repository variables are optional: `RELEASE_NOTES_MODEL` (default
 `deepseek/deepseek-v4.1-flash-1214`) and `RELEASE_NOTES_API_URL` (default
 `https://openrouter.ai/api/v1`; any OpenAI-compatible API).
 
-Notes that cite a pull request outside the release, hold a link, an
-`@mention` or HTML, have no `##` heading or leave code formatting open are
-never published. A name in code formatting that isn't in the source goes
-back to the model once; if it stays, the run's summary warns about it, as
-it does for notes over 700 words. Check those warnings before relying on
-the notes.
+Notes are never published if they cite a pull request outside the release;
+hold a link, an email address, an `@mention`, HTML, an HTML entity or a
+table; have no `##` heading; leave code formatting open; or open a code
+block on a list or quote line. A name in code formatting that isn't in the
+source goes back to the model once; if it stays, the run's summary warns
+about it. When that was the only problem and the second try fails, the
+first answer is kept, with a warning. The summary also warns about notes
+over 700 words and pull requests with no "What changes" section. Check
+those warnings before relying on the notes.
 
 A failed run leaves the release page as it was. Its log says why: the key
 is missing or refused, the model's API failed three times or cut the

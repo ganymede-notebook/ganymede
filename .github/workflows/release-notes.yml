@@ -50,6 +50,7 @@ jobs:
           RELEASE_NOTES_API_URL: ${{ vars.RELEASE_NOTES_API_URL }}
         run: |
           node scripts/release-notes.mjs write "$RUNNER_TEMP/source.md" > "$RUNNER_TEMP/notes.md"
+          # shellcheck disable=SC2016 # Markdown backticks in a printf format.
           {
             cat "$RUNNER_TEMP/notes.md"
             printf '\n---\n\nTo publish these notes, run this workflow on main with the same tag and `preview` set to `%s`.\n' "$GITHUB_RUN_ID"
@@ -72,7 +73,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      # Download the preview's artifact.
+      # Read the preview's run and download its artifact.
       actions: read
     steps:
       - name: Publishing is from main only
@@ -80,6 +81,26 @@ jobs:
         run: |
           echo "::error::Publish from main: run the workflow on main."
           exit 1
+      # Any run can upload an artifact named release-notes.
+      - name: Check the preview's run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          if [[ ! "$PREVIEW" =~ ^[0-9]+$ ]]; then
+            echo "::error::preview must be a run ID, digits only."
+            exit 1
+          fi
+          # .path can end in @ref.
+          if ! found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW" \
+            --jq '"\(.path | split("@")[0]) \(.event) \(.conclusion)"'); then
+            echo "::error::Could not read run $PREVIEW of this repository."
+            exit 1
+          fi
+          if [ "$found" != ".github/workflows/release-notes.yml workflow_dispatch success" ]; then
+            echo "::error::Run $PREVIEW is not a successful preview of this workflow: $found"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
