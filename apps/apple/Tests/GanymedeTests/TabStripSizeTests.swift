@@ -10,7 +10,8 @@ final class TabStripSizeTests: XCTestCase {
     func testAHostedStripFollowsTheSize() throws {
         let saved = CodeFont.setting
         defer { CodeFont.setting = saved }
-        for width in [CGFloat(320), 1040] {
+        // Within CI's 1024-point screen, as a window is no wider than its screen.
+        for width in [CGFloat(320), 900] {
             setSize(nil)
             let tabs = self.tabs()
             let window = open(tabs: tabs, width: width)
@@ -52,7 +53,7 @@ final class TabStripSizeTests: XCTestCase {
         setSize(nil)
         let extra = ["workmbp", "studio", "server"].map { WorkspaceTabDescriptor.machine(id: UUID(), name: $0) }
         let tabs = self.tabs() + extra
-        let window = open(tabs: tabs, selected: tabs.last?.id, width: 1040)
+        let window = open(tabs: tabs, selected: tabs.last?.id, width: 900)
         defer {
             TabDragCoordinator.shared.unregisterStrip(windowNumber: window.windowNumber)
             window.close()
@@ -66,7 +67,7 @@ final class TabStripSizeTests: XCTestCase {
 
         setSize(CodeFont.maxSize)
         let metrics = TabStripLayout.Metrics(
-            scale: CGFloat(InterfaceFonts(size: CodeFont.maxSize).scale), containerWidth: 1040)
+            scale: CGFloat(InterfaceFonts(size: CodeFont.maxSize).scale), containerWidth: 900)
         XCTAssertTrue(pump(window) { inSight(metrics.activeTabHeight) }, "\(String(describing: chip()))")
     }
 
@@ -264,13 +265,12 @@ final class TabStripSizeTests: XCTestCase {
             })
         }
 
-        for (name, header, trailing) in [
-            ("machine name", MachineSurfaceHeader(name: "T", reachable: true), false),
-            ("machine dot", MachineSurfaceHeader(name: "", reachable: true), true),
-        ] {
+        for (name, machine, trailing) in [("machine name", "T", false), ("machine dot", "", true)] {
             check(name, sizes.map { size in
                 setSize(size)
                 let end = InterfaceFonts(size: size).length(40)
+                // Made after the size is set, which it reads when made.
+                let header = MachineSurfaceHeader(name: machine, reachable: true)
                 return inkHeight(header.frame(width: 700)) { bounds in
                     CGRect(x: trailing ? bounds.maxX - end : 0, y: 2, width: end, height: bounds.height - 4)
                 }
@@ -282,7 +282,7 @@ final class TabStripSizeTests: XCTestCase {
         for size in sizes {
             setSize(size)
             let tabs = [tab(.notebook), tab(.machine)]
-            let window = open(tabs: tabs, width: 1200)
+            let window = open(tabs: tabs, width: 900)
             defer {
                 TabDragCoordinator.shared.unregisterStrip(windowNumber: window.windowNumber)
                 window.close()
