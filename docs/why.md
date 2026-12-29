@@ -56,7 +56,7 @@ a notebook run from another can't reach more than its caller.
 ([Notebooks as programs](programs.md))
 
 Not now: MCP Apps, a native kernel for another language, CurveZMQ. The
-[Roadmap](roadmap.md) has what comes next for each.
+[Roadmap](roadmap.md) has what comes next.
 
 ## Principles
 

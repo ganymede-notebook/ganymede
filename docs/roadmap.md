@@ -221,10 +221,9 @@ something else are on the parked list,
 5. **Notebooks as programs.** A notebook takes parameters, returns named
    results, and runs from the CLI, the server API, app links, Shortcuts and
    other notebooks, through one run contract, under per-notebook grants that
-   only narrow (done, above). Next:
-   - a run ledger, a record of every run that can be searched later
-     ([#1303](https://github.com/ganymede-notebook/ganymede/issues/1303)), then a
-     notebook's runs in the apps
+   only narrow, and is recorded in the
+   [run ledger](reference.md#run-ledger). Next:
+   - a notebook's runs in the apps
      ([#1315](https://github.com/ganymede-notebook/ganymede/issues/1315));
    - a parameter schema that runs check
      ([#1314](https://github.com/ganymede-notebook/ganymede/issues/1314)), then typed
