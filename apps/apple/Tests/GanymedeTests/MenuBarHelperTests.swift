@@ -1797,6 +1797,51 @@ final class MenuBarHelperTests: XCTestCase {
         }
     }
 
+    /// One slow answer doesn't end kernels a restart in place can keep.
+    @MainActor
+    func testKernelsCountedByTheYesAreKept() async {
+        let menu = MenuRestart()
+        menu.kernels = nil
+        menu.answers = [true]
+        menu.onAsk = { menu.kernels = 3 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: 0))])
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    /// None to keep: the yes stands.
+    @MainActor
+    func testNoKernelsCountedByTheYesIsAFullRestart() async {
+        let menu = MenuRestart()
+        menu.kernels = nil
+        menu.terminals = 1
+        menu.answers = [true]
+        menu.onAsk = { menu.kernels = 0 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions.count, 1)
+        XCTAssertTrue(menu.posts.isEmpty)
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
+    /// After a refused restart in place the yes is for a full one: starting
+    /// over would only be refused again.
+    @MainActor
+    func testAYesAfterARefusalIsAFullRestartEvenWhenCountedLate() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.refused("no")]
+        menu.duringPost = { menu.kernels = nil }
+        menu.answers = [true]
+        menu.onAsk = { menu.kernels = 1 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: 0))])
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
     @MainActor
     func testCountedKernelsAreKeptWithUncountedTerminals() async {
         let menu = MenuRestart()

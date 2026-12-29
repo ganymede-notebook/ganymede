@@ -497,11 +497,12 @@ final class ThisMacChecks {
             await self.handle(check, owed: owed, afterRetry: afterRetry)
             self.staleCheck = nil
             // Owed since this check was asked: it asked without it.
-            let settingsSince = owed.settingsWrites != self.settingsRestart.writes
-            if settingsSince || owed.providerWrites != self.providerRestart.writes {
+            if owed.providerWrites != self.providerRestart.writes
+                || owed.settingsWrites != self.settingsRestart.writes {
                 // `handle` may have marked the process as handled after
-                // `settingsChanged` forgot it.
-                if settingsSince, self.settingsRestart.isWanted { self.handledStale.removeAll() }
+                // `settingsChanged` forgot it. Not after a `Later`: a server
+                // out of date for another reason too would be asked about again.
+                if self.settingsRestart.isWanted { self.handledStale.removeAll() }
                 self.checkStaleBackgroundServer()
             }
         }

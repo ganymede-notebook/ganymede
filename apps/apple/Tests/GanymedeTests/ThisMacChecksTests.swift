@@ -2764,6 +2764,21 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertEqual(log.restarts, 0)
     }
 
+    /// After an update the follow-up check still finds the server out of date.
+    @MainActor
+    func testLaterIsNotAskedAgainWhenTheServerIsOutOfDateForAnotherReasonToo() async {
+        let (world, log, checks) = settingsSetup()
+        log.terminals = 1
+        world.stale = .stale(settingsServer(started: beforeTheWrite))
+        await holdingACheck(world, checks) {
+            checks.settingsChanged()
+        } during: {
+            checks.settingsChanged()
+        }
+        XCTAssertEqual(log.questions, [.endsTerminals(1)])
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
     /// The restart leaves the same process, and the check that follows tries
     /// it again for the later change.
     @MainActor
