@@ -1020,15 +1020,12 @@ final class MenuBarTests: XCTestCase {
         )
     }
 
-    // MARK: Active-kernel stop/restart confirmation prompts (#1091)
+    // MARK: Active-kernel stop confirmation prompts (#1091)
 
     func testServerConfirmationPromptForZeroOneAndManyKernels() throws {
         // 0 kernels -> no confirmation prompt needed.
         XCTAssertNil(MenuBarServerConfirmation.make(
-            action: .stop, serverTitle: "the background server", kernels: []
-        ))
-        XCTAssertNil(MenuBarServerConfirmation.make(
-            action: .restart, serverTitle: "the background server", kernels: []
+            serverTitle: "the background server", kernels: []
         ))
 
         let k1 = MenuBarKernel(id: "k1", name: "python3", notebook: "orbits", state: "busy")
@@ -1039,7 +1036,7 @@ final class MenuBarTests: XCTestCase {
 
         // 1 kernel -> singular phrasing.
         let oneStop = try XCTUnwrap(MenuBarServerConfirmation.make(
-            action: .stop, serverTitle: "the background server", kernels: [k1]
+            serverTitle: "the background server", kernels: [k1]
         ))
         XCTAssertEqual(oneStop.title, "Stop the background server?")
         XCTAssertEqual(
@@ -1049,20 +1046,20 @@ final class MenuBarTests: XCTestCase {
         XCTAssertEqual(oneStop.confirmButtonTitle, "Stop Server")
         XCTAssertEqual(oneStop.cancelButtonTitle, "Cancel")
 
-        // 2 kernels -> lists both, restart phrasing.
-        let twoRestart = try XCTUnwrap(MenuBarServerConfirmation.make(
-            action: .restart, serverTitle: "the background server", kernels: [k1, k2]
+        // 2 kernels -> lists both.
+        let two = try XCTUnwrap(MenuBarServerConfirmation.make(
+            serverTitle: "the background server", kernels: [k1, k2]
         ))
-        XCTAssertEqual(twoRestart.title, "Restart the background server?")
+        XCTAssertEqual(two.title, "Stop the background server?")
         XCTAssertEqual(
-            twoRestart.message,
+            two.message,
             "2 kernels are running (orbits, analysis). Notebooks are saved, but in-memory kernel variables will be lost."
         )
-        XCTAssertEqual(twoRestart.confirmButtonTitle, "Restart Server")
+        XCTAssertEqual(two.confirmButtonTitle, "Stop Server")
 
         // 5 kernels -> lists first 3 + "and 2 more".
         let manyStop = try XCTUnwrap(MenuBarServerConfirmation.make(
-            action: .stop, serverTitle: "fremont (:8891)", kernels: [k1, k2, k3, k4, k5]
+            serverTitle: "fremont (:8891)", kernels: [k1, k2, k3, k4, k5]
         ))
         XCTAssertEqual(manyStop.title, "Stop fremont (:8891)?")
         XCTAssertEqual(

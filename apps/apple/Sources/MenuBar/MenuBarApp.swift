@@ -51,6 +51,8 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var isServerTransitioning = false
     private var serviceError: String?
     private var lastMainAppRunning = false
+    /// **Restart Server** and **Restart to Update** (ganymede#1343).
+    private lazy var serverRestart: MenuBarServerRestart = makeServerRestart()
 
     private var runtimeWatch: DispatchSourceFileSystemObject?
     private var parentWatch: DispatchSourceFileSystemObject?
@@ -345,6 +347,10 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 bundledVersion = version
             }
             updateProcessWatches(for: lastDiscovery)
+            // A restart that was given up on came through after all.
+            if serviceError == ServerRestartText.notBack, serverRestart.lateServerIsBack() {
+                serviceError = nil
+            }
         }
 
         // 3. Refresh live kernels + recent executions for discovered servers
@@ -480,17 +486,10 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             await runServerControl(.startServer)
 
         case .restartBackgroundServer:
-            if confirmIfNeeded(
-                action: .restart,
-                serverTitle: "Background Server",
-                kernels: controller.kernels
-            ) {
-                await runServerControl(.restartServer)
-            }
+            await restartBackgroundServer()
 
         case .stopBackgroundServer:
             if confirmIfNeeded(
-                action: .stop,
                 serverTitle: "Background Server",
                 kernels: controller.kernels
             ) {
@@ -517,7 +516,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             let instance = controller.otherServers.first { $0.server.id == server.id }
             let kernels = instance?.kernels ?? []
             let title = server.menuTitle(homeDirectory: homeDirectory)
-            if confirmIfNeeded(action: .stop, serverTitle: title, kernels: kernels) {
+            if confirmIfNeeded(serverTitle: title, kernels: kernels) {
                 await controller.stopServer(server, homeDirectory: homeDirectory)
                 scheduleRefresh(.postAction)
                 renderUI(forceMenuRebuild: true)
@@ -549,13 +548,71 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
     }
 
+    private func restartBackgroundServer() async {
+        // A second click must not start a second run.
+        guard !serverRestart.isRunning else { return }
+        isServerTransitioning = true
+        serviceError = nil
+        renderUI(forceMenuRebuild: true)
+        let outcome = await serverRestart.run()
+        isServerTransitioning = false
+        if case .failed(let message) = outcome { serviceError = message }
+        if outcome != .cancelled {
+            controller.refreshBackgroundStatus()
+            // Settings reads the status again.
+            ServiceControlCLI.postStatusChangedNotification()
+        }
+        scheduleRefresh(.postAction)
+        renderUI(forceMenuRebuild: true)
+    }
+
+    private func makeServerRestart() -> MenuBarServerRestart {
+        let discovery = discovery
+        let runtimeDirectory = runtimeDirectory
+        return MenuBarServerRestart(
+            readServer: {
+                await Task.detached(priority: .userInitiated) {
+                    discovery.runningBackgroundServer(in: runtimeDirectory)
+                }.value
+            },
+            primaryEndpoint: { [weak self] in self?.lastDiscovery.primaryBackground?.endpoint },
+            listedKernels: { [weak self] in self?.controller.kernels.count ?? 0 },
+            kernelList: { await StaleBackgroundServerKernels.list(at: $0) },
+            terminalCount: { await StaleBackgroundServerTerminals.count(at: $0) },
+            post: { await StaleBackgroundServerRestart.post(at: $0, endKernels: $1) },
+            serverStart: { discovery.serverStart(pid: $0, in: runtimeDirectory) },
+            ask: { Self.ask($0) },
+            restartFully: { [weak self] in
+                guard let self else { return }
+                let response = try await self.serviceControl.run(.restartServer)
+                self.applyServiceControlResponse(response)
+            },
+            isUpdateReady: { [weak self] in self?.lastDiscovery.primaryBackground?.stale != nil },
+            isJobRunning: {
+                await Task.detached(priority: .userInitiated) { discovery.isJobRunning() }.value
+            })
+    }
+
+    private static func ask(_ question: MenuBarRestartQuestion) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = MenuBarRestartQuestion.title
+        alert.informativeText = question.message
+        let restart = alert.addButton(withTitle: MenuBarRestartQuestion.restartButton)
+        let cancel = alert.addButton(withTitle: MenuBarRestartQuestion.cancelButton)
+        if question.defaultsToCancel {
+            restart.keyEquivalent = ""
+            cancel.keyEquivalent = "\r"
+        }
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     private func confirmIfNeeded(
-        action: MenuBarServerAction,
         serverTitle: String,
         kernels: [MenuBarKernel]
     ) -> Bool {
         guard let prompt = MenuBarServerConfirmation.make(
-            action: action,
             serverTitle: serverTitle,
             kernels: kernels
         ) else {

@@ -201,14 +201,9 @@ enum MenuBarKernelAction: Equatable, Sendable {
     }
 }
 
-/// Server-level lifecycle actions that prompt when kernels are running (#1091).
-enum MenuBarServerAction: Equatable, Sendable {
-    case stop
-    case restart
-}
-
-/// Pure confirmation-prompt content shown before stopping or restarting a
-/// server that currently has running kernels (#1091).
+/// Pure confirmation-prompt content shown before stopping a server that
+/// currently has running kernels (#1091). A restart asks its own questions
+/// (`MenuBarRestartQuestion`).
 struct MenuBarServerConfirmation: Equatable, Sendable {
     var title: String
     var message: String
@@ -220,24 +215,12 @@ struct MenuBarServerConfirmation: Equatable, Sendable {
     static let maxListedKernelNames = 3
 
     /// Returns a confirmation prompt when `kernels` is non-empty, or `nil`
-    /// when no kernels are running so the action can proceed immediately.
+    /// when no kernels are running so the stop can proceed immediately.
     static func make(
-        action: MenuBarServerAction,
         serverTitle: String,
         kernels: [MenuBarKernel]
     ) -> MenuBarServerConfirmation? {
         guard !kernels.isEmpty else { return nil }
-
-        let verb: String
-        let confirmTitle: String
-        switch action {
-        case .stop:
-            verb = "Stop"
-            confirmTitle = "Stop Server"
-        case .restart:
-            verb = "Restart"
-            confirmTitle = "Restart Server"
-        }
 
         let listed: String
         let titles = kernels.map(\.displayTitle)
@@ -254,9 +237,9 @@ struct MenuBarServerConfirmation: Equatable, Sendable {
             : "\(kernels.count) kernels are running (\(listed))."
 
         return MenuBarServerConfirmation(
-            title: "\(verb) \(serverTitle)?",
+            title: "Stop \(serverTitle)?",
             message: "\(countText) Notebooks are saved, but in-memory kernel variables will be lost.",
-            confirmButtonTitle: confirmTitle
+            confirmButtonTitle: "Stop Server"
         )
     }
 }

@@ -301,6 +301,7 @@ targets:
       - path: Sources/Ganymede/CommandLineTool.swift
       - path: Sources/Ganymede/BackgroundServer.swift
       - path: Sources/Ganymede/BackgroundServerJob.swift
+      - path: Sources/Ganymede/BackgroundServerRestart.swift
       - path: Sources/Ganymede/ServiceControl.swift
       - path: Sources/Ganymede/EmbeddedKernelBridge.swift
       - path: Sources/Ganymede/ThisMacVerifier.swift
@@ -771,6 +772,7 @@ targets:
       # and persistent Mac menu bar helper (#924, #1091, #1092, #1093).
       - path: Sources/Ganymede/BackgroundServer.swift
       - path: Sources/Ganymede/BackgroundServerJob.swift
+      - path: Sources/Ganymede/BackgroundServerRestart.swift
       - path: Sources/Ganymede/BackgroundServerRouting.swift
       - path: Sources/Ganymede/ServiceControl.swift
       - path: Sources/Ganymede/MenuBarAgent.swift
@@ -978,6 +980,7 @@ targets:
       # and persistent Mac menu bar helper (#924, #1091, #1092, #1093).
       - path: Sources/Ganymede/BackgroundServer.swift
       - path: Sources/Ganymede/BackgroundServerJob.swift
+      - path: Sources/Ganymede/BackgroundServerRestart.swift
       - path: Sources/Ganymede/BackgroundServerRouting.swift
       - path: Sources/Ganymede/ServiceControl.swift
       - path: Sources/Ganymede/MenuBarAgent.swift

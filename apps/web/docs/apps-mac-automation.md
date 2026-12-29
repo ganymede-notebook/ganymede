@@ -302,9 +302,40 @@ question showed. After the app is relaunched, it asks again. A check that can't
 read the server's state (`launchctl` timing out, or an unreadable info file)
 doesn't count as a new process. The menu bar shows an out-of-date server as **Background Server ·
 Update Ready**, with **Restart to Update (v0.20.0 → v0.21.0)** (or just
-**Restart to Update** for a rebuild) in place of **Restart Server**, which
-asks for the usual confirmation when kernels are running. It no longer appears
-under **Other Servers**.
+**Restart to Update** for a rebuild) in place of **Restart Server**. It no
+longer appears under **Other Servers**.
+
+> [!NOTE]
+> **Unreleased.** The latest release restarts the background server fully from
+> the menu bar, ending its kernels and terminals, and asks only when kernels
+> are running. After a change of the MCP settings it restarts it fully without
+> asking.
+
+**Restart Server** and **Restart to Update** in the menu bar restart a server
+that can restart in place that way, so its kernels keep running. They ask
+first when terminals would end, a kernel can't be kept, or the new version
+reports a problem starting. While a kernel is running a cell, they don't wait:
+they ask, and **Restart Server** in that question restarts fully, which is also
+the way out when a kernel hangs. With no kernel and no terminal they restart
+fully without asking, and a server that can't restart in place is restarted
+fully, after asking when anything would be lost. So is one that still shows
+**Restart to Update** after a restart in place. Each question offers
+**Restart Server** or **Cancel**; **Cancel** is the default when the new
+version may not start. If the server isn't back within 60 seconds, or its
+process ends, the menu says so.
+
+A change of the MCP settings also leaves a running server out of date, since it
+reads them only when it starts. The app restarts it as it does after an update:
+in place when it can, waiting for a busy kernel and asking before anything ends.
+Until then, Settings › MCP and **Background Server** say that the server still
+uses the earlier settings, so turning MCP off or narrowing it takes effect for
+the background server only once it has restarted. After **Later**, it uses the
+earlier settings until you choose **Restart Server** in the menu bar. A server
+the app can't check (an unsigned build, one listening on all addresses, or one
+started from another copy of the app) is restarted fully without asking, kernels
+included. So is one whose state stays unreadable. That one, and one listening on
+all addresses, is restarted after about a minute, so turning MCP off applies to
+it only then.
 
 When a verified background
 server advertises `kernel_providers_socket` in its `jpserver-<pid>.json`
@@ -399,12 +430,17 @@ kernel is busy, an amber triangle when approval is needed or an error occurred,
 a hollow ring when the background server is stopped while other local Ganymede
 servers are active, and a plain outline icon when all servers are stopped.
 
+> [!NOTE]
+> **Unreleased.** In the latest release, **Restart Server** and **Restart to
+> Update** end the server's kernels.
+
 - **Open Ganymede** brings an open Ganymede window to the front, opens a new
   window when none is visible, or launches `Ganymede.app`.
 - **Settings…** opens Ganymede's Settings window (`ganymede://settings`).
 - **Background Server** reports status and provides **Start Server**,
   **Restart Server** (**Restart to Update** when the running server is out of
-  date, see above), **Stop Server** (prompting for confirmation whenever one
+  date; both keep kernels where they can, see [Background server](#background-server)),
+  **Stop Server** (prompting for confirmation whenever one
   or more kernels are running on it), **Open Login Items…** (when approval is
   needed), **View Server Log**, and live MCP/Tailnet summary lines (read from
   `GET /api/status` when the running background server reports them, falling
@@ -439,6 +475,10 @@ servers are active, and a plain outline icon when all servers are stopped.
 
 ## Agents over MCP
 
+> [!NOTE]
+> **Unreleased.** In the latest release, a change of these settings restarts
+> the background server fully, ending its kernels and terminals.
+
 Agents outside the app, such as Claude Code and Claude Desktop, can read,
 edit and run the notebooks open in Ganymede over
 [MCP](https://modelcontextprotocol.io), and each change shows in the
@@ -458,8 +498,9 @@ that includes it
 ([ganymede#1114](https://github.com/ganymede-notebook/ganymede/issues/1114)). The background server reads
 `ganymede.toml` only when it starts, so each time you change MCP in
 Settings the app restarts it (if Keep Ganymede running in the background is
-on and approved), without asking, which also restarts its kernels; changes
-made while a restart waits share it. Agents started with `ganymede mcp`
+on and approved), in place when it can, so its kernels keep running (see
+[Background server](#background-server)); changes made while a restart waits
+share it. Agents started with `ganymede mcp`
 join the app's server and edit the same live notebook you have open.
 That is safe as a default because an agent's own `ganymede mcp` server
 already edits and runs code in its folder, and MCP is served on this Mac
@@ -518,9 +559,10 @@ Should that port be taken, Settings shows the new one. Reset Token makes a
 new token, after which HTTP agents need the new config and running
 `ganymede mcp` agents need restarting (`ganymede mcp watch` finds the
 server again on its own). Changing these
-settings restarts Ganymede's server and the background server, which restarts their kernels; turning
-MCP off ends agents' sessions and revokes the token, so turning it on
-again makes a new one.
+settings restarts Ganymede's own server, with its kernels, and the background
+server, which keeps its kernels where it can; turning MCP off ends agents'
+sessions and revokes the token, so turning it on again makes a new one. The
+background server's agents keep the earlier settings until it has restarted.
 
 A notebook can be edited on one server at a time: if another Ganymede
 server on this machine (such as `ganymede serve`, `lab`, `ui`, or an

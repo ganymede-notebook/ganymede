@@ -102,7 +102,7 @@ final class BackgroundServerJobTests: XCTestCase {
         BackgroundServerStaleness.evaluate(
             jobPID: jobPID, candidates: candidates ?? [candidate()], bundledVersion: bundled,
             helperPath: helper, hasTeam: hasTeam, launchedPath: launched, livePath: live,
-            wantsKernelProviders: wants)
+            wantsKernelProviders: wants, settingsWritten: nil)
     }
 
     func testAJobLaunchedFromAnotherPathIsNeverStale() {
@@ -273,6 +273,43 @@ final class BackgroundServerJobTests: XCTestCase {
         XCTAssertEqual(sh("exit 113"), .notRunning)
         XCTAssertEqual(sh("printf '\\tpid = 42\\n'; exit 1"), .unknown)
         XCTAssertEqual(sh("kill -9 $$"), .unknown)
+    }
+
+    // MARK: MCP settings written since the server started (ganymede#1343)
+
+    func testTheStartTimeTheServerWritesIsRead() throws {
+        // `ganymede_api::iso_micros`'s shape.
+        let date = try XCTUnwrap(BackgroundServerStaleness.startDate("2026-01-02T03:04:05.123456Z"))
+        XCTAssertEqual(date.timeIntervalSince1970, 1_767_323_045.123456, accuracy: 0.000_01)
+        XCTAssertEqual(
+            BackgroundServerStaleness.startDate("2026-01-02T03:04:05Z")?.timeIntervalSince1970,
+            1_767_323_045)
+        for bad in ["", "s1", "2026-01-02", "2026-01-02T03:04:05.Z"] {
+            XCTAssertNil(BackgroundServerStaleness.startDate(bad), bad)
+        }
+    }
+
+    func testAServerThatStartedBeforeTheSettingsWereWrittenIsStale() {
+        let written = Date(timeIntervalSince1970: 1_767_323_045.5)
+        func reason(
+            _ started: String?, live: String? = "/Applications/Ganymede.app/Contents/Helpers/ganymede",
+            bundled: String = "0.20.0"
+        ) -> StaleBackgroundServer.Reason? {
+            var server = candidate()
+            server.started = started
+            return BackgroundServerStaleness.evaluate(
+                jobPID: 100, candidates: [server], bundledVersion: bundled, helperPath: helperPath,
+                hasTeam: true, launchedPath: helperPath, livePath: live,
+                wantsKernelProviders: true, settingsWritten: written)?.reason
+        }
+        XCTAssertEqual(reason("2026-01-02T03:04:05.000000Z"), .settingsChanged)
+        XCTAssertEqual(reason(nil), .settingsChanged)
+        XCTAssertEqual(reason("not a time"), .settingsChanged)
+        // Started since: the next reason, here the missing provider socket.
+        XCTAssertEqual(reason("2026-01-02T03:04:06.000000Z"), .kernelProvidersOff)
+        // An update comes first.
+        XCTAssertEqual(reason(nil, bundled: "0.21.0"), .versionChanged)
+        XCTAssertEqual(reason(nil, live: movedAside), .helperReplaced)
     }
 }
 #endif

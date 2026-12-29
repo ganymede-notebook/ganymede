@@ -174,6 +174,9 @@ struct StaleBackgroundServer: Equatable, Sendable {
         /// bundled tool's path: an update or rebuild moved it aside or
         /// replaced it.
         case helperReplaced
+        /// The process is current but started before the MCP settings were
+        /// written (ganymede#1343).
+        case settingsChanged
         /// The process is current but has no kernel provider socket, and the
         /// app has just turned `[kernel_providers]` on (ganymede#1302).
         case kernelProvidersOff
@@ -201,8 +204,8 @@ struct StaleBackgroundServer: Equatable, Sendable {
             return "Restart to Update"
         case .helperReplaced:
             return "Restart to Update"
-        // The menu bar's own scan never gives this reason.
-        case .kernelProvidersOff:
+        // The menu bar's own scan never gives these reasons.
+        case .settingsChanged, .kernelProvidersOff:
             return "Restart Server"
         }
     }
@@ -217,8 +220,8 @@ enum StaleBackgroundServerCheck: Equatable, Sendable {
     /// file was read and names a provider socket (ganymede#1302).
     /// `started` is that file's `ganymede_started`.
     case notStale(jobPID: Int32?, hasKernelProvidersSocket: Bool = false, started: String? = nil)
-    /// Couldn't tell: `launchctl` failed or timed out, or the job's info
-    /// file or live server didn't pass.
+    /// Couldn't tell: `launchctl` failed or timed out, the job's info file
+    /// or live server didn't pass, or its launched path couldn't be read.
     case unknown
 
     var stale: StaleBackgroundServer? {
@@ -239,8 +242,10 @@ enum BackgroundServerStaleness {
     /// differs from the candidate's, else `.helperReplaced` when the file the
     /// process runs now is not at `helperPath` (`livePath` differs or is nil:
     /// the update or rebuild moved the old binary aside or unlinked it),
-    /// else `.kernelProvidersOff` when `wantsKernelProviders` and the
-    /// candidate has no provider socket, else nil. An unknown bundled version
+    /// else `.settingsChanged` when `settingsWritten` is set and the candidate
+    /// didn't start after it, else `.kernelProvidersOff` when
+    /// `wantsKernelProviders` and the candidate has no provider socket, else
+    /// nil. An unknown bundled version
     /// never makes a server stale by itself.
     static func evaluate(
         jobPID: Int32?,
@@ -250,7 +255,8 @@ enum BackgroundServerStaleness {
         hasTeam: Bool,
         launchedPath: String?,
         livePath: String?,
-        wantsKernelProviders: Bool
+        wantsKernelProviders: Bool,
+        settingsWritten: Date?
     ) -> StaleBackgroundServer? {
         guard hasTeam, let helperPath, !helperPath.isEmpty,
               let jobPID, let candidate = candidates.first(where: { $0.pid == jobPID }),
@@ -263,6 +269,8 @@ enum BackgroundServerStaleness {
             reason = .versionChanged
         } else if livePath != helperPath {
             reason = .helperReplaced
+        } else if let settingsWritten, !hasRead(settingsWritten, started: candidate.started) {
+            reason = .settingsChanged
         } else if wantsKernelProviders, !candidate.hasKernelProvidersSocket {
             reason = .kernelProvidersOff
         } else {
@@ -276,6 +284,29 @@ enum BackgroundServerStaleness {
             restartsInPlace: candidate.restartsInPlace,
             started: candidate.started)
     }
+
+    /// Whether a server with this `ganymede_started` started after `written`,
+    /// and so read it. False with none, or one that can't be read.
+    static func hasRead(_ written: Date, started: String?) -> Bool {
+        guard let started, let date = startDate(started) else { return false }
+        return date >= written
+    }
+
+    /// `ganymede_started` as the server writes it, `2026-01-02T03:04:05.123456Z`,
+    /// with any number of fraction digits or none.
+    static func startDate(_ value: String) -> Date? {
+        var text = value
+        var fraction = 0.0
+        if let dot = text.firstIndex(of: ".") {
+            let digits = text[text.index(after: dot)...].prefix { ("0"..."9").contains($0) }
+            guard let parsed = Double("0." + String(digits)), !digits.isEmpty else { return nil }
+            fraction = parsed
+            text.removeSubrange(dot..<digits.endIndex)
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)?.addingTimeInterval(fraction)
+    }
 }
 
 /// One background server process (ganymede#1308): a restart in place keeps
@@ -287,6 +318,7 @@ struct BackgroundServerProcess: Hashable, Sendable {
 
 extension StaleBackgroundServer {
     var process: BackgroundServerProcess { BackgroundServerProcess(pid: pid, started: started) }
+    var endpoint: ServerEndpoint { ServerEndpoint(base: url, token: token) }
 }
 
 /// What the person has said yes to losing when a process restarts in place
@@ -359,8 +391,10 @@ enum BackgroundServerStart: Equatable, Sendable {
 enum RestartInPlaceAnswer: Equatable, Sendable {
     /// 202: the restart follows.
     case accepted
-    /// 409 `busy` or `restarting`.
-    case later
+    /// 409 `busy`: a kernel is running a cell.
+    case busy
+    /// 409 `restarting`: another restart is under way.
+    case restarting
     /// 409 `would_end`: this many kernels can't be kept.
     case wouldEnd(Int)
     /// 422: the new program can't take over; its message, without the token.

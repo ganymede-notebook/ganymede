@@ -221,6 +221,17 @@ struct MenuBarDiscoveryResult: Equatable, Sendable {
     }
 }
 
+/// The background server's running process, as its launchd job and its info
+/// file name it (ganymede#1343).
+struct RunningBackgroundServer: Equatable, Sendable {
+    var pid: Int32
+    var endpoint: ServerEndpoint
+    var restartsInPlace: Bool
+    var started: String?
+
+    var process: BackgroundServerProcess { BackgroundServerProcess(pid: pid, started: started) }
+}
+
 /// Scans `~/Library/Jupyter/runtime/jpserver-*.json` for all live local
 /// Ganymede servers, enforcing file hygiene and loopback socket ownership, and
 /// classifying the persistent LaunchAgent background server apart from other
@@ -260,17 +271,77 @@ struct MenuBarServerDiscovery: Sendable {
     /// else. `.notStale` when the check completed: the job isn't running (or
     /// this build never acts), or its process isn't stale (with the job's pid
     /// when launchd named one). `.unknown` when it couldn't tell: `launchctl`
-    /// failed or timed out, or the job's file or live server didn't pass
-    /// (#1441).
+    /// failed or timed out, the job's file or live server didn't pass, or the
+    /// path it was launched from couldn't be read (#1441).
     func staleBackgroundServer(
         in directory: URL = AppMCP.runtimeDirectory(),
-        wantsKernelProviders: Bool
+        wantsKernelProviders: Bool,
+        settingsWritten: Date?
     ) -> StaleBackgroundServerCheck {
         guard let helperPath = staleHelperPath else { return .notStale(jobPID: nil) }
         let jobPID: Int32
-        switch jobProbe.jobState() {
+        let candidate: ParsedCandidate
+        switch jobServer(in: directory) {
         case .unknown: return .unknown
         case .notRunning: return .notStale(jobPID: nil)
+        case .running(let pid, let found):
+            jobPID = pid
+            candidate = found
+        }
+        // With it unread, nothing says whose process this is.
+        guard jobProbe.launchedPath(of: jobPID) != nil else { return .unknown }
+        if let stale = evaluateStale(
+            jobPID: jobPID, helperPath: helperPath, candidates: [candidate],
+            wantsKernelProviders: wantsKernelProviders, settingsWritten: settingsWritten
+        ) {
+            return .stale(stale)
+        }
+        return .notStale(
+            jobPID: jobPID, hasKernelProvidersSocket: candidate.hasKernelProvidersSocket,
+            started: candidate.started)
+    }
+
+    /// The background server to restart (ganymede#1343), with the checks of
+    /// `staleBackgroundServer` and only when it was launched from this app's
+    /// helper. Nil when any of them fails. Blocks, as it runs `launchctl`.
+    func runningBackgroundServer(
+        in directory: URL = AppMCP.runtimeDirectory()
+    ) -> RunningBackgroundServer? {
+        guard let helperPath = staleHelperPath,
+              case .running(let jobPID, let candidate) = jobServer(in: directory),
+              candidate.pid == jobPID,
+              jobProbe.launchedPath(of: jobPID) == helperPath
+        else { return nil }
+        return RunningBackgroundServer(
+            pid: jobPID,
+            endpoint: ServerEndpoint(base: candidate.url, token: candidate.token),
+            restartsInPlace: candidate.restartsInPlace,
+            started: candidate.started)
+    }
+
+    /// Whether the background server's job runs; true when launchd couldn't
+    /// say. Blocks, as it runs `launchctl`.
+    func isJobRunning() -> Bool {
+        jobProbe.jobState() != .notRunning
+    }
+
+    /// Whether this build can name its background server's process at all.
+    var canCheckStaleness: Bool { staleHelperPath != nil }
+
+    /// The job's process and its info file.
+    private enum JobServer {
+        case unknown
+        case notRunning
+        case running(pid: Int32, ParsedCandidate)
+    }
+
+    /// The file gets a scan's hygiene checks, and the server must be running
+    /// and listening on a trusted loopback address.
+    private func jobServer(in directory: URL) -> JobServer {
+        let jobPID: Int32
+        switch jobProbe.jobState() {
+        case .unknown: return .unknown
+        case .notRunning: return .notRunning
         case .running(let pid): jobPID = pid
         }
         let file = directory.appendingPathComponent("jpserver-\(jobPID).json")
@@ -278,15 +349,7 @@ struct MenuBarServerDiscovery: Sendable {
               case .success(let candidate) = parseCandidate(data: data, file: file),
               validateLiveLoopback(candidate) == nil
         else { return .unknown }
-        if let stale = evaluateStale(
-            jobPID: jobPID, helperPath: helperPath, candidates: [candidate],
-            wantsKernelProviders: wantsKernelProviders
-        ) {
-            return .stale(stale)
-        }
-        return .notStale(
-            jobPID: jobPID, hasKernelProvidersSocket: candidate.hasKernelProvidersSocket,
-            started: candidate.started)
+        return .running(pid: jobPID, candidate)
     }
 
     /// The job's process and its info file's `ganymede_started`, while a
@@ -318,7 +381,7 @@ struct MenuBarServerDiscovery: Sendable {
     /// checked by the caller). Its paths are read only then.
     private func evaluateStale(
         jobPID: Int32, helperPath: String, candidates: [ParsedCandidate],
-        wantsKernelProviders: Bool
+        wantsKernelProviders: Bool, settingsWritten: Date?
     ) -> StaleBackgroundServer? {
         guard candidates.contains(where: { $0.pid == jobPID }) else { return nil }
         return BackgroundServerStaleness.evaluate(
@@ -329,7 +392,8 @@ struct MenuBarServerDiscovery: Sendable {
             hasTeam: true,
             launchedPath: jobProbe.launchedPath(of: jobPID),
             livePath: jobProbe.livePath(of: jobPID),
-            wantsKernelProviders: wantsKernelProviders)
+            wantsKernelProviders: wantsKernelProviders,
+            settingsWritten: settingsWritten)
     }
 
     func scan(
@@ -402,7 +466,7 @@ struct MenuBarServerDiscovery: Sendable {
             // The menu bar offers a restart for an update only.
             staleServer = evaluateStale(
                 jobPID: jobPID, helperPath: helperPath, candidates: liveValidated,
-                wantsKernelProviders: false)
+                wantsKernelProviders: false, settingsWritten: nil)
             if let staleServer, let match = liveValidated.first(where: { $0.pid == staleServer.pid }) {
                 staleKey = ServerKey(pid: match.pid, url: match.url)
             }
