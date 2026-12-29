@@ -8,7 +8,10 @@ import type { NotebookModel } from '@jupyterlab/notebook';
 import type { ICodeCellModel } from '@jupyterlab/cells';
 import { ServerConnection } from '@jupyterlab/services';
 import { Signal } from '@lumino/signaling';
+import { forEachDiagnostic } from '@codemirror/lint';
+import { EditorView } from '@codemirror/view';
 import '../test/notebook-env';
+import { FakeSocket, diagnostic, fakeSettings } from '../test/fake-language-server';
 import { entry, fakeBackend, fakeServices } from '../test/fakes';
 import type { NotebookController } from './NotebookPane';
 import { declareDevice } from '../lib/kernel-relay';
@@ -90,6 +93,8 @@ vi.mock('../lib/jupyterlab', async () => {
       const activates: (() => void)[] = [];
       const cells: { model: unknown; node: unknown; activate: () => void }[] = [];
       Object.defineProperty(w, 'widgets', {
+        // A test can give the cells editors.
+        configurable: true,
         get: () =>
           Array.from({ length: w.model!.cells.length }, (_, i) => {
             if (!cellNodes[i]) {
@@ -204,7 +209,8 @@ vi.mock('../lib/code-collapse', async importOriginal => ({
 
 // Type errors need JupyterLab's cells and a kernel; type-errors.test.ts covers them.
 const typeErrorsCheck = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
-vi.mock('../lib/type-errors', () => ({
+vi.mock('../lib/type-errors', async importOriginal => ({
+  ...(await importOriginal<typeof import('../lib/type-errors')>()),
   attachTypeErrors: vi.fn(() => ({ dispose: vi.fn(), isDisposed: false, check: typeErrorsCheck })),
 }));
 
@@ -3694,6 +3700,185 @@ describe('NotebookPane', () => {
     expect(fake.contents.save.mock.calls[0]![1]).toMatchObject({
       last_modified: '2026-10-20T10:05:00Z',
     });
+  });
+
+  it('seeds the cells’ language again for a version from disk (#352)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { fake, latest } = await changedOnDisk();
+    const language = () => modelOf().getMetadata('language_info') as { name?: string };
+    expect(language().name).toBe('python');
+    // The file says nothing of `language_info`, as before any kernel ran.
+    const changed = structuredClone(NOTEBOOK);
+    changed.cells[0]!.source = 'print("from the agent")';
+    fake.contents.get.mockImplementation((async (_: string, o?: { content?: boolean }) =>
+      o?.content
+        ? { path: 'moons/Io.ipynb', last_modified: '2026-10-20T10:05:00Z', content: changed }
+        : { last_modified: '2026-10-20T10:05:00Z' }) as never);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() =>
+      expect(modelOf().cells.get(0).sharedModel.getSource()).toBe('print("from the agent")'),
+    );
+    expect(language().name).toBe('python');
+    expect(latest()!.dirty).toBe(false);
+  });
+
+  /**
+   * A pane on a changed-on-disk file with language servers attached, the
+   * fake cells given an editor per cell model, as JupyterLab makes one.
+   */
+  async function withLanguageServers(metadata: nbformat.INotebookMetadata) {
+    FakeSocket.all = [];
+    const status = {
+      rootUri: 'file:///root',
+      virtualDocumentsUri: 'file:///root/.virtual_documents',
+      specs: { pyright: { languages: ['python'] } },
+    };
+    serverSettings = fakeSettings({
+      fetch: (input: RequestInfo | URL) =>
+        Promise.resolve(
+          String((input as Request).url ?? input).includes('lsp/status')
+            ? new Response(JSON.stringify(status))
+            : new Response('', { status: 404 }),
+        ),
+    });
+    const file = { ...structuredClone(NOTEBOOK), metadata };
+    const at = (minutes: number) => `2026-10-20T10:0${minutes}:00Z`;
+    const t = setup(
+      vi.fn(async () => ({
+        path: 'moons/Io.ipynb',
+        last_modified: at(0),
+        content: structuredClone(file),
+      })),
+    );
+    await waitFor(() => expect(t.latest()).toBeDefined());
+    const notebook = fakes.notebooks[0] as { widgets: { model: object }[] };
+    const cells = Object.getOwnPropertyDescriptor(notebook, 'widgets')!.get!;
+    const views = new Map<object, EditorView>();
+    Object.defineProperty(notebook, 'widgets', {
+      get: () =>
+        (cells.call(notebook) as { model: object }[]).map(cell => {
+          let view = views.get(cell.model);
+          const doc = (cell.model as ICodeCellModel).sharedModel.getSource();
+          if (!view) views.set(cell.model, (view = new EditorView({ doc })));
+          return Object.assign(cell, { editor: { editor: view } });
+        }),
+    });
+    /** The marked text on the first cell. */
+    const marks = () => {
+      const view = (notebook.widgets[0] as unknown as { editor: { editor: EditorView } }).editor
+        .editor;
+      const found: string[] = [];
+      forEachDiagnostic(view.state, (_, from, to) => found.push(view.state.sliceDoc(from, to)));
+      return found;
+    };
+    /** Saves `changed` to disk, and waits for the pane to take it. */
+    const reload = async () => {
+      const changed = structuredClone(file);
+      changed.cells.push({ cell_type: 'markdown', id: 'm2', metadata: {}, source: '# Notes' });
+      t.fake.contents.get.mockImplementation((async (_: string, o?: { content?: boolean }) =>
+        o?.content
+          ? { path: 'moons/Io.ipynb', last_modified: at(5), content: changed }
+          : { last_modified: at(5) }) as never);
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      await waitFor(() => expect(modelOf().cells.length).toBe(2));
+      // The language client's own pause before it syncs.
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+    };
+    await waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    const language = () => (modelOf().getMetadata('language_info') as { name?: string }).name;
+    return { ...t, marks, reload, language };
+  }
+
+  it('closes the language servers’ sockets with the notebook, and opens no more', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { unmount } = await withLanguageServers(NOTEBOOK.metadata);
+    const socket = FakeSocket.of('pyright');
+    await act(async () => socket.start());
+    unmount();
+    await waitFor(() => expect(socket.readyState).toBe(socket.CLOSED));
+    // Past the longest wait before a reconnect.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it('sends a renamed notebook’s next document under its new name', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { fake, latest } = await withLanguageServers(NOTEBOOK.metadata);
+    const socket = FakeSocket.of('pyright');
+    await act(async () => socket.start());
+    const uris = () => socket.of('textDocument/didOpen').map(p => p.textDocument.uri);
+    expect(uris()).toEqual(['file:///root/.virtual_documents/moons/Io.ipynb']);
+    // The new name is free.
+    const get = fake.contents.get.getMockImplementation()! as (path: string) => Promise<unknown>;
+    fake.contents.get.mockImplementation((async (path: string) => {
+      if (path !== 'moons/Io.ipynb' && !fake.contents.rename.mock.calls.length) {
+        throw new Error('Not found');
+      }
+      return get(path);
+    }) as never);
+    await act(async () => void (await latest()!.rename('Europa')));
+    expect(fake.contents.rename).toHaveBeenCalledWith('moons/Io.ipynb', 'moons/Europa.ipynb');
+    act(() => modelOf().cells.get(0).sharedModel.setSource('print(2)'));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(uris().at(-1)).toBe('file:///root/.virtual_documents/moons/Europa.ipynb');
+  });
+
+  it('asks for no language servers with the in-browser backend', async () => {
+    const fetch = vi.fn(async (_: RequestInfo | URL) => new Response('', { status: 404 }));
+    serverSettings = fakeSettings({ fetch: fetch as unknown as typeof globalThis.fetch });
+    const { latest } = setup(undefined, 'moons/Io.ipynb', { kind: 'browser' });
+    await waitFor(() => expect(latest()).toBeDefined());
+    const asked = fetch.mock.calls.map(([input]) => String((input as Request).url ?? input));
+    expect(asked.filter(url => url.includes('lsp/status'))).toEqual([]);
+  });
+
+  it('keeps the language servers and their marks over a version from disk', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { marks, reload, language } = await withLanguageServers(NOTEBOOK.metadata);
+    const socket = FakeSocket.of('pyright');
+    await act(async () => socket.start());
+    await act(async () =>
+      socket.publish('file:///root/.virtual_documents/moons/Io.ipynb', undefined, [
+        diagnostic(0, 0, 5),
+      ]),
+    );
+    expect(marks()).toEqual(['print']);
+    await reload();
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(socket.readyState).toBe(socket.OPEN);
+    expect(language()).toBe('python');
+    expect(marks()).toEqual(['print']);
+  });
+
+  it('keeps the running kernel’s language over a version from disk', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // No kernelspec: the file would be seeded with the default's, Python.
+    const { reload, language } = await withLanguageServers({});
+    expect(language()).toBe('python');
+    const kernel = {
+      id: 'kernel-1',
+      name: 'ts',
+      clientId: 'client-1',
+      status: 'idle',
+      info: Promise.resolve({ language_info: { name: 'typescript' } }),
+      statusChanged: { connect: vi.fn(), disconnect: vi.fn() },
+      registerCommTarget: vi.fn(),
+      removeCommTarget: vi.fn(),
+      createComm: vi.fn(() => ({ open: vi.fn(), send: vi.fn(), close: vi.fn() })),
+    };
+    const session = fakes.sessions[0] as {
+      session: { kernel: unknown } | null;
+      kernelChanged: { emit(v: unknown): void };
+    };
+    await act(async () => {
+      session.session = { kernel };
+      session.kernelChanged.emit({});
+    });
+    await waitFor(() => expect(language()).toBe('typescript'));
+    const sockets = FakeSocket.all.length;
+    await reload();
+    expect(language()).toBe('typescript');
+    expect(FakeSocket.all).toHaveLength(sockets);
   });
 
   it('locks instead while a cell runs', async () => {

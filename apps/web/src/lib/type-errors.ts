@@ -73,6 +73,12 @@ export function setTypeErrorsEnabled(on: boolean): void {
   changed.emit(on);
 }
 
+/** Hear the switch change, in this window or another. Returns how to stop. */
+export function onTypeErrorsSwitch(listen: () => void): () => void {
+  changed.connect(listen);
+  return () => void changed.disconnect(listen);
+}
+
 /** For tests: forget a switch kept only in this page. */
 export function resetTypeErrorsForTests(): void {
   fallback = undefined;
@@ -81,6 +87,22 @@ export function resetTypeErrorsForTests(): void {
   } catch {
     // Nothing kept.
   }
+}
+
+/**
+ * A range that shows: an empty one is widened to the character at it (or
+ * before it, at the end). `null` in an empty text.
+ */
+export function widenEmpty(
+  code: string,
+  from: number,
+  to: number,
+): { from: number; to: number } | null {
+  if (from !== to) return { from, to };
+  // The whole character: a surrogate pair is one.
+  if (to < code.length) return { from, to: to + (code.codePointAt(to)! > 0xffff ? 2 : 1) };
+  if (from > 0) return { from: from - (code.codePointAt(from - 2)! > 0xffff ? 2 : 1), to };
+  return null;
 }
 
 /**
@@ -97,21 +119,15 @@ export function toDiagnostics(code: string, raw: unknown): Diagnostic[] {
     if (!Number.isInteger(d.start) || !Number.isInteger(d.end) || typeof d.message !== 'string') {
       continue;
     }
-    let from = codePointToOffset(code, d.start as number);
-    let to = Math.max(from, codePointToOffset(code, d.end as number));
-    if (from === to) {
-      if (to < code.length) {
-        // The whole character: a surrogate pair is one.
-        to += code.codePointAt(to)! > 0xffff ? 2 : 1;
-      } else if (from > 0) {
-        from -= code.codePointAt(from - 2)! > 0xffff ? 2 : 1;
-      } else {
-        continue;
-      }
-    }
+    const start = codePointToOffset(code, d.start as number);
+    const shown = widenEmpty(
+      code,
+      start,
+      Math.max(start, codePointToOffset(code, d.end as number)),
+    );
+    if (!shown) continue;
     out.push({
-      from,
-      to,
+      ...shown,
       severity: d.severity === 'warning' ? 'warning' : d.severity === 'error' ? 'error' : 'info',
       message: d.message,
       ...(typeof d.code === 'number' ? { source: `TS${d.code}` } : {}),
@@ -190,7 +206,8 @@ export function attachTypeErrors(
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Cells whose editor has marks of ours. */
   const marked = new Set<string>();
-  const watched = new Map<string, () => void>();
+  /** The shared model each code cell's watcher is on. */
+  const watched = new Map<string, { shared: object; unwatch: () => void }>();
   let disposed = false;
 
   /** Answer a waiting check, and forget it (#1151). */
@@ -337,18 +354,22 @@ export function attachTypeErrors(
       if (model.type !== 'code') continue;
       const id = model.id;
       present.add(id);
-      if (watched.has(id)) continue;
+      // A move or a reload gives the cell another model under the same id.
+      const known = watched.get(id);
+      if (known?.shared === model.sharedModel) continue;
+      known?.unwatch();
       const onChange = (_: unknown, change: { sourceChange?: unknown }) => {
         if (!change.sourceChange) return;
         // New text: the retries start over.
         unknown.delete(id);
         schedule(id);
       };
-      model.sharedModel.changed.connect(onChange);
-      watched.set(id, () => model.sharedModel.changed.disconnect(onChange));
+      const shared = model.sharedModel;
+      shared.changed.connect(onChange);
+      watched.set(id, { shared, unwatch: () => shared.changed.disconnect(onChange) });
     }
     // A cell that went, or is no longer code: its marks go with it.
-    for (const [id, unwatch] of watched) {
+    for (const [id, { unwatch }] of watched) {
       if (present.has(id)) continue;
       unwatch();
       watched.delete(id);
@@ -375,7 +396,7 @@ export function attachTypeErrors(
       disposed = true;
       link.dispose();
       settleAll();
-      for (const unwatch of watched.values()) unwatch();
+      for (const { unwatch } of watched.values()) unwatch();
       watched.clear();
       changed.disconnect(onSwitch);
       if (!notebook.isDisposed) notebook.model?.cells.changed.disconnect(syncCells);

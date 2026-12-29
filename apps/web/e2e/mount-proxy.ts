@@ -88,6 +88,8 @@ export function routeAllowed(rest: string): 'ok' | 'malformed' | 'not-allowed' {
   if (a === 'api' && ['sessions', 'kernelspecs', 'terminals'].includes(b ?? '')) return 'ok';
   if (a === 'api' && b === 'metrics' && c === 'v1' && segs[3] === 'kernel_usage') return 'ok';
   if (a === 'terminals' && b === 'websocket' && segs.length === 3) return 'ok';
+  if (a === 'lsp' && b === 'status' && segs.length === 2) return 'ok';
+  if (a === 'lsp' && b === 'ws' && segs.length === 3) return 'ok';
   return 'not-allowed';
 }
 

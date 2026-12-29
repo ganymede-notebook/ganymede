@@ -1,8 +1,9 @@
 # Writing code
 
-Help the apps give while you write TypeScript: type errors, signatures,
-definitions and renames, the TypeScript the in-app kernel runs, and the
-live Markdown preview.
+Help the apps give while you write: type errors, signatures, definitions
+and renames for TypeScript, the TypeScript the in-app kernel runs,
+problems from language servers for other languages, and the live Markdown
+preview.
 
 ## Type errors
 
@@ -32,6 +33,59 @@ kernel restarts or changes, and when the cell becomes Markdown or raw.
 It is on by default, and the app remembers the choice; other windows of
 the app follow it. There is no View menu item
 for it yet.
+
+## Problems from language servers
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Code cells of other languages, such as Python, underline problems from
+the language servers the notebook's Ganymede server runs, with the same
+marks as type errors, before the kernel starts too. Each server is a
+`[language_servers.<name>]` table in the server's `ganymede.toml`
+([language servers](https://ganymede-notebook.com/docs/frontends#language-servers)); none is found on its
+own. For Python:
+
+```sh
+npm install -g pyright
+```
+
+```toml
+[language_servers.pyright]
+argv = ["pyright-langserver", "--stdio"]
+languages = ["python"]
+```
+
+Every server whose `languages` or `mime_types` matches the notebook's
+language is used, and their marks show together: add `ruff`
+(`argv = ["ruff", "server"]`) for its lint rules. Hover a mark for the
+message, the server's name and its code. The servers read the code cells
+as one document, in order, so a name one cell defines is known in the
+next, whether or not it has run. IPython syntax (`%magic`, `!command`,
+`%%cell` magics, `name?`), top-level `await` and a value on a cell's last
+line aren't reported. A lint rule about a file's layout, such as ruff's
+import sorting (`I001`), can still flag a place where two cells meet.
+
+**Show or Hide Type Errors** turns these off too, and closes the
+connections. A server that stops takes its marks with it, and the app
+connects again.
+
+What isn't available:
+
+- TypeScript and JavaScript cells use the kernel's language service only
+  (above).
+- The in-browser backend has no language servers, and neither does the
+  server inside the iPad and iPhone app, which can't start processes. A
+  notebook on a connected machine uses that machine's servers.
+- Ganymede in multi-root mode (`mounts`) runs none.
+- An older Ganymede, or a stock Jupyter server: nothing is shown.
+- A cell indented as a whole, which IPython dedents before running it,
+  gets the server's indentation errors.
+- With pyright, a module beside a notebook in a subfolder isn't found:
+  the document pyright reads is under `.virtual_documents/`, not in that
+  folder. A `pyrightconfig.json` doesn't help, as pyright doesn't read one
+  from these connections.
 
 ## Signatures, definitions and renames
 

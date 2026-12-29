@@ -3,10 +3,18 @@
 // folder. The app (`vite preview`) is the config's webServer; the server
 // also serves the build in dist/ itself, for served.spec.ts.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GANYMEDE_BIN, GANYMEDE_PORT, GANYMEDE_URL, KERNEL, ROOT_DIR, TOKEN } from './env';
+import {
+  CONFIG_FILE,
+  GANYMEDE_BIN,
+  GANYMEDE_PORT,
+  GANYMEDE_URL,
+  KERNEL,
+  ROOT_DIR,
+  TOKEN,
+} from './env';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, 'fixtures');
@@ -34,10 +42,20 @@ export default async function globalSetup() {
   mkdirSync(ROOT_DIR, { recursive: true });
   cpSync(FIXTURES, ROOT_DIR, { recursive: true });
 
+  // A stand-in language server for Python (language-servers.spec.ts). With
+  // --config, the developer's own ganymede.toml isn't read.
+  const argv = [process.execPath, join(HERE, 'fake-lsp.mjs')];
+  writeFileSync(
+    CONFIG_FILE,
+    `[language_servers.fake]\nargv = ${JSON.stringify(argv)}\nlanguages = ["python"]\n`,
+  );
+
   const child = spawn(
     GANYMEDE_BIN,
     [
       'serve',
+      '--config',
+      CONFIG_FILE,
       '--port',
       String(GANYMEDE_PORT),
       '--token',
@@ -79,5 +97,6 @@ export default async function globalSetup() {
       if (child.exitCode === null) child.kill('SIGKILL');
     }
     rmSync(ROOT_DIR, { recursive: true, force: true });
+    rmSync(CONFIG_FILE, { force: true });
   };
 }
