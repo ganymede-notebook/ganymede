@@ -1067,3 +1067,195 @@ async fn a_stopped_servers_last_words_go_nowhere() {
     b.send(ping.into()).await;
     assert_eq!(next(&mut b).await.as_deref(), Some(ping));
 }
+
+/// Initializes, then, told to, registers for Python files (and `probe`,
+/// by which a test sees the watch is there); passes on to its
+/// clients, as `heard`, what it is told of files and of folders.
+const WATCHER: &str = r#"
+$| = 1; binmode STDIN; binmode STDOUT;
+sub emit { print "Content-Length: " . length($_[0]) . "\r\n\r\n" . $_[0] }
+while (1) {
+    my $len;
+    while (defined(my $l = <STDIN>)) {
+        $l =~ s/\r?\n$//;
+        last if $l eq '' && defined $len;
+        $len = $1 if $l =~ /^Content-Length:\s*(\d+)/i;
+    }
+    last unless defined $len;
+    read(STDIN, my $body, $len) == $len or last;
+    my ($method) = $body =~ /"method":"([^"]*)"/;
+    my ($id) = $body =~ /"id":(\d+)/;
+    if (($method // '') eq 'initialize') {
+        emit(qq({"jsonrpc":"2.0","id":$id,"result":{"capabilities":{}}}));
+    } elsif (($method // '') eq 'initialized' && @ARGV) {
+        emit(qq({"jsonrpc":"2.0","id":"r","method":"client/registerCapability",)
+            . qq("params":{"registrations":[{"id":"w","method":"workspace/didChangeWatchedFiles",)
+            . qq("registerOptions":{"watchers":[{"globPattern":"**/*.py"},{"globPattern":"probe"}]}}]}}));
+    } elsif (($method // '') =~ /^workspace\//) {
+        emit(qq({"jsonrpc":"2.0","method":"heard","params":$body}));
+    }
+}
+"#;
+
+/// The files and types in what `c` gets next; empty for any other message
+/// and after half a second of none.
+async fn changes(c: &mut ganymede_lsp::LspClient) -> Vec<(String, u64)> {
+    let Ok(message) = tokio::time::timeout(Duration::from_millis(500), c.recv()).await else {
+        return Vec::new();
+    };
+    let message = parsed(message.map(|m| m.to_string()));
+    message["params"]["params"]["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|change| {
+            (
+                change["uri"].as_str().unwrap().to_string(),
+                change["type"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// Reads what the server is told until it includes `uri` with one of
+/// `types`, keeping all of it in `heard`.
+async fn told_of(
+    c: &mut ganymede_lsp::LspClient,
+    heard: &mut Vec<(String, u64)>,
+    uri: &str,
+    types: &[u64],
+) {
+    let from = heard.len();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !heard[from..]
+        .iter()
+        .any(|(u, t)| u == uri && types.contains(t))
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never told of {uri} as {types:?}: {heard:?}"
+        );
+        heard.extend(changes(c).await);
+    }
+}
+
+/// Waits until a change in `folder` is told: the watch is made off the
+/// relay's way, so a write just after it was asked for can be missed.
+async fn watching(c: &mut ganymede_lsp::LspClient, folder: &std::path::Path) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(std::time::Instant::now() < deadline, "nothing watched");
+        std::fs::write(folder.join("probe"), "").unwrap();
+        if changes(c).await.iter().any(|(u, _)| u.ends_with("/probe")) {
+            return;
+        }
+    }
+}
+
+fn initialize_in(folder: &std::path::Path) -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"workspaceFolders":
+        [{"uri": ganymede_lsp::file_uri(folder), "name": "p"}]}})
+    .to_string()
+}
+
+/// A server that registers for watched files hears, of those it named, what
+/// another program does in a client's folder, under the folder's URI as the
+/// client named it (`/var` on macOS, not `/private/var`), until no client has
+/// the folder.
+#[tokio::test]
+async fn a_server_that_registers_hears_of_files_changed_on_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("p");
+    std::fs::create_dir_all(folder.join("node_modules")).unwrap();
+    std::fs::write(folder.join("a b.py"), "1").unwrap();
+    std::fs::write(folder.join("old.py"), "1").unwrap();
+    let uri = |name: &str| ganymede_lsp::file_uri(&folder.join(name));
+    let m = manager(
+        root.path(),
+        &[("watcher", &["perl", "-e", WATCHER, "register"], false)],
+    );
+    let mut a = m.connect("watcher").unwrap();
+    // Has no folder, and keeps the server running.
+    let mut b = m.connect("watcher").unwrap();
+    a.send(initialize_in(&folder)).await;
+    watching(&mut a, &folder).await;
+    let mut heard = Vec::new();
+
+    std::fs::write(folder.join("a b.py"), "2").unwrap();
+    // macOS may still call a file made moments ago new.
+    let changed: &[u64] = if cfg!(target_os = "macos") {
+        &[1, 2]
+    } else {
+        &[2]
+    };
+    told_of(&mut a, &mut heard, &uri("a b.py"), changed).await;
+    std::fs::write(folder.join("new.py"), "").unwrap();
+    told_of(&mut a, &mut heard, &uri("new.py"), &[1]).await;
+    std::fs::remove_file(folder.join("new.py")).unwrap();
+    told_of(&mut a, &mut heard, &uri("new.py"), &[3]).await;
+
+    // A rename: the old name gone, the new one made.
+    let from = heard.len();
+    std::fs::rename(folder.join("old.py"), folder.join("moved.py")).unwrap();
+    told_of(&mut a, &mut heard, &uri("moved.py"), &[1]).await;
+    if !heard[from..].contains(&(uri("old.py"), 3)) {
+        told_of(&mut a, &mut heard, &uri("old.py"), &[3]).await;
+    }
+
+    // Nothing from an ignored folder, nor of a file not asked for, both
+    // written before what is told.
+    std::fs::write(folder.join("node_modules/x.py"), "").unwrap();
+    std::fs::write(folder.join("notes.txt"), "").unwrap();
+    std::fs::write(folder.join("after.py"), "").unwrap();
+    told_of(&mut a, &mut heard, &uri("after.py"), &[1]).await;
+    assert!(
+        !heard
+            .iter()
+            .any(|(u, _)| u.contains("node_modules/") || u.ends_with("notes.txt")),
+        "{heard:?}"
+    );
+
+    // A folder made later, and one moved in with a file already in it.
+    std::fs::create_dir(folder.join("later")).unwrap();
+    std::fs::write(folder.join("later/f.py"), "").unwrap();
+    told_of(&mut a, &mut heard, &uri("later/f.py"), &[1]).await;
+    std::fs::create_dir(root.path().join("outside")).unwrap();
+    std::fs::write(root.path().join("outside/g.py"), "").unwrap();
+    std::fs::rename(root.path().join("outside"), folder.join("in")).unwrap();
+    told_of(&mut a, &mut heard, &uri("in/g.py"), &[1]).await;
+    // And watched where it is now.
+    std::fs::remove_file(folder.join("in/g.py")).unwrap();
+    told_of(&mut a, &mut heard, &uri("in/g.py"), &[3]).await;
+
+    // The folder's one client leaves: the server hears it go, and no more.
+    drop(a);
+    while parsed(next(&mut b).await)["params"]["method"] != "workspace/didChangeWorkspaceFolders" {}
+    std::fs::write(folder.join("unheard.py"), "").unwrap();
+    // Nothing to poll for.
+    tokio::time::sleep(Duration::from_secs(1)).await; // allow-sleep: waits to see nothing
+    let ping = r#"{"jsonrpc":"2.0","method":"workspace/ping"}"#;
+    b.send(ping.into()).await;
+    loop {
+        let message = next(&mut b).await.unwrap();
+        assert!(!message.contains("unheard.py"), "{message}");
+        if message.contains("workspace/ping") {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_registers_nothing_is_told_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("quiet", &["perl", "-e", WATCHER], false)]);
+    let mut a = m.connect("quiet").unwrap();
+    a.send(initialize_in(root.path())).await;
+    assert_eq!(parsed(next(&mut a).await)["id"], 1);
+    std::fs::write(root.path().join("unheard.py"), "").unwrap();
+    // Nothing to poll for.
+    tokio::time::sleep(Duration::from_secs(1)).await; // allow-sleep: waits to see nothing
+    let ping = r#"{"jsonrpc":"2.0","method":"workspace/ping"}"#;
+    a.send(ping.into()).await;
+    let message = next(&mut a).await.unwrap();
+    assert!(message.contains("workspace/ping"), "{message}");
+}

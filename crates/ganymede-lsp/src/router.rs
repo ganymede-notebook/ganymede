@@ -40,8 +40,14 @@
 //! `initialize` count as added by it, and the forwarded `initialize` says
 //! the client takes folders, whichever client sent it: the server's one
 //! handshake serves clients that add them later.
+//!
+//! The server is also told that its client watches files for it (#1547),
+//! where the platform can. A server's registration for
+//! `workspace/didChangeWatchedFiles` is the relay's: it is answered here and
+//! kept, and `watch.rs` watches the folders held while there is one.
 
 use crate::documents::{self, Encoding};
+use crate::watch;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -95,6 +101,8 @@ pub enum Out {
     /// documents are reopened (see `Documents::reopening`).
     Folders(String),
     Client(u64, Arc<str>),
+    /// What to watch from now on: these folders, by URI, or nothing.
+    Watch(Vec<String>),
 }
 
 /// Where the server's one handshake is.
@@ -141,6 +149,9 @@ pub struct Router {
     deferred: Vec<String>,
     /// The position encoding the server chose.
     encoding: Encoding,
+    /// The file changes the server asked to hear of. Shared with whoever
+    /// matches against them, away from the router.
+    watched: Arc<watch::Registrations>,
 }
 
 impl Router {
@@ -292,6 +303,9 @@ impl Router {
         if added.is_empty() && removed.is_empty() {
             return;
         }
+        if !self.watched.is_empty() {
+            self.watch_folders();
+        }
         let message = json!({"jsonrpc": "2.0", "method": FOLDERS_CHANGED,
             "params": {"event": {"added": added, "removed": removed}}})
         .to_string();
@@ -300,6 +314,58 @@ impl Router {
         } else {
             self.outbox.push(Out::Folders(message));
         }
+    }
+
+    /// Queues what is to be watched now.
+    fn watch_folders(&mut self) {
+        let folders = if self.watched.is_empty() {
+            Vec::new()
+        } else {
+            self.folders.values().map(|f| f.uri.clone()).collect()
+        };
+        self.outbox.push(Out::Watch(folders));
+    }
+
+    /// What the server asked to hear of, once its handshake is done.
+    pub(crate) fn registrations(&self) -> Option<Arc<watch::Registrations>> {
+        matches!(self.handshake, Handshake::Done { .. }).then(|| self.watched.clone())
+    }
+
+    /// A server's `client/registerCapability` or `unregisterCapability`,
+    /// with its list under `key`. Takes what is for watched files, and
+    /// leaves the rest in `message` for a client. `false` when nothing is
+    /// left, and the server is answered; a message with nothing for watched
+    /// files is left as it is.
+    fn take_watched(&mut self, id: &Value, message: &mut Value, key: &str) -> bool {
+        let Some(list) = message
+            .get_mut("params")
+            .and_then(|p| p.get_mut(key))
+            .and_then(Value::as_array_mut)
+        else {
+            return true;
+        };
+        let (ours, rest): (Vec<Value>, Vec<Value>) = std::mem::take(list)
+            .into_iter()
+            .partition(|r| r.get("method").and_then(Value::as_str) == Some(watch::METHOD));
+        let left = !rest.is_empty() || ours.is_empty();
+        *list = rest;
+        if !ours.is_empty() {
+            let watched = Arc::make_mut(&mut self.watched);
+            for registration in &ours {
+                if key == "registrations" {
+                    watched.register(registration);
+                } else if let Some(id) = registration.get("id").and_then(Value::as_str) {
+                    watched.unregister(id);
+                }
+            }
+            // Each time, so a watcher that couldn't be made is tried again.
+            self.watch_folders();
+        }
+        if !left {
+            let answer = json!({"jsonrpc": "2.0", "id": id, "result": null});
+            self.outbox.push(Out::Server(answer.to_string()));
+        }
+        left
     }
 
     /// `client` left: the server hears of the folders no other client
@@ -355,7 +421,7 @@ impl Router {
         if let Some(added) = named_folders(&request) {
             self.count_folders(client, &[], &added);
         }
-        take_folders(&mut request);
+        declare_capabilities(&mut request);
         if let Some(request) = request.as_object_mut() {
             request.insert("id".into(), self.next.into());
         }
@@ -420,10 +486,26 @@ impl Router {
             }
             // A request from the server: ask one client.
             (Some(id), true) => {
+                // The misspelling is the LSP's.
+                let key = match obj.get("method").and_then(Value::as_str) {
+                    Some("client/registerCapability") if watch::SUPPORTED => Some("registrations"),
+                    Some("client/unregisterCapability") if watch::SUPPORTED => {
+                        Some("unregisterations")
+                    }
+                    _ => None,
+                };
+                let message: Arc<str> = match key {
+                    Some(key) => {
+                        if !self.take_watched(&id, &mut v, key) {
+                            return Route::Nowhere;
+                        }
+                        v.to_string().into()
+                    }
+                    None => message.into(),
+                };
                 let Some(&client) = clients.first() else {
                     return Route::Nowhere;
                 };
-                let message: Arc<str> = message.into();
                 self.asked.insert(id.to_string(), (client, message.clone()));
                 Route::To(client, message)
             }
@@ -533,8 +615,9 @@ fn named_folders(request: &Value) -> Option<Vec<(&str, &str)>> {
 
 /// Has an `initialize` request say its client takes workspace folders:
 /// the server is initialized once, for every client, and some (JupyterLab's)
-/// don't say it.
-fn take_folders(request: &mut Value) {
+/// don't say it. Where the relay can watch files, it says the client does,
+/// with whole patterns, not ones relative to a folder.
+fn declare_capabilities(request: &mut Value) {
     let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
         return;
     };
@@ -545,6 +628,12 @@ fn take_folders(request: &mut Value) {
     let workspace = capabilities.entry("workspace").or_insert_with(|| json!({}));
     if let Some(workspace) = workspace.as_object_mut() {
         workspace.insert("workspaceFolders".into(), true.into());
+        if watch::SUPPORTED {
+            workspace.insert(
+                "didChangeWatchedFiles".into(),
+                json!({"dynamicRegistration": true, "relativePatternSupport": false}),
+            );
+        }
     }
 }
 
@@ -842,6 +931,9 @@ mod tests {
         json!({"id": id, "error": {"code": -32603, "message": "no"}}).to_string()
     }
 
+    /// The client `outbox` gives for what is to be watched.
+    const WATCH: u64 = u64::MAX;
+
     /// The outbox, parsed: who each message is for (`0` is the server).
     fn outbox(r: &mut Router) -> Vec<(u64, Value)> {
         r.take_outbox()
@@ -849,6 +941,7 @@ mod tests {
             .map(|o| match o {
                 Out::Server(m) | Out::Folders(m) => (0, serde_json::from_str(&m).unwrap()),
                 Out::Client(c, m) => (c, serde_json::from_str(&m).unwrap()),
+                Out::Watch(folders) => (WATCH, json!(folders)),
             })
             .collect()
     }
@@ -1158,7 +1251,12 @@ mod tests {
         let mut r = Router::default();
         let message = json!({"id": 1, "method": "initialize", "params":
             {"rootUri": "file:///r", "capabilities": {"workspace": {"applyEdit": true}}}});
-        let ours = sent(r.client_message(1, message.to_string()));
+        let mut ours = sent(r.client_message(1, message.to_string()));
+        // Watched files are for another test.
+        ours["params"]["capabilities"]["workspace"]
+            .as_object_mut()
+            .unwrap()
+            .remove("didChangeWatchedFiles");
         assert_eq!(
             ours["params"],
             json!({"rootUri": "file:///r",
@@ -1258,5 +1356,115 @@ mod tests {
         // A cancel for a request already answered goes nowhere.
         r.server_message(&json!({"id": ours["id"], "result": 0}).to_string(), &[1, 2]);
         assert_eq!(r.client_message(2, cancel.to_string()), None);
+    }
+
+    fn register(id: &str, method: &str) -> Value {
+        json!({"id": id, "method": method,
+            "registerOptions": {"watchers": [{"globPattern": "**"}]}})
+    }
+
+    fn capability(method: &str, key: &str, id: u64, list: &[Value]) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "method": method, "params": {key: list}}).to_string()
+    }
+
+    fn registers(id: u64, list: &[Value]) -> String {
+        capability("client/registerCapability", "registrations", id, list)
+    }
+
+    fn unregisters(id: u64, ids: &[&str]) -> String {
+        let list: Vec<Value> = ids.iter().map(|i| register(i, watch::METHOD)).collect();
+        capability("client/unregisterCapability", "unregisterations", id, &list)
+    }
+
+    fn null_answer(id: u64) -> (u64, Value) {
+        (0, json!({"jsonrpc": "2.0", "id": id, "result": null}))
+    }
+
+    /// The relay keeps what a server registers for watched files, answers it
+    /// itself, and says what to watch while there is a registration.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn registrations_for_watched_files_are_the_relays() {
+        let mut r = Router::default();
+        told(&mut r, 1, &["file:///a"], &[]);
+        let both = [register("1", watch::METHOD), register("2", watch::METHOD)];
+        assert_eq!(r.server_message(&registers(7, &both), &[1]), Route::Nowhere);
+        assert_eq!(
+            outbox(&mut r),
+            [(WATCH, json!(["file:///a"])), null_answer(7)]
+        );
+        // Each registration says again what to watch, so that a watcher
+        // that couldn't be made is tried again.
+        r.server_message(&registers(8, &both[..1]), &[1]);
+        assert_eq!(
+            outbox(&mut r),
+            [(WATCH, json!(["file:///a"])), null_answer(8)]
+        );
+        // A folder added while registered.
+        r.client_message(1, change(&["file:///b"], &[]).to_string());
+        assert_eq!(
+            outbox(&mut r)[0],
+            (WATCH, json!(["file:///a", "file:///b"]))
+        );
+        r.leave_folders(1);
+        assert_eq!(outbox(&mut r)[0], (WATCH, json!([])));
+
+        r.server_message(&unregisters(9, &["1"]), &[]);
+        assert_eq!(outbox(&mut r), [(WATCH, json!([])), null_answer(9)]);
+        r.server_message(&unregisters(10, &["2"]), &[]);
+        assert_eq!(outbox(&mut r), [(WATCH, json!([])), null_answer(10)]);
+        // With none left, a change of folders says nothing about watching.
+        r.client_message(1, change(&["file:///c"], &[]).to_string());
+        assert_eq!(outbox(&mut r).len(), 1);
+    }
+
+    /// Only the watched files' part of a registration stays; a client is
+    /// asked the rest, and its answer is the server's one.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn a_mixed_registration_asks_a_client_for_the_rest() {
+        let mut r = Router::default();
+        let other = register("o", "textDocument/formatting");
+        let mixed = [register("w", watch::METHOD), other.clone()];
+        let (client, m) = to(r.server_message(&registers(3, &mixed), &[4]));
+        assert_eq!(client, 4);
+        assert_eq!(m["params"]["registrations"], json!([other]));
+        // No answer of the relay's own.
+        assert_eq!(outbox(&mut r), [(WATCH, json!([]))]);
+        let answer = json!({"jsonrpc": "2.0", "id": 3, "result": null}).to_string();
+        assert_eq!(r.client_message(4, answer.clone()), Some(answer));
+        assert!(!r.watched.is_empty());
+
+        // Nothing for watched files: as the server sent it.
+        let raw = registers(5, std::slice::from_ref(&other));
+        assert_eq!(
+            r.server_message(&raw, &[4]),
+            Route::To(4, raw.as_str().into())
+        );
+        assert_eq!(outbox(&mut r), []);
+    }
+
+    #[test]
+    fn a_restart_forgets_the_registrations() {
+        let mut r = Router::default();
+        r.server_message(&registers(1, &[register("1", watch::METHOD)]), &[1]);
+        r.restart();
+        assert!(r.watched.is_empty());
+    }
+
+    /// The server is told its client watches files, where the relay can.
+    #[test]
+    fn the_forwarded_initialize_says_the_client_watches_files() {
+        let mut r = Router::default();
+        let ours = sent(init(&mut r, 1, 1));
+        let watched = &ours["params"]["capabilities"]["workspace"]["didChangeWatchedFiles"];
+        if watch::SUPPORTED {
+            assert_eq!(
+                *watched,
+                json!({"dynamicRegistration": true, "relativePatternSupport": false})
+            );
+        } else {
+            assert_eq!(*watched, Value::Null);
+        }
     }
 }

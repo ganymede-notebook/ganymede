@@ -43,6 +43,16 @@ covers problems with the install itself.
   or `rootUri`, so `LspManager` is turned off and `Lab::page_config` omits
   `rootUri` / `virtualDocumentsUri` when `mounts` is configured. Single-root
   servers keep full LSP support.
+- **Files changed on disk** reach a language server only in part at the
+  edges ([Language servers](frontends.md#language-servers)). Only workspace
+  folders are watched, so a server that leaves watching to a client that says
+  it does (rust-analyzer) hears of nothing from an editor that names no folder
+  (JupyterLab). On Linux, at most 5,000 directories are watched for one
+  server. Files deleted while events were being lost go untold, since nothing
+  says they were there; on Windows, so do the files of a directory moved in
+  then. A directory renamed or moved away is told as that one path, not each
+  file it held, and files changed in the moment before a watch is in place go
+  untold.
 
 ## Kernels
 

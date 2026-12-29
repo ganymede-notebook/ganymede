@@ -21,6 +21,11 @@ percent-encoding = "2"
 [target.'cfg(not(any(target_os = "ios", target_os = "tvos", target_os = "watchos", target_os = "visionos", target_family = "wasm")))'.dependencies]
 tokio = { workspace = true, features = ["process"] }
 
+# Watching workspace folders for language servers (`watch.rs`), as
+# ganymede-server watches notebooks' directories. Elsewhere nothing is.
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
