@@ -3,14 +3,26 @@
 import type { ServiceManager } from '@jupyterlab/services';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { StrictMode } from 'react';
+import { StrictMode, useState, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FoundReferences } from '../lib/lsp/file-load';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
-import { MAX_FILES_READ, READS_AT_ONCE, ReferencesPanel } from './ReferencesPanel';
+import { MAX_FILES_READ, READS_AT_ONCE, ReferencesPanel, type ReadLines } from './ReferencesPanel';
 
 afterEach(cleanup);
+
+/** The panel with what it reads kept beside it, as the page keeps it. */
+function Kept(props: Omit<ComponentProps<typeof ReferencesPanel>, 'lines' | 'onRead'>) {
+  const [lines, setLines] = useState<ReadLines>(new Map());
+  return (
+    <ReferencesPanel
+      {...props}
+      lines={lines}
+      onRead={(path, read) => setLines(l => new Map(l).set(path, read))}
+    />
+  );
+}
 
 const place = (line: number, character: number, length = 5) => ({
   line,
@@ -44,7 +56,7 @@ function show(
   takeFocus.mockReturnValueOnce(focus).mockReturnValue(false);
   const view = render(
     <StrictMode>
-      <ReferencesPanel
+      <Kept
         backend={backend}
         found={found}
         chosen={chosen}
@@ -114,6 +126,59 @@ describe('ReferencesPanel', () => {
     expect(texts()[2]).toBe('Line 2 ');
   });
 
+  it('doesn’t take the line’s text from before a byte order mark', async () => {
+    const found = { ...FOUND, files: [{ path: 'b.py', places: [place(0, 0)] }] };
+    const { view } = show(found, { disk: textFiles({ 'b.py': '\uFEFFplume()\n' }) });
+    await waitFor(() => expect(view.container.querySelector('mark')).toHaveTextContent('plume'));
+    expect(view.container.querySelector('code')!.textContent).toBe('plume()');
+  });
+
+  it('marks to the end of the line a name that ends on a later one', () => {
+    const places = [{ line: 0, character: 4, end: { line: 1, character: 1 } }];
+    const { view } = show({ ...FOUND, files: [{ path: 'a.py', places }] });
+    expect(view.container.querySelector('mark')!.textContent).toBe('plume():');
+  });
+
+  it.each(['input', 'textarea', 'button'])('leaves the focus in a %s gone to meanwhile', tag => {
+    const field = document.body.appendChild(document.createElement(tag));
+    field.focus();
+    show(FOUND, { focus: true });
+    expect(field).toHaveFocus();
+    field.remove();
+  });
+
+  it('takes it from the editor, but not from the editor’s find field', () => {
+    const editor = document.body.appendChild(document.createElement('div'));
+    editor.className = 'file-editor';
+    editor.innerHTML = '<input><div class="cm-content" tabindex="0"></div>';
+    const [field, content] = [...editor.children] as HTMLElement[];
+    field!.focus();
+    show(FOUND, { focus: true });
+    expect(field).toHaveFocus();
+    cleanup();
+    content!.focus();
+    show(FOUND, { focus: true });
+    expect(places()[0]).toHaveFocus();
+    editor.remove();
+  });
+
+  it.each(['dialog', 'alertdialog'])('takes no focus while a %s is open', role => {
+    const sheet = document.body.appendChild(document.createElement('div'));
+    sheet.setAttribute('role', role);
+    show(FOUND, { focus: true });
+    expect(document.body).toHaveFocus();
+    sheet.remove();
+  });
+
+  it('leaves a key with a modifier to the page', async () => {
+    const { onClose } = show(FOUND, { focus: true });
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta']) {
+      await userEvent.keyboard(`{${key}>}{ArrowDown}{Escape}{/${key}}`);
+    }
+    expect(places()[0]).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   const many = (count: number): FoundReferences => ({
     ...FOUND,
     files: Array.from({ length: count }, (_, i) => ({ path: `${i}.py`, places: [place(0, 0)] })),
@@ -139,7 +204,7 @@ describe('ReferencesPanel', () => {
     const { disk, asked, waiting, release } = slow();
     const backend = fakeBackend({ contents: disk.contents } as unknown as ServiceManager.IManager);
     render(
-      <ReferencesPanel
+      <Kept
         backend={backend}
         found={many(MAX_FILES_READ + 10)}
         takeFocus={() => false}
@@ -156,7 +221,7 @@ describe('ReferencesPanel', () => {
     const { disk, asked, release } = slow();
     const backend = fakeBackend({ contents: disk.contents } as unknown as ServiceManager.IManager);
     const view = render(
-      <ReferencesPanel
+      <Kept
         backend={backend}
         found={many(20)}
         takeFocus={() => false}

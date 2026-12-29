@@ -146,7 +146,11 @@ export function TextPane({
             {
               notify: (message, info) => setNotice({ message, info }),
               open: (to, position) => page.current.onOpenAt?.(to, position),
-              references: found => page.current.onReferences?.(found),
+              references: found => {
+                // A new search: what the last one said no longer holds.
+                if (!found) setNotice(undefined);
+                page.current.onReferences?.(found);
+              },
               list: async folder => {
                 const { content } = await services.contents.get(folder, { content: true });
                 return content as { name: string; type: string }[];

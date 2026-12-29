@@ -324,7 +324,8 @@ languages = ["css", "scss"]
   outside the folder, and neither a notebook nor anything hidden (a `.venv`,
   say) is opened this way.
 - **A rename changes this file only.** When it would change others too,
-  nothing changes and a message says how many.
+  nothing changes and a message says how many. It waits for the search for
+  the file's project first, as Find References does.
 - **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
   where the name at the cursor is used, its declaration included, under the
   editor: by file, this one first, each place with its line. The first server
@@ -332,9 +333,14 @@ languages = ["css", "scss"]
   open takes the file's project (above). Choosing a place goes there, in this
   file or another, which opens as a definition does. The list stays as files
   change, with the lines and places as they were when it was made, until
-  `Esc`, its Close button or another search; a notebook hides it. The arrow
-  keys, `Home` and `End` move in it and `Enter` chooses; from the editor,
-  `Esc` then `Tab` goes back to it. Places outside the server's folder, in
+  `Esc`, its Close button or another search; a notebook hides it, and it
+  follows a file or folder renamed or moved here. The arrow keys, `Home` and
+  `End` move in it and `Enter` chooses; from the editor, `Esc` then `Tab`
+  reaches its Close button, and `Tab` again the list. A new list takes the
+  focus unless you have gone elsewhere meanwhile. A server still starting is
+  waited for, as is the search for the file's project (two seconds at most).
+  When a server didn't answer and no other found anything, the message says
+  so rather than that there are no references. Places outside the server's folder, in
   hidden folders or in notebooks are counted, not listed. Lines are shown for
   this file and the first 50 others.
 - **Format File**, in the Command Palette and on its

@@ -13,6 +13,14 @@ list, so it outlives the pane it came from as places in other files open.
   be off by the lines added above it.
 - A place chosen in another file is marked only once that file opens at it,
   so a cancelled "unsaved changes" question leaves the list as it was.
-- The list moves the focus to its first place after every search, also one
-  picked from the palette with a pointer.
-- A file renamed or moved while listed keeps its old path in the list.
+- The other files' lines are kept with the list, so each is read once though
+  a notebook hides the panel and shows it again.
+- A new list takes the focus only from the editor's text or the page's body,
+  and never while a dialog is open.
+- A file or folder renamed or moved here takes its paths in the list along.
+- References and Rename Symbol wait for the search for the file's project (two
+  seconds at most), since their answers depend on it; completion, hover,
+  signature help, definition and formatting end that wait. References also
+  waits for a server still starting.
+- A read-only file's text has `tabindex="0"`: without it, it can't be focused,
+  so it had no keys.

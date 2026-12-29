@@ -21,6 +21,7 @@ import {
 } from '../type-errors';
 import { attachFileLanguage, fileServers, languageId, type FileLanguage } from './file-load';
 import { pathUnder, fileUri } from './file-uri';
+import { LANGUAGE_TIMEOUT_MS } from '../language-service';
 import { PROJECT_WAIT_MS } from './file-servers';
 import type { ListFolder } from './project';
 import type { LanguageServerStatus } from './status';
@@ -1907,26 +1908,86 @@ describe('the file’s project', () => {
   it.each([
     ['Format File', 'textDocument/formatting', (l: FileLanguage) => l.format()],
     ['Go to Definition', 'textDocument/definition', (l: FileLanguage) => l.goToDefinition()],
-    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+    [
+      'completion',
+      'textDocument/completion',
+      (_: FileLanguage, v: EditorView) => startCompletion(v),
+    ],
+    ['hover', 'textDocument/hover', (_: FileLanguage, v: EditorView) => activateHover(v, 0, 1)],
+    [
+      'signature help',
+      'textDocument/signatureHelp',
+      (_: FileLanguage, v: EditorView) => type(v, '('),
+    ],
   ])('isn’t waited for once %s is asked', async (_, method, ask) => {
-    const found = await waiting();
-    const { py, language, host } = found;
-    const done = ask(language);
+    const takes = { ...TAKES, signatureHelpProvider: { triggerCharacters: ['('] } };
+    const found = await waiting('a/x.py', takes);
+    const { py, language, host, view } = found;
+    const done = ask(language, view);
     await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
     expect(py.methods()).toEqual(['initialize', 'initialized', 'textDocument/didOpen', method]);
     py.answer(method, null);
-    await done;
+    // Completion, hover and signature help give nothing to wait on.
+    await Promise.resolve(done);
     expect(host.notify.mock.calls.flat().join()).not.toMatch(/No language server/);
     // The search goes on.
     found.asked[0]!.answer('pyproject.toml');
     await vi.waitFor(() => expect(added(py)).toEqual(['file:///root/a']));
   });
 
+  it.each([
+    ['Find References', 'textDocument/references', (l: FileLanguage) => l.references()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('is waited for by %s', async (_, method, ask) => {
+    const { asked, py, language } = await waiting();
+    const done = ask(language);
+    await settled();
+    expect(py.methods()).toEqual(['initialize', 'initialized']);
+    asked[0]!.answer('pyproject.toml');
+    await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
+    expect(py.methods().slice(2, 4)).toEqual([FOLDERS, 'textDocument/didOpen']);
+    py.answer(method, null);
+    await done;
+  });
+
+  it.each([
+    ['Find References', 'textDocument/references', (l: FileLanguage) => l.references()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('holds %s two seconds at most, though another question came first', async (_, method, ask) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { py, language } = await waiting();
+    const done = ask(language);
+    language.goToDefinition().catch(() => {});
+    await vi.advanceTimersByTimeAsync(PROJECT_WAIT_MS - 500);
+    expect(py.asked(method)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
+    py.answer(method, null);
+    await done;
+  });
+
+  it.each([
+    ['Find References', 'textDocument/references', (l: FileLanguage) => l.references()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('shows no server the older text of a %s the file moved past', async (_, method, ask) => {
+    const { asked, py, language, view, host } = await waiting();
+    const done = ask(language);
+    type(view, '!');
+    asked[0]!.answer('pyproject.toml');
+    expect(await done).toBe(false);
+    expect(host.notify.mock.calls.flat().join()).toMatch(/The file changed/);
+    expect(py.asked(method)).toEqual([]);
+  });
+
   it('is waited for when no server can format, and the file is read then', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const takes = { ...TAKES, documentFormattingProvider: false };
-    const { asked, py, language, host } = await waiting('a/x.py', takes);
+    const { asked, py, language, host, view } = await waiting('a/x.py', takes);
     await language.format();
     expect(host.notify.mock.calls.flat().join()).toMatch(/No language server/);
+    type(view, '!');
+    await vi.advanceTimersByTimeAsync(TYPE_ERRORS_DELAY_MS + 100);
+    expect(py.of('textDocument/didOpen')).toEqual([]);
     asked[0]!.answer('pyproject.toml');
     await vi.waitFor(() => expect(py.of('textDocument/didOpen')).toHaveLength(1));
     expect(py.methods()).toEqual(['initialize', 'initialized', FOLDERS, 'textDocument/didOpen']);
@@ -2103,6 +2164,70 @@ describe('references (#1541)', () => {
     beta.answer('textDocument/references', null);
     expect(await next).toBe(true);
     expect(host.notify).not.toHaveBeenCalled();
+  });
+
+  it('drops an answer about a file since renamed', async () => {
+    const { language, answer, host } = await ask();
+    language.setPath('src/b.ts');
+    expect(await answer([at('file:///root/src/a.ts', 0, 0)])).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(
+      'The file changed while looking for references, so none are listed.',
+    );
+    expect(host.references.mock.calls).toEqual([[undefined]]);
+  });
+
+  it('takes the name from the file’s first place where the cursor is on none', async () => {
+    const { view, language, host } = start(' = area\n', 'src/a.ts');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 0);
+    const done = language.references();
+    await asked(alpha!, 'textDocument/references');
+    await asked(beta!, 'textDocument/references');
+    alpha!.answer('textDocument/references', [at('file:///root/src/a.ts', 0, 3)]);
+    beta!.answer('textDocument/references', null);
+    expect(await done).toBe(true);
+    expect(host.references.mock.lastCall![0].name).toBe('area');
+  });
+
+  /** A search asked before either server has answered `initialize`. */
+  async function early() {
+    const made = start(SOURCE);
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+    const [alpha, beta] = [FakeSocket.of('alpha'), FakeSocket.of('beta')];
+    cursor(made.view, 1);
+    return { ...made, alpha, beta, done: made.language.references() };
+  }
+
+  it('waits for a server still starting', async () => {
+    const { alpha, beta, done, host } = await early();
+    alpha.start({ result: { capabilities: CAPABILITIES } });
+    await asked(alpha, 'textDocument/references');
+    alpha.answer('textDocument/references', [at('file:///root/src/a.ts', 0, 0)]);
+    expect(await done).toBe(true);
+    expect(host.notify).not.toHaveBeenCalled();
+    expect(beta.asked('textDocument/references')).toEqual([]);
+  });
+
+  it('says no server can once those starting turn out not to', async () => {
+    const { alpha, beta, done, host } = await early();
+    for (const socket of [alpha, beta]) {
+      socket.start({ result: { capabilities: { textDocumentSync: 1 } } });
+    }
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith('No language server here can find references.');
+  });
+
+  it('gives a server the usual time to start, then says it didn’t answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { done, host } = await early();
+    await vi.advanceTimersByTimeAsync(LANGUAGE_TIMEOUT_MS - 500);
+    expect(host.notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(
+      'Couldn’t find references: the language server didn’t answer.',
+    );
+    vi.useRealTimers();
   });
 
   it('is on Shift-F12', async () => {

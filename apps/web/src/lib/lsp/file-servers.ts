@@ -179,6 +179,12 @@ export function attachFileServers(
   let search: AbortController | undefined;
   /** While the document waits for that search. */
   let held: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Settles once that search answers, or has had `PROJECT_WAIT_MS`: for the
+   * questions whose answer the project changes, which don't end the wait.
+   */
+  let locating: Promise<void> | undefined;
+  let settleLocating: (() => void) | undefined;
   /** Changes made since each completion whose import is still awaited. */
   const trackers = new Set<{ changes: ChangeSet }>();
 
@@ -588,6 +594,27 @@ export function attachFileServers(
     return true;
   };
 
+  /**
+   * Wait for the servers on their first connection until one offers
+   * `provider`, within the usual time limit; false when it ran out.
+   */
+  const started = async (provider: string): Promise<boolean> => {
+    const pending = [...connections.values()].flatMap(c => c.starting ?? []);
+    if (offering(provider).length || !pending.length) return true;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await new Promise<boolean>(resolve => {
+      limit = setTimeout(() => resolve(false), LANGUAGE_TIMEOUT_MS);
+      const each = pending.map(async one => {
+        await one;
+        if (offering(provider).length) resolve(true);
+      });
+      const done = () => resolve(true);
+      Promise.all(each).then(done, done);
+    });
+    clearTimeout(limit);
+    return inTime;
+  };
+
   /** Searches asked for, so that only the last one answers. */
   let searches = 0;
 
@@ -598,12 +625,18 @@ export function attachFileServers(
     const query = queryAt(selection.main.head);
     const { source } = query.cells[0]!;
     host.references(undefined);
-    const answer = await backend.references(query);
-    if (disposed || search !== searches) return false;
-    if (view.state.doc !== doc || at !== path) {
+    /** Whether to say nothing, or that the file is no longer the one asked about. */
+    const stale = () => {
+      if (disposed || search !== searches) return true;
+      if (view.state.doc === doc && at === path) return false;
       host.notify('The file changed while looking for references, so none are listed.');
-      return false;
-    }
+      return true;
+    };
+    const [inTime] = await Promise.all([started('referencesProvider'), locating]);
+    // Before asking: a server mustn't be shown the older text.
+    if (stale()) return false;
+    const answer = inTime ? await backend.references(query) : 'unanswered';
+    if (stale()) return false;
     if (typeof answer === 'string' || 'error' in answer) {
       if (answer === 'unable') host.notify('No language server here can find references.');
       else if (answer === 'none') host.notify('No references found.', true);
@@ -653,6 +686,15 @@ export function attachFileServers(
     const unanswered = 'Nothing was renamed: the language service didn’t answer.';
     const changed = 'The file changed while renaming, so nothing was renamed.';
     let current = wordAt(query.cells[0]!.source, query.cursor);
+    if (locating) {
+      await locating;
+      if (disposed) return false;
+      // Before asking: a server mustn't be shown the older text.
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return false;
+      }
+    }
     const prepared = await backend.prepareRename!(query);
     if (disposed) return false;
     if (prepared === 'unanswered') {
@@ -862,6 +904,7 @@ export function attachFileServers(
 
   const stopSearch = () => {
     search?.abort();
+    settleLocating?.();
     unhold();
   };
 
@@ -882,6 +925,16 @@ export function attachFileServers(
     }
     const abort = new AbortController();
     search = abort;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    locating = new Promise(resolve => {
+      settleLocating = () => {
+        clearTimeout(limit);
+        locating = undefined;
+        resolve();
+      };
+      // Its own timer: another question ends the document's wait, not this one.
+      limit = setTimeout(() => settleLocating!(), PROJECT_WAIT_MS);
+    });
     const release = () => {
       unhold();
       sync();
@@ -893,6 +946,7 @@ export function attachFileServers(
         const uri = folder === null ? null : fileUri(status.rootUri, folder);
         for (const connection of connections.values()) connection.setFolder(uri);
         release();
+        settleLocating!();
       })
       .catch((e: unknown) => console.warn('Couldn’t set the file’s project:', e));
   };

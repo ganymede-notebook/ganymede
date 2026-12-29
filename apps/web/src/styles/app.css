@@ -6638,7 +6638,7 @@ button {
 .reference-line {
   flex: none;
   min-width: 3ch;
-  color: var(--text-2);
+  color: var(--meta-color);
   font-size: 12px;
   text-align: right;
 }

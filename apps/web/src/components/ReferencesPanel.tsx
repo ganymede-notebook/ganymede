@@ -15,7 +15,9 @@ export const READS_AT_ONCE = 4;
 const WIDTH = 160;
 const BEFORE = 20;
 
-type Excerpt = { before: string; name: string; after: string };
+export type Excerpt = { before: string; name: string; after: string };
+/** The lines of the files read, by path: none for one that couldn't be. */
+export type ReadLines = ReadonlyMap<string, (Excerpt | undefined)[]>;
 
 /** The line of each place, cut around the name; none where the text has no such line. */
 function excerpts(text: string, places: ReferencePlace[]): (Excerpt | undefined)[] {
@@ -49,6 +51,9 @@ type Props = {
   /** The backend that was asked: its files are read. */
   backend: Backend;
   found: FoundReferences;
+  /** What has been read for this list, and where more of it goes. */
+  lines: ReadLines;
+  onRead(path: string, lines: (Excerpt | undefined)[]): void;
   /** The place last gone to, by its key. */
   chosen?: string;
   /** Whether to focus the first place: the list is new. */
@@ -57,11 +62,13 @@ type Props = {
   onClose(): void;
 };
 
-export function ReferencesPanel({ backend, found, chosen, takeFocus, onChoose, onClose }: Props) {
+export function ReferencesPanel(props: Props) {
+  const { backend, found, lines: read, chosen, takeFocus, onChoose, onClose } = props;
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
-  /** The lines of the files read so far, by path. */
-  const [read, setRead] = useState<Record<string, (Excerpt | undefined)[]>>({});
+  // As the page has them now: a file is read once for a list.
+  const page = useRef(props);
+  page.current = props;
   const own = useMemo(() => {
     const file = found.files.find(f => f.path === found.path);
     return file && excerpts(found.source, file.places);
@@ -69,16 +76,20 @@ export function ReferencesPanel({ backend, found, chosen, takeFocus, onChoose, o
 
   useEffect(() => {
     let live = true;
-    const queue = found.files.filter(f => f.path !== found.path).slice(0, MAX_FILES_READ);
+    const queue = found.files
+      .filter(f => f.path !== found.path)
+      .slice(0, MAX_FILES_READ)
+      .filter(f => !page.current.lines.has(f.path));
     const next = async () => {
       for (let file = queue.shift(); live && file; file = queue.shift()) {
         const { path, places } = file;
-        try {
-          const { text } = await readTextFile(backend, path);
-          if (live) setRead(r => ({ ...r, [path]: excerpts(text, places) }));
-        } catch {
+        // Kept though the panel is gone by then: the read is done.
+        const lines = await readTextFile(backend, path).then(
+          ({ text }) => excerpts(text, places),
           // Its line numbers alone.
-        }
+          () => [],
+        );
+        page.current.onRead(path, lines);
       }
     };
     for (let i = 0; i < READS_AT_ONCE; i++) next().catch(console.error);
@@ -101,9 +112,12 @@ export function ReferencesPanel({ backend, found, chosen, takeFocus, onChoose, o
   useEffect(() => setAnnounced(more ? `${title}, and ${more}` : title), [title, more]);
 
   useEffect(() => {
+    if (!takeFocus()) return;
     const at = document.activeElement;
-    // Not out of a field the person went to meanwhile.
-    if (takeFocus() && !(at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement)) {
+    // Only from where it was asked for: not from what the person went to
+    // meanwhile, and never past a sheet or dialog.
+    const there = at === document.body || !!at?.closest('.file-editor .cm-content');
+    if (there && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
       buttons()[0]?.focus();
     }
   }, [takeFocus]);
@@ -140,7 +154,7 @@ export function ReferencesPanel({ backend, found, chosen, takeFocus, onChoose, o
       </div>
       <div className="references-list" ref={list}>
         {found.files.map(file => {
-          const lines = file.path === found.path ? own : read[file.path];
+          const lines = file.path === found.path ? own : read.get(file.path);
           return (
             <div key={file.path}>
               <h3>{file.path}</h3>

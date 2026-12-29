@@ -77,7 +77,7 @@ async function open() {
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: 'main.ts' }));
   await shows(FILES['main.ts']);
-  return { disk };
+  return { disk, contents };
 }
 
 const editorView = () => {
@@ -314,15 +314,122 @@ describe('references in a text file (#1541)', () => {
     expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
   });
 
-  it('hides it with a notebook, and shows it again without taking the focus', async () => {
+  const shiftF12 = () =>
+    act(
+      () =>
+        void fireEvent.keyDown(editorView()!.contentDOM, {
+          key: 'F12',
+          keyCode: 123,
+          shiftKey: true,
+        }),
+    );
+
+  it('takes the list and the last notice away as a new search starts', async () => {
     await open();
+    const socket = await server();
+    await find(socket);
+    shiftF12();
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(2));
+    expect(panel()).toBeNull();
+    await act(async () => socket.answer('textDocument/references', []));
+    await screen.findByText('No references found.');
+    expect(panel()).toBeNull();
+    shiftF12();
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(3));
+    expect(screen.queryByText('No references found.')).toBeNull();
+  });
+
+  it('keeps a place chosen while its file is still loading', async () => {
+    const { contents } = await open();
+    await find(await server());
+    const get = contents.get as (path: string, o?: Contents.IFetchOptions) => Promise<unknown>;
+    let load!: () => void;
+    const loading = new Promise<void>(resolve => (load = resolve));
+    const asked: string[] = [];
+    await waitFor(() => expect(place(/const area/)).toBeDefined());
+    contents.get = vi.fn(async (path: string, o?: Contents.IFetchOptions) => {
+      asked.push(path);
+      if (path === 'lib.ts') await loading;
+      return get(path, o);
+    });
+    await userEvent.click(place(/Line 2/));
+    await waitFor(() => expect(asked).toContain('lib.ts'));
+    await userEvent.click(place(/Line 2/));
+    expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
+    await act(async () => load());
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(AT);
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('follows a file renamed or moved in the app', async () => {
+    const { disk } = await open();
+    await find(await server());
+    await waitFor(() => expect(place(/const area/)).toBeDefined());
+    await userEvent.click(place(/Line 2/));
+    await shows(FILES['lib.ts']);
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+    disk.move('lib.ts', 'moved.ts');
+    disk.move('main.ts', 'start.ts');
+    const move = async (from: string, to: string) =>
+      act(() => window.ganymede!.command('file-moved', JSON.stringify({ from, to })));
+    await move('lib.ts', 'moved.ts');
+    await move('main.ts', 'start.ts');
+    const list = (name: string) => within(panel()!).queryByRole('list', { name });
+    expect(list('moved.ts')).not.toBeNull();
+    expect(list('start.ts')).not.toBeNull();
+    expect(list('lib.ts')).toBeNull();
+    // The lines read, and the place chosen, come along.
+    expect(place(/const area/)).toHaveAttribute('aria-current', 'true');
+    await userEvent.click(place(/Line 1/));
+    await shows(FILES['main.ts']);
+    expect(document.title).toBe('start.ts');
+    expect(cursorAt()).toBe(4);
+  });
+
+  it('hides it on another backend', async () => {
+    await open();
+    await find(await server());
+    const next = fakeServices({ '': [entry({ name: 'other.txt', type: 'file' })] });
+    Object.assign(next.contents, textFiles({ 'other.txt': 'there\n' }).contents, {
+      get: async (path: string, o?: Contents.IFetchOptions) =>
+        path === ''
+          ? entry({ name: '', path: '', type: 'directory', content: [] })
+          : textFiles({ 'main.ts': 'there\n' }).contents.get(path, o),
+    });
+    Object.assign(next.services, { dispose: vi.fn() });
+    mocks.connect.mockResolvedValue(fakeBackend(next.services, { kind: 'browser' }));
+    await act(() => window.ganymede!.command('connect'));
+    await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(mocks.connect).toHaveBeenLastCalledWith({ kind: 'browser' }));
+    await act(() => window.ganymede!.command('open', 'main.ts'));
+    await shows('there\n');
+    expect(panel()).toBeNull();
+  });
+
+  it('hides it with a notebook, and shows it again without taking the focus', async () => {
+    const { contents, disk } = await open();
     await find(await server());
     await act(() => window.ganymede!.command('open', 'note.ipynb'));
     await screen.findByTestId('pane');
     expect(panel()).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'lib.ts' }));
-    await shows(FILES['lib.ts']);
-    expect(panel()).not.toBeNull();
-    expect(place(/Line 1/)).not.toHaveFocus();
+    disk.write('lib.ts', 'changed since\n');
+    const read = vi.mocked(contents.get as () => Promise<unknown>);
+    read.mockClear();
+    // Opened with the focus on nothing, so the editor takes it and keeps it.
+    act(() => (document.activeElement as HTMLElement).blur());
+    const focused: Element[] = [];
+    const saw = (e: FocusEvent) => focused.push(e.target as Element);
+    document.addEventListener('focusin', saw);
+    await act(() => window.ganymede!.command('open', 'main.ts'));
+    await shows(FILES['main.ts']);
+    // The lines are the ones read for the list, not read again.
+    await waitFor(() => expect(place(/Line 2 const area = 2/)).toBeDefined());
+    expect((read.mock.calls as unknown[][]).filter(c => c[0] === 'lib.ts')).toEqual([]);
+    expect(editorView()!.hasFocus).toBe(true);
+    // Not even for a moment, on the way there.
+    expect(focused.filter(el => el.classList.contains('reference'))).toEqual([]);
+    document.removeEventListener('focusin', saw);
   });
 });

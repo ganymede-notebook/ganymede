@@ -888,9 +888,10 @@ export function createServerBackend(
       const outcome = await first(asked, method, params, read, signal);
       if (outcome.value) return { places: outcome.value };
       if (outcome.error !== undefined) return { error: outcome.error };
-      if (outcome.empty) return 'none';
+      // One that didn't answer may have had places.
+      if (outcome.silent) return 'unanswered';
       // Or every one said it has no such method.
-      return outcome.silent ? 'unanswered' : 'unable';
+      return outcome.empty ? 'none' : 'unable';
     },
 
     async prepareRename(query): Promise<Prepared> {

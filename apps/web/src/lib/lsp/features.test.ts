@@ -1224,7 +1224,9 @@ describe('references (#1541)', () => {
     expect(await backend({ provides: false }).ask()).toBe('unable');
     expect(await backend({ reply: failed('no', -32601) }).ask()).toBe('unable');
     expect(await backend({}).ask()).toBe('unanswered');
-    expect(await backend({ reply: result(null) }, {}).ask()).toBe('none');
+    expect(await backend({ reply: result(null) }).ask()).toBe('none');
+    // One that didn't answer may have had places.
+    expect(await backend({ reply: result(null) }, {}).ask()).toBe('unanswered');
     expect(await backend({ reply: failed('broke') }).ask()).toEqual({ error: 'broke' });
   });
 });
