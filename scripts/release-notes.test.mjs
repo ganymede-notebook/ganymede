@@ -1,0 +1,472 @@
+// Tests scripts/release-notes.mjs, with a stand-in gh and a local server for
+// the model: node --test scripts/release-notes.test.mjs
+import assert from 'node:assert/strict'
+import { execFile, spawnSync } from 'node:child_process'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { after, test } from 'node:test'
+import { promisify } from 'node:util'
+import {
+  MARKER,
+  check,
+  compareVersions,
+  composeBody,
+  publish,
+  pullNumbers,
+  source,
+  sourceNumbers,
+  splitBody,
+  whatChanges,
+  write,
+} from './release-notes.mjs'
+
+const script = join(import.meta.dirname, 'release-notes.mjs')
+const link = (n, repo = 'ganymede-notebook/ganymede') => `([#${n}](https://github.com/${repo}/pull/${n}))`
+const LIST = `- One (#10) ${link(11)}\n- Two ${link(12, 'tlockney/ganymede')}\n- A bump ${link(13)}`
+const SOURCE = '# Ganymede v1.2.0\n\n## Pull requests\n\n### Pull request #11: One\n\nAdds `h.runs` and `runs.list` to  the\nhost.\n'
+const NOTES = 'This release adds run history.\n\n## Runs\n\n- `h.runs` lists past runs. (#11)'
+
+// --- source ---
+
+const pull = (number, body, type = 'User') => ({ number, title: `Title ${number}`, body, user: { type } })
+const manifest = (name, version) => ({
+  content: Buffer.from(JSON.stringify({ devDependencies: { [name]: `^${version}` } })).toString('base64'),
+})
+const lines = (items) => items.map((i) => JSON.stringify(i)).join('\n')
+
+// What `gh api` prints for each path; an Error fails, as gh does.
+function repository(changed = {}) {
+  return {
+    'repos/ganymede-notebook/ganymede/releases/tags/v1.2.0': { id: 7, body: `${LIST}\n` },
+    'repos/ganymede-notebook/ganymede/pulls/11': pull(
+      11,
+      'Closes #5\r\n\r\n## What changes\r\n\r\n<!-- say\r\nwhat -->\r\nAdds runs.\r\n\r\n### Pull request #99: not one\r\n\r\n## Verification\r\n\r\nchecked\r\n',
+    ),
+    'repos/ganymede-notebook/ganymede/pulls/12': pull(12, null),
+    'repos/ganymede-notebook/ganymede/pulls/13': pull(13, '## What changes\n\nbump', 'Bot'),
+    'repos/ganymede-notebook/ganymede/releases?per_page=100': lines(
+      ['v1.2.0', 'main-build', 'v1.1.0', 'v1.0.9', 'v1.3.0'].map((tag_name) => ({ tag_name, draft: false })),
+    ),
+    'repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.1.0': manifest('@tlockney/cdp-kernel', '0.9.0'),
+    'repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.2.0': manifest('@ganymede-notebook/cdp-kernel', '0.11.0'),
+    'repos/ganymede-notebook/cdp-kernel/releases?per_page=100': lines(
+      ['v0.12.0', 'v0.11.0', 'v0.10.0', 'v0.9.0', 'v0.8.0'].map((tag_name) => ({
+        tag_name,
+        draft: false,
+        body: `Kernel ${tag_name}\n### Pull request #98: not one`,
+      })),
+    ),
+    ...changed,
+  }
+}
+
+function fakeGh(routes) {
+  const calls = []
+  const gh = async (args, input) => {
+    calls.push({ args, input })
+    if (args[0] === '-X') return '{}'
+    const path = args[0] === '--paginate' ? args[1] : args[0]
+    const answer = routes[path]
+    if (answer === undefined) throw new Error(`gh: Not Found (HTTP 404) ${path}`)
+    if (answer instanceof Error) throw answer
+    return typeof answer === 'string' ? answer : JSON.stringify(answer)
+  }
+  return { gh, calls }
+}
+
+const input = (routes, log = () => {}) => source('v1.2.0', { gh: fakeGh(routes).gh, log })
+
+test('a tag that is not vX.Y.Z is refused before any call', async () => {
+  const { gh, calls } = fakeGh(repository())
+  for (const tag of ['main-build', '1.2.0', 'v1.2', 'v1.2.0-rc.1', 'v1.2.0/../x', 'v1.2.0\n', '', undefined]) {
+    await assert.rejects(source(tag, { gh }), /not a release tag/)
+    await assert.rejects(publish(tag, NOTES, SOURCE, { gh }), /not a release tag/)
+  }
+  assert.equal(calls.length, 0)
+})
+
+test("pull request numbers come from the body's links, once each, in order", () => {
+  const body = `${LIST}\n${link(11)} ${link(3, 'tlockney/ganymede-ui')} ${link(4, 'ganymede-notebook/ganymede-ui')} #14`
+  assert.deepEqual(pullNumbers(body), [11, 12, 13])
+  assert.deepEqual(pullNumbers(null), [])
+})
+
+test('written notes are not read for pull requests, only the folded list', () => {
+  const body = composeBody(LIST, `${NOTES} ${link(55)}`)
+  assert.deepEqual(pullNumbers(body), [11, 12, 13])
+})
+
+test('a release with no pull requests is an error', async () => {
+  const routes = repository({ 'repos/ganymede-notebook/ganymede/releases/tags/v1.2.0': { body: 'Nothing.' } })
+  await assert.rejects(input(routes), /no pull request links/)
+})
+
+test('"What changes" ends at the next section and loses HTML comments', () => {
+  assert.equal(whatChanges('## Why\nx\n## What changes\n\na <!-- b\n## c --> d\n### e\nf\n## Verification\ng'), 'a  d\n### e\nf')
+  assert.equal(whatChanges('## What changes\r\nlast'), 'last')
+  assert.equal(whatChanges('no heading'), '')
+  assert.equal(whatChanges(null), '')
+})
+
+test('the source has each pull request but the bots, and the new kernel releases', async () => {
+  const text = await input(repository())
+  assert.match(text, /^# Ganymede v1\.2\.0\n\n## Pull requests\n\n### Pull request #11: Title 11\n\nAdds runs\./)
+  assert.match(text, /### Pull request #12: Title 12\n\n\(no description\)\n/)
+  assert.doesNotMatch(text, /Title 13|bump/)
+  // Numbers, not strings: 0.9.0 < 0.10.0 <= 0.11.0.
+  assert.deepEqual([...text.matchAll(/^## Release notes of cdp-kernel (\S+)$/gm)].map((m) => m[1]), ['v0.10.0', 'v0.11.0'])
+})
+
+test("a description's own pull request heading is not one of the source's", async () => {
+  const text = await input(repository())
+  assert.ok(text.includes('\n\\### Pull request #99: not one'))
+  assert.ok(text.includes('\n\\### Pull request #98: not one'))
+  assert.deepEqual([...sourceNumbers(text)], [11, 12])
+})
+
+test('a previous release without the web app leaves the kernel notes out, and says so', async () => {
+  const routes = repository()
+  delete routes['repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.1.0']
+  const said = []
+  const text = await input(routes, (line) => said.push(line))
+  assert.doesNotMatch(text, /cdp-kernel/)
+  assert.match(said.join('\n'), /v1\.1\.0 has no apps\/web\/package\.json/)
+})
+
+test('any other API error fails', async () => {
+  for (const path of [
+    'repos/ganymede-notebook/ganymede/pulls/12',
+    'repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.1.0',
+    'repos/ganymede-notebook/cdp-kernel/releases?per_page=100',
+  ]) {
+    await assert.rejects(input(repository({ [path]: new Error('gh: Server Error (HTTP 500)') })), /HTTP 500/)
+  }
+  const routes = repository()
+  delete routes['repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.2.0']
+  await assert.rejects(input(routes), /v1\.2\.0 has no apps\/web/)
+})
+
+test('versions compare as numbers', () => {
+  assert.ok(compareVersions('v0.10.0', '0.9.9') > 0)
+  assert.ok(compareVersions('v1.0.0', 'v0.99.99') > 0)
+  assert.equal(compareVersions('v1.2.3', '1.2.3'), 0)
+})
+
+// --- checks ---
+
+const problems = (text) => check(`## Runs\n\n${text}`, SOURCE).blocking
+
+test('the sample notes pass the blocking checks', () => {
+  const sample = readFileSync(join(import.meta.dirname, 'testdata/release-notes-sample.md'), 'utf8')
+  const listed = [...sample.matchAll(/#(\d+)/g)].map((m) => `### Pull request #${m[1]}: x\n`).join('')
+  assert.deepEqual(check(sample, listed).blocking, [])
+})
+
+test('what is never published', () => {
+  for (const [text, problem] of [
+    ['a (#12)', /#12 is not a pull request/],
+    ['see https://example.com', /URL/],
+    ['see www.example.com', /URL/],
+    ['[here](x)', /link/],
+    ['[here][1]', /link/],
+    ['[1]: /x', /link/],
+    ['![a](b)', /link/],
+    ['other/repo#11', /link/],
+    ['<b>bold</b>', /HTML/],
+    ['</p>', /HTML/],
+    ['<!-- hidden -->', /HTML/],
+    ['<https://x.invalid>', /HTML|URL/],
+    ['thanks @someone', /@mention/],
+    ['(@org/team)', /@mention/],
+    ['```\ncode', /code block is not closed/],
+    ['- a\n  ```\n<img>\n  ```', /code block is not closed/],
+    ['a `span', /code span is not closed/],
+    // A stray backtick on one line can't hide the next one's HTML.
+    ['- a ` b\n- <img src=x> ` c', /HTML/],
+    ['\\`<img>\\`', /HTML/],
+    ['``a` <img>', /not closed/],
+    [MARKER, /marker/],
+    [`\`${MARKER}\``, /marker/],
+    ['`<summary>All pull requests</summary>`', /folded list/],
+    ['<details>', /HTML/],
+  ]) {
+    assert.match(problems(text).join('; '), problem, text)
+  }
+  assert.match(check('No heading.', SOURCE).blocking.join(), /"## " heading/)
+  assert.match(check('```\n## In code\n```', SOURCE).blocking.join(), /"## " heading/)
+})
+
+test('code is not read as links, HTML or mentions', () => {
+  for (const text of [
+    'Settings > Appearance, and a < b (#11)',
+    '`npm:@ganymede-notebook/probe` and `<name>` and `https://x.invalid` and `#99`',
+    '``a ` <b>``',
+    '```sh\ncurl https://x.invalid <a> @b #99 `\n```',
+    '- a:\n\n  ~~~\n  <p>\n\n  ~~~',
+  ]) {
+    assert.deepEqual(problems(text), [], text)
+  }
+})
+
+test('a name in code that the source lacks is a warning', () => {
+  const found = check('## A\n\n`h.runs` `runs.list()` `runs.list(path)` `to the host.` `h.gone` `h.gone`', SOURCE)
+  assert.deepEqual(found, { blocking: [], unknown: ['h.gone'], long: 0 })
+})
+
+test('more than 700 words is a warning', () => {
+  assert.equal(check(`## A\n\n${'word '.repeat(699)}`, SOURCE).long, 0)
+  assert.equal(check(`## A\n\n${'word '.repeat(700)}`, SOURCE).long, 701)
+})
+
+// --- write ---
+
+const KEY = 'sk-secret-123'
+const completion = (content, finish_reason = 'stop') => ({
+  model: 'served/model',
+  choices: [{ finish_reason, message: { role: 'assistant', content } }],
+  usage: { prompt_tokens: 100, completion_tokens: 20 },
+})
+const servers = []
+after(() => servers.forEach((s) => s.close()))
+
+// A server that gives `answers` in order, each [status, body], 'drop' or
+// 'hang'.
+async function model(...answers) {
+  const requests = []
+  const server = http.createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      requests.push({ url: request.url, headers: request.headers, body: JSON.parse(body) })
+      const next = answers.shift() ?? [500, {}]
+      if (next === 'drop') return request.socket.destroy()
+      if (next === 'hang') return
+      response.writeHead(next[0]).end(typeof next[1] === 'string' ? next[1] : JSON.stringify(next[1]))
+    })
+  })
+  servers.push(server)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const env = { RELEASE_NOTES_API_KEY: KEY, RELEASE_NOTES_API_URL: `http://127.0.0.1:${server.address().port}/api/v1/` }
+  const said = []
+  const waits = []
+  const options = { env, log: (line) => said.push(line), wait: async (attempt) => waits.push(attempt) }
+  return { requests, env, said, waits, options, run: (more) => write(SOURCE, { ...options, ...more }) }
+}
+
+const ok = [200, completion(`\n${NOTES}\n`)]
+
+test('one request, with the prompt, the source and the settings', async () => {
+  const { run, requests, said, waits } = await model(ok)
+  assert.equal(await run(), `${NOTES}\n`)
+  assert.equal(requests.length, 1)
+  const [{ url, headers, body }] = requests
+  assert.equal(url, '/api/v1/chat/completions')
+  assert.equal(headers.authorization, `Bearer ${KEY}`)
+  assert.deepEqual(body, {
+    model: 'deepseek/deepseek-v4.1-flash-1214',
+    messages: [
+      { role: 'system', content: readFileSync(join(import.meta.dirname, 'release-notes-prompt.md'), 'utf8') },
+      { role: 'user', content: SOURCE },
+    ],
+    temperature: 0.3,
+    max_tokens: 60000,
+  })
+  assert.deepEqual(said, ['Model served/model: 100 input tokens, 20 output tokens.'])
+  assert.deepEqual(waits, [])
+})
+
+test('the model is a variable, and an empty one is unset', async () => {
+  for (const [value, sent] of [['some/model', 'some/model'], ['', 'deepseek/deepseek-v4.1-flash-1214']]) {
+    const { run, env, requests } = await model(ok)
+    env.RELEASE_NOTES_MODEL = value
+    await run()
+    assert.equal(requests[0].body.model, sent)
+  }
+})
+
+test('a missing or empty key names the secret', async () => {
+  for (const env of [{}, { RELEASE_NOTES_API_KEY: '' }]) {
+    await assert.rejects(write(SOURCE, { env }), /RELEASE_NOTES_API_KEY is not set: add the repository secret/)
+  }
+})
+
+test('a network error, 429 and 5xx are tried again, with a growing wait', async () => {
+  for (const failure of [[500, {}], [429, {}], 'drop', [200, { error: { code: 502, message: 'gone' } }], [200, 'cut off']]) {
+    const { run, requests, waits } = await model(failure, failure, ok)
+    assert.equal(await run(), `${NOTES}\n`)
+    assert.equal(requests.length, 3)
+    assert.deepEqual(waits, [1, 2])
+  }
+  const { run, requests } = await model([503, { error: { message: 'busy' } }], [503, {}], [503, { error: { message: 'busy' } }], ok)
+  await assert.rejects(run(), /HTTP 503: busy/)
+  assert.equal(requests.length, 3)
+})
+
+test('a request that takes too long is given up and tried again', async () => {
+  const { run, requests } = await model('hang', ok)
+  assert.equal(await run({ timeout: 200 }), `${NOTES}\n`)
+  assert.equal(requests.length, 2)
+})
+
+test('another status fails at once, without the key', async () => {
+  const { run, requests } = await model([401, { error: { code: 401, message: `bad key ${KEY}` } }], ok)
+  await assert.rejects(run(), (error) => {
+    assert.match(error.message, /HTTP 401: bad key \[key\]/)
+    assert.ok(!error.stack.includes(KEY))
+    return true
+  })
+  assert.equal(requests.length, 1)
+})
+
+test('an unfinished or empty answer is an error', async () => {
+  for (const [data, problem] of [
+    [completion(NOTES, 'length'), /finish_reason length/],
+    [completion(''), /no text/],
+    [completion(null), /no text/],
+    [{ choices: [] }, /finish_reason missing/],
+    [{ choices: [{ finish_reason: 'error', error: { message: `lost ${KEY}` } }] }, /finish_reason error\): lost \[key\]/],
+  ]) {
+    const { run, requests } = await model([200, data], ok)
+    await assert.rejects(run(), problem)
+    assert.equal(requests.length, 1)
+  }
+})
+
+test('problems go back to the model once, with the first answer', async () => {
+  const first = `${NOTES} (#99) \`h.gone\``
+  const { run, requests, said } = await model([200, completion(first)], ok)
+  assert.equal(await run(), `${NOTES}\n`)
+  assert.equal(requests.length, 2)
+  const [, , assistant, user] = requests[1].body.messages
+  assert.deepEqual(assistant, { role: 'assistant', content: first })
+  assert.match(user.content, /- #99 is not a pull request in this release\n- `h\.gone` is not in the source/)
+  assert.match(user.content, /whole corrected notes/)
+  assert.equal(said.filter((line) => line.startsWith('Model ')).length, 2)
+})
+
+test('a blocking problem in the second answer fails', async () => {
+  const bad = [200, completion(`${NOTES} (#99)`)]
+  const { run, requests } = await model(bad, bad, ok)
+  await assert.rejects(run(), /can't be published: #99/)
+  assert.equal(requests.length, 2)
+})
+
+test('an unknown name that stays, and a long answer, are warnings', async () => {
+  const notes = `${NOTES} \`h.gone\` ${'word '.repeat(700)}end`
+  const bad = [200, completion(notes)]
+  const { run, said } = await model(bad, bad)
+  assert.equal(await run(), `${notes}\n`)
+  assert.ok(said.includes('Warning: `h.gone` is not in the source; check it.'))
+  assert.match(said.at(-1), /words, over 700/)
+})
+
+test('write prints only the notes, and puts the rest in the summary too', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-notes-'))
+  try {
+    const unknown = [200, completion(`${NOTES} \`h.gone\``)]
+    const { env } = await model(unknown, unknown)
+    const [from, summary] = [join(dir, 'source.md'), join(dir, 'summary.md')]
+    writeFileSync(from, SOURCE)
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [script, 'write', from], {
+      env: { ...env, GITHUB_STEP_SUMMARY: summary },
+    })
+    assert.equal(stdout, `${NOTES} \`h.gone\`\n`)
+    for (const text of [stderr, readFileSync(summary, 'utf8')]) {
+      assert.match(text, /100 input tokens, 20 output tokens/)
+      assert.match(text, /Warning: `h\.gone`/)
+      assert.ok(!text.includes(KEY))
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// --- publish ---
+
+const published = async (body, notes = NOTES) => {
+  const { gh, calls } = fakeGh({ 'repos/ganymede-notebook/ganymede/releases/tags/v1.2.0': { id: 7, body } })
+  await publish('v1.2.0', notes, SOURCE, { gh })
+  return calls
+}
+
+test('publish changes only the body', async () => {
+  const [, patch] = await published(`${LIST}\n`)
+  assert.deepEqual(patch.args, ['-X', 'PATCH', 'repos/ganymede-notebook/ganymede/releases/7', '--input', '-'])
+  assert.deepEqual(JSON.parse(patch.input), {
+    body: `${MARKER}\n\n${NOTES}\n\n<details><summary>All pull requests</summary>\n\n${LIST}\n\n</details>`,
+  })
+})
+
+test('a second run replaces the notes and keeps the list, unnested', () => {
+  const first = composeBody(LIST, NOTES)
+  const second = composeBody(first, '## New\n\nnotes')
+  assert.equal(splitBody(second).list, LIST)
+  assert.equal(second.split('<details>').length, 2)
+  assert.doesNotMatch(second, /run history/)
+  assert.equal(composeBody(second, NOTES), first)
+  // As the web editor saves it, with text added around it.
+  const edited = `Read me.\r\n\r\n${first.replaceAll('\n', '\r\n')}\r\n\r\nAnd me.`
+  const again = composeBody(edited, NOTES)
+  assert.ok(again.startsWith('Read me.\r\n\r\n') && again.endsWith('</details>\r\n\r\nAnd me.'))
+  assert.equal(splitBody(again).list, LIST.replaceAll('\n', '\r\n'))
+})
+
+test('a title that names the marker is part of the list', () => {
+  const list = `- Add the ${MARKER} marker ${link(11)}`
+  assert.equal(splitBody(list).written, false)
+  assert.equal(splitBody(composeBody(list, NOTES)).list, list)
+})
+
+test('a marker without its folded list is left alone', () => {
+  assert.throws(() => composeBody(`${MARKER}\n\n${LIST}`, NOTES), /by hand/)
+})
+
+test('a body over 125,000 characters, or notes with a blocking problem, are not written', async () => {
+  await assert.rejects(published('x'.repeat(125_000)), /limit is 125000/)
+  const { gh, calls } = fakeGh({})
+  await assert.rejects(publish('v1.2.0', `${NOTES} @someone`, SOURCE, { gh }), /@mention/)
+  assert.equal(calls.length, 0)
+})
+
+// The command line, with `gh` on PATH.
+test('source and publish run gh', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-notes-gh-'))
+  try {
+    const [routes, sent] = [join(dir, 'routes.json'), join(dir, 'sent.json')]
+    writeFileSync(routes, JSON.stringify(repository()))
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/usr/bin/env node
+const fs = require('node:fs')
+const [, ...args] = process.argv.slice(2)
+if (args[0] === '-X') fs.writeFileSync(${JSON.stringify(sent)}, fs.readFileSync(0))
+else {
+  const answer = JSON.parse(fs.readFileSync(${JSON.stringify(routes)}))[args[0] === '--paginate' ? args[1] : args[0]]
+  if (answer === undefined) { console.error('gh: Not Found (HTTP 404)'); process.exit(1) }
+  process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer))
+}
+`,
+    )
+    chmodSync(join(dir, 'gh'), 0o755)
+    const run = (...args) =>
+      spawnSync(process.execPath, [script, ...args], {
+        encoding: 'utf8',
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}` },
+      })
+    const made = run('source', 'v1.2.0')
+    assert.equal(made.status, 0, made.stderr)
+    assert.deepEqual([...sourceNumbers(made.stdout)], [11, 12])
+    writeFileSync(join(dir, 'source.md'), made.stdout)
+    writeFileSync(join(dir, 'notes.md'), NOTES)
+    const done = run('publish', 'v1.2.0', join(dir, 'notes.md'), join(dir, 'source.md'))
+    assert.equal(done.status, 0, done.stderr)
+    assert.deepEqual(splitBody(JSON.parse(readFileSync(sent, 'utf8')).body).list, LIST)
+    const missing = run('source', 'v9.9.9')
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /release-notes: gh api .*failed: gh: Not Found/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

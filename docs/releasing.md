@@ -549,6 +549,47 @@ If a failed release run had uploaded a higher build number than the run that
 finally published, every build from this workflow is rejected as too low
 until the next release. Cut a patch release.
 
+## Written release notes
+
+The release's notes on GitHub start as the list of merged pull request
+titles. The "Release notes" workflow (`release-notes.yml`) writes notes a
+user can read, from each pull request's title and "What changes" section
+and the notes of every cdp-kernel release picked up since the previous
+release. Bot pull requests are left out. An open-weight model on
+[OpenRouter](https://openrouter.ai) writes them, in one request, or two
+when the first answer fails the checks. It is started by hand, after the
+release is published:
+
+```sh
+# Preview: the notes are in the run's summary and its release-notes artifact.
+gh workflow run release-notes.yml -f tag=vX.Y.Z --repo ganymede-notebook/ganymede
+# Write them again and put them on the release page (from main only).
+gh workflow run release-notes.yml -f tag=vX.Y.Z -f publish=true --repo ganymede-notebook/ganymede
+```
+
+A publishing run calls the model again, so its notes can differ from the
+preview's: read the release page afterwards. It puts the notes at the top
+of the page and folds the pull request list under "All pull requests".
+Running it again replaces the notes and keeps the list. To change a few
+words, edit the release on GitHub.
+
+It needs the repository secret `RELEASE_NOTES_API_KEY`, an OpenRouter API
+key. Two repository variables are optional: `RELEASE_NOTES_MODEL` (default
+`deepseek/deepseek-v4.1-flash-1214`) and `RELEASE_NOTES_API_URL` (default
+`https://openrouter.ai/api/v1`; any OpenAI-compatible API).
+
+Notes that cite a pull request outside the release, hold a link, an
+`@mention` or HTML, have no `##` heading or leave code formatting open are
+never published. A name in code formatting that isn't in the source goes
+back to the model once; if it stays, the run's summary warns about it, as
+it does for notes over 700 words. Check those warnings before relying on
+the notes.
+
+A failed run leaves the release page as it was. Its log says why: the key
+is missing or refused, the model's API failed three times or cut the
+answer off, the notes still failed the checks after the second try, or
+GitHub refused a request. Run it again, or change `RELEASE_NOTES_MODEL`.
+
 ## When it fails
 
 If `scripts/release.sh --execute` stops before its commit (git-cliff or
@@ -625,8 +666,9 @@ for it, nobody can have installed it, so move it: delete it with
 a failed run uploaded stays there; its number is below the next run's,
 so testers get the new one.
 
-The release's notes on GitHub stay as `scripts/release.sh` wrote them,
-without the fix. The next `scripts/release.sh` adds the fix, and anything
+The release's notes on GitHub still list what `scripts/release.sh` wrote,
+without the fix, also after [written notes](#written-release-notes) are
+published. The next `scripts/release.sh` adds the fix, and anything
 else merged before the tag, to this release's section of `CHANGELOG.md`
 (and `apps/web/CHANGELOG.md` if it changed `apps/`).
 
