@@ -7,8 +7,9 @@ chunk whatever the status, and reports `tooLarge` first on completion. In the
 failed run the "over 1024 bytes" reply and the stopped assertion passed; only
 the three assertions about pacing failed.
 
-- **Cause.** The test took 34 s while the next ones took milliseconds: the
-  simulator stalled the process. `CountingStreamGate` gave up after 5 s on
+- **Cause, from the log, not reproduced on a simulator.** The test took 34 s
+  while the next ones took milliseconds, which fits the simulator stalling
+  the process, as it did in #1515. `CountingStreamGate` gave up after 5 s on
   the wall clock and then let every remaining chunk through, so after the
   stall its overdue timer beat the delegate's late callback.
 - **Fix, tests only.** The gate and `CountingStreamTracker.waitUntilStopped`
