@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -388,6 +389,46 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     /// locations: `loadedURL` then stays the requested URL, so a re-render
     /// does not reload the start page after the user has browsed away.
     var onLocationChange: ((String?, String?) -> Void)?
+    private static let log = Logger(subsystem: "com.ganymede-server.Ganymede", category: "reference")
+
+    /// A step of an Insert (#1487). Each is logged as `line(_:)`, with its
+    /// request number and never its code or a path, so the log says where one
+    /// stopped. `rejected` is any example message the app can't read.
+    enum InsertStep: Equatable, Sendable {
+        case received
+        case insertOff
+        case noNotebook
+        case handedOver
+        case taken
+        case couldNotInsert
+        case rejected
+
+        func line(_ request: Int?) -> String {
+            let insert = "insert \(request.map(String.init) ?? "-")"
+            return switch self {
+            case .received: "\(insert): received"
+            case .insertOff: "\(insert): Insert is off"
+            case .noNotebook: "\(insert): no notebook takes it"
+            case .handedOver: "\(insert): handed over"
+            case .taken: "\(insert): taken"
+            case .couldNotInsert: "\(insert): couldn't insert"
+            case .rejected: "reference example message rejected"
+            }
+        }
+    }
+
+    /// Also given every `InsertStep` logged, for tests.
+    var onInsertStep: ((InsertStep) -> Void)?
+
+    /// Static, so a step is still logged after the coordinator has gone.
+    private static func note(
+        _ step: InsertStep,
+        of request: Int?,
+        on coordinator: APIReferenceWebCoordinator?
+    ) {
+        log.notice("\(step.line(request), privacy: .public)")
+        coordinator?.onInsertStep?(step)
+    }
 
     init(
         root: URL,
@@ -576,11 +617,15 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
         self.insertEnabled = insertEnabled
         self.insertUnavailable = insertTarget == nil
         guard let insertTarget else {
-            onInsert = { _, _, _ in }
+            onInsert = { [weak self] _, _, request in self?.refuseForNoNotebook(request: request) }
             return
         }
         onInsert = { [weak self] code, language, request in
-            guard let page = insertTarget() else { return }
+            // The target can go away after Insert was enabled (#1487).
+            guard let page = insertTarget() else {
+                self?.refuseForNoNotebook(request: request)
+                return
+            }
             let arg = APIReferenceExampleMessage.insertArgument(code: code, language: language)
             // A sleeping iPad tab wakes off screen and opens its notebook
             // later, so the insert waits for the notebook; the view shows the
@@ -588,9 +633,12 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
             // says it couldn't (#1211).
             prepareInsert?()
             Task { @MainActor in
+                Self.note(.handedOver, of: request, on: self)
                 if await page.commandWhenNotebookOpens("insert-snippet", arg: arg) {
+                    Self.note(.taken, of: request, on: self)
                     onInserted?()
                 } else {
+                    Self.note(.couldNotInsert, of: request, on: self)
                     self?.insertRefused(request: request)
                 }
             }
@@ -600,6 +648,11 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
     /// Tells the page the Insert numbered `request` was refused (#1211).
     /// Tests replace it.
     var reportInsertRefused: ((_ request: Int?) -> Void)?
+
+    private func refuseForNoNotebook(request: Int?) {
+        Self.note(.noNotebook, of: request, on: self)
+        insertRefused(request: request)
+    }
 
     private func insertRefused(request: Int?) {
         if let reportInsertRefused { return reportInsertRefused(request) }
@@ -648,12 +701,22 @@ final class APIReferenceWebCoordinator: NSObject, WKNavigationDelegate, WKUIDele
 
     /// Acts on a reference example's Copy or Insert message (#1186).
     func handle(referenceExample body: Any, isMainFrame: Bool) {
-        guard isMainFrame, let example = APIReferenceExampleMessage(body: body) else { return }
+        guard isMainFrame else { return }
+        guard let example = APIReferenceExampleMessage(body: body) else {
+            Self.note(.rejected, of: nil, on: self)
+            return
+        }
         switch example.action {
         case .copy:
             onCopy(example.code)
         case .insert:
-            guard insertEnabled else { return }
+            Self.note(.received, of: example.request, on: self)
+            // The page's button can be a step behind the app (#1487).
+            guard insertEnabled else {
+                Self.note(.insertOff, of: example.request, on: self)
+                insertRefused(request: example.request)
+                return
+            }
             onInsert(example.code, example.language, example.request)
         }
     }

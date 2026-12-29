@@ -9,10 +9,12 @@
 //!
 //! Each configured server runs as one process shared by every client of
 //! it: started when the first client connects, ended when the last one
-//! leaves. Notifications from the server go to every client; a response
-//! goes only to the client whose request it answers, and a request from
-//! the server is asked of one client (see `router.rs`). The server gets
-//! one copy of each open document however many clients edit it (see
+//! leaves. The relay initializes the server once, and later clients are
+//! answered with its result. Notifications from the server go to every client,
+//! diagnostics about an open document only to those whose text it is; a
+//! response goes only to the client whose request it answers, and a request
+//! from the server is asked of one client (see `router.rs`). The server
+//! gets one copy of each open document however many clients edit it (see
 //! `documents.rs`), and notebook documents are also written to disk for
 //! servers that read files (see [`shadow`]).
 //!
@@ -372,6 +374,33 @@ struct State {
     last_server_message_at: Option<String>,
 }
 
+impl State {
+    /// Queues `message` for `client`, if it is still connected.
+    fn send(&self, client: u64, message: Arc<str>) {
+        if let Some(tx) = self.clients.get(&client) {
+            if tx.send(message).is_err() {
+                tracing::debug!("a language server client left before its message");
+            }
+        }
+    }
+
+    /// Queues what the handshake has to send, in its order.
+    fn flush(&mut self) {
+        for out in self.router.take_outbox() {
+            match out {
+                router::Out::Server(message) => {
+                    if let Some(r) = &self.running {
+                        if r.to_server.send(message).is_err() {
+                            tracing::debug!("language server gone before the handshake ended");
+                        }
+                    }
+                }
+                router::Out::Client(client, message) => self.send(client, message),
+            }
+        }
+    }
+}
+
 impl Session {
     fn model(&self) -> Value {
         let st = self.state.lock().unwrap();
@@ -384,22 +413,56 @@ impl Session {
         })
     }
 
-    /// A message from the server: a notification to every client, a
-    /// response to the client that asked, a request to one client.
-    fn server_message(&self, message: String) {
+    /// A message from the server process `generation`. Diagnostics about an
+    /// open document go by the document (see `documents.rs`); the rest by
+    /// [`Self::route`]. The reader awaits each, so they keep their order.
+    async fn server_message(&self, generation: u64, message: String) {
+        const METHOD: &str = "textDocument/publishDiagnostics";
+        let parsed = message
+            .contains("publishDiagnostics")
+            .then(|| serde_json::from_str::<Value>(&message).ok())
+            .flatten()
+            .filter(|v| v.get("method").and_then(Value::as_str) == Some(METHOD));
+        if let Some(parsed) = parsed {
+            // Documents before state, as everywhere. Held while sending, so
+            // a client catching up gets no older diagnostics after these.
+            let mut docs = self.documents.lock().await;
+            if docs.0 == generation {
+                let mut st = self.state.lock().unwrap();
+                if st.generation != generation {
+                    return;
+                }
+                let ids: Vec<u64> = st.clients.keys().copied().collect();
+                if let Some(send) = docs.1.diagnostics(&parsed, &message, &ids) {
+                    st.last_server_message_at = Some(now_iso());
+                    for (client, message) in send {
+                        st.send(client, message);
+                    }
+                    return;
+                }
+            }
+        }
+        self.route(generation, message);
+    }
+
+    /// A notification to every client, a response to the client that asked,
+    /// a request to one client.
+    fn route(&self, generation: u64, message: String) {
         let mut st = self.state.lock().unwrap();
+        // A process being ended still talks: not to its successor's clients.
+        if st.generation != generation {
+            return;
+        }
         st.last_server_message_at = Some(now_iso());
         let ids: Vec<u64> = st.clients.keys().copied().collect();
-        match st.router.server_message(&message, &ids) {
+        let route = st.router.server_message(&message, &ids);
+        st.flush();
+        match route {
             router::Route::All => {
                 let message: Arc<str> = message.into();
                 st.clients.retain(|_, tx| tx.send(message.clone()).is_ok());
             }
-            router::Route::To(client, message) => {
-                if let Some(tx) = st.clients.get(&client) {
-                    let _ = tx.send(message);
-                }
-            }
+            router::Route::To(client, message) => st.send(client, message),
             router::Route::Nowhere => {}
         }
     }
@@ -434,9 +497,7 @@ impl Session {
         st.clients.remove(&id);
         let remaining: Vec<u64> = st.clients.keys().copied().collect();
         for (client, message) in st.router.disconnect(id, &remaining) {
-            if let Some(tx) = st.clients.get(&client) {
-                let _ = tx.send(message);
-            }
+            st.send(client, message);
         }
         if st.clients.is_empty() {
             if let Some(r) = st.running.take() {
@@ -482,6 +543,7 @@ impl LspClient {
             return;
         }
         let is_document = method.is_some_and(|m| m.starts_with("textDocument/did"));
+        let is_initialized = method == Some("initialized");
         // Document notifications (`didOpen`, `didChange`, `didClose`)
         // go through the document table, by their method rather than by
         // text another message may also contain (#356); requests go
@@ -497,8 +559,11 @@ impl LspClient {
             };
             let mut st = self.session.state.lock().unwrap();
             st.last_handler_message_at = Some(now_iso());
-            let message = if message.contains("\"id\"") && st.generation == self.generation {
-                st.router.client_message(self.id, message)
+            let routed = message.contains("\"id\"") || is_initialized;
+            let message = if routed && st.generation == self.generation {
+                let message = st.router.client_message(self.id, message);
+                st.flush();
+                message
             } else {
                 Some(message)
             };
@@ -535,7 +600,17 @@ impl LspClient {
             documents::Relay::Replace(v) => {
                 let _ = self.to_server.send(v.to_string());
             }
-            documents::Relay::Drop => {}
+            documents::Relay::Drop => {
+                // The server has this text already and won't speak of it
+                // again, so this client gets what it said.
+                let uri = value
+                    .get("params")
+                    .and_then(|p| p.get("textDocument")?.get("uri")?.as_str());
+                if let Some(kept) = uri.and_then(|u| docs.1.kept_diagnostics(self.id, u)) {
+                    let st = self.session.state.lock().unwrap();
+                    st.send(self.id, kept);
+                }
+            }
         }
     }
 
@@ -800,7 +875,7 @@ mod process {
             let mut r = tokio::io::BufReader::new(stdout);
             loop {
                 match framing::read_message(&mut r).await {
-                    Ok(Some(msg)) => reader_session.server_message(msg),
+                    Ok(Some(msg)) => reader_session.server_message(generation, msg).await,
                     Ok(None) => break,
                     Err(e) => {
                         tracing::warn!(server = %reader_session.name, "bad message from language server: {e}");

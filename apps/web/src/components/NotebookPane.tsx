@@ -34,6 +34,7 @@ import { LANGUAGES } from '../lib/kernel-comm';
 import { attachTypeErrors, type TypeErrorsHandle } from '../lib/type-errors';
 import { appFollowsKeyboard } from '../lib/on-screen-keyboard';
 import { attachLanguageFeatures, type LanguageFeatures } from '../lib/language-editor';
+import { attachLanguageServers } from '../lib/lsp/load';
 import { installTableOutput } from '../lib/table-output';
 import { CellMenu } from './CellMenu';
 import {
@@ -139,7 +140,7 @@ import { useSignals } from '../lib/useSignal';
 import { hasUntrustedOutputs } from '../lib/trust';
 import { hostWants } from '../lib/host-grants';
 import { rejoinLines } from '../lib/rejoin-lines';
-import { seedLanguage } from '../lib/language';
+import { seedLanguage, withLanguage } from '../lib/language';
 import { handOff, handedOff, notFound, renameFile, renamedPath, shownHandoff } from '../lib/rename';
 import type { NotebookWidgets } from '../lib/widgets';
 import { type OutlineItem, outlineOf } from '../lib/outline';
@@ -499,6 +500,8 @@ type Open = {
   initialReadOnly: boolean;
   /** Settles once the session has rejoined the file's kernel, if any. */
   joining: Promise<unknown>;
+  /** The `language_info` the running kernel reported, if one has. */
+  kernelLanguage(): nbformat.ILanguageInfoMetadata | undefined;
   /**
    * `p`, a kernel start or change on `session`, kept until it settles: the
    * session is disposed only after every such call has (#461).
@@ -573,6 +576,7 @@ function runFailed(
 /** How long after a room's last save in a burst to read which cells the server trusts. */
 const TRUST_CHECK_DELAY_MS = 2_000;
 /** How long `untilEditable` waits for a room to be live (#1211). */
+// The apps' `PageModel.answerLimit` (PageModel.swift) must stay longer.
 export const EDITABLE_WAIT_MS = 10_000;
 
 /**
@@ -588,6 +592,19 @@ function intendedKernel(
   return wanted?.name && !installed
     ? { missing: wanted.display_name || wanted.name }
     : { name: installed ? wanted.name : (specs?.default ?? undefined) };
+}
+
+/**
+ * The cells' language from the file, or else from the kernel it would start,
+ * for a notebook that doesn't say (#352).
+ */
+function languageFromFile(
+  specs: KernelSpec.ISpecModels | null | undefined,
+  wanted: nbformat.IKernelspecMetadata | undefined,
+  intended: string | undefined,
+): string | undefined {
+  const named = typeof wanted?.language === 'string' ? wanted.language : undefined;
+  return named ?? (intended ? specs?.kernelspecs[intended]?.language : undefined);
 }
 
 /**
@@ -1006,12 +1023,7 @@ export function NotebookPane({
       quietKernelErrors(session);
       // The cells' language until the kernel starts and reports its own, so
       // they highlight while editing before the first run (#352).
-      const intendedName = intendedRef.current.name;
-      const fileLanguage = typeof wanted?.language === 'string' ? wanted.language : undefined;
-      seedLanguage(
-        model,
-        fileLanguage ?? (intendedName ? specs?.kernelspecs[intendedName]?.language : undefined),
-      );
+      seedLanguage(model, languageFromFile(specs, wanted, intendedRef.current.name));
       // Before the notebook gets its model, so saved widget outputs render
       // from the file's widget state.
       // A room that is reconnecting (#701, #702), or another Ganymede server
@@ -1037,10 +1049,14 @@ export function NotebookPane({
       // Without JupyterLab's NotebookPanel, keep its habit of copying the
       // kernel's language_info into the notebook: the editors take their
       // language (and highlighting) from it.
+      let reported: { kernel: object; info: nbformat.ILanguageInfoMetadata } | undefined;
+      const kernelLanguage = () =>
+        reported && reported.kernel === session.session?.kernel ? reported.info : undefined;
       const syncLanguage = async () => {
         const kernel = session.session?.kernel;
         const info = kernel && (await kernel.info);
         if (!info || model.isDisposed) return;
+        reported = { kernel, info: info.language_info };
         const before = model.getMetadata('language_info');
         if (JSON.stringify(before) === JSON.stringify(info.language_info)) return;
         const wasDirty = model.dirty;
@@ -1194,6 +1210,15 @@ export function NotebookPane({
             onSaving,
             onUnconfirmed,
           });
+      // Problems from language servers (#1461), for the other languages: of
+      // the server the notebook is on. The browser's own backend has none.
+      const serverSettings =
+        backend.config.kind === 'ganymede'
+          ? (services.contents?.serverSettings ?? services.serverSettings)
+          : undefined;
+      const languageServers = serverSettings
+        ? attachLanguageServers(notebook, serverSettings, () => saver.path)
+        : undefined;
       const onKey = (e: KeyboardEvent) => {
         if ((e.target as Element | null)?.closest('.expanded-view')) return;
         // This listener runs before the notebook's own, so an offline or
@@ -1252,6 +1277,7 @@ export function NotebookPane({
         cellProposals,
         initialReadOnly,
         joining,
+        kernelLanguage,
         track,
         busy,
         device,
@@ -1264,6 +1290,7 @@ export function NotebookPane({
           sourceExpand,
           typeErrors,
           language,
+          ...(languageServers ? [languageServers] : []),
           runStatus,
           outputLabels,
           {
@@ -2313,12 +2340,16 @@ export function NotebookPane({
       const top = scroller.scrollTop;
       const active = notebook.activeCellIndex;
       const content = file.content as nbformat.INotebookContent;
-      model.fromJSON(rejoinLines(content));
       // As a fresh open does: the kernel the new version names, and its
       // declared device capabilities, which the app asks about if it has
       // no answer yet. Grants are the person's answers, kept per notebook;
       // the file's list only prompts, so a new version can't widen them.
-      setIntended(intendedKernel(services.kernelspecs.specs, content.metadata?.kernelspec));
+      const specs = services.kernelspecs.specs;
+      const intended = intendedKernel(specs, content.metadata?.kernelspec);
+      setIntended(intended);
+      // The version from disk may not name the cells' language (#352).
+      const seed = languageFromFile(specs, content.metadata?.kernelspec, intended.name);
+      model.fromJSON(rejoinLines(withLanguage(content, open.kernelLanguage(), seed)));
       declareDevice(saver.path, content.metadata);
       notebook.activeCellIndex = Math.min(active, model.cells.length - 1);
       scroller.scrollTop = top;

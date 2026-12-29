@@ -15,7 +15,8 @@
 //!   one made against a client's older text goes as the full text, since
 //!   its ranges no longer fit. A change whose range can't be read is
 //!   skipped, as a server would skip it;
-//! - versions are the relay's own, one more per change the server gets;
+//! - versions are the relay's own, one more per change the server gets
+//!   (the first is the first opener's);
 //! - `didClose` goes through when the last client closes the document,
 //!   and a client that disconnects closes what it had open. When the
 //!   client whose text the server has leaves, the server gets the text of
@@ -41,6 +42,19 @@
 //! each edit once. Tabs that don't send different texts: the server has
 //! the text of the tab that changed it last, sent in full.
 //!
+//! Diagnostics (`textDocument/publishDiagnostics`) about an open document
+//! are about the server's text, so they go only where that text is. The
+//! URI is matched decoded, and with a Windows drive letter's case ignored,
+//! since servers write it their own way. One with a version older than the
+//! last the server was sent is dropped: a newer one is coming. Any other is
+//! kept as the document's last, and goes to each client whose text is the
+//! server's, with that client's own version of the text, and as the server
+//! sent it to a client that doesn't have the document open. A client whose
+//! `didOpen` or `didChange` is dropped because the server has its text
+//! already gets the one kept, so a second tab has it at once and a tab that
+//! was behind has it when it catches up. New text for the server makes the
+//! kept one stale, and closing the document forgets it.
+//!
 //! The text the server has is also what the shadow file system writes.
 //!
 //! Ranges are applied as the server reads them: lines end at `\r\n`,
@@ -49,6 +63,7 @@
 
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// What an LSP position's `character` counts (`positionEncoding`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -138,6 +153,10 @@ struct Doc {
     /// When each client last opened or changed it, in `Documents::clock`
     /// ticks.
     touched: BTreeMap<u64, u64>,
+    /// Each client's own version of its text.
+    versions: BTreeMap<u64, i64>,
+    /// The server's last diagnostics about `text`.
+    diagnostics: Option<Value>,
 }
 
 /// The open documents of one server process.
@@ -157,6 +176,50 @@ impl Documents {
     /// The server's text of `uri`.
     pub(crate) fn text(&self, uri: &str) -> Option<&str> {
         self.docs.get(uri).map(|d| d.text.as_str())
+    }
+
+    /// The server's `textDocument/publishDiagnostics` (`raw`, parsed as
+    /// `message`): what to send which of `clients`, or `None` when it is
+    /// about no open document and goes to every client as it is.
+    pub(crate) fn diagnostics(
+        &mut self,
+        message: &Value,
+        raw: &str,
+        clients: &[u64],
+    ) -> Option<Vec<(u64, Arc<str>)>> {
+        let uri = message.get("params")?.get("uri")?.as_str()?;
+        let open = if self.docs.contains_key(uri) {
+            uri.to_string()
+        } else {
+            let wanted = comparable(uri);
+            self.docs.keys().find(|k| comparable(k) == wanted)?.clone()
+        };
+        let d = self.docs.get_mut(&open)?;
+        if version_of(message).is_some_and(|v| v < d.version) {
+            return Some(Vec::new());
+        }
+        d.diagnostics = Some(message.clone());
+        let raw: Arc<str> = raw.into();
+        Some(
+            clients
+                .iter()
+                .filter_map(|&c| match d.views.get(&c) {
+                    None => Some((c, raw.clone())),
+                    Some(view) if *view == d.text => Some((c, d.diagnostics_for(c, message))),
+                    Some(_) => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// The diagnostics kept for `uri`, for a client whose text is the one
+    /// they are about.
+    pub(crate) fn kept_diagnostics(&self, client: u64, uri: &str) -> Option<Arc<str>> {
+        let d = self.docs.get(uri)?;
+        let message = d.diagnostics.as_ref()?;
+        let current = version_of(message).is_none_or(|v| v == d.version);
+        (current && d.views.get(&client) == Some(&d.text))
+            .then(|| d.diagnostics_for(client, message))
     }
 
     /// Handles a client's message, and returns what to send and, when the
@@ -251,8 +314,8 @@ impl Documents {
         if *view == d.text {
             return None;
         }
-        d.text = view.clone();
-        d.version += 1;
+        let view = view.clone();
+        d.set_text(view);
         Some((full_change(&uri, d.version, &d.text), uri))
     }
 
@@ -265,29 +328,31 @@ impl Documents {
     ) -> (Relay, Option<String>) {
         self.clock += 1;
         let now = self.clock;
+        let theirs = doc
+            .and_then(|d| d.get("version"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         let Some(d) = self.docs.get_mut(uri) else {
-            let version = doc
-                .and_then(|d| d.get("version"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
             self.docs.insert(
                 uri.to_string(),
                 Doc {
                     text: text.to_string(),
-                    version,
+                    version: theirs,
                     views: BTreeMap::from([(client, text.to_string())]),
                     touched: BTreeMap::from([(client, now)]),
+                    versions: BTreeMap::from([(client, theirs)]),
+                    diagnostics: None,
                 },
             );
             return (Relay::AsIs, Some(uri.to_string()));
         };
         d.views.insert(client, text.to_string());
         d.touched.insert(client, now);
+        d.versions.insert(client, theirs);
         if d.text == text {
             return (Relay::Drop, None);
         }
-        d.text = text.to_string();
-        d.version += 1;
+        d.set_text(text.to_string());
         (
             Relay::Replace(full_change(uri, d.version, text)),
             Some(uri.to_string()),
@@ -313,6 +378,12 @@ impl Documents {
             // it to, and the two copies would part.
             return (Relay::Drop, None);
         };
+        if let Some(v) = message
+            .get("params")
+            .and_then(|p| p.get("textDocument")?.get("version")?.as_i64())
+        {
+            d.versions.insert(client, v);
+        }
         let mut after = before.clone();
         let mut skipped = false;
         for c in changes {
@@ -345,8 +416,7 @@ impl Documents {
         if after == d.text {
             return (Relay::Drop, None);
         }
-        d.version += 1;
-        d.text = after;
+        d.set_text(after);
         // A skipped change goes as the text the relay applied, so the
         // server can't read it differently.
         let relay = if in_step && !skipped {
@@ -365,6 +435,7 @@ impl Documents {
         };
         d.views.remove(&client);
         d.touched.remove(&client);
+        d.versions.remove(&client);
         if d.views.is_empty() {
             self.docs.remove(uri);
             return (Relay::AsIs, None);
@@ -386,6 +457,7 @@ impl Documents {
                 return true;
             }
             d.touched.remove(&client);
+            d.versions.remove(&client);
             if d.views.is_empty() {
                 send.push(json!({
                     "jsonrpc": "2.0",
@@ -405,6 +477,25 @@ impl Documents {
 }
 
 impl Doc {
+    /// New text for the server: its next version, about which it has said
+    /// nothing yet.
+    fn set_text(&mut self, text: String) {
+        self.text = text;
+        self.version += 1;
+        self.diagnostics = None;
+    }
+
+    /// `message` with `client`'s own version of the text, when it has one.
+    fn diagnostics_for(&self, client: u64, message: &Value) -> Arc<str> {
+        let mut message = message.clone();
+        if let (Some(_), Some(&v)) = (version_of(&message), self.versions.get(&client)) {
+            if let Some(version) = message.get_mut("params").and_then(|p| p.get_mut("version")) {
+                *version = v.into();
+            }
+        }
+        message.to_string().into()
+    }
+
     /// When no remaining client has the server's text, the full-text
     /// change that gives the server the text of the client that opened or
     /// changed it last.
@@ -416,11 +507,33 @@ impl Doc {
             .views
             .keys()
             .max_by_key(|c| self.touched.get(c).copied().unwrap_or(0))?;
-        let text = self.views[last].clone();
-        self.version += 1;
-        self.text = text;
+        let text = self.views.get(last)?.clone();
+        self.set_text(text);
         Some(full_change(uri, self.version, &self.text))
     }
+}
+
+/// The version a `publishDiagnostics` names, if any.
+fn version_of(message: &Value) -> Option<i64> {
+    message.get("params")?.get("version")?.as_i64()
+}
+
+/// `uri` as two spellings of it compare equal: decoded, with a Windows
+/// drive letter in lower case.
+fn comparable(uri: &str) -> String {
+    let mut decoded = percent_encoding::percent_decode_str(uri)
+        .decode_utf8_lossy()
+        .into_owned();
+    if let Some(rest) = decoded.strip_prefix("file:///") {
+        let mut chars = rest.chars();
+        if let (Some(drive), Some(':')) = (chars.next(), chars.next()) {
+            if drive.is_ascii_alphabetic() {
+                let at = "file:///".len();
+                decoded.replace_range(at..at + 1, &drive.to_ascii_lowercase().to_string());
+            }
+        }
+    }
+    decoded
 }
 
 fn full_change(uri: &str, version: i64, text: &str) -> Value {
@@ -892,5 +1005,169 @@ mod tests {
             d.client_message(3, &close()),
             (Relay::Replace(full_change(URI, 4, "a\n")), Some(URI.into()))
         );
+    }
+
+    fn publish(uri: &str, version: Option<i64>) -> Value {
+        let mut m = json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+            "params": {"uri": uri, "diagnostics": [{"message": "m"}]}});
+        if let Some(v) = version {
+            m["params"]["version"] = v.into();
+        }
+        m
+    }
+
+    /// Who gets `message`, and with which version; `None` when the relay
+    /// leaves it to go to everyone.
+    fn published(d: &mut Documents, message: &Value, clients: &[u64]) -> Option<Vec<(u64, Value)>> {
+        let raw = message.to_string();
+        let sent = d.diagnostics(message, &raw, clients)?;
+        Some(
+            sent.into_iter()
+                .map(|(c, m)| {
+                    let m: Value = serde_json::from_str(&m).unwrap();
+                    assert_eq!(m["params"]["uri"], message["params"]["uri"]);
+                    (c, m["params"]["version"].clone())
+                })
+                .collect(),
+        )
+    }
+
+    fn kept_version(d: &Documents, client: u64) -> Option<Value> {
+        let m: Value = serde_json::from_str(&d.kept_diagnostics(client, URI)?).unwrap();
+        Some(m["params"]["version"].clone())
+    }
+
+    /// Clients 1 and 2 on "a", opened at versions 3 and 8.
+    fn two_tabs() -> Documents {
+        let mut d = Documents::default();
+        for (client, version) in [(1, 3), (2, 8)] {
+            let mut m = open("a\n");
+            m["params"]["textDocument"]["version"] = version.into();
+            d.client_message(client, &m);
+        }
+        d
+    }
+
+    #[test]
+    fn diagnostics_go_to_the_clients_with_the_servers_text_in_their_versions() {
+        let mut d = two_tabs();
+        // 3 has no view: it gets the server's own.
+        assert_eq!(
+            published(&mut d, &publish(URI, Some(3)), &[1, 2, 3]),
+            Some(vec![(1, json!(3)), (2, json!(8)), (3, json!(3))])
+        );
+        // Without a version, none is added.
+        assert_eq!(
+            published(&mut d, &publish(URI, None), &[2]),
+            Some(vec![(2, Value::Null)])
+        );
+        // Client 1 edits: 2's text isn't the server's.
+        d.client_message(1, &edit(4, ((0, 0), (0, 0)), "x"));
+        assert_eq!(
+            published(&mut d, &publish(URI, Some(4)), &[1, 2]),
+            Some(vec![(1, json!(4))])
+        );
+    }
+
+    #[test]
+    fn older_diagnostics_are_dropped() {
+        let mut d = two_tabs();
+        d.client_message(1, &edit(4, ((0, 0), (0, 0)), "x"));
+        assert_eq!(
+            published(&mut d, &publish(URI, Some(3)), &[1, 2, 3]),
+            Some(vec![])
+        );
+        assert_eq!(kept_version(&d, 1), None);
+    }
+
+    /// A version the relay never sent (left over from before the document
+    /// was closed and opened again) isn't about the text kept.
+    #[test]
+    fn a_later_version_is_not_given_again() {
+        let mut d = two_tabs();
+        published(&mut d, &publish(URI, Some(99)), &[1, 2]);
+        assert_eq!(kept_version(&d, 1), None);
+    }
+
+    #[test]
+    fn a_uri_is_matched_however_it_is_written() {
+        let mut d = Documents::default();
+        let mut m = open("a\n");
+        m["params"]["textDocument"]["uri"] = "file:///C:/r/a%20b+c.ipynb".into();
+        d.client_message(1, &m);
+        d.client_message(2, &m);
+        d.client_message(1, &{
+            let mut e = edit(1, ((0, 0), (0, 0)), "x");
+            e["params"]["textDocument"]["uri"] = "file:///C:/r/a%20b+c.ipynb".into();
+            e
+        });
+        for uri in [
+            "file:///c%3A/r/a%20b%2Bc.ipynb",
+            "file:///c:/r/a b+c.ipynb",
+            "file:///C%3a/r/a%20b+c.ipynb",
+        ] {
+            assert_eq!(
+                published(&mut d, &publish(uri, None), &[1, 2]),
+                Some(vec![(1, Value::Null)]),
+                "{uri}"
+            );
+        }
+        // Only the drive letter's case is ignored.
+        for uri in ["file:///C:/R/a%20b+c.ipynb", "file:///d:/r/a%20b+c.ipynb"] {
+            assert_eq!(
+                published(&mut d, &publish(uri, None), &[1, 2]),
+                None,
+                "{uri}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dropped_open_or_change_has_the_kept_diagnostics() {
+        let mut d = two_tabs();
+        published(&mut d, &publish(URI, Some(3)), &[1, 2]);
+        // A second open of the same text.
+        let mut third = open("a\n");
+        third["params"]["textDocument"]["version"] = 5.into();
+        assert_eq!(d.client_message(3, &third).0, Relay::Drop);
+        assert_eq!(kept_version(&d, 3), Some(json!(5)));
+        // A tab behind has none until it catches up.
+        d.client_message(1, &edit(4, ((0, 0), (0, 0)), "x"));
+        assert_eq!(kept_version(&d, 2), None);
+        published(&mut d, &publish(URI, Some(4)), &[1]);
+        assert_eq!(kept_version(&d, 2), None);
+        assert_eq!(
+            d.client_message(2, &edit(9, ((0, 0), (0, 0)), "x")).0,
+            Relay::Drop
+        );
+        assert_eq!(kept_version(&d, 2), Some(json!(9)));
+    }
+
+    #[test]
+    fn new_text_makes_the_kept_diagnostics_stale() {
+        for version in [Some(3), None] {
+            let mut d = two_tabs();
+            published(&mut d, &publish(URI, version), &[1, 2]);
+            assert!(kept_version(&d, 1).is_some());
+            d.client_message(1, &edit(4, ((0, 0), (0, 0)), "x"));
+            assert_eq!(kept_version(&d, 1), None, "{version:?}");
+            // Back to the first text: still not about it.
+            d.client_message(1, &open("a\n"));
+            assert_eq!(kept_version(&d, 1), None, "{version:?}");
+            // One without a version that comes after the text counts.
+            published(&mut d, &publish(URI, None), &[1]);
+            assert_eq!(kept_version(&d, 1), Some(Value::Null));
+        }
+    }
+
+    #[test]
+    fn closing_the_document_forgets_its_diagnostics() {
+        let mut d = two_tabs();
+        published(&mut d, &publish(URI, Some(3)), &[1, 2]);
+        d.client_message(1, &close());
+        d.client_message(2, &close());
+        assert_eq!(published(&mut d, &publish(URI, Some(3)), &[1]), None);
+        d.client_message(1, &open("a\n"));
+        assert_eq!(kept_version(&d, 1), None);
     }
 }

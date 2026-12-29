@@ -47,7 +47,7 @@ async fn shared_process_broadcasts_and_stops_with_last_client() {
     assert_eq!(st["sessions"]["echo"]["handler_count"], 2);
 
     // A notification goes to every client, unchanged.
-    let msg = r#"{"jsonrpc":"2.0","method":"initialized","params":{"x":"é"}}"#;
+    let msg = r#"{"jsonrpc":"2.0","method":"note","params":{"x":"é"}}"#;
     a.send(msg.into()).await;
     assert_eq!(next(&mut a).await.as_deref(), Some(msg));
     assert_eq!(next(&mut b).await.as_deref(), Some(msg));
@@ -665,4 +665,282 @@ async fn a_client_of_an_ended_server_leaves_the_new_ones_documents_alone() {
     );
     let file = root.path().join(VIRTUAL_DOCUMENTS_DIR).join("nb.ipynb");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# x\na = 1\n");
+}
+
+/// A server as strict as ruff: it exits on anything but `initialized` after
+/// answering `initialize`, and refuses a second `initialize`. It publishes
+/// diagnostics for each text it gets, and answers any other request with
+/// the methods it has received.
+const STRICT: &str = r#"
+$| = 1; binmode STDIN; binmode STDOUT;
+sub emit { print "Content-Length: " . length($_[0]) . "\r\n\r\n" . $_[0] }
+my (@seen, $awaiting);
+while (1) {
+    my $len;
+    while (defined(my $l = <STDIN>)) {
+        $l =~ s/\r?\n$//;
+        last if $l eq '' && defined $len;
+        $len = $1 if $l =~ /^Content-Length:\s*(\d+)/i;
+    }
+    last unless defined $len;
+    read(STDIN, my $body, $len) == $len or last;
+    my ($method) = $body =~ /"method":"([^"]*)"/;
+    my ($id) = $body =~ /"id":(\d+)/;
+    exit 1 if $awaiting && $method ne 'initialized';
+    $awaiting = 0;
+    if ($method eq 'initialize' && grep { $_ eq 'initialize' } @seen) {
+        emit(qq({"jsonrpc":"2.0","id":$id,"error":{"code":-32601,"message":"again"}}));
+    } elsif ($method eq 'initialize') {
+        emit(qq({"jsonrpc":"2.0","id":$id,"result":{"capabilities":{"textDocumentSync":2}}}));
+        $awaiting = 1;
+    } elsif ($method =~ m{did(Open|Change)$}) {
+        my ($uri) = $body =~ /"uri":"([^"]*)"/;
+        my ($v) = $body =~ /"version":(\d+)/;
+        emit(qq({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",)
+            . qq("params":{"uri":"$uri","version":$v,"diagnostics":[]}}));
+    } elsif (defined $id) {
+        my $list = join ',', map { qq("$_") } @seen;
+        emit(qq({"jsonrpc":"2.0","id":$id,"result":[$list]}));
+    }
+    push @seen, $method;
+}
+"#;
+
+fn initialize() -> String {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).to_string()
+}
+
+const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#;
+
+/// What the strict server has received, asked by `c`.
+async fn seen(c: &mut ganymede_lsp::LspClient) -> serde_json::Value {
+    c.send(json!({"jsonrpc": "2.0", "id": 2, "method": "seen"}).to_string())
+        .await;
+    let got = parsed(next(c).await);
+    assert_eq!(got["id"], 2, "{got}");
+    got["result"].clone()
+}
+
+fn answered(m: &serde_json::Value) {
+    assert_eq!(m["id"], 1, "{m}");
+    assert_eq!(m["result"]["capabilities"]["textDocumentSync"], 2, "{m}");
+}
+
+/// Two tabs opened together on a server not yet running: it is
+/// initialized once, and both have its answer under their own id.
+#[tokio::test]
+async fn clients_starting_together_share_one_handshake() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("strict", &["perl", "-e", STRICT], false)]);
+    let mut a = m.connect("strict").unwrap();
+    let mut b = m.connect("strict").unwrap();
+    a.send(initialize()).await;
+    b.send(initialize()).await;
+    answered(&parsed(next(&mut a).await));
+    a.send(INITIALIZED.into()).await;
+    answered(&parsed(next(&mut b).await));
+    b.send(INITIALIZED.into()).await;
+    // A third, once it runs.
+    let mut c = m.connect("strict").unwrap();
+    c.send(initialize()).await;
+    answered(&parsed(next(&mut c).await));
+    c.send(INITIALIZED.into()).await;
+    assert_eq!(seen(&mut c).await, json!(["initialize", "initialized"]));
+}
+
+/// The tab that started the handshake stays but says nothing more: the
+/// server has its `initialized` from the relay, and the other tabs their
+/// answers.
+#[tokio::test]
+async fn a_silent_client_blocks_no_one() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("strict", &["perl", "-e", STRICT], false)]);
+    let mut a = m.connect("strict").unwrap();
+    let mut b = m.connect("strict").unwrap();
+    a.send(initialize()).await;
+    b.send(initialize()).await;
+    answered(&parsed(next(&mut a).await));
+    answered(&parsed(next(&mut b).await));
+    assert_eq!(seen(&mut b).await, json!(["initialize", "initialized"]));
+}
+
+/// The tab that started the handshake leaves in the middle of it: the
+/// relay finishes it for the tab that waits.
+#[tokio::test]
+async fn a_handshake_outlives_the_client_that_started_it() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("strict", &["perl", "-e", STRICT], false)]);
+    let a = m.connect("strict").unwrap();
+    let mut b = m.connect("strict").unwrap();
+    a.send(initialize()).await;
+    b.send(initialize()).await;
+    drop(a);
+    answered(&parsed(next(&mut b).await));
+    b.send(INITIALIZED.into()).await;
+    assert_eq!(seen(&mut b).await, json!(["initialize", "initialized"]));
+}
+
+/// Diagnostics reach the tabs whose text they are about, in each tab's own
+/// version, and a tab that joins or catches up gets them without the
+/// server saying them again.
+#[tokio::test]
+async fn diagnostics_follow_each_clients_text() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("strict", &["perl", "-e", STRICT], false)]);
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    let open = |version: i64, text: &str| {
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": uri, "languageId": "fake", "version": version, "text": text}}})
+        .to_string()
+    };
+    let change = |version: i64, text: &str| {
+        json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": version},
+            "contentChanges": [{"text": text}]}})
+        .to_string()
+    };
+    let version = |m: Option<String>| {
+        let m = parsed(m);
+        assert_eq!(m["method"], "textDocument/publishDiagnostics", "{m}");
+        assert_eq!(m["params"]["uri"], uri);
+        m["params"]["version"].as_i64().unwrap()
+    };
+    let mut a = m.connect("strict").unwrap();
+    let mut b = m.connect("strict").unwrap();
+    a.send(initialize()).await;
+    answered(&parsed(next(&mut a).await));
+    a.send(INITIALIZED.into()).await;
+
+    a.send(open(3, "one")).await;
+    assert_eq!(version(next(&mut a).await), 3);
+    // `b` hasn't opened it: as the server sent it.
+    assert_eq!(version(next(&mut b).await), 3);
+    b.send(open(8, "one")).await;
+    assert_eq!(version(next(&mut b).await), 8);
+    // `a` moves on: what is said about its text isn't for `b`.
+    a.send(change(4, "two")).await;
+    assert_eq!(version(next(&mut a).await), 4);
+    b.send(change(9, "two")).await;
+    assert_eq!(version(next(&mut b).await), 9);
+}
+
+/// A `publishDiagnostics` for `uri`. Sent by a client, `ANSWERS` echoes it
+/// as a server's.
+fn published(uri: &str, version: i64) -> String {
+    json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+        "params": {"uri": uri, "version": version, "diagnostics": []}})
+    .to_string()
+}
+
+fn opened(uri: &str, version: i64) -> String {
+    json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": uri, "languageId": "fake", "version": version, "text": "a\n"}}})
+    .to_string()
+}
+
+#[tokio::test]
+async fn diagnostics_count_as_the_servers_last_message() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("answers", &["perl", "-e", ANSWERS], false)]);
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    let last = || m.status()["sessions"]["answers"]["last_server_message_at"].clone();
+    let mut a = m.connect("answers").unwrap();
+    a.send(opened(&uri, 0)).await;
+    assert!(next(&mut a).await.unwrap().contains("didOpen"));
+    let before = last();
+    a.send(published(&uri, 0)).await;
+    assert!(next(&mut a).await.unwrap().contains("publishDiagnostics"));
+    assert_ne!(last(), before);
+}
+
+/// What a new server says of a document no client of it has opened yet
+/// isn't judged by what the old server's clients had open.
+#[tokio::test]
+async fn a_new_servers_diagnostics_are_not_judged_by_the_old_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("answers", &["perl", "-e", ANSWERS], false)]);
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    let mut old = m.connect("answers").unwrap();
+    old.send(opened(&uri, 5)).await;
+    assert!(next(&mut old).await.unwrap().contains("didOpen"));
+    old.send(r#"{"jsonrpc":"2.0","method":"quit"}"#.into())
+        .await;
+    assert_eq!(next(&mut old).await, None);
+
+    let mut new = m.connect("answers").unwrap();
+    // Older than the old table's version 5.
+    new.send(published(&uri, 0)).await;
+    let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+    new.send(ping.into()).await;
+    assert_eq!(next(&mut new).await, Some(published(&uri, 0)));
+}
+
+/// What a stopped server still says of an open document doesn't reach the
+/// clients of the next.
+#[tokio::test]
+async fn a_stopped_servers_last_diagnostics_go_nowhere() {
+    let root = tempfile::tempdir().unwrap();
+    let uri = format!(
+        "{}/nb.ipynb",
+        ganymede_lsp::virtual_documents_uri(root.path())
+    );
+    // Echoes, and publishes once more on the way out.
+    let script = r#"
+        $| = 1;
+        my $ghost = '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"URI","diagnostics":[]}}';
+        sub ghost { print "Content-Length: " . length($ghost) . "\r\n\r\n" . $ghost; exit }
+        $SIG{TERM} = \&ghost;
+        my $b;
+        while (sysread(STDIN, $b, 4096)) { syswrite(STDOUT, $b) }
+        ghost();
+    "#
+    .replace("URI", &uri);
+    let m = manager(root.path(), &[("ghost", &["perl", "-e", &script], false)]);
+    let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+    // Kept, so the document stays in the table.
+    let mut a = m.connect("ghost").unwrap();
+    a.send(opened(&uri, 0)).await;
+    assert!(next(&mut a).await.unwrap().contains("didOpen"));
+    m.shutdown_all();
+    let mut b = m.connect("ghost").unwrap();
+    // Nothing to poll for: the stopped server's words must not arrive.
+    tokio::time::sleep(Duration::from_secs(1)).await; // allow-sleep: waits to see nothing
+    b.send(ping.into()).await;
+    assert_eq!(next(&mut b).await.as_deref(), Some(ping));
+}
+
+/// What a stopped server still says doesn't reach the clients of the next.
+#[tokio::test]
+async fn a_stopped_servers_last_words_go_nowhere() {
+    let root = tempfile::tempdir().unwrap();
+    // Echoes, and speaks once more on the way out.
+    let script = r#"
+        $| = 1;
+        my $ghost = '{"jsonrpc":"2.0","method":"ghost"}';
+        sub ghost { print "Content-Length: " . length($ghost) . "\r\n\r\n" . $ghost; exit }
+        $SIG{TERM} = \&ghost;
+        my $b;
+        while (sysread(STDIN, $b, 4096)) { syswrite(STDOUT, $b) }
+        ghost();
+    "#;
+    let m = manager(root.path(), &[("ghost", &["perl", "-e", script], false)]);
+    let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+    let mut a = m.connect("ghost").unwrap();
+    a.send(ping.into()).await;
+    assert_eq!(next(&mut a).await.as_deref(), Some(ping));
+    drop(a);
+    let mut b = m.connect("ghost").unwrap();
+    // Nothing to poll for: the stopped server's words must not arrive.
+    tokio::time::sleep(Duration::from_secs(1)).await; // allow-sleep: waits to see nothing
+    b.send(ping.into()).await;
+    assert_eq!(next(&mut b).await.as_deref(), Some(ping));
 }

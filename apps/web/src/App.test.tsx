@@ -2079,6 +2079,48 @@ describe('App', () => {
     expect(rerendered).toHaveBeenCalledTimes(1);
   });
 
+  it('inserts nothing once the app has stopped waiting for insert-snippet (#1487)', async () => {
+    const insert = vi.fn(() => true);
+    let editable: (ok: boolean) => void = () => {};
+    const untilEditable = vi.fn(
+      () =>
+        new Promise<boolean>(resolve => {
+          editable = resolve;
+        }),
+    );
+    mocks.controller = { dirty: false, save: vi.fn(async () => true), insert, untilEditable };
+    const fake = fakeServices({ '': [{ name: 'Io.ipynb', type: 'notebook' }] });
+    mocks.connect.mockResolvedValue(fakeBackend(fake.services));
+    history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
+    render(<App />);
+    await notebookReady();
+    await waitFor(() => expect(window.ganymede).toBeDefined());
+    const arg = JSON.stringify({ code: 'jupyter.display(1)', language: 'typescript' });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    // Sends the command, then has the room take edits at `at` on the clock.
+    const insertAt = async (at: number, before?: number) => {
+      untilEditable.mockClear();
+      now.mockReturnValue(1_000);
+      const answer = window.ganymede!.command('insert-snippet', arg, before);
+      await waitFor(() => expect(untilEditable).toHaveBeenCalledTimes(1));
+      now.mockReturnValue(at);
+      await act(async () => editable(true));
+      return answer;
+    };
+
+    // The deadline passes while the page waits for the room.
+    expect(await insertAt(2_001, 2_000)).toBe(false);
+    expect(insert).not.toHaveBeenCalled();
+
+    expect(await insertAt(2_000, 2_000)).toBe(true);
+    expect(insert).toHaveBeenCalledTimes(1);
+
+    // An app that sends no deadline.
+    expect(await insertAt(1_000_000)).toBe(true);
+    expect(insert).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
   it('tells the app when a cell is edited (ganymede#1241)', async () => {
     const states: Record<string, unknown>[] = [];
     vi.stubGlobal('webkit', {

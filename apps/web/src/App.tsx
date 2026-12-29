@@ -1289,8 +1289,10 @@ export function App() {
 
   // The app's menus and toolbar run the page's commands (#205); a ref, so
   // the hooks stay put while what they act on changes.
-  const runCommand = useRef<(id: string, arg?: string) => Promise<boolean>>(async () => false);
-  runCommand.current = async (id, arg) => {
+  const runCommand = useRef<(id: string, arg?: string, before?: number) => Promise<boolean>>(
+    async () => false,
+  );
+  runCommand.current = async (id, arg, before) => {
     const c = controller;
     // A command shows the notebook first, unless it is one of the few that don't (#1178).
     if (!KEEPS_REFERENCE.has(id)) setReference(undefined);
@@ -1769,6 +1771,9 @@ export function App() {
         // A woken page's room may still be syncing, or reconnecting: wait
         // for it rather than refuse, up to a limit (#1211).
         if (!(await c.untilEditable())) return false;
+        // The app has stopped waiting and said it couldn't insert: a cell now
+        // would be a second one if the person tries again (#1487).
+        if (before !== undefined && Date.now() > before) return false;
         // The notebook shown now, which may have rendered again meanwhile.
         const now = shownRef.current;
         return now?.path === c.path ? now.insert('code', snippet.code) : false;
@@ -1792,7 +1797,7 @@ export function App() {
           const c = controllerRef.current;
           return (!c?.dirty && !c?.saveUnconfirmed) || (await c.save());
         },
-        command: (id, arg) => runCommand.current(id, arg),
+        command: (id, arg, before) => runCommand.current(id, arg, before),
         call: (id, arg) => {
           // `test-crash-report`: the app's debug menu checks that reports arrive (#318, #319).
           if (id === 'test-crash-report') return sendTestReport();

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type * as nbformat from '@jupyterlab/nbformat';
 import { NotebookModel } from '@jupyterlab/notebook';
 import { createNotebook, createStaticRendermime } from './jupyterlab';
-import { seedLanguage } from './language';
+import { seedLanguage, withLanguage } from './language';
 
 function model(metadata: nbformat.INotebookMetadata = {}) {
   const m = new NotebookModel();
@@ -50,5 +50,32 @@ describe('seedLanguage', () => {
     seedLanguage(m, 'python', true);
     expect(notebook.codeMimetype).toMatch(/python/);
     notebook.dispose();
+  });
+});
+
+describe('withLanguage', () => {
+  const file = (metadata: nbformat.INotebookMetadata): nbformat.INotebookContent => ({
+    nbformat: 4,
+    nbformat_minor: 5,
+    metadata,
+    cells: [],
+  });
+  const kernel = { name: 'typescript', version: '5.9' };
+
+  it('keeps the file’s own, or takes the running kernel’s, or else the seed', () => {
+    const own = file({ language_info: { name: 'r' } });
+    expect(withLanguage(own, kernel, 'python')).toBe(own);
+    const bare = file({});
+    expect(withLanguage(bare, kernel, 'python').metadata.language_info).toEqual(kernel);
+    expect(withLanguage(bare, undefined, 'python').metadata.language_info).toEqual({
+      name: 'python',
+    });
+    expect(withLanguage(bare, undefined, undefined)).toBe(bare);
+    expect(bare.metadata).toEqual({});
+    // JupyterLab's empty name is none.
+    const empty = file({ language_info: { name: '' } });
+    expect(withLanguage(empty, undefined, 'python').metadata.language_info).toEqual({
+      name: 'python',
+    });
   });
 });

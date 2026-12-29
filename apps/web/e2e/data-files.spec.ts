@@ -40,7 +40,7 @@ test('New Notebook from File writes a notebook beside the CSV and opens it', asy
 
   await expect(page.locator('.jp-Cell').first()).toBeVisible();
   await expect(page.locator('.jp-CodeCell .cm-content').first()).toContainText(
-    'jupyter.sql.load("moons", "moons.csv")',
+    'ganymede.sql.load("moons", "moons.csv")',
   );
   await expect(sidebarItem(page, 'moons')).toBeVisible();
 });

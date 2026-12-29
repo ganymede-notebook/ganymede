@@ -392,8 +392,8 @@ describe('DuckdbConsole', () => {
       { content: { cells: { source: string }[] } },
     ];
     expect(model.content.cells.map(c => c.source).slice(1, 3)).toEqual([
-      'await jupyter.sql.load("a_file", "a.csv");',
-      'await jupyter.sql.load("b_file", "b.csv");',
+      'await ganymede.sql.load("a_file", "a.csv");',
+      'await ganymede.sql.load("b_file", "b.csv");',
     ]);
   });
 
@@ -557,8 +557,8 @@ describe('DuckdbConsole', () => {
     ];
     expect(path).toBe('work/duckdb-console.ipynb');
     expect(model.content.cells.map(c => c.source).slice(1)).toEqual([
-      'await jupyter.sql.load("a_file", "a.csv");',
-      "await jupyter.sql`select * from 'a.csv'`;",
+      'await ganymede.sql.load("a_file", "a.csv");',
+      "await ganymede.sql`select * from 'a.csv'`;",
     ]);
   });
 

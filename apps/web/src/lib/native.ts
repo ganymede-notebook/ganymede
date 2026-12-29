@@ -47,10 +47,13 @@ export type DocumentMessage = { path: string | null; dirty: boolean };
  * saved. `command` runs one of the page's commands (#205): an id from
  * `PAGE_COMMANDS` or the shortcuts table, with an argument for those that
  * take one; false when the page has no such command or nothing to run it on.
+ * `before`, in milliseconds since the epoch (`Date.now()`), is when the app
+ * stops waiting for the answer: `insert-snippet` inserts nothing after it and
+ * answers false (#1487). Other commands ignore it.
  */
 export type NativeHooks = {
   save(): Promise<boolean>;
-  command(id: string, arg?: string): Promise<boolean>;
+  command(id: string, arg?: string, before?: number): Promise<boolean>;
   /**
    * A call that answers with a value: the agent's settings for the app
    * (#210, `native-agent.ts`), or `add-examples`, which copies the examples

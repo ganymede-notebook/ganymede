@@ -8,6 +8,18 @@
 //! `client/registerCapability`) goes to one client, whose answer is the
 //! one the server gets. Notifications go to every client, as before.
 //!
+//! The server is initialized once, however many clients say they are the
+//! first. The first `initialize` goes to it, and one that arrives before it
+//! is answered is held. When the server's success answer comes, the relay
+//! sends `initialized` itself, then answers the client that asked and those
+//! held; from then on an `initialize` is answered here with the server's one
+//! result, under the client's own id. Every client's own `initialized` is
+//! dropped. A server can't take a second handshake: ruff exits if anything
+//! but `initialized` follows its answer, and refuses another `initialize`
+//! once it runs. Nor can the handshake wait on a client, which may leave or
+//! go silent. An error answer goes to the client that asked and isn't kept,
+//! and the next held `initialize` is sent.
+//!
 //! The answer to `initialize` also says which position encoding the server
 //! chose, which the relay's document copy counts in (see `documents.rs`).
 //!
@@ -21,8 +33,8 @@
 //! so a resolved item resolved again keeps its document.
 
 use crate::documents::{self, Encoding};
-use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The key, in an item's `data`, of the router's number for the document
@@ -48,6 +60,32 @@ pub enum Route {
     Nowhere,
 }
 
+/// A message the handshake sends besides the one in hand, in the order to
+/// send them (see [`Router::take_outbox`]).
+#[derive(Debug, PartialEq)]
+pub enum Out {
+    Server(String),
+    Client(u64, Arc<str>),
+}
+
+/// Where the server's one handshake is.
+#[derive(Default)]
+enum Handshake {
+    #[default]
+    NotAsked,
+    /// The `initialize` with the relay's id `ours` isn't answered yet.
+    Asked { ours: u64 },
+    /// The server answered, and was sent `initialized`.
+    Done { result: Value },
+}
+
+/// An `initialize` waiting for the handshake under way.
+struct Held {
+    client: u64,
+    id: Value,
+    request: Value,
+}
+
 #[derive(Default)]
 pub struct Router {
     next: u64,
@@ -64,8 +102,9 @@ pub struct Router {
     /// A server request's id (as JSON text), to the client asked and the
     /// request, so it can be asked of another client if that one leaves.
     asked: HashMap<String, (u64, Arc<str>)>,
-    /// The relay's ids of `initialize` requests not yet answered.
-    initializing: HashSet<u64>,
+    handshake: Handshake,
+    held: VecDeque<Held>,
+    outbox: Vec<Out>,
     /// The position encoding the server chose.
     encoding: Encoding,
 }
@@ -73,7 +112,8 @@ pub struct Router {
 impl Router {
     /// A message from `client`, rewritten for the server; `None` when it
     /// goes nowhere (an answer to a server request asked of another
-    /// client, or a cancel for a request already answered).
+    /// client, a cancel for a request already answered) or waits for the
+    /// handshake. What else to send is in [`Router::take_outbox`].
     pub fn client_message(&mut self, client: u64, message: String) -> Option<String> {
         let Ok(mut v) = serde_json::from_str::<Value>(&message) else {
             return Some(message);
@@ -83,6 +123,7 @@ impl Router {
         };
         let method = obj.get("method").and_then(Value::as_str).map(str::to_owned);
         match (obj.get("id").filter(|id| !id.is_null()).cloned(), method) {
+            (Some(id), Some(method)) if method == "initialize" => self.initialize(client, id, v),
             // A request: give it the relay's own id.
             (Some(id), Some(method)) => {
                 self.next += 1;
@@ -101,9 +142,6 @@ impl Router {
                     None
                 };
                 self.pending.insert(self.next, (client, id, mark));
-                if method == "initialize" {
-                    self.initializing.insert(self.next);
-                }
                 obj.insert("id".into(), self.next.into());
                 Some(v.to_string())
             }
@@ -118,8 +156,21 @@ impl Router {
                     _ => None,
                 }
             }
+            // The relay sends the server its own.
+            (None, Some(m)) if m == "initialized" => None,
             (None, Some(m)) if m == "$/cancelRequest" => {
                 let theirs = obj.get("params").and_then(|p| p.get("id")).cloned()?;
+                let held = self
+                    .held
+                    .iter()
+                    .position(|h| h.client == client && h.id == theirs);
+                if held.and_then(|i| self.held.remove(i)).is_some() {
+                    let error = json!({"code": -32800, "message": "Request cancelled"});
+                    let answer = json!({"jsonrpc": "2.0", "id": theirs, "error": error});
+                    self.outbox
+                        .push(Out::Client(client, answer.to_string().into()));
+                    return None;
+                }
                 let ours = self
                     .pending
                     .iter()
@@ -130,6 +181,68 @@ impl Router {
             }
             _ => Some(message),
         }
+    }
+
+    /// What the handshake has to send since this was last asked: queue
+    /// these, in order, before letting go of the router.
+    pub fn take_outbox(&mut self) -> Vec<Out> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// A client's `initialize`: for the server, held, or answered.
+    fn initialize(&mut self, client: u64, id: Value, request: Value) -> Option<String> {
+        match &self.handshake {
+            Handshake::NotAsked => Some(self.ask(client, id, request)),
+            Handshake::Asked { .. } => {
+                self.held.push_back(Held {
+                    client,
+                    id,
+                    request,
+                });
+                None
+            }
+            Handshake::Done { result } => {
+                self.outbox.push(Out::Client(client, answer(&id, result)));
+                None
+            }
+        }
+    }
+
+    /// `request`, an `initialize`, rewritten to start the handshake.
+    fn ask(&mut self, client: u64, id: Value, mut request: Value) -> String {
+        self.next += 1;
+        self.pending.insert(self.next, (client, id, None));
+        self.handshake = Handshake::Asked { ours: self.next };
+        if let Some(request) = request.as_object_mut() {
+            request.insert("id".into(), self.next.into());
+        }
+        request.to_string()
+    }
+
+    /// The server answered the `initialize` it was sent. The client that
+    /// sent it gets the answer as any response, after what is queued here.
+    fn handshake_answered(&mut self, result: Option<Value>) {
+        let Some(result) = result else {
+            // Not kept: the next one held has its turn.
+            self.handshake = Handshake::NotAsked;
+            if let Some(held) = self.held.pop_front() {
+                let request = self.ask(held.client, held.id, held.request);
+                self.outbox.push(Out::Server(request));
+            }
+            return;
+        };
+        let chosen = result
+            .get("capabilities")
+            .and_then(|c| c.get("positionEncoding"))
+            .and_then(Value::as_str);
+        self.encoding = Encoding::from_lsp(chosen);
+        // Ahead of every answer, so no request comes before it.
+        self.outbox.push(Out::Server(initialized()));
+        for held in self.held.drain(..) {
+            self.outbox
+                .push(Out::Client(held.client, answer(&held.id, &result)));
+        }
+        self.handshake = Handshake::Done { result };
     }
 
     /// Where a message from the server goes. `clients` are the clients
@@ -155,16 +268,10 @@ impl Router {
             // A response: to the client whose request it answers.
             (Some(id), false) => {
                 let ours = id.as_u64();
-                // Only a result says what the server counts in: an error
-                // (a second `initialize` to a running server) changes
-                // nothing.
-                let result = obj.get("result").filter(|r| !r.is_null());
-                if ours.is_some_and(|o| self.initializing.remove(&o)) && result.is_some() {
-                    let chosen = result
-                        .and_then(|r| r.get("capabilities"))
-                        .and_then(|c| c.get("positionEncoding"))
-                        .and_then(Value::as_str);
-                    self.encoding = Encoding::from_lsp(chosen);
+                if matches!(self.handshake, Handshake::Asked { ours: asked } if ours == Some(asked))
+                {
+                    let result = obj.get("result").filter(|r| !r.is_null()).cloned();
+                    self.handshake_answered(result);
                 }
                 let Some((client, theirs, mark)) = ours.and_then(|ours| self.pending.remove(&ours))
                 else {
@@ -231,6 +338,7 @@ impl Router {
     /// server asked of it is asked of the next client in `remaining`.
     pub fn disconnect(&mut self, client: u64, remaining: &[u64]) -> Vec<(u64, Arc<str>)> {
         self.pending.retain(|_, (c, _, _)| *c != client);
+        self.held.retain(|h| h.client != client);
         let Some(&next) = remaining.first() else {
             self.asked.retain(|_, (c, _)| *c != client);
             return Vec::new();
@@ -244,6 +352,18 @@ impl Router {
         }
         resend
     }
+}
+
+/// The answer to a held `initialize`: the server's result.
+fn answer(id: &Value, result: &Value) -> Arc<str> {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+        .to_string()
+        .into()
+}
+
+/// The `initialized` the relay sends the server.
+fn initialized() -> String {
+    json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}).to_string()
 }
 
 /// Marks each item in `result` (an answer to a request that
@@ -314,7 +434,6 @@ fn unmark(params: &mut Value) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn to(route: Route) -> (u64, Value) {
         match route {
@@ -511,53 +630,192 @@ mod tests {
         assert!(r.client_message(2, answer).is_some());
     }
 
+    fn init(r: &mut Router, client: u64, id: u64) -> Option<String> {
+        r.client_message(
+            client,
+            json!({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": {"c": client}})
+                .to_string(),
+        )
+    }
+
+    const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"initialized","params":{"n":1}}"#;
+
+    fn ok(id: &Value) -> String {
+        json!({"id": id, "result": {"capabilities": {"positionEncoding": "utf-8"}}}).to_string()
+    }
+
+    fn refused(id: &Value) -> String {
+        json!({"id": id, "error": {"code": -32603, "message": "no"}}).to_string()
+    }
+
+    /// The outbox, parsed: who each message is for (`0` is the server).
+    fn outbox(r: &mut Router) -> Vec<(u64, Value)> {
+        r.take_outbox()
+            .into_iter()
+            .map(|o| match o {
+                Out::Server(m) => (0, serde_json::from_str(&m).unwrap()),
+                Out::Client(c, m) => (c, serde_json::from_str(&m).unwrap()),
+            })
+            .collect()
+    }
+
+    fn kept(client: u64, id: u64) -> (u64, Value) {
+        (
+            client,
+            json!({"jsonrpc": "2.0", "id": id,
+                "result": {"capabilities": {"positionEncoding": "utf-8"}}}),
+        )
+    }
+
+    fn relays_initialized() -> (u64, Value) {
+        (0, serde_json::from_str(&initialized()).unwrap())
+    }
+
+    #[test]
+    fn one_handshake_reaches_the_server() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        // Before the answer: held.
+        assert_eq!(init(&mut r, 2, 8), None);
+        assert_eq!(init(&mut r, 3, 9), None);
+        assert_eq!(outbox(&mut r), []);
+        // The answer: `initialized` to the server, ahead of the held answers.
+        let (client, m) = to(r.server_message(&ok(&first["id"]), &[1, 2, 3]));
+        assert_eq!((client, m["id"].clone()), (1, json!(7)));
+        assert_eq!(
+            outbox(&mut r),
+            [relays_initialized(), kept(2, 8), kept(3, 9)]
+        );
+        // A later client is answered here, with its own id.
+        assert_eq!(init(&mut r, 4, 2), None);
+        assert_eq!(outbox(&mut r), [kept(4, 2)]);
+    }
+
+    #[test]
+    fn a_clients_initialized_is_dropped() {
+        let mut r = Router::default();
+        assert_eq!(r.client_message(1, INITIALIZED.into()), None);
+        let first = sent(init(&mut r, 1, 7));
+        assert_eq!(r.client_message(1, INITIALIZED.into()), None);
+        assert_eq!(outbox(&mut r), []);
+        to(r.server_message(&ok(&first["id"]), &[1]));
+        assert_eq!(outbox(&mut r), [relays_initialized()]);
+        assert_eq!(r.client_message(1, INITIALIZED.into()), None);
+        assert_eq!(outbox(&mut r), []);
+    }
+
+    #[test]
+    fn an_error_is_not_kept_and_the_next_held_one_is_sent() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        init(&mut r, 2, 8);
+        init(&mut r, 3, 9);
+        let (client, m) = to(r.server_message(&refused(&first["id"]), &[1, 2, 3]));
+        assert_eq!((client, m["id"].clone()), (1, json!(7)));
+        let out = outbox(&mut r);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].0, 0);
+        assert_eq!(out[0].1["params"], json!({"c": 2}));
+        let (client, m) = to(r.server_message(&ok(&out[0].1["id"]), &[1, 2, 3]));
+        assert_eq!((client, m["id"].clone()), (2, json!(8)));
+        assert_eq!(outbox(&mut r), [relays_initialized(), kept(3, 9)]);
+        // With nothing held, the next to ask goes to the server.
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        to(r.server_message(&refused(&first["id"]), &[1]));
+        assert!(init(&mut r, 1, 8).is_some());
+    }
+
+    #[test]
+    fn a_client_that_leaves_before_the_answer_is_finished_for() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        init(&mut r, 2, 8);
+        r.disconnect(1, &[2]);
+        assert_eq!(outbox(&mut r), []);
+        assert_eq!(r.server_message(&ok(&first["id"]), &[2]), Route::Nowhere);
+        assert_eq!(outbox(&mut r), [relays_initialized(), kept(2, 8)]);
+        // The encoding is the server's, whoever asked.
+        assert_eq!(r.encoding(), Encoding::Utf8);
+    }
+
+    #[test]
+    fn a_client_that_leaves_before_an_error_passes_the_turn() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        init(&mut r, 2, 8);
+        r.disconnect(1, &[2]);
+        r.server_message(&refused(&first["id"]), &[2]);
+        let out = outbox(&mut r);
+        assert_eq!(out[0].1["params"], json!({"c": 2}), "{out:?}");
+    }
+
+    /// Two tabs number alike: a cancel forgets only the sender's.
+    #[test]
+    fn a_cancel_forgets_the_senders_held_request() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        init(&mut r, 2, 8);
+        init(&mut r, 3, 8);
+        let cancel = json!({"method": "$/cancelRequest", "params": {"id": 8}});
+        assert_eq!(r.client_message(3, cancel.to_string()), None);
+        let cancelled = outbox(&mut r);
+        assert_eq!(cancelled.len(), 1, "{cancelled:?}");
+        assert_eq!(cancelled[0].0, 3);
+        to(r.server_message(&ok(&first["id"]), &[1, 2, 3]));
+        assert_eq!(outbox(&mut r), [relays_initialized(), kept(2, 8)]);
+    }
+
+    #[test]
+    fn a_held_client_that_leaves_or_cancels_is_forgotten() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        init(&mut r, 2, 8);
+        init(&mut r, 3, 9);
+        init(&mut r, 4, 10);
+        r.disconnect(2, &[1, 3, 4]);
+        let cancel = json!({"method": "$/cancelRequest", "params": {"id": 9}});
+        assert_eq!(r.client_message(3, cancel.to_string()), None);
+        assert_eq!(
+            outbox(&mut r),
+            [(
+                3,
+                json!({"jsonrpc": "2.0", "id": 9,
+                    "error": {"code": -32800, "message": "Request cancelled"}})
+            )]
+        );
+        to(r.server_message(&ok(&first["id"]), &[1, 3, 4]));
+        let out = outbox(&mut r);
+        assert_eq!(out[1..], [kept(4, 10)], "{out:?}");
+    }
+
+    #[test]
+    fn a_restart_forgets_the_handshake() {
+        let mut r = Router::default();
+        let first = sent(init(&mut r, 1, 7));
+        to(r.server_message(&ok(&first["id"]), &[1]));
+        r.take_outbox();
+        r.restart();
+        assert_eq!(r.encoding(), Encoding::Utf16);
+        assert_eq!(outbox(&mut r), []);
+        assert!(init(&mut r, 2, 8).is_some());
+    }
+
     #[test]
     fn the_initialize_result_sets_the_encoding() {
         let mut r = Router::default();
         assert_eq!(r.encoding(), Encoding::Utf16);
-        let init = |r: &mut Router| {
-            sent(r.client_message(1, json!({"id": 0, "method": "initialize"}).to_string()))
-        };
-        let ours = init(&mut r);
-        let answer_to = |id: &Value, enc: Value| {
-            json!({"id": id, "result": {"capabilities": {"positionEncoding": enc}}}).to_string()
-        };
-        let answer = |enc: Value| answer_to(&ours["id"], enc);
+        let ours = sent(init(&mut r, 1, 0));
         // Another response doesn't count.
         let other = sent(r.client_message(1, json!({"id": 1, "method": "m"}).to_string()));
-        r.server_message(
-            &json!({"id": other["id"], "result": {"capabilities": {"positionEncoding": "utf-8"}}})
-                .to_string(),
-            &[1],
-        );
+        r.server_message(&ok(&other["id"]), &[1]);
         assert_eq!(r.encoding(), Encoding::Utf16);
-        to(r.server_message(&answer(json!("utf-8")), &[1]));
-        assert_eq!(r.encoding(), Encoding::Utf8);
-        // A second client's initialize that the running server refuses
-        // leaves the server's choice as it was.
-        let ours = init(&mut r);
-        to(r.server_message(
-            &json!({"id": ours["id"], "error": {"code": -32600, "message": "initialized"}})
-                .to_string(),
-            &[1],
-        ));
-        assert_eq!(r.encoding(), Encoding::Utf8);
-        // The server's choice counts even when the client that asked has
-        // left: the encoding is the server's, not the client's.
-        let ours = sent(r.client_message(2, json!({"id": 0, "method": "initialize"}).to_string()));
-        r.disconnect(2, &[1]);
-        assert_eq!(
-            r.server_message(&answer_to(&ours["id"], json!("utf-32")), &[1]),
-            Route::Nowhere
-        );
-        assert_eq!(r.encoding(), Encoding::Utf32);
-        // A later initialize without one is back to the default.
-        let ours = init(&mut r);
-        to(r.server_message(
-            &json!({"id": ours["id"], "result": {"capabilities": {}}}).to_string(),
-            &[1],
-        ));
+        // Nor does an error.
+        to(r.server_message(&refused(&ours["id"]), &[1]));
         assert_eq!(r.encoding(), Encoding::Utf16);
+        let ours = sent(init(&mut r, 1, 2));
+        to(r.server_message(&ok(&ours["id"]), &[1]));
+        assert_eq!(r.encoding(), Encoding::Utf8);
     }
 
     #[test]
