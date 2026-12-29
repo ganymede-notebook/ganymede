@@ -34,7 +34,21 @@ on:
   schedule:
     - cron: "7 10 * * *"
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, scripts/release-plan.sh, scripts/last-nightly.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, scripts/cli-debug-files.sh, scripts/sentry-upload.sh, Cargo.toml]
+    paths:
+      - .github/workflows/release.yml
+      - scripts/ensure-main-build.sh
+      - scripts/release-plan.sh
+      - scripts/last-nightly.sh
+      - release.toml
+      - cliff.toml
+      - apps/web/cliff.toml
+      - scripts/release.sh
+      - scripts/release-apps.sh
+      - scripts/prepend-changelog.sh
+      - scripts/cli-debug-files.sh
+      - scripts/sentry-upload.sh
+      - scripts/test-sentry-upload-platform.sh
+      - Cargo.toml
   workflow_dispatch:
 
 permissions:
@@ -259,6 +273,12 @@ jobs:
       # to try it on every target.
       - name: Check the debug files
         run: scripts/cli-debug-files.sh "$TARGET" "target/$TARGET/release"
+      # The upload script's time limit ends processes in a different way on
+      # each system, and a break would only warn at a release. Needs node and
+      # npx, which GitHub's runner images include.
+      - name: Try the upload script
+        if: ${{ github.event_name == 'pull_request' }}
+        run: scripts/test-sentry-upload-platform.sh
       - name: Upload debug files to Sentry
         if: ${{ github.event_name != 'pull_request' }}
         env:

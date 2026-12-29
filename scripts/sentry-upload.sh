@@ -24,8 +24,22 @@ limited='
 use POSIX qw(WNOHANG);
 my $limit = shift;
 my $pid;
+# Git Bash: the group kill reaches only processes MSYS knows, not what a
+# native one (node.exe) started itself. taskkill ends those trees, and goes
+# first, while their parents still run.
+sub end_windows_trees {
+  for my $dir (glob "/proc/[0-9]*") {
+    my ($group, $winpid) = map {
+      my $n = "";
+      if (open my $file, "<", "$dir/$_") { ($n) = (<$file> // "") =~ /(\d+)/; }
+      $n // "";
+    } "pgid", "winpid";
+    system "taskkill //F //T //PID $winpid >/dev/null" if $group eq $pid && $winpid;
+  }
+}
 sub end_group {
   return unless $pid;
+  end_windows_trees() if $^O eq "msys" || $^O eq "cygwin";
   kill "-TERM", $pid;
   for (1 .. 20) {
     waitpid $pid, WNOHANG;

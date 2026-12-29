@@ -100,6 +100,16 @@ check "waits SENTRY_RETRY_DELAY before the retry" test "$(cat "$SLEEPS")" = 7
 FAILS=1 PATH="$work/sleep:$PATH" run env -u SENTRY_RETRY_DELAY "$upload" "These files" debug-files upload a
 check "waits 15 seconds by default" test "$(cat "$SLEEPS")" = 15
 
+# A stub perl that records the time limit it is given, after -e and the code.
+mkdir "$work/perl"
+cat > "$work/perl/perl" <<'STUB'
+#!/usr/bin/env bash
+echo "$3" > "$LIMIT"
+STUB
+chmod +x "$work/perl/perl"
+LIMIT="$work/limit" PATH="$work/perl:$PATH" run "$upload" "These files" debug-files upload a
+check "an attempt has 240 seconds by default" test "$(cat "$work/limit")" = 240
+
 # No process the stub started is still running (a zombie has ended).
 # shellcheck disable=SC2329
 none_left() {
@@ -200,14 +210,23 @@ run "$debug" x86_64-pc-windows-msvc "$windows"
 check "Windows, missing exe fails" failed_naming "no $windows/ganymede.exe"
 
 dsyms="$root/apps/apple/scripts/sentry-dsyms.sh"
-mkdir -p "$work/a.xcarchive/dSYMs/Ganymede.app.dSYM"
+app_dsym="$work/a.xcarchive/dSYMs/Ganymede.app.dSYM"
+mkdir -p "$app_dsym"
 # Run from elsewhere: the script finds sentry-upload.sh by its own path.
 cd "$work"
+SENTRY_AUTH_TOKEN=t LINES_OUT='name: "ganymede-ffi/src/lib.rs"' run "$dsyms" "$work/a.xcarchive"
+want=$(printf '%s\n' --yes @sentry/cli@3.8.2 debug-files upload \
+  --org lockney-technologies --project ganymede-apple "$work/a.xcarchive/dSYMs")
+check "dSYMs: the upload's arguments" test "$(cat "$ARGS")" = "$want"
 SENTRY_AUTH_TOKEN=t LINES_OUT='name: "ganymede-ffi/src/lib.rs"' FAILS=2 run "$dsyms" "$work/a.xcarchive"
 check "dSYMs, Sentry down: exit 0 and a warning" passed 2 1
-rmdir "$work/a.xcarchive/dSYMs/Ganymede.app.dSYM"
+rmdir "$app_dsym"
 SENTRY_AUTH_TOKEN=t run "$dsyms" "$work/a.xcarchive"
-check "dSYMs, an empty dSYMs directory fails" failed_naming "no *.dSYM"
+check "dSYMs, an empty dSYMs directory fails" failed_naming "no $app_dsym"
+mkdir "$work/a.xcarchive/dSYMs/GanymedeWidgets.appex.dSYM"
+SENTRY_AUTH_TOKEN=t run "$dsyms" "$work/a.xcarchive"
+check "dSYMs, only an extension's dSYM fails" failed_naming "no $app_dsym"
+rmdir "$work/a.xcarchive/dSYMs/GanymedeWidgets.appex.dSYM"
 rmdir "$work/a.xcarchive/dSYMs"
 SENTRY_AUTH_TOKEN=t run "$dsyms" "$work/a.xcarchive"
 check "dSYMs, no dSYMs directory fails" failed_naming "no $work/a.xcarchive/dSYMs"
@@ -221,6 +240,12 @@ site
 SENTRY_AUTH_TOKEN=t FAIL_ON=upload run "$maps" "$work/dist"
 # inject, then two tries to upload.
 check "source maps, upload fails: exit 0 and a warning" passed 3 1
+want=$(
+  cli=(--yes @sentry/cli@3.8.2 sourcemaps)
+  printf '%s\n' "${cli[@]}" inject "$work/dist/assets"
+  for _ in 1 2; do printf '%s\n' "${cli[@]}" upload "$work/dist/assets"; done
+)
+check "source maps: the arguments" test "$(cat "$ARGS")" = "$want"
 check "source maps, upload fails: no map left" test ! -e "$work/dist/assets/a.js.map"
 want=$(printf '%s\n' lockney-technologies/ganymede-web{,,})
 check "source maps: the organization and project" test "$(cat "$ENVS")" = "$want"

@@ -11,16 +11,16 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 archive=${1:?usage: sentry-dsyms.sh <xcarchive>}
 dsyms="$archive/dSYMs"
 [ -d "$dsyms" ] || { echo "error: no $dsyms" >&2; exit 1; }
-# A Release archive always has the app's (dwarf-with-dsym).
-compgen -G "$dsyms/*.dSYM" >/dev/null || { echo "error: no *.dSYM in $dsyms" >&2; exit 1; }
+# A Release archive, for the Mac or iOS, has the app's (dwarf-with-dsym).
+app_dsym="$dsyms/Ganymede.app.dSYM"
+[ -d "$app_dsym" ] || { echo "error: no $app_dsym" >&2; exit 1; }
 
 # Warn, not fail: a release without Rust lines still ships. grep -c, not
 # -q: it reads to the end, so dwarfdump gets no SIGPIPE under pipefail.
 # In DWARF 4, which rustc writes for Apple, dwarfdump prints a file's
 # directory and its name on lines of their own; in DWARF 5 the name can hold
 # the whole path. This takes either (test-sentry-dsyms.sh).
-app_dsym="$dsyms/Ganymede.app.dSYM"
-if [ -d "$app_dsym" ] && ! dwarfdump --debug-line "$app_dsym" 2>/dev/null |
+if ! dwarfdump --debug-line "$app_dsym" 2>/dev/null |
   grep -cE '(include_directories\[ *[0-9]+\] =|name:) "([^"]*/)?ganymede-ffi/src["/]' >/dev/null; then
   echo "::warning::$app_dsym has no line tables for ganymede-ffi; Rust frames will show without files and lines"
 fi

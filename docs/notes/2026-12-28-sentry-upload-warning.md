@@ -21,3 +21,8 @@ targets before a release.
 Each attempt has a limit of 240 seconds, so a Sentry that accepts the
 connection and never answers can't use up a job's time. The CLI's upload
 waits for processing with `--wait-for 120`, which ends inside that limit.
+
+`scripts/test-sentry-upload-platform.sh` tries the upload script with the
+real CLI and with a hung `node` child, on all five targets in pull requests,
+because a break there would only warn at a release. In Git Bash the script
+also ends native process trees with `taskkill`.
