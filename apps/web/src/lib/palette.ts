@@ -39,6 +39,8 @@ export type PaletteEntry = {
 export type PaletteContext = {
   /** The open notebook's path, if any. */
   path?: string;
+  /** A text file open in the editor (#1488): Save, Download and Close are its. */
+  file?: { readOnly: boolean };
   /** The folder new notebooks go in ('' for the root). */
   folder: string;
   /** The kernels a notebook can switch to. */
@@ -195,10 +197,12 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
     ),
     ...(context.consoles?.length ? [fixed('clear-recent-consoles')] : []),
     ...(context.recents.length ? [fixed('clear-recents')] : []),
-    fixed('close-notebook', { disabled: !open }),
+    fixed('close-notebook', context.file ? { label: 'Close File' } : { disabled: !open }),
     // The page's own sidebar; the apps' Find tab is ui#1193 (#1168).
     ...(context.native ? [] : [fixed('search-files', { disabled: !context.connected })]),
-    app('save', 'Save', 'File', { disabled: !open || readOnly }),
+    app('save', 'Save', 'File', {
+      disabled: context.file ? context.file.readOnly : !open || readOnly,
+    }),
     // The page's own view; the apps open the reference in a tab (#1178).
     ...(context.native ? [] : [fixed('show-reference')]),
     fixed('rename', {
@@ -206,7 +210,10 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
       initial: context.path ? nameOf(context.path) : undefined,
       disabled: !open || readOnly,
     }),
-    fixed('download', { disabled: !open }),
+    fixed('download', {
+      disabled: !open && !context.file,
+      ...(context.file ? { label: 'Download File' } : {}),
+    }),
     fixed('publish', { disabled: !open || !context.publish }),
     ...EXPORT_FORMATS.map(f => fixed('export', { disabled: !open || !context.publish }, f)),
     fixed('trust', { disabled: !open || context.trusted }),

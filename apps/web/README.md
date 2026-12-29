@@ -112,6 +112,18 @@ features such as the clipboard; [docs/device.md](docs/device.md) lists them.
 
 ## Using it
 
+### Text files
+
+A file in the sidebar that isn't a notebook or a data file opens in an
+editor in the notebook's place, and **Open as Text** on a data file opens it
+there too. It saves to the server, the connected machine or this browser's
+storage, and asks before unsaved edits or a change on disk would be lost.
+See [Text files](docs/apps-mac.md#text-files).
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ### First open in the browser
 
 With no saved connection, no token in the URL and no login on the page's own

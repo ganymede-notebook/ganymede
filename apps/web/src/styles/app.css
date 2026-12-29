@@ -816,6 +816,16 @@ button {
   opacity: 0.6;
 }
 
+/* Over a text file there is nothing to run (#1488): no accent fill. */
+.run-group.off {
+  background: var(--control-bg);
+}
+
+.run-group.off button {
+  color: var(--text-2);
+  opacity: 0.5;
+}
+
 .run-button:focus-visible,
 .run-menu-button:focus-visible,
 .status-line:focus-visible,
@@ -6447,4 +6457,124 @@ button {
   align-items: center;
   gap: 6px;
   min-height: 32px;
+}
+
+/* ---------- Text files (#1488, src/components/TextPane.tsx) ---------- */
+
+.text-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: var(--toolbar-h);
+  overflow: hidden;
+}
+
+.text-pane .data-bar {
+  padding: 10px 16px;
+}
+
+.text-state {
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.text-pane .data-loading {
+  padding: 0 16px;
+}
+
+/* A conflict or a problem, above the text and not over it. */
+.text-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 16px 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--orange);
+  border-radius: 10px;
+}
+
+.text-notice > span {
+  flex: 1;
+  min-width: 14em;
+}
+
+.file-editor {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--separator, rgba(128, 128, 128, 0.35));
+  /* The code font setting (#354), as cells use it: JupyterLab's editor theme
+   * takes its font from these, over any set on a box around it. */
+  --jp-code-font-family: var(--code-font, var(--font-mono));
+  --jp-code-font-size: var(--code-font-size, 12.5px);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* 16px or more, as cells: iOS zooms the page on a smaller one. */
+@media (hover: none), (pointer: coarse) {
+  .file-editor {
+    --jp-code-font-size: max(16px, var(--code-font-size, 16px));
+  }
+}
+
+.file-editor .cm-editor {
+  height: 100%;
+  background: transparent;
+}
+
+/* The cursor and the line it is on show the focus; a ring round the whole
+ * pane says nothing more. */
+.file-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.file-editor .cm-scroller {
+  font-family: inherit;
+  font-feature-settings: var(--code-font-features, normal);
+  line-height: 1.55;
+  overscroll-behavior: contain;
+}
+
+.file-editor .cm-content {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.file-editor .cm-gutters,
+.file-editor .cm-gutter {
+  background: var(--window-bg);
+  border-color: transparent;
+}
+
+/* The theme's own is pale in the dark too, under a pale number. */
+.file-editor .cm-activeLineGutter {
+  background: var(--control-bg);
+  color: var(--text);
+}
+
+/* Find and replace, in the app's colors. */
+.file-editor .cm-panels {
+  background: var(--window-bg);
+  color: var(--text);
+  border-bottom: 1px solid var(--separator);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.file-editor .cm-textfield,
+.file-editor .cm-button {
+  background: var(--control-bg);
+  color: var(--text);
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  font-size: inherit;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .file-editor .cm-textfield {
+    font-size: 16px;
+  }
 }

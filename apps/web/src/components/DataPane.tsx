@@ -27,8 +27,10 @@ import { RenderedTable, TABLE_MIME, type TableResource } from '../lib/table-outp
 type Props = {
   backend: Backend;
   path: string;
-  /** Opens the file in the text editor; without it (a browser has none) no Open as Text. */
+  /** Opens the file in the text editor: the app's, or the page's (#1488). */
   onOpenAsText?(): void;
+  /** Whether that editor takes a file of any size, as the apps' does; the page's doesn't. */
+  opensLargeText?: boolean;
   /** Opens the notebook "New Notebook from File" wrote. */
   onOpenNotebook(path: string): void;
 };
@@ -107,7 +109,7 @@ function modelOf(mime: string, data: unknown): IRenderMime.IMimeModel {
  * a table you sort, page and filter, JSON as a tree, Parquet through
  * DuckDB. Read-only.
  */
-export function DataPane({ backend, path, onOpenAsText, onOpenNotebook }: Props) {
+export function DataPane({ backend, path, onOpenAsText, opensLargeText, onOpenNotebook }: Props) {
   const kind = dataKind(path)!;
   const name = path.split('/').pop() ?? path;
   const [loaded, setLoaded] = useState<Loaded>();
@@ -248,7 +250,7 @@ export function DataPane({ backend, path, onOpenAsText, onOpenNotebook }: Props)
         <p className="data-error" role="alert">
           {error}
           {big &&
-            (kind === 'json' && onOpenAsText
+            (kind === 'json' && onOpenAsText && opensLargeText
               ? ' Open as Text shows it, and New Notebook from File queries it.'
               : ' New Notebook from File queries it with DuckDB.')}
         </p>

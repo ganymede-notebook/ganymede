@@ -48,6 +48,9 @@ describe('recents', () => {
     addRecent(KEY, 'a.csv');
     addRecent(KEY, 'dir/b.JSON');
     addRecent(KEY, 'c.parquet');
+    // Nor text files (#1488).
+    addRecent(KEY, 'notes.txt');
+    addRecent(KEY, 'main.py');
     expect(loadRecents(KEY)).toEqual([]);
     addRecent(KEY, 'a.ipynb');
     expect(loadRecents(KEY)).toEqual(['a.ipynb']);

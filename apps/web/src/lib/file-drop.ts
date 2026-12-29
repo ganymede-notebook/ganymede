@@ -141,8 +141,9 @@ export type FileDrop = {
 
 /**
  * Make an element take notebooks dropped from outside the page. Files that
- * aren't notebooks are left to what is under the pointer (an editor pastes
- * a text file), and otherwise kept from replacing the page.
+ * aren't notebooks are left to what is under the pointer (a cell's editor
+ * pastes a text file), unless it says `data-refuses-files`, and otherwise
+ * kept from replacing the page.
  */
 export function useFileDrop({
   contents,
@@ -199,7 +200,9 @@ export function useFileDrop({
         if (!carriesFiles(e.dataTransfer)) return;
         reset();
         const files = Array.from(e.dataTransfer.files);
-        if (!files.some(isNotebookFile)) return;
+        // A text file's editor takes none (#1488): all are the app's, to say so.
+        const refused = e.target instanceof Element && !!e.target.closest('[data-refuses-files]');
+        if (!refused && !files.some(isNotebookFile)) return;
         e.preventDefault();
         e.stopPropagation();
         void drop(files);

@@ -8,11 +8,16 @@ export type UnsavedChoiceProps = {
   onKeepEditing(): void;
   onDownloadCopy?(): void;
   onSwitchAnyway?(): void;
+  /** Ask before saving: Save, Don't Save or Cancel, for a text file (#1488). */
+  onSave?(): void;
+  /** Save was chosen and is under way. */
+  saving?: boolean;
 };
 
 /**
- * The three-way choice shown when a notebook can't be saved before closing it:
- * keep editing, download a copy, or switch without saving (#792, #808).
+ * The choice shown before closing something with unsaved edits. When it
+ * couldn't be saved: keep editing, download a copy, or switch without saving
+ * (#792, #808). With `onSave`, before any save: Save, Don't Save or Cancel.
  */
 export function UnsavedChoice({
   name,
@@ -21,7 +26,33 @@ export function UnsavedChoice({
   onKeepEditing,
   onDownloadCopy,
   onSwitchAnyway,
+  onSave,
+  saving = false,
 }: UnsavedChoiceProps) {
+  if (onSave) {
+    return (
+      <div className="sheet-unsaved" role="alert">
+        <p>Save the changes to “{name}”? If you don’t, they are lost.</p>
+        <div className="sheet-buttons">
+          <button type="button" className="push-button" disabled={saving} onClick={onSwitchAnyway}>
+            Don’t Save
+          </button>
+          <button type="button" className="push-button" onClick={onKeepEditing}>
+            Cancel
+          </button>
+          <button
+            ref={keepRef}
+            type="button"
+            className="push-button primary"
+            disabled={saving}
+            onClick={onSave}
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="sheet-unsaved" role="alert">
       <p className="sheet-error">
@@ -43,25 +74,15 @@ export function UnsavedChoice({
   );
 }
 
-type SheetProps = {
-  name: string;
-  why?: string;
-  onKeepEditing(): void;
-  onDownloadCopy(): void;
-  onSwitchAnyway(): void;
-};
+type SheetProps = Omit<UnsavedChoiceProps, 'keepRef'>;
 
 /**
- * Modal prompt shown when a notebook's save fails or times out before closing
- * it in the page (#808).
+ * Modal prompt shown before closing something in the page with unsaved edits:
+ * a notebook whose save failed or timed out (#808), or a text file, which is
+ * saved only when the person says (#1488).
  */
-export function UnsavedSheet({
-  name,
-  why,
-  onKeepEditing,
-  onDownloadCopy,
-  onSwitchAnyway,
-}: SheetProps) {
+export function UnsavedSheet(props: SheetProps) {
+  const { onKeepEditing } = props;
   const headingId = useId();
   const sheet = useRef<HTMLDivElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
@@ -93,14 +114,7 @@ export function UnsavedSheet({
         aria-labelledby={headingId}
       >
         <h2 id={headingId}>Unsaved edits</h2>
-        <UnsavedChoice
-          name={name}
-          why={why}
-          keepRef={keepButton}
-          onKeepEditing={onKeepEditing}
-          onDownloadCopy={onDownloadCopy}
-          onSwitchAnyway={onSwitchAnyway}
-        />
+        <UnsavedChoice {...props} keepRef={keepButton} />
       </div>
     </div>
   );

@@ -23,6 +23,8 @@ import { EXPORT_FORMATS, EXPORT_LABELS, type ExportFormat } from '../lib/export'
 
 type Props = {
   controller?: NotebookController;
+  /** The text file in the notebook's place (#1488): named, with nothing to run or share. */
+  file?: string;
   sidebarOpen: boolean;
   onToggleSidebar(): void;
   /** A button or menu item was used: what it does is to the notebook shown (#1178). */
@@ -81,6 +83,7 @@ type MenuName = 'status' | 'run' | 'share' | 'more';
  */
 export function Toolbar({
   controller: c,
+  file,
   sidebarOpen,
   onToggleSidebar,
   onAct,
@@ -366,7 +369,7 @@ export function Toolbar({
             <NotebookTitle
               // A fresh field for each notebook.
               key={c?.path}
-              name={c ? c.name.replace(/\.ipynb$/, '') : 'Ganymede'}
+              name={c ? c.name.replace(/\.ipynb$/, '') : (file ?? 'Ganymede')}
               onRename={readOnly ? undefined : c?.rename}
             />
             {c && onToggleJournal && (c.isJournal || c.journal) && (!narrow || c.journal) && (
@@ -447,7 +450,7 @@ export function Toolbar({
             <LockIcon />
           </button>
         )}
-        <div className="run-group" role="group" aria-label="Run">
+        <div className={`run-group${file ? ' off' : ''}`} role="group" aria-label="Run">
           <button
             className="run-button"
             title="Run Cell (⇧↩)"
@@ -462,6 +465,7 @@ export function Toolbar({
             className="run-menu-button"
             title="More run actions"
             aria-label="More run actions"
+            disabled={!!file}
             {...popup('run')}
           >
             <ChevronDownIcon />
@@ -481,6 +485,7 @@ export function Toolbar({
           className="tb-button tb-labeled"
           title="Share"
           aria-label="Share"
+          disabled={!!file}
           {...popup('share')}
         >
           <PublishIcon />

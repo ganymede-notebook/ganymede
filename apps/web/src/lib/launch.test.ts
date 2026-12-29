@@ -6,6 +6,8 @@ import {
   titleFor,
   withDir,
   withOpen,
+  withView,
+  isNotebookPath,
   launchMove,
   unheardMoves,
 } from './launch';
@@ -200,5 +202,20 @@ describe('unheardMoves (#1232)', () => {
     ['an object', { moves: [] }],
   ])('is empty for %s', (_, value) => {
     expect(unheardMoves(value)).toEqual([]);
+  });
+});
+
+describe('a data file as text (#1488)', () => {
+  it('is `view=text` in the URL, with `open` only', () => {
+    expect(readLaunch('?open=a.csv&view=text')).toEqual({ open: 'a.csv', dir: '', asText: true });
+    expect(readLaunch('?view=text')).toEqual({ dir: '' });
+    expect(readLaunch(withView('?open=a.csv', true)).asText).toBe(true);
+    expect(withView('?open=a.csv&view=text', false)).toBe('?open=a.csv');
+  });
+
+  it('knows a notebook by its extension', () => {
+    expect(isNotebookPath('a/b.ipynb')).toBe(true);
+    expect(isNotebookPath('B.IPYNB')).toBe(true);
+    expect(isNotebookPath('a.ipynb.txt')).toBe(false);
   });
 });

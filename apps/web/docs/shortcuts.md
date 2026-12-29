@@ -59,6 +59,13 @@ notebook, Shut Down Other Kernels without other kernels running, Stop Agent
 unless the built-in agent is on, set up with a key and running, New Agent
 Conversation unless it is on and set up with a key, and so on, as the menus do where they have the item. Close Notebook saves first, and asks when it can't.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Over a text file open in the browser the entry is Close File. It doesn't save
+by itself: with unsaved edits it asks.
+
 In a browser the palette also has Show API Reference, which opens the
 offline API reference over the notebook (see the README's sidebar notes);
 the apps open it from their Reference tab and Help menu.
@@ -132,6 +139,18 @@ hardware keyboard's ⌘ works there too.
 
 On a touch screen, code in cells is 16 pixels, larger than elsewhere, so
 that iOS doesn't zoom in when you start editing a cell.
+
+## In a text file
+
+A text file open in the page has the Save and Find keys above, as you have
+them set, with the editor's own for the rest: `⌘Z` / `Ctrl+Z` undoes,
+`⌘D` / `Ctrl+D` adds the next match of the selection as another cursor, and
+`⌘`-click / `Ctrl`-click adds a cursor. `Tab` indents. To move the focus out
+of the editor with the keyboard, press `Esc`, then `Tab`.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 ## Changing a shortcut
 

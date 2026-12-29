@@ -3699,10 +3699,9 @@ describe('App', () => {
       }),
     );
     const remote = render(<App />);
-    // Not opened, though its file menu still works.
-    const notes = (await screen.findByText('notes.md')).closest('button')!;
-    expect(notes).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.click(notes);
+    // It opens in the page's editor instead (#1488).
+    await userEvent.click(await screen.findByText('notes.md'));
+    await waitFor(() => expect(document.querySelector('.text-pane')).not.toBeNull());
     expect(opened).toEqual([{ path: 'notes.md' }]);
     // Nor do the app's renames and deletes move its Recents (#240).
     const gone = JSON.stringify({ from: 'notes.md', to: null });
@@ -3748,14 +3747,10 @@ describe('App', () => {
     };
     mocks.connect.mockResolvedValue(fakeBackend(fakeServices(tree).services));
     render(<App />);
-    // A browser has no text editor: the other file stays disabled, the CSV opens.
-    expect((await screen.findByText('notes.md')).closest('button')).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
-    await userEvent.click(screen.getByText('moons.csv'));
+    // The CSV opens as data; Open as Text is the page's editor (#1488).
+    await userEvent.click(await screen.findByText('moons.csv'));
     expect(await screen.findByTestId('data-pane')).toHaveAttribute('data-path', 'moons.csv');
-    expect(screen.queryByRole('button', { name: 'Open as Text' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open as Text' })).toBeVisible();
     expect(document.title).toBe('moons.csv');
   });
 

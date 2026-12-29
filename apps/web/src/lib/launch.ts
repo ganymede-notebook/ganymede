@@ -9,7 +9,14 @@
  * in the recent consoles (#735): the tab's own id, so a restored tab comes
  * back as the same console.
  */
-export type Launch = { open?: string; dir: string; console?: 'duckdb'; session?: string };
+export type Launch = {
+  open?: string;
+  dir: string;
+  console?: 'duckdb';
+  session?: string;
+  /** `view=text`: a data file in the text editor, not its data view (#1488). */
+  asText?: true;
+};
 
 declare global {
   interface Window {
@@ -55,6 +62,7 @@ export function readLaunch(search: string): Launch {
   const duck = params.get('console') === 'duckdb' && !file;
   return {
     ...(file ? { open: file } : {}),
+    ...(file && params.get('view') === 'text' ? { asText: true as const } : {}),
     // A console has no notebook, so `open` doesn't mix with it.
     ...(duck ? { console: 'duckdb' as const } : {}),
     // Lower case, as the page writes ids; the Mac app's UUIDs are upper case.
@@ -82,6 +90,13 @@ function withParam(search: string, name: string, value?: string): string {
 
 /** `search` with `open` set to `path`, or removed when there is none. */
 export const withOpen = (search: string, path?: string) => withParam(search, 'open', path);
+
+/** `search` with `view=text`, for a data file shown as text, or without it. */
+export const withView = (search: string, asText: boolean) =>
+  withParam(search, 'view', asText ? 'text' : undefined);
+
+/** Whether the file at `path` opens as a notebook; any other opens as data or text. */
+export const isNotebookPath = (path: string) => /\.ipynb$/i.test(path);
 
 /**
  * `search` with `dir` set to `folder`, left out when `readLaunch` would

@@ -7,8 +7,8 @@
  */
 import type { Contents, Session } from '@jupyterlab/services';
 import type { NotebookController } from '../components/NotebookPane';
-import { dataKind } from './data-files';
-import { parentOf } from './launch';
+import { isNotebookPath, parentOf } from './launch';
+import type { TextDocument } from './text-document';
 import { moveSessions, renameFile, renamedPath } from './rename';
 
 export type FileItem = Pick<Contents.IModel, 'path' | 'name' | 'type'>;
@@ -41,6 +41,8 @@ type Options = {
   openPath?: string;
   /** The open notebook's, when it is `openPath`'s. */
   controller?: NotebookController;
+  /** The open text file's (#1488), when `openPath` shows in the editor. */
+  document?: TextDocument;
   /** App's setter; given an updater, so a move or delete that ends after
    * another notebook was opened leaves that one open. */
   setOpenPath(update: (open: string | undefined) => string | undefined): void;
@@ -53,22 +55,25 @@ export function fileActions({
   sessions,
   openPath,
   controller,
+  document,
   setOpenPath,
   onMoved,
 }: Options): FileActions {
   const open = controller?.path === openPath ? controller : undefined;
+  const text = document && document.path === openPath ? document : undefined;
   /**
    * The open notebook's controller when `item` is or holds it. Without one
    * (it is still opening), a move couldn't take its kernel along or stop it
    * saving to the old path, and a delete couldn't stop it writing the file
    * back, so neither goes ahead.
    */
-  // An open data file (#671) has no controller and no kernel: nothing
-  // holds it, so a move or delete goes straight to the contents API and
-  // the page follows (a rename) or closes it (a delete).
-  const dataOpen = !!dataKind(openPath);
+  // An open data file (#671) or text file (#1488) has no controller and no
+  // kernel: a move or delete goes straight to the contents API (through the
+  // editor's document, when one is open) and the page follows (a rename) or
+  // closes it (a delete).
+  const fileOpen = !!openPath && !isNotebookPath(openPath);
   const holder = (item: FileItem) => {
-    if (!within(openPath, item.path) || dataOpen) return undefined;
+    if (!within(openPath, item.path) || fileOpen) return undefined;
     if (!open) throw new Error('The open notebook is still loading; try again.');
     return open;
   };
@@ -88,13 +93,25 @@ export function fileActions({
       if (holdsOpen && open!.dirty && !(await open!.save())) {
         throw new Error('The open notebook couldn’t be saved first.');
       }
-      const move = () => renameFile(contents, item.path, next);
+      const moveFile = () => renameFile(contents, item.path, next);
+      // An open text file keeps its edits, unsaved as they were; its saves
+      // wait for the move. A new name that makes it a notebook saves first,
+      // as the editor closes.
+      const editing = text && within(openPath, item.path) ? text : undefined;
+      let move: () => Promise<unknown> = moveFile;
+      if (editing) {
+        const to = next + openPath!.slice(item.path.length);
+        if (isNotebookPath(to) && editing.dirty && !(await editing.save())) {
+          throw new Error('The open file couldn’t be saved first.');
+        }
+        move = () => editing.move(to, moveFile);
+      }
       // The kernels of the notebooks that aren't open go along too, so
       // Running doesn't point at a missing file (#224).
       const others = () => sessions && moveSessions(sessions, item.path, next, openPath);
       if (!holdsOpen) {
         await move();
-        if (dataOpen && within(openPath, item.path)) {
+        if (fileOpen && within(openPath, item.path)) {
           const from = openPath;
           const moved = next + from!.slice(item.path.length);
           setOpenPath(p => (p === from ? moved : p));
@@ -116,9 +133,12 @@ export function fileActions({
     },
 
     async duplicate(item) {
-      // The copy has the open notebook's unsaved edits too.
+      // The copy has the open notebook's unsaved edits too, or the text file's.
       if (item.path === openPath && open?.dirty && !(await open.save())) {
         throw new Error('The open notebook couldn’t be saved first.');
+      }
+      if (item.path === openPath && text?.dirty && !(await text.save())) {
+        throw new Error('The open file couldn’t be saved first.');
       }
       await contents.copy(item.path, parentOf(item.path));
     },
@@ -128,14 +148,14 @@ export function fileActions({
       const holdsOpen = !!held;
       // No saving while it is deleted: that would put the file back. If the
       // delete fails, the notebook stays open with its edits.
-      const undo = held?.discard();
+      const undo = held?.discard() ?? (within(openPath, item.path) ? text?.discard() : undefined);
       try {
         await contents.delete(item.path);
       } catch (e) {
         undo?.();
         throw e;
       }
-      if (holdsOpen || (dataOpen && within(openPath, item.path))) {
+      if (holdsOpen || (fileOpen && within(openPath, item.path))) {
         setOpenPath(p => (within(p, item.path) ? undefined : p));
       }
       onMoved?.(item.path, null);

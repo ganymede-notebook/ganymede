@@ -523,6 +523,30 @@ system setting (`theme.ts`), and `src/styles/jupyter.css` overrides some of
 them so the notebook matches the shell. Restyling through those variables
 works; changing Lumino's layout does not, so the notebook scrolls itself.
 
+A text file takes the notebook's place in three pieces, so that the apps'
+own windows can use the first one later:
+
+- [`src/lib/file-editor.ts`](../src/lib/file-editor.ts): a CodeMirror editor
+  with no React and no backend. It takes text and gives text back, keeping
+  line endings, a missing last newline and a byte order mark.
+- [`src/lib/text-document.ts`](../src/lib/text-document.ts): the file over the
+  contents API: load, save with a check of the modification time, conflicts,
+  and a poll while the page shows. It is the browser's counterpart of the
+  apps' `EditorDocument.swift`.
+- [`src/components/TextPane.tsx`](../src/components/TextPane.tsx): puts the two
+  together under a header. `App.tsx` treats the open document as it treats a
+  notebook when saving, renaming and deleting. Leaving differs: a notebook is
+  saved first, a text file with unsaved edits is asked about first.
+
+The pane and the editor load on demand. The apps have their own editor
+windows: on the app's own server, or its mount of a connected machine, the
+sidebar and Open as Text go to those instead. On a server connected by
+address, and on the in-browser backend, the page's editor opens.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 In the web UI, `useServerUpdate` (`src/lib/update-notice.ts`) checks
 `GET /api/update` on non-machine Ganymede server connections and renders
 `UpdateNotice` (`src/components/UpdateNotice.tsx`) at the foot of the content
@@ -893,11 +917,10 @@ remote (`HostKeyStore`). On iPad, terminals open in a bottom panel under the
 notebook (`IPadPanel.swift`, using the same `PanelController`); SwiftTerm's
 key row gives Esc, Ctrl, Tab and arrows on the software keyboard.
 
-`Editor/` is the text editor (#122). In the apps the page registers no
-editor of its own: its sidebar enables files that aren't notebooks when
-the app has an `openFile` message handler and the page uses the app's own
-server or its mount of a connected machine (#855), and posts the file's
-path there. The app opens an `EditorWindow`: a tab on the Mac and iPad (on
+`Editor/` is the text editor (#122). When the app has an `openFile` message
+handler and the page uses the app's own server or its mount of a connected
+machine (#855), the sidebar posts the path of a file that isn't a notebook
+or a data file there. The app opens an `EditorWindow`: a tab on the Mac and iPad (on
 the Mac, a window of its own when no workspace window is open), a
 full-screen cover on iPhone. `EditorDocument` reads and saves the file with
 `TextFileClient`, through `/api/contents` with `format=text`, and polls
