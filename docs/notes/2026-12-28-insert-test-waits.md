@@ -6,8 +6,8 @@ failed run on `main` the app logged `insert 1: taken` 14 ms after `received`,
 but the wait gave up and the next line of the test ran 67 seconds later. In a
 pull request's run `couldn't insert` was logged 5.2 seconds after `handed
 over`, and the test ended 39 seconds after it began. The whole test process
-stood still: in the same minute, tests that wait for nothing took 27 and 64
-seconds. The hosted simulator stalls in the first tests after it starts.
+stood still: in the run on `main`, tests that wait for nothing took 27 seconds
+just before it and 64 seconds just after. The hosted simulator stalls in the first tests after it starts.
 
 This test, and `testConfiguredInsertRunsInsertSnippetOnTheTargetsPage`, which
 waits the same way, now wait by turns of the main actor instead of by seconds:
