@@ -299,7 +299,7 @@ languages = ["css", "scss"]
   `setup.py` or `setup.cfg` (Python), a `tsconfig.json`, `jsconfig.json` or
   `package.json` (TypeScript and JavaScript), a `Cargo.toml` (Rust) or a
   `go.mod` (Go). The nearest wins, so in a repository of several packages the
-  project is the package. `/` and a drive's root are never named, a file of
+  project is the package. `/` and a drive's root are never named, and a file of
   another language has no project. A notebook's is found the same way, by
   its kernel's language. A project file made while the file is open counts
   once it is opened again or renamed. A connected machine running an older
