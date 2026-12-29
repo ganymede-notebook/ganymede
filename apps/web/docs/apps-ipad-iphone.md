@@ -356,9 +356,9 @@ Terminals and text files cover the screen.
   used TypeScript notebook tab in that scene and switches to it, waking the
   tab if the iPad has put it to sleep; the cell lands once its notebook has
   opened. If the notebook can't take the cell (a woken notebook opens in
-  its journal view or read-only, or its connection doesn't come back within
-  ten seconds), the reference stays in front and the button reads "Couldn't
-  insert". Insert
+  its journal view or read-only, its connection doesn't come back within
+  ten seconds, or the notebook doesn't answer), the reference stays in front
+  and the button reads "Couldn't insert". Insert
   is disabled when there is no such tab (the line beside the button says to
   open a TypeScript notebook). On the iPhone, Insert goes to the notebook the
   list last opened, when it is a TypeScript notebook, and then shows that

@@ -684,7 +684,8 @@ own process and shows this web app in a `WKWebView`:
   The page posts its `PageState` (open path, unsaved edits, kernel and its
   status, cell type, the kernels to pick from, the backend) to the `state`
   message handler whenever it changes, and the app runs commands with
-  `window.ganymede.command(id, arg)`: the page's own (`PAGE_COMMANDS` in
+  `window.ganymede.command(id, arg, before)` (`before` is when the app stops
+  waiting, after which `insert-snippet` inserts nothing): the page's own (`PAGE_COMMANDS` in
   `src/lib/native.ts`: open, new-notebook, run, interrupt, cell-type, …)
   or any notebook command by its id in the shortcuts table. In the app,
   `PageModel` (`PageModel.swift`, one per tab on the Mac) holds the state

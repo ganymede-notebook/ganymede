@@ -573,6 +573,7 @@ function runFailed(
 /** How long after a room's last save in a burst to read which cells the server trusts. */
 const TRUST_CHECK_DELAY_MS = 2_000;
 /** How long `untilEditable` waits for a room to be live (#1211). */
+// The apps' `PageModel.answerLimit` (PageModel.swift) must stay longer.
 export const EDITABLE_WAIT_MS = 10_000;
 
 /**
