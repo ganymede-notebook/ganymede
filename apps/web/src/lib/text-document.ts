@@ -76,9 +76,10 @@ function textOf(model: Contents.IModel): string {
   }
 }
 
-class Timeout extends Error {}
+export class Timeout extends Error {}
 
-function within<T>(promise: Promise<T>, what: string): Promise<T> {
+/** `promise`, or a `Timeout` that says what the server didn't answer. */
+export function within<T>(promise: Promise<T>, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -87,6 +88,38 @@ function within<T>(promise: Promise<T>, what: string): Promise<T> {
     );
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** The file without its content; undefined when it is gone. */
+export async function statFile(
+  { contents }: Backend['services'],
+  path: string,
+): Promise<Contents.IModel | undefined> {
+  try {
+    return await within(contents.get(path, { content: false }), 'the save');
+  } catch (e) {
+    if (status(e) !== 404) throw e;
+    return undefined;
+  }
+}
+
+/**
+ * Writes a text file as the editor saves one. With `lastModified`, Ganymede
+ * refuses (409) to save over a newer file; jupyter_server and the in-browser
+ * backend ignore it, so look first (`statFile`).
+ */
+export function saveTextFile(
+  { contents }: Backend['services'],
+  path: string,
+  content: string,
+  lastModified?: string,
+): Promise<Contents.IModel> {
+  return contents.save(path, {
+    type: 'file',
+    format: 'text',
+    content,
+    ...(lastModified ? { last_modified: lastModified } : {}),
+  });
 }
 
 export class TextDocument {
@@ -329,7 +362,7 @@ export class TextDocument {
       this.set({ problem: 'The file could not be saved: it is read-only.' });
       return false;
     }
-    const { contents } = this.backend.services;
+    const { services } = this.backend;
     const path = this.path;
     const edits = this.edits;
     const content = this.text();
@@ -339,14 +372,7 @@ export class TextDocument {
       // A deleted file is written again only while it is still gone.
       const gone = !checking && this.state.conflict === 'deleted';
       if (checking || gone) {
-        // jupyter_server and the in-browser backend ignore `last_modified` on
-        // a save, so look first.
-        let current: Contents.IModel | undefined;
-        try {
-          current = await within(contents.get(path, { content: false }), 'the save');
-        } catch (e) {
-          if (status(e) !== 404) throw e;
-        }
+        const current = await statFile(services, path);
         if (!current && checking) {
           this.set({ conflict: 'deleted', problem: undefined });
           return false;
@@ -358,13 +384,12 @@ export class TextDocument {
         // Deleted or closed while it looked: writing would bring it back.
         if (this.discarded) return true;
       }
-      const request = contents.save(path, {
-        type: 'file',
-        format: 'text',
+      const request = saveTextFile(
+        services,
+        path,
         content,
-        // Ganymede refuses (409) a save over a newer file.
-        ...(checking && this.lastModified ? { last_modified: this.lastModified } : {}),
-      });
+        checking ? this.lastModified : undefined,
+      );
       const done = (saved: Contents.IModel) => {
         this.lastModified = saved.last_modified;
         this.changes++;

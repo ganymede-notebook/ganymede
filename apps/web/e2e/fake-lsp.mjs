@@ -3,8 +3,8 @@
 // hover, signature help, definition and rename by looking the name up in the
 // text (#1476), and completion of two names of its own (#1486). For text
 // files (#1513) it formats by trimming line ends, sends `lspother` and
-// `lspfar` to lsp-other.tsx, renames `lspshared` there as well, and
-// finds references in the document and in that file beside it (#1541). Run with `second`, it
+// `lspfar` to lsp-other.tsx, renames `lspshared` there as well (in that
+// file as it first read it), and finds references in the document and in that file beside it (#1541). Run with `second`, it
 // only marks `lspbad` and completes `lspsecond`. The first also takes
 // workspace folders (#1538): a folder whose pyproject.toml says
 // `forbid = "<word>"` makes that word an error in the files under it. Given a
@@ -122,6 +122,17 @@ function trimmed(text, range) {
   });
 }
 
+/**
+ * The files a rename has read, as it first found them: a server that hasn't
+ * heard of a later change.
+ */
+const seen = new Map();
+
+function firstRead(uri) {
+  if (!seen.has(uri)) seen.set(uri, readFileSync(new URL(uri), 'utf8').replace(/^\uFEFF/, ''));
+  return seen.get(uri);
+}
+
 const sibling = (uri, name) => uri.slice(0, uri.lastIndexOf('/') + 1) + name;
 
 function language(method, uri, params) {
@@ -182,9 +193,11 @@ function language(method, uri, params) {
     return found ? { uri, range: range(found.line, 4, at.word.length) } : null;
   }
   if (method === 'textDocument/rename') {
-    const edits = places(text, at.word).map(r => ({ range: r, newText: params.newName }));
-    const other = at.word === 'lspshared' ? { [sibling(uri, 'lsp-other.tsx')]: edits } : {};
-    return { changes: { [uri]: edits, ...other } };
+    const edits = source =>
+      places(source, at.word).map(r => ({ range: r, newText: params.newName }));
+    const beside = sibling(uri, 'lsp-other.tsx');
+    const other = at.word === 'lspshared' ? { [beside]: edits(firstRead(beside)) } : {};
+    return { changes: { [uri]: edits(text), ...other } };
   }
   return null;
 }

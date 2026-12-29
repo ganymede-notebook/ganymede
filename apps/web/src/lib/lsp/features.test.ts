@@ -23,7 +23,7 @@ const { EditorView } = await import('@codemirror/view');
 const { createAgentLanguageService } = await import('../agent-language');
 const { resetTypeErrorsForTests, setTypeErrorsEnabled } = await import('../type-errors');
 const { attachCellProblems } = await import('./cell-problems');
-const { createServerBackend, hoverContents, toReferences, toSignatureHelp } =
+const { createServerBackend, hoverContents, toReferences, toRenameEdits, toSignatureHelp } =
   await import('./features');
 const { NotebookDocument } = await import('./notebook-document');
 
@@ -1228,5 +1228,86 @@ describe('references (#1541)', () => {
     // One that didn't answer may have had places.
     expect(await backend({ reply: result(null) }, {}).ask()).toBe('unanswered');
     expect(await backend({ reply: failed('broke') }).ask()).toEqual({ error: 'broke' });
+  });
+});
+
+describe('a text file’s rename in other files (#1542)', () => {
+  const URI = 'file:///r/a.py';
+  const OTHER = 'file:///r/b%20b.py';
+  const shown = {
+    uri: URI,
+    document: new NotebookDocument([{ id: 'file', source: 'a = 1\n' }], undefined, { file: true }),
+  };
+  const range = (line: number, from: number, to: number) => ({
+    start: { line, character: from },
+    end: { line, character: to },
+  });
+  const edit = (line: number, from: number, to = from + 1) => ({
+    range: range(line, from, to),
+    newText: 'bee',
+  });
+  const read = (raw: unknown) => toRenameEdits(shown, raw, false, true);
+  const here = [edit(0, 0)];
+
+  it('gives the other files’ edits as they are, in order, beside this file’s', () => {
+    expect(read({ changes: { [URI]: here, [OTHER]: [edit(7, 2), edit(3, 1)] } })).toEqual({
+      kind: 'edits',
+      edits: [{ cell: 0, from: 0, to: 1, text: 'bee' }],
+      files: [
+        {
+          uri: OTHER,
+          edits: [
+            { ...range(3, 1, 2), text: 'bee' },
+            { ...range(7, 2, 3), text: 'bee' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('gives no files for a rename within the file', () => {
+    expect(read({ changes: { [URI]: here } })).not.toHaveProperty('files');
+  });
+
+  it('takes a change to other files alone', () => {
+    expect(read({ changes: { [OTHER]: [edit(0, 0)] } })).toMatchObject({ edits: [] });
+  });
+
+  it('merges a file listed twice', () => {
+    const documentChanges = [
+      { textDocument: { uri: OTHER }, edits: [edit(1, 0)] },
+      { textDocument: { uri: 'file:///r/b b.py' }, edits: [edit(0, 0)] },
+    ];
+    expect(read({ documentChanges })).toMatchObject({
+      files: [{ uri: OTHER, edits: [{ start: { line: 0 } }, { start: { line: 1 } }] }],
+    });
+  });
+
+  it('refuses edits that overlap', () => {
+    expect(read({ changes: { [OTHER]: [edit(0, 0, 3), edit(0, 2)] } })).toEqual({
+      kind: 'error',
+      message: 'two of its changes to b b.py overlap.',
+    });
+  });
+
+  it.each([
+    ['not a list', {}],
+    ['not an edit', [1]],
+    ['no new text', [{ range: range(0, 0, 1) }]],
+    ['no range', [{ newText: 'x' }]],
+    ['a line before the file', [edit(-1, 0)]],
+    ['a column before the line', [edit(0, -1)]],
+    ['no whole number', [edit(0.5, 0)]],
+    ['an end before its start', [edit(0, 3, 1)]],
+  ])('takes nothing from %s', (_, list) => {
+    expect(read({ changes: { [URI]: here, [OTHER]: list } })).toBeNull();
+  });
+
+  it('refuses a file operation', () => {
+    const documentChanges = [{ kind: 'create', uri: OTHER }];
+    expect(read({ documentChanges })).toEqual({
+      kind: 'error',
+      message: 'it would create the file b b.py.',
+    });
   });
 });

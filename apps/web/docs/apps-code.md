@@ -323,9 +323,21 @@ languages = ["css", "scss"]
   at the place, asking about unsaved edits first. A message names a file
   outside the folder, and neither a notebook nor anything hidden (a `.venv`,
   say) is opened this way.
-- **A rename changes this file only.** When it would change others too,
-  nothing changes and a message says how many. It waits for the search for
-  the file's project first, as Find References does.
+- **A rename that reaches other files** asks first: it lists the files, this
+  one first, with the number of changes in each. **Rename** saves all of them
+  at once, this file's other unsaved edits included; **Cancel** (or `Esc`)
+  changes nothing. Undo in the editor covers only this file. Every other file
+  is read and checked before you are asked, and the whole rename is refused,
+  naming the file, when one isn't as the language server read it (changed, or
+  with unsaved edits in another tab), is read-only, is outside the server's
+  folder, hidden or a notebook, when the server would create, move or delete
+  a file, or when more than 200 other files would change. This file is saved
+  first; if it can't be, no other file is written. The others are written one
+  at a time, stopping at the first that fails, and a message names the files
+  changed and those not. Line endings, a byte order mark and a missing final
+  newline stay as they were. An open References list is closed. A rename
+  within the file is made as before, unsaved and without asking. A rename
+  waits for the search for the file’s project first, as Find References does.
 - **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
   where the name at the cursor is used, its declaration included, under the
   editor: by file, this one first, each place with its line. The first server
@@ -355,7 +367,7 @@ definition and find references only. A connected machine's file uses that machin
 Nothing connects, and nothing changes, for a file no server matches, on the
 in-browser backend, in multi-root mode, or on an older Ganymede or a stock
 Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
-language servers. Renames across files aren't available.
+language servers.
 
 ## TypeScript in the in-app kernel
 

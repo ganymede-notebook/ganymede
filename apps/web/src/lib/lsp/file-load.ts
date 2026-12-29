@@ -6,6 +6,7 @@
 import type { EditorView } from '@codemirror/view';
 import type { ServerConnection } from '@jupyterlab/services';
 import type { IRenderMimeRegistry } from '@jupyterlab/rendermime';
+import type { FileEdit } from '../language-service';
 import { languageForFile } from '../file-editor';
 import type { Connect } from './file-servers';
 import type { Position } from './notebook-document';
@@ -101,6 +102,26 @@ export type FoundReferences = {
   elsewhere: number;
 };
 
+/** A rename that reaches other files (#1542), for the page to make. */
+export type ProjectRename = {
+  oldName: string;
+  newName: string;
+  /** The file asked in, and how many places the rename changes in it. */
+  path: string;
+  here: number;
+  /** The other files, by contents path. */
+  files: { path: string; edits: FileEdit[] }[];
+  /** Whether the file's path and text are still the ones asked about. */
+  current(): boolean;
+  /**
+   * Changes this file, as one step of undo. What it gives takes that back,
+   * and says whether it could.
+   */
+  apply(): () => boolean;
+  /** Tell the servers these files, by contents path, changed on disk. */
+  wrote(paths: string[]): void;
+};
+
 /** What the page does for the editor. */
 export interface FileHost {
   /** A message for the person; with `info`, one that reports no failure. */
@@ -109,6 +130,8 @@ export interface FileHost {
   open(path: string, position: { line: number; character: number }): void;
   /** List where a name is used; with nothing, take an earlier list away. */
   references(found: FoundReferences | undefined): void;
+  /** Ask about a rename of several files and make it; false when nothing changed. */
+  renameFiles(rename: ProjectRename): Promise<boolean>;
   /** What is in a folder where the file is, to find its project. */
   list: ListFolder;
   /** Renders a hover's Markdown; without it there is no hover. */

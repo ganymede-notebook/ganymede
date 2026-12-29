@@ -24,7 +24,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
-import { isolateHistory } from '@codemirror/commands';
+import { isolateHistory, undo } from '@codemirror/commands';
 import { getIndentUnit, indentUnit } from '@codemirror/language';
 import { setDiagnostics } from '@codemirror/lint';
 import {
@@ -49,12 +49,13 @@ import { matches } from '../shortcuts';
 import { TYPE_ERRORS_DELAY_MS, onTypeErrorsSwitch, typeErrorsEnabled } from '../type-errors';
 import { cellDiagnostics, moved, type Marks } from './cell-problems';
 import { LanguageServerConnection } from './connection';
-import { createServerBackend, type Shown } from './features';
+import { createServerBackend, fileAndFolder, type Shown } from './features';
 import {
   fileServers,
   languageId,
   type FileHost,
   type FileLanguage,
+  type ProjectRename,
   type ReferencePlace,
 } from './file-load';
 import { fileUri, pathUnder } from './file-uri';
@@ -243,8 +244,6 @@ export function attachFileServers(
     LANGUAGE_TIMEOUT_MS,
     {
       completionTimeout: FILE_COMPLETION_TIMEOUT_MS,
-      others: count =>
-        `it would also change ${count === 1 ? 'another file' : `${count} other files`}.`,
     },
   );
 
@@ -682,6 +681,7 @@ export function attachFileServers(
   const rename = async (newName?: string) => {
     if (view.state.readOnly) return false;
     const { doc, selection } = view.state;
+    const path = at;
     const query = queryAt(selection.main.head);
     const unanswered = 'Nothing was renamed: the language service didn’t answer.';
     const changed = 'The file changed while renaming, so nothing was renamed.';
@@ -740,17 +740,66 @@ export function attachFileServers(
       host.notify(changed);
       return false;
     }
-    if (!answer.edits.length) return false;
+    if (!answer.edits.length && !answer.files) return false;
     if (view.state.readOnly) {
       host.notify('Nothing was renamed: the file is read-only now.');
       return false;
     }
-    view.dispatch({
-      changes: answer.edits.map(e => ({ from: e.from, to: e.to, insert: e.text })),
-      annotations: isolateHistory.of('full'),
-      userEvent: 'input.rename',
+    const changes = answer.edits.map(e => ({ from: e.from, to: e.to, insert: e.text }));
+    const apply = () => {
+      view.dispatch({
+        changes,
+        annotations: isolateHistory.of('full'),
+        userEvent: 'input.rename',
+      });
+    };
+    if (!answer.files) {
+      apply();
+      return true;
+    }
+    const files: ProjectRename['files'] = [];
+    for (const { uri, edits } of answer.files) {
+      const to = pathUnder(status.rootUri, uri);
+      const refused =
+        to === null
+          ? `${fileAndFolder(uri)}, which is outside the server’s folder.`
+          : unopened(to)
+            ? `${to}, which isn’t opened from here.`
+            : // Under another spelling, its edits would be made apart.
+              to === path || files.some(f => f.path === to)
+              ? `${to} under two names.`
+              : null;
+      if (refused) {
+        host.notify(`Can’t rename: it would also change ${refused}`);
+        return false;
+      }
+      files.push({ path: to!, edits });
+    }
+    return host.renameFiles({
+      oldName: current,
+      newName: name,
+      path,
+      here: changes.length,
+      files,
+      current: () => !disposed && view.state.doc === doc && at === path,
+      wrote: paths => {
+        const uris = paths.map(to => fileUri(status.rootUri, to));
+        for (const connection of connections.values()) connection.changedOnDisk(uris);
+      },
+      apply: () => {
+        if (!changes.length) return () => false;
+        const set = view.state.changes(changes);
+        const back = set.invert(view.state.doc);
+        apply();
+        const applied = view.state.doc;
+        return () => {
+          if (disposed || view.state.doc !== applied) return false;
+          // Undo refuses a read-only editor.
+          if (!undo(view)) view.dispatch({ changes: back });
+          return true;
+        };
+      },
     });
-    return true;
   };
 
   /** The ready servers that may offer `provider`, in name order. */

@@ -483,4 +483,32 @@ describe('references in a text file (#1541)', () => {
     expect(focused.filter(el => el.classList.contains('reference'))).toEqual([]);
     document.removeEventListener('focusin', saw);
   });
+
+  it('is cleared by a rename of those files, which saves them (#1542)', async () => {
+    const { disk } = await open();
+    const socket = await server();
+    await find(socket);
+    act(() => editorView()!.dispatch({ selection: { anchor: 4 } }));
+    const dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Rename Symbol/ }));
+    await userEvent.keyboard('bee{Enter}');
+    await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(1));
+    const edit = (name: string, line: number, from: number) => [
+      { range: at(name, line, from).range, newText: 'bee' },
+    ];
+    await act(async () =>
+      socket.answer('textDocument/rename', {
+        changes: {
+          'file:///root/main.ts': edit('main.ts', 0, 4),
+          'file:///root/lib.ts': edit('lib.ts', 1, 6),
+        },
+      }),
+    );
+    const ask = await screen.findByRole('dialog', { name: 'Rename area to bee in 2 files?' });
+    await userEvent.click(within(ask).getByRole('button', { name: 'Rename' }));
+    await screen.findByText('Renamed in 2 files.');
+    expect(panel()).toBeNull();
+    expect(disk.read('main.ts')).toBe('use(bee)\n');
+    expect(disk.read('lib.ts')).toBe('const x = 1\nconst bee = 2\n');
+  });
 });
