@@ -292,7 +292,9 @@ languages = ["css", "scss"]
   `package.json` (TypeScript and JavaScript), a `Cargo.toml` (Rust) or a
   `go.mod` (Go). The nearest wins, so in a repository of several packages the
   project is the package. `/` and a drive's root are never named, a file of
-  another language has no project, and notebooks name none.
+  another language has no project, and notebooks name none. A project file
+  made while the file is open counts once it is opened again or renamed. A
+  connected machine running an older Ganymede is told no project.
 - **Problems** are underlined as you type, from every server. **Show or Hide
   Type Errors** hides them.
 - **Completion** lists as you type a name or a character a server asks on,

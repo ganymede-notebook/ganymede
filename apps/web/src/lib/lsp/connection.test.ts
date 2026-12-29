@@ -381,7 +381,7 @@ describe('the workspace folder', () => {
     expect(socket().of(FOLDERS)).toEqual([event([pkg], [])]);
   });
 
-  it('closes an open document around a change, and opens it again', async () => {
+  it('names a change to an open document’s server, which the relay reopens', async () => {
     const c = connect();
     show(c, 'a\n');
     await ready();
@@ -390,19 +390,13 @@ describe('the workspace folder', () => {
     show(c, 'ab\n');
     c.setFolder(pkg.uri);
     await flush();
-    expect(socket().methods()).toEqual([
-      'textDocument/didChange',
-      'textDocument/didClose',
-      FOLDERS,
-      'textDocument/didOpen',
-    ]);
-    expect(socket().of('textDocument/didOpen')[0].textDocument.text).toBe('ab\n');
+    expect(socket().methods()).toEqual(['textDocument/didChange', FOLDERS]);
 
     socket().sent = [];
     c.setFolder(other.uri);
     c.setFolder(other.uri);
     await flush();
-    expect(socket().methods()).toEqual(['textDocument/didClose', FOLDERS, 'textDocument/didOpen']);
+    expect(socket().methods()).toEqual([FOLDERS]);
     expect(socket().of(FOLDERS)).toEqual([event([other], [pkg])]);
 
     socket().sent = [];

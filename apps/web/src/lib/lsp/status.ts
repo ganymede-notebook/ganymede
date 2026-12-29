@@ -1,6 +1,7 @@
 /**
  * Which language servers the notebook's server has (`GET lsp/status`, as
- * `jupyter-lsp` answers it, with Ganymede's `rootUri`). A server without
+ * `jupyter-lsp` answers it, with Ganymede's `rootUri` and
+ * `workspaceFolders`). A server without
  * them (none configured, an older Ganymede, a stock Jupyter server) answers
  * something else, or nothing: that is `null`, not an error.
  */
@@ -19,6 +20,12 @@ export interface LanguageServerStatus {
   servers: ServerSpec[];
   rootUri: string;
   virtualDocumentsUri: string;
+  /**
+   * The relay shares workspace folders between clients, so a client may name
+   * them. An older one, as a connected machine may run, passes each change
+   * straight to the server, and one editor's removal takes another's folder.
+   */
+  workspaceFolders?: boolean;
 }
 
 const strings = (value: unknown): string[] =>
@@ -45,7 +52,8 @@ export function parseStatus(body: unknown): LanguageServerStatus | null {
       languages: strings(record(specs[name])?.languages),
       mimeTypes: strings(record(specs[name])?.mime_types),
     }));
-  return servers.length ? { servers, rootUri, virtualDocumentsUri } : null;
+  const workspaceFolders = status!.workspaceFolders === true;
+  return servers.length ? { servers, rootUri, virtualDocumentsUri, workspaceFolders } : null;
 }
 
 export async function fetchLanguageServers(

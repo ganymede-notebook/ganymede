@@ -14,7 +14,11 @@ import { activateHover, runScopeHandlers, type EditorView } from '@codemirror/vi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSocket, diagnostic, fakeSettings } from '../../test/fake-language-server';
 import { createFileEditor, type FileEditor } from '../file-editor';
-import { resetTypeErrorsForTests, setTypeErrorsEnabled } from '../type-errors';
+import {
+  TYPE_ERRORS_DELAY_MS,
+  resetTypeErrorsForTests,
+  setTypeErrorsEnabled,
+} from '../type-errors';
 import { attachFileLanguage, fileServers, languageId, type FileLanguage } from './file-load';
 import { pathUnder, fileUri } from './file-uri';
 import { PROJECT_WAIT_MS } from './file-servers';
@@ -27,6 +31,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
   virtualDocumentsUri: 'file:///root/.virtual_documents',
+  workspaceFolders: true,
   servers: [
     { name: 'alpha', languages: ['typescript', 'typescriptreact'], mimeTypes: [] },
     { name: 'beta', languages: ['typescript'], mimeTypes: [] },
@@ -1834,9 +1839,11 @@ describe('the file’s project', () => {
   afterEach(() => vi.useRealTimers());
 
   it('is found before the document is shown', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { asked, py, view } = await waiting();
     type(view, '!');
-    await settled();
+    // Past the wait after typing: that alone shows nothing.
+    await vi.advanceTimersByTimeAsync(TYPE_ERRORS_DELAY_MS + 100);
     expect(py.methods()).toEqual(['initialize', 'initialized']);
     asked[0]!.answer('pyproject.toml');
     await opens(py);
@@ -1853,12 +1860,9 @@ describe('the file’s project', () => {
     await opens(py);
     expect(py.of(FOLDERS)).toEqual([]);
     asked[0]!.answer('setup.py');
-    await opens(py, 2);
-    expect(py.methods().slice(-3)).toEqual([
-      'textDocument/didClose',
-      FOLDERS,
-      'textDocument/didOpen',
-    ]);
+    await vi.waitFor(() => expect(py.methods().at(-1)).toBe(FOLDERS));
+    // The relay reopens it, not the page.
+    expect(py.of('textDocument/didOpen')).toHaveLength(1);
   });
 
   it('is looked for again on a rename, and an answer about the old name ignored', async () => {
@@ -1891,6 +1895,40 @@ describe('the file’s project', () => {
     asked[0]!.answer();
     await settled();
     expect(asked.map(a => a.path)).toEqual(['a']);
+  });
+
+  it.each([
+    ['Format File', 'textDocument/formatting', (l: FileLanguage) => l.format()],
+    ['Go to Definition', 'textDocument/definition', (l: FileLanguage) => l.goToDefinition()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('isn’t waited for once %s is asked', async (_, method, ask) => {
+    const found = await waiting();
+    const { py, language, host } = found;
+    const done = ask(language);
+    await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
+    expect(py.methods()).toEqual(['initialize', 'initialized', 'textDocument/didOpen', method]);
+    py.answer(method, null);
+    await done;
+    expect(host.notify.mock.calls.flat().join()).not.toMatch(/No language server/);
+    // The search goes on.
+    found.asked[0]!.answer('pyproject.toml');
+    await vi.waitFor(() => expect(added(py)).toEqual(['file:///root/a']));
+  });
+
+  it('isn’t waited for after a rename to a language without project files', async () => {
+    const { language } = await waiting();
+    language.setPath('a/x.html');
+    const [html] = await ready(['html']);
+    expect(html!.of('textDocument/didOpen')).toHaveLength(1);
+  });
+
+  it('isn’t looked for where the relay doesn’t share folders', async () => {
+    const list = vi.fn(() => Promise.resolve([{ name: 'setup.py', type: 'file' }]));
+    const status = { ...STATUS, workspaceFolders: false };
+    start('x = 1', 'a/x.py', { status, list });
+    const [py] = await ready(['py'], TAKES);
+    expect(list).not.toHaveBeenCalled();
+    expect(py!.of(FOLDERS)).toEqual([]);
   });
 
   it('isn’t looked for where no server, or no project file, matches', async () => {

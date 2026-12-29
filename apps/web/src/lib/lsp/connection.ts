@@ -140,10 +140,10 @@ export class LanguageServerConnection<T> {
 
   /**
    * The project the document is in, as a workspace folder's URI, told to a
-   * server that takes them before it reads the document. No removal is sent
-   * on `dispose`: the relay removes a client's folders as its socket closes,
-   * and one from before the relay counted them would take this removal as
-   * every editor's.
+   * server that takes them before it reads the document. Only for a relay
+   * that shares folders between clients (`lsp/status`'s `workspaceFolders`):
+   * it reopens the documents around a change, and removes a client's folders
+   * as its socket closes, so no removal is sent on `dispose`.
    */
   setFolder(uri: string | null): void {
     this.folder = uri;
@@ -299,9 +299,8 @@ export class LanguageServerConnection<T> {
   }
 
   /**
-   * Change the server's folder. An open document is closed first and `send`
-   * opens it again, so the server reads it as the project's. All go through
-   * the client's notifications, which keep their order.
+   * Change the server's folder. Ahead of the document `send` then opens,
+   * since both go through the client's notifications, which keep their order.
    */
   private sendFolder(session: Session): void {
     const { folder } = this;
@@ -310,11 +309,6 @@ export class LanguageServerConnection<T> {
       uri === null ? [] : [{ uri, name: decodedUri(uri).split('/').filter(Boolean).at(-1) ?? '/' }];
     const event = { added: named(folder), removed: named(session.folder) };
     session.folder = folder;
-    const open = session.workspace!.drop();
-    if (open !== undefined) {
-      this.diagnostics = undefined;
-      session.client!.didClose(open);
-    }
     session.client!.notification('workspace/didChangeWorkspaceFolders', { event });
   }
 

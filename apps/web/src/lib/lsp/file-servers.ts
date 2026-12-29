@@ -201,6 +201,12 @@ export function attachFileServers(
     return shown!;
   };
 
+  /** Wait no longer for the project: the search goes on. */
+  const unhold = () => {
+    clearTimeout(held);
+    held = undefined;
+  };
+
   const sync = () => {
     clearTimeout(timer);
     timer = undefined;
@@ -208,7 +214,14 @@ export function attachFileServers(
   };
 
   const backend = createServerBackend(
-    { connections: () => [...connections.values()], show: cells => show(cells[0]!.source) },
+    {
+      connections: () => [...connections.values()],
+      // Asked for something: better answered without the project than not.
+      show: cells => {
+        unhold();
+        return show(cells[0]!.source);
+      },
+    },
     LANGUAGE_TIMEOUT_MS,
     {
       completionTimeout: FILE_COMPLETION_TIMEOUT_MS,
@@ -670,6 +683,7 @@ export function attachFileServers(
     const { from, to, empty } = selection.main;
     const provider = empty ? 'documentFormattingProvider' : 'documentRangeFormattingProvider';
     const asked = offering(provider);
+    unhold();
     const now = asked.length ? sync() : null;
     if (!now) {
       const what = empty ? 'this file' : 'a selection';
@@ -771,19 +785,19 @@ export function attachFileServers(
 
   const stopSearch = () => {
     search?.abort();
-    clearTimeout(held);
-    held = undefined;
+    unhold();
   };
 
   /**
    * Find the project the file is in (#1538), and tell the servers. The
    * document waits, so that they first read it as the project's; for a
-   * slow listing only so long.
+   * slow listing only so long, and no longer than a request.
    */
   const locate = () => {
     stopSearch();
-    // No search, and no wait, for a language that has no project files.
-    if (!connections.size || !hasProjects(language)) return;
+    // No search, and no wait, for a language that has no project files, or
+    // where folders can't be named.
+    if (!status.workspaceFolders || !connections.size || !hasProjects(language)) return;
     // The old name's document is gone, whatever the search finds.
     if (shown && shown.uri !== fileUri(status.rootUri, at)) {
       for (const connection of connections.values()) connection.hide();
@@ -792,8 +806,7 @@ export function attachFileServers(
     const abort = new AbortController();
     search = abort;
     const release = () => {
-      clearTimeout(held);
-      held = undefined;
+      unhold();
       sync();
     };
     held = setTimeout(release, PROJECT_WAIT_MS);
