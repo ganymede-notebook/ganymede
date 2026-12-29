@@ -364,7 +364,12 @@ struct VariablesInspector: View {
             }
             .frame(maxWidth: .infinity)
         } else {
-            Text(Self.message(for: variables))
+            #if os(macOS)
+            let text = InterfaceRowText(Self.message(for: variables))
+            #else
+            let text = Text(Self.message(for: variables))
+            #endif
+            text
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -387,6 +392,7 @@ struct VariablesInspector: View {
 }
 
 private struct VariablesHiddenFunctionsEmpty: View {
+    @Environment(\.interfaceFonts) private var fonts
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var colorScheme
     let message: String
@@ -394,11 +400,15 @@ private struct VariablesHiddenFunctionsEmpty: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            // The size is set here too: a list gives its rows its own font.
             Text(message)
+                .interfaceText()
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button("Show functions", action: onShowFunctions)
                 .buttonStyle(.plain)
+                .interfaceText()
+                .multilineTextAlignment(fonts.size == nil ? .leading : .center)
                 .foregroundStyle(appTheme.color(.accentText, for: colorScheme))
         }
         .padding()
@@ -1228,9 +1238,13 @@ struct VariableRow: View {
             .overlay(alignment: .topTrailing) {
                 #if os(macOS)
                 if hovered && (canFocus || onExpand != nil) {
-                    HStack(spacing: 5) {
-                        if canFocus { focusButton }
-                        if let onExpand { expandButton(onExpand) }
+                    ZStack {
+                        // As high as the line they lie over, to cover its text.
+                        Text(" ").font(fonts.font(.callout, design: .monospaced)).hidden()
+                        HStack(spacing: 5) {
+                            if canFocus { focusButton }
+                            if let onExpand { expandButton(onExpand) }
+                        }
                     }
                     .padding(.horizontal, 4)
                     .background(.background, in: RoundedRectangle(cornerRadius: 4))
@@ -1330,8 +1344,9 @@ struct VariableRow: View {
             Button(action: toggle) {
                 Group {
                     if row.loading == true {
+                        // Capped: the next size is wider than the chevron.
                         ProgressView()
-                            .controlSize(fonts.controlSize(.mini))
+                            .controlSize(fonts.capped(at: 20).controlSize(.mini))
                     } else {
                         Image(systemName: row.expanded ? "chevron.down" : "chevron.right")
                             .font(fonts.font(.caption))

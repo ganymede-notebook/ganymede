@@ -275,7 +275,8 @@ final class MacVariablesInspectorUITests: MacMachineUITestCase {
         waitFor(expression, timeout: 5)
         expression.click()
         type("nested.items\r")
-        waitFor(inspector.buttons["Dismiss result"].firstMatch, timeout: 10)
+        // Only a result can be pinned; Dismiss shows while it evaluates too.
+        waitFor(inspector.buttons["Pin nested.items"].firstMatch, timeout: 10)
 
         // The breadcrumbs scroll sideways, so theirs may reach past the edge.
         assertEverythingIsInside(except: ["Globals", "nested", "items", "›"])

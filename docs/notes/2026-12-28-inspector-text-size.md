@@ -15,6 +15,9 @@ column of icons a filled area folds into. The setting is the sidebar's,
   `AnyLayout`, which keeps the field and its focus.
 - At a set size a variable row's hover buttons lie over its end, so its height
   doesn't change under the pointer.
+- The hover buttons' backing is as high as the line under it, to cover its text.
+- The message for no variables, and Show functions, set the size themselves when
+  they are rows: the list replaces a row's font when it is the list's own.
 - Indents stop growing at 18 points, and give way in a narrow row so that a
   deep name keeps some room. The expression result's height stops at 20.
 - The tab picker takes a larger control size. AppKit draws its titles at its

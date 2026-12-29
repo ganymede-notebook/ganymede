@@ -48,6 +48,33 @@ final class InspectorInterfaceSizeTests: XCTestCase {
         )
     }
 
+    /// The list gives its rows its own font, so what it shows for no
+    /// variables sets the size itself.
+    func testTheListsEmptyRowsTakeTheSize() throws {
+        let pinned = [["id": "p1", "expression": "a", "loading": true]]
+        let query: [String: Any] = [
+            "rootFilter": "", "rootSort": "natural", "hideFunctions": true, "collectionFilter": "",
+            "collectionSortBy": "index", "collectionSortDir": "asc",
+        ]
+        for hidden in [0, 3] {
+            let empty = try state([
+                "rows": [Any](), "pinned": pinned,
+                "query": query.merging(["hiddenFunctionCount": hidden]) { _, new in new },
+            ])
+            let height = { (size: Double?) throws -> CGFloat in
+                self.setSizes(interface: size)
+                let window = try self.open(.variables, state: empty)
+                defer { window.close() }
+                XCTAssertTrue(self.pump(window) { self.rowsHeight(in: window) > 0 })
+                _ = self.pump(window, seconds: 0.3) { false }
+                let table = try XCTUnwrap(self.descendants(NSTableView.self, of: window.contentView).first)
+                return table.rect(ofRow: table.numberOfRows - 1).height
+            }
+            let standard = try height(nil)
+            XCTAssertGreaterThan(try height(CodeFont.maxSize), standard * 1.4, "\(hidden) hidden")
+        }
+    }
+
     /// At the largest size nothing the inspector draws with AppKit reaches
     /// past its narrowest width, focused on a collection or at Globals.
     func testLargestSizeStaysInsideTheNarrowestInspector() throws {
@@ -89,6 +116,8 @@ final class InspectorInterfaceSizeTests: XCTestCase {
         let row = NSHostingView(rootView: FoldedStrip(items: items, axis: .horizontal).fixedSize())
         let windows = [show(column), show(row)]
         defer { windows.forEach { $0.close() } }
+        // A view hears of a change only once it has appeared.
+        windows.forEach { _ = pump($0, seconds: 0.3) { false } }
         XCTAssertEqual(column.fittingSize.width, FoldedStrip.thickness, accuracy: 0.5)
         let rowSize = row.fittingSize
 
