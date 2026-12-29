@@ -48,6 +48,54 @@ final class InspectorInterfaceSizeTests: XCTestCase {
         )
     }
 
+    /// Every text and symbol of Variables is larger at the largest size, so
+    /// none keeps a fixed font: by its accessibility label or text, with room
+    /// for each on one line.
+    func testEveryPartGrows() throws {
+        let tree = ["Expand all variables", "Collapse all variables"]
+        let focusedParts = [
+            "Restore Layout",
+            // The breadcrumbs, the sort menu and the fallback banner.
+            "Globals", "flights", "departures", "Open departures in modal", "Value ↓",
+            "Filtering/sorting current page only (50 of 5,000,000)",
+            // The footer pager and its page-size menu.
+            "51–100 of 5,000,000 (9,000,000 total)", "100/pg",
+            "Previous page of departures", "1/50,000", "Next page of departures",
+        ]
+        let globalsParts = [
+            "Name A–Z", "Show functions", "Run",
+            // The result drawer.
+            "RESULT", "Open flights.size in modal", "Pin flights.size", "Dismiss result", "result",
+            // The pinned watches: the header, one that failed, one loading.
+            "Pinned", "aLongExpression.thatKeeps.going", "Unpin aLongExpression.thatKeeps.going",
+            "It failed for a reason.", "Try another.",
+            "another.longExpression.stillLoading", "Unpin another.longExpression.stillLoading",
+            // A row and a row pager.
+            "Expand key", "key", "Map(5,000,000)",
+            "1–50 of 5,000,000", "Previous page of a", "1/100,000", "Next page of a",
+        ]
+        // A watch that worked and an expression that failed.
+        let results = try state([
+            "rows": rows,
+            "evalResult": ["kind": "error", "expression": "x", "message": "x is not defined", "hint": "Run it."],
+            "pinned": [["id": "p1", "expression": "total", "rows": [row("total", extra: ["value": "3 entries"])]]],
+        ])
+        let resultsParts = ["3 entries", "Unpin total", "ERROR", "x is not defined", "Run it."]
+        let cases = [
+            (try focused(), focusedParts + tree), (try globals(), globalsParts + tree), (results, resultsParts),
+        ]
+        for (state, parts) in cases {
+            let standard = try partHeights(parts, state: state, size: nil)
+            let large = try partHeights(parts, state: state, size: CodeFont.maxSize)
+            for part in parts {
+                let before = try XCTUnwrap(standard[part], "no \(part)")
+                let after = try XCTUnwrap(large[part], "no \(part) at the largest size")
+                XCTAssertGreaterThan(before, 0, part)
+                XCTAssertGreaterThan(after, before * 1.5, "\(part) kept its size")
+            }
+        }
+    }
+
     /// The list gives its rows its own font, so what it shows for no
     /// variables sets the size itself.
     func testTheListsEmptyRowsTakeTheSize() throws {
@@ -336,7 +384,10 @@ final class InspectorInterfaceSizeTests: XCTestCase {
             "rows": rows,
             "evalResult": ["kind": "result", "expression": "flights.size", "rows": [row("result")]],
             "pinned": [
-                ["id": "p1", "expression": "aLongExpression.thatKeeps.going", "error": "It failed for a reason."],
+                [
+                    "id": "p1", "expression": "aLongExpression.thatKeeps.going",
+                    "error": "It failed for a reason.", "hint": "Try another.",
+                ],
                 ["id": "p2", "expression": "another.longExpression.stillLoading", "loading": true],
             ],
         ])
@@ -363,11 +414,13 @@ final class InspectorInterfaceSizeTests: XCTestCase {
         CodeFont.setting = setting
     }
 
-    private func open(_ tab: InspectorTab, state: PageState, agent: AgentSnapshot? = nil) throws -> NSWindow {
+    private func open(
+        _ tab: InspectorTab, state: PageState, agent: AgentSnapshot? = nil, fills: Bool = false
+    ) throws -> NSWindow {
         let page = PageModel()
         page.update(state)
         if let agent { page.updateAgent(agent) }
-        let width = InspectorController.minWidth
+        let width = fills ? 1200 : InspectorController.minWidth
         let available = width + InspectorController.notebookRoom
         let inspector = InspectorController()
         inspector.show(tab)
@@ -380,7 +433,7 @@ final class InspectorInterfaceSizeTests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(
-            rootView: Inspector(inspector: inspector, page: page, available: available)
+            rootView: Inspector(inspector: inspector, page: page, available: available, fills: fills)
         )
         window.setContentSize(NSSize(width: width, height: 800))
         window.orderFront(nil)
@@ -410,6 +463,63 @@ final class InspectorInterfaceSizeTests: XCTestCase {
             CGFloat(fieldSizes(in: window).first ?? 0),
             transcript?.documentView?.frame.height ?? 0
         )
+    }
+
+    /// The drawn height of each of `parts` the wide inspector shows.
+    private func partHeights(_ parts: [String], state: PageState, size: Double?) throws -> [String: CGFloat] {
+        setSizes(interface: size)
+        let window = try open(.variables, state: state, fills: true)
+        defer { window.close() }
+        // SwiftUI makes most accessibility elements only for a client, and
+        // then hides the text of a menu's label, so read before one too.
+        let setValue = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        defer { NSApplication.shared.perform(setValue, with: false, with: "AXEnhancedUserInterface") }
+        var frames: [String: CGRect] = [:]
+        _ = pump(window) {
+            // The list's cells are hosts of their own.
+            for host in descendants(NSView.self, of: window.contentView)
+            where String(describing: Swift.type(of: host)).contains("HostingView") {
+                addFrames(of: host, to: &frames)
+            }
+            NSApplication.shared.perform(setValue, with: true, with: "AXEnhancedUserInterface")
+            return parts.allSatisfy { frames[$0] != nil }
+        }
+        let minimums = ["Show functions", "Expand all variables", "Collapse all variables"]
+        return frames.reduce(into: [:]) { heights, part in
+            // These buttons have a least size, which grows without their font.
+            heights[part.key] = minimums.contains(part.key)
+                ? inkHeight(part.value, in: window) : part.value.height
+        }
+    }
+
+    /// Adds the screen frames of `element` and what it holds, by label or text.
+    private func addFrames(of element: NSObject, to frames: inout [String: CGRect]) {
+        func value(_ key: String) -> Any? {
+            element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil
+        }
+        let label = value("accessibilityLabel") as? String ?? ""
+        let name = label.isEmpty ? value("accessibilityValue") as? String ?? "" : label
+        if !name.isEmpty, let frame = value("accessibilityFrame") as? NSValue { frames[name] = frame.rectValue }
+        for child in value("accessibilityChildren") as? [NSObject] ?? [] { addFrames(of: child, to: &frames) }
+    }
+
+    /// The height of what is drawn on a button's plain background.
+    private func inkHeight(_ frame: CGRect, in window: NSWindow) -> CGFloat {
+        guard let view = window.contentView else { return 0 }
+        // Inside its rounded corners.
+        let rect = view.convert(window.convertFromScreen(frame), from: nil).insetBy(dx: 2, dy: 2)
+        guard let image = view.bitmapImageRepForCachingDisplay(in: rect) else { return 0 }
+        view.cacheDisplay(in: rect, to: image)
+        guard let plain = image.colorAt(x: 1, y: 1) else { return 0 }
+        let inked = (0..<image.pixelsHigh).filter { y in
+            (0..<image.pixelsWide).contains { x in
+                guard let color = image.colorAt(x: x, y: y) else { return false }
+                return abs(color.alphaComponent - plain.alphaComponent) > 0.05
+                    || abs(color.brightnessComponent - plain.brightnessComponent) > 0.05
+            }
+        }
+        guard let first = inked.first, let last = inked.last else { return 0 }
+        return CGFloat(last - first + 1) * rect.height / CGFloat(image.pixelsHigh)
     }
 
     /// Runs the run loop until `done`, for `seconds` at most.

@@ -677,9 +677,9 @@ watches, the expression bar and its result, the breadcrumbs and the pagers
 follow it, and so does the column of icons a filled area folds into. What a
 narrow row has no room for wraps to the next line, and names and values that
 don't fit are still cut short. Rows indent no further than at 18 points, and
-less where a narrow inspector would leave a name no room. A row's Focus and Open
-in Modal buttons show over its end under the pointer. The system draws the
-titles of the inspector's tab picker at its own size.
+less where a narrow inspector would leave a name no room. While a size is set, a
+row's Focus and Open in Modal buttons show over its end under the pointer. The
+system draws the titles of the inspector's tab picker at its own size.
 
 Use Default Size goes back to the standard fonts, and Sidebar icon size in
 System Settings > Appearance applies again, as it does while no size is set. The
