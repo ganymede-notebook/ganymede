@@ -124,7 +124,8 @@ table named for the file with `_file` after it (and `_2`, `_3` for files of
 one name in different folders), then one `ganymede.sql` cell
 for each statement that ran without an error, in order. The statements read
 files by the paths you typed, relative to the notebook's folder, so a
-TypeScript kernel that runs in the folder reruns the session. Exported
+TypeScript kernel (cdp-kernel 0.21.0 or later) that runs in the folder
+reruns the session. Exported
 console queries that read local files by path work on the in-app and
 browser kernels too, up to the same memory caps (8 MB CSV/TSV, 16 MB JSON,
 64 MB Parquet).
