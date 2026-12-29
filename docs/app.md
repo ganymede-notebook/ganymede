@@ -141,12 +141,22 @@ or a kernel can't be kept. A server from a release before restart in place
 that has a kernel or terminal gets a question naming them, then a full
 restart.
 
+> [!NOTE]
+> **Unreleased.** In the latest release, a restart from the menu bar or for a
+> change of the MCP settings ends the background server's kernels and
+> terminals.
+
+The menu bar's Restart Server, and a change of the MCP settings, restart the
+background server the same way: in place, keeping its kernels, when it can.
+Restart Server asks before anything ends, and while a cell is running it asks
+whether to restart fully.
+
 The menu bar item is a persistent standalone helper (`GanymedeMenuBar.app`,
 `com.ganymede-server.Ganymede.menubar` LaunchAgent), on by default and
 toggled in Settings › General › **Show Ganymede in the menu bar**. It stays
 running after you quit Ganymede. It reports the background server's status
 (with Start, Restart and Stop Server controls, and a confirmation before
-stopping or restarting with running kernels), live MCP and Tailnet status
+stopping with running kernels), live MCP and Tailnet status
 from `GET /api/status`, active kernels (with Interrupt, Restart and Shut
 Down), and recent executions. It lists other local Ganymede servers it
 finds under **Other Servers**, including **Ganymede App (Embedded)** on
