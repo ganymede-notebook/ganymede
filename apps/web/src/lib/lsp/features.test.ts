@@ -934,14 +934,37 @@ describe('rename', () => {
       expect(text(0)).toBe('from moons import moon\nmoon');
     });
 
-    it('renames the name an import gives, whatever it stands for', async () => {
-      const t = await renaming('from moons import plume as comet\ncomet', [
-        range(0, 27, 32),
-        range(1, 0, 5),
-      ]);
+    /** Every `comet` in `source`, as the server would change it. */
+    const all = (source: string) =>
+      source
+        .split('\n')
+        .flatMap((line, n) =>
+          [...line.matchAll(/\bcomet\b/g)].map(m => range(n, m.index, m.index + 5)),
+        );
+
+    it.each([
+      'from moons import plume as comet\ncomet',
+      'import moons as comet\ncomet',
+      'import os; from moons import (\n  a, # (two)\n  plume as comet,\n)\ncomet',
+      'from moons import a, \\\n  plume as \\\n  comet\ncomet',
+      'if True:\n  from moons import plume as comet\nwith open("f") as comet:\n  comet',
+    ])('renames the name an import gives, whatever it stands for: %j', async source => {
+      const t = await renaming(source, all(source));
       await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
       expect(await t.done).toBe(true);
-      expect(text(0)).toBe('from moons import plume as moon\nmoon');
+      expect(text(0)).toBe(source.replaceAll('comet', 'moon'));
+    });
+
+    it.each([
+      'from moons import comet\nwith open("f") as comet:\n  comet',
+      'from moons import (\n  a, # (two)\n  comet,\n)\nwith open("f") as comet:\n  comet',
+      'from moons import comet\nfrom rings import plume as comet\ncomet',
+      'with open("f") as comet:\n  comet',
+    ])('leaves a name that an `as` elsewhere gives too: %j', async source => {
+      const t = await renaming(source, all(source));
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(false);
+      expect(text(0)).toBe(source);
     });
 
     it.each([

@@ -718,6 +718,15 @@ describe('rename', () => {
       expect(t.host.notify).toHaveBeenCalledWith(changed);
     });
 
+    it('is dropped when the file turns read-only while the references are asked', async () => {
+      const t = await checking();
+      t.file.setReadOnly(true);
+      t.py.answer('textDocument/references', []);
+      expect(await t.done).toBe(false);
+      expect(t.view.state.doc.toString()).toBe('a = 1');
+      expect(t.host.notify).toHaveBeenCalledWith('Nothing was renamed: the file is read-only now.');
+    });
+
     it('says nothing once the editor has gone', async () => {
       const t = await checking();
       t.language.dispose();

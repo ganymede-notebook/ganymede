@@ -315,21 +315,45 @@ function definingFiles(raw: unknown): string[] | null {
   return uris.length ? uris : null;
 }
 
+/** Python's import statements, one with its names in brackets up to the bracket's end. */
+const IMPORTS =
+  /(?<=^|[\n;:])[ \t]*(?:from\b(?:\\\n|[^\n;#(])*\bimport[\s\\]*\((?:#[^\n]*\n|[^)#])*|(?:from|import)\b(?:\\\n|[^\n;#])*)/g;
+
+/**
+ * Whether the edits rename only a name that an import gives (`import a as b`),
+ * not one that it takes: `with x as b` is no import, and `import b` beside it
+ * still needs `b` where it comes from.
+ */
+function renamesAlias({ document }: Shown, edits: CellEdit[]): boolean {
+  let alias = false;
+  for (const [index, { source }] of document.cells.entries()) {
+    const here = edits.filter(e => e.cell === index);
+    if (!here.length) continue;
+    for (const found of source.matchAll(IMPORTS)) {
+      const end = found.index + found[0].length;
+      for (const { from } of here) {
+        if (from < found.index || from >= end) continue;
+        if (!/\bas[\s\\]+$/.test(source.slice(found.index, from))) return false;
+        alias = true;
+      }
+    }
+  }
+  return alias;
+}
+
 /**
  * A file that defines the name and that the rename leaves as it is. None when
- * what is renamed is the name an import gives it (`import a as b`): that one
- * is the document's own, whatever defines what it stands for.
+ * what is renamed is the name an import gives it: that one is the document's
+ * own, whatever defines what it stands for.
  */
 function leftDefining(
-  { uri, document }: Shown,
+  shown: Shown,
   answer: Extract<RenameAnswer, { kind: 'edits' }>,
   defining: string[],
 ): string | undefined {
-  const alias = answer.edits.some(e =>
-    /\bas\s+$/.test(document.cells[e.cell]!.source.slice(0, e.from)),
-  );
-  const changed = [uri, ...(answer.files ?? []).map(f => f.uri)];
-  return alias ? undefined : defining.find(to => !changed.some(c => sameUri(c, to)));
+  if (renamesAlias(shown, answer.edits)) return undefined;
+  const changed = [shown.uri, ...(answer.files ?? []).map(f => f.uri)];
+  return defining.find(to => !changed.some(c => sameUri(c, to)));
 }
 
 const OPERATIONS: Record<string, string> = { create: 'create', rename: 'move', delete: 'delete' };

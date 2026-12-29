@@ -746,10 +746,6 @@ export function attachFileServers(
       if (!answer) return false;
     }
     if (!answer.edits.length && !answer.files) return false;
-    if (view.state.readOnly) {
-      host.notify('Nothing was renamed: the file is read-only now.');
-      return false;
-    }
     // pyright's rename passes over an open notebook (#1552), though its
     // references find the uses there.
     if (language === 'python') {
@@ -771,6 +767,11 @@ export function attachFileServers(
         host.notify(`Can’t rename: ${notebook} uses it too, and would be left with the old name.`);
         return false;
       }
+    }
+    // After the last wait: a read-only editor takes the edit all the same.
+    if (view.state.readOnly) {
+      host.notify('Nothing was renamed: the file is read-only now.');
+      return false;
     }
     const changes = answer.edits.map(e => ({ from: e.from, to: e.to, insert: e.text }));
     const apply = () => {
