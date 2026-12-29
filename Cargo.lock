@@ -1307,6 +1307,7 @@ dependencies = [
  "ganymede-kernel-host",
  "jiff",
  "libc",
+ "notify",
  "percent-encoding",
  "serde",
  "serde_json",

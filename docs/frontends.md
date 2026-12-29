@@ -305,6 +305,38 @@ pyright otherwise answers nothing about a document that was open across the
 change. Editors see nothing of this but the server's diagnostics, cleared and
 sent again.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, which watches no files for a server: pyright hears of a
+> change another program makes only when it is restarted.
+
+Ganymede watches files for a server that asks, so a `git checkout` or a save
+by another program changes its answers without a restart. It tells the server
+in `initialize` that its client watches
+(`workspace.didChangeWatchedFiles.dynamicRegistration`, without relative
+patterns), answers its `client/registerCapability` for
+`workspace/didChangeWatchedFiles` itself, and sends it the changes that match
+its patterns, collected until 100 ms pass without one, a second at most. A
+file renamed onto, as many editors save, is told as created (as changed to a
+pattern that takes only changes). A server that registers nothing
+(`typescript-language-server`, which watches by itself) costs nothing.
+
+What is watched is the editors' workspace folders, those below the root dir,
+and the root dir itself unless it is a whole filesystem or drive. A `rootUri`
+alone isn't watched, so a server no editor gave a folder, as a notebook's,
+hears of nothing. A folder that isn't there yet, or is deleted and made
+again, is looked for every two seconds, and the files then in it are told.
+
+Symlinks aren't followed, and nothing is told from below a folder named
+`.git`, `.hg`, `.svn`, `node_modules`, `.venv`, `venv`, `__pycache__`,
+`.mypy_cache`, `.ruff_cache`, `.pytest_cache`, `.ipynb_checkpoints`,
+`.virtual_documents`, `target`, `dist` or `build`, unless that is itself a
+workspace folder. On Linux each directory takes an inotify watch, at most
+5,000 a server
+([Known gaps](known-gaps.md#frontends)). If events are lost,
+when more happen at once than can be queued, the folders are walked and the
+files changed meanwhile are told. macOS, Windows and Linux only.
+
 `typescript-language-server` needs TypeScript 5: TypeScript 7 has no
 `tsserver.js`. For TypeScript notebooks on cdp-kernel (0.8.0 and later,
 which reports `application/typescript`), `jupyterlab-lsp` 5.3 attaches
