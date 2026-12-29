@@ -175,6 +175,18 @@ function replacement(before: string, after: string, cursor: number) {
   return { change, cursor: best === undefined ? undefined : best + (cursor - start) };
 }
 
+/** Find next or previous, on the shortcuts table's keys. */
+function findKey(view: EditorView, event: KeyboardEvent): boolean {
+  const run = matches(event, 'find-next')
+    ? findNext
+    : matches(event, 'find-previous')
+      ? findPrevious
+      : undefined;
+  if (!run) return false;
+  run(view);
+  return true;
+}
+
 /** The find keys of the shortcuts table, so a rebinding applies here too. */
 function tableKeys(onSave: (() => void) | undefined): Extension {
   return EditorView.domEventHandlers({
@@ -183,14 +195,10 @@ function tableKeys(onSave: (() => void) | undefined): Extension {
         ? onSave
         : matches(event, 'find')
           ? () => openSearchPanel(view)
-          : matches(event, 'find-next')
-            ? () => findNext(view)
-            : matches(event, 'find-previous')
-              ? () => findPrevious(view)
-              : undefined;
-      if (!run) return false;
+          : undefined;
+      if (!run && !findKey(view, event)) return false;
       event.preventDefault();
-      run();
+      run?.();
       return true;
     },
     // Dropped files are the app's (notebooks are copied in), not text to insert.
@@ -198,8 +206,8 @@ function tableKeys(onSave: (() => void) | undefined): Extension {
   });
 }
 
-/** Mod-F and Mod-G come from the shortcuts table (`tableKeys`). */
-const SEARCH_KEYS = searchKeymap.filter(k => !['Mod-f', 'Mod-g', 'F3'].includes(k.key ?? ''));
+/** Mod-F and Mod-G come from the shortcuts table (`tableKeys`, `findKey`). */
+const SEARCH_KEYS = searchKeymap.filter(k => !['Mod-f', 'Mod-g'].includes(k.key ?? ''));
 
 export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
   let name = options.name;
@@ -255,6 +263,8 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
           ...historyKeymap,
           ...foldKeymap,
           indentWithTab,
+          // The find panel isn't the content, which `tableKeys` listens to.
+          { any: findKey, scope: 'search-panel' },
         ]),
         language.of([]),
         label.of(labelled()),

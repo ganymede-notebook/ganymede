@@ -301,6 +301,15 @@ const KEEPS_REFERENCE = new Set([
   'set-dir',
 ]);
 
+/** Why a text file's save didn't go through, for the Unsaved sheet. */
+function whyUnsaved(doc: TextDocument, saved: false | 'late'): string | undefined {
+  if (saved === 'late') return 'The server didn’t answer in time.';
+  const { conflict, problem } = doc.snapshot();
+  // A problem is the later news: a new conflict clears it.
+  if (problem) return /[.!?]$/.test(problem) ? problem : `${problem}.`;
+  return conflict && `It ${conflict === 'changed' ? 'changed' : 'was deleted'} on disk.`;
+}
+
 /** Keys the page notices for failed last saves (#1289), one per save. */
 let nextSwitchSaveError = 0;
 
@@ -454,9 +463,10 @@ export function App() {
       } = {},
     ) => {
       // An open text file keeps its edits at its new path, and a data file
-      // shown as text stays text there.
+      // shown as text stays text there. Not for a move on a server left since.
       const open = openPathRef.current;
-      if (to !== null && open && within(open, from) && textDocRef.current) {
+      const here = b === backendRef.current;
+      if (here && to !== null && open && within(open, from) && textDocRef.current) {
         const moved = to + open.slice(from.length);
         textDocRef.current.relocate(moved);
         setTextOf(dataKind(moved) ? moved : undefined);
@@ -685,10 +695,13 @@ export function App() {
   const closeTry = useRef(0);
   /**
    * A notebook close or switch that couldn't save (#808): shows UnsavedSheet
-   * with Keep Editing, Download a Copy, or Switch Without Saving.
+   * with Keep Editing, Download a Copy, or Switch Without Saving. With `ask`
+   * (a text file, #1488), nothing has been saved: Save, Don't Save or Cancel.
    */
   const [blockedClose, setBlockedClose] = useState<{
     controller: OpenDocument;
+    ask?: TextDocument;
+    saving?: boolean;
     why?: string;
     proceed: () => boolean | Promise<boolean> | void;
   }>();
@@ -698,12 +711,18 @@ export function App() {
   /**
    * Saves a dirty open notebook before replacing it (#808). Runs `proceed`
    * once saved (or at once when nothing dirty is open); on save failure or
-   * timeout, blocks the switch behind the unsaved-edits prompt.
+   * timeout, blocks the switch behind the unsaved-edits prompt. A text file
+   * with unsaved edits asks first (#1488).
    */
   const guardClose = useCallback(
     async (proceed: () => boolean | Promise<boolean> | void): Promise<boolean> => {
       const attempt = ++closeTry.current;
-      const open: OpenDocument | undefined = textDocRef.current ?? controllerRef.current;
+      const text = textDocRef.current;
+      if (text && text.path === openPathRef.current && text.dirty) {
+        setBlockedClose({ controller: text, ask: text, proceed });
+        return false;
+      }
+      const open = controllerRef.current;
       if (open && open.path === openPathRef.current && (open.dirty || open.saveUnconfirmed)) {
         const saved = await saveWithTimeout(open);
         if (closeTry.current !== attempt) return false;
@@ -1322,17 +1341,25 @@ export function App() {
   const [blockedSwitch, setBlockedSwitch] = useState<{
     config: BackendConfig;
     controller: OpenDocument;
+    /** A text file with unsaved edits, to ask about before saving (#1488). */
+    ask?: TextDocument;
     why?: string;
   }>();
   /**
    * Connecting closes the open notebook, and its services with the old
    * backend, so its edits are saved first (#792): only once they are does
    * the sheet connect. A failed save (the pane says why), or one the
-   * server doesn't answer in time, leaves the choice to the person.
+   * server doesn't answer in time, leaves the choice to the person. A text
+   * file is asked about before it is saved (#1488).
    */
   const connectFromSheet = async (c: BackendConfig) => {
     const attempt = ++switchTry.current;
-    const open: OpenDocument | undefined = textDocRef.current ?? controllerRef.current;
+    const text = textDocRef.current;
+    if (text && text.path === openPath && text.dirty) {
+      setBlockedSwitch({ config: c, controller: text, ask: text });
+      return;
+    }
+    const open = controllerRef.current;
     // The controller outlives its pane: a data file or console opened since has none.
     if (open && open.path === openPath && (open.dirty || open.saveUnconfirmed)) {
       setSavingForSwitch(true);
@@ -1349,6 +1376,36 @@ export function App() {
       }
     }
     switchBackend(c);
+  };
+  /** Save, chosen in the sheet: connects once the text file is saved. */
+  const saveThenConnect = async (next: BackendConfig, doc: TextDocument) => {
+    const attempt = ++switchTry.current;
+    setSavingForSwitch(true);
+    const saved = await saveWithTimeout(doc);
+    if (switchTry.current !== attempt) return;
+    setSavingForSwitch(false);
+    if (saved === true) {
+      setBlockedSwitch(undefined);
+      switchBackend(next);
+    } else {
+      setBlockedSwitch({ config: next, controller: doc, why: whyUnsaved(doc, saved) });
+    }
+  };
+  /** Save, chosen in the Unsaved sheet: goes on once the text file is saved. */
+  const saveThenProceed = async (
+    doc: TextDocument,
+    proceed: () => boolean | Promise<boolean> | void,
+  ) => {
+    const attempt = ++closeTry.current;
+    setBlockedClose({ controller: doc, ask: doc, saving: true, proceed });
+    const saved = await saveWithTimeout(doc);
+    if (closeTry.current !== attempt) return;
+    if (saved !== true) {
+      setBlockedClose({ controller: doc, why: whyUnsaved(doc, saved), proceed });
+      return;
+    }
+    setBlockedClose(undefined);
+    if ((await proceed()) !== false) afterPick();
   };
 
   // The app's menus and toolbar run the page's commands (#205); a ref, so
@@ -2584,8 +2641,10 @@ export function App() {
                 openPath,
                 controller,
                 document: textDoc,
-                setOpenPath,
                 // The person may be on another server by the time it is done.
+                setOpenPath: update => {
+                  if (backendRef.current === backend) setOpenPath(update);
+                },
                 onMoved: (from, to) => followFolder(from, to, { on: backend }),
               })
             }
@@ -2604,6 +2663,7 @@ export function App() {
             <Toolbar
               onAct={() => setReference(undefined)}
               controller={controller}
+              file={textShown ? openPath!.split('/').pop() : undefined}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen(o => !o)}
               onShowShortcuts={showOverlay}
@@ -2920,6 +2980,10 @@ export function App() {
           saving={savingForSwitch}
           unsaved={blockedSwitch?.controller.name}
           unsavedWhy={blockedSwitch?.why}
+          onSaveUnsaved={
+            blockedSwitch?.ask &&
+            (() => saveThenConnect(blockedSwitch.config, blockedSwitch.ask!).catch(console.error))
+          }
           onCancel={() => {
             switchTry.current++;
             setSavingForSwitch(false);
@@ -2944,6 +3008,11 @@ export function App() {
         <UnsavedSheet
           name={blockedClose.controller.name}
           why={blockedClose.why}
+          saving={blockedClose.saving}
+          onSave={
+            blockedClose.ask &&
+            (() => saveThenProceed(blockedClose.ask!, blockedClose.proceed).catch(console.error))
+          }
           onKeepEditing={() => {
             closeTry.current++;
             setBlockedClose(undefined);

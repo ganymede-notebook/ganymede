@@ -14,6 +14,8 @@ import { entry, fakeBackend, fakeServices } from './test/fakes';
 import { textFiles } from './test/text-files';
 
 const mocks = vi.hoisted(() => ({
+  download: vi.fn<(name: string, text: string) => void>(),
+  mountEvent: undefined as undefined | ((event: { action: string; name: string }) => void),
   connect: vi.fn<(c: BackendConfig) => Promise<Backend>>(),
   signedInHere: vi.fn<() => Promise<boolean>>(),
 }));
@@ -22,9 +24,26 @@ vi.mock('./lib/backends', async importOriginal => ({
   connect: mocks.connect,
   signedInHere: mocks.signedInHere,
 }));
+vi.mock('./lib/download', () => ({ downloadFile: mocks.download }));
+vi.mock('./lib/mounts', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useMounts: (backend: unknown, onEvent: typeof mocks.mountEvent) => {
+    // The sidebar asks too, of no backend, when the page gives it the mounts.
+    if (backend) mocks.mountEvent = onEvent;
+    return null;
+  },
+}));
 vi.mock('./components/DataPane', () => ({
-  DataPane: ({ path, onOpenAsText }: { path: string; onOpenAsText?(): void }) => (
-    <div data-testid="data-pane" data-path={path}>
+  DataPane: ({
+    path,
+    onOpenAsText,
+    opensLargeText,
+  }: {
+    path: string;
+    onOpenAsText?(): void;
+    opensLargeText?: boolean;
+  }) => (
+    <div data-testid="data-pane" data-path={path} data-large={String(!!opensLargeText)}>
       <button onClick={onOpenAsText}>Open as Text</button>
     </div>
   ),
@@ -42,6 +61,7 @@ let narrow = false;
 beforeEach(() => {
   narrow = false;
   mocks.signedInHere.mockReset().mockResolvedValue(false);
+  mocks.download.mockReset();
   localStorage.clear();
   sessionStorage.clear();
   localStorage.setItem('ganymede-ui:backend', JSON.stringify({ kind: 'ganymede', url: '' }));
@@ -67,7 +87,7 @@ function server(files: Record<string, string>, config?: BackendConfig) {
   const fake = fakeServices({ '': [] });
   const listed = () =>
     Object.keys(files)
-      .concat(['made.txt', 'renamed.txt'])
+      .concat(['made.txt', 'renamed.txt', 'notes.ipynb'])
       .filter((p, i, all) => all.indexOf(p) === i && disk.exists(p));
   const contents = fake.contents as unknown as Record<string, ReturnType<typeof vi.fn>>;
   contents.get = vi.fn(async (path: string, options?: Contents.IFetchOptions) =>
@@ -102,6 +122,33 @@ const type = (insert: string) =>
 const sidebar = () => screen.getByRole('complementary');
 const row = (name: string) => within(sidebar()).getByRole('button', { name });
 const shows = (text: string) => waitFor(() => expect(editorText()).toBe(text));
+/** Picks a button of the Unsaved sheet, or of the connect sheet's same question. */
+const choose = async (name: string) => {
+  const ask = await screen.findByRole('dialog');
+  await userEvent.click(within(ask).getByRole('button', { name }));
+};
+const rename = async (from: string, to: string) => {
+  await userEvent.click(screen.getByRole('button', { name: `Actions for ${from}` }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+  await userEvent.clear(screen.getByRole('textbox', { name: /name/i }));
+  await userEvent.type(screen.getByRole('textbox', { name: /name/i }), `${to}{Enter}`);
+};
+/** Holds the next call of `fn` until released, before it does anything. */
+function holdCall(fn: ReturnType<typeof vi.fn>) {
+  const real = fn.getMockImplementation() as (...args: unknown[]) => unknown;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => (release = resolve));
+  // Typed for any method: the mock itself takes what its callers give.
+  fn.mockImplementationOnce(((...args: unknown[]) => gate.then(() => real(...args))) as never);
+  return release;
+}
+const ctrlS = () =>
+  fireEvent.keyDown(document.body, { key: 's', code: 'KeyS', keyCode: 83, ctrlKey: true });
+const palette = async () => {
+  await act(() => window.ganymede!.command('command-palette'));
+  const dialog = await screen.findByRole('dialog');
+  return (name: RegExp) => within(dialog).getByRole('option', { name });
+};
 
 async function openText(files: Record<string, string> = { 'notes.txt': 'one\n' }) {
   const made = server(files);
@@ -142,7 +189,12 @@ describe('text files in the page (#1488)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open as Text' }));
     await shows('a,b\n');
     type('x');
+    // Show Data asks about the edit, and so does the sidebar's row.
+    await userEvent.click(screen.getByRole('button', { name: 'Show Data' }));
+    await choose('Cancel');
+    expect(editorText()).toBe('xa,b\n');
     await userEvent.click(row('moons.csv'));
+    await choose('Don’t Save');
     expect(await screen.findByTestId('data-pane')).toBeInTheDocument();
   });
 
@@ -154,45 +206,90 @@ describe('text files in the page (#1488)', () => {
     expect(location.search).toContain('view=text');
   });
 
-  it('saves unsaved edits before opening another file', async () => {
+  it('asks before opening another file: Cancel, Save, or Don’t Save', async () => {
     const { disk } = await openText({ 'notes.txt': 'one\n', 'other.txt': 'two\n' });
     type('x');
     await userEvent.click(row('other.txt'));
+    const sheet = await screen.findByRole('dialog', { name: 'Unsaved edits' });
+    expect(sheet).toHaveTextContent('Save the changes to “notes.txt”?');
+    expect(within(sheet).getByRole('button', { name: 'Save' })).toHaveFocus();
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    await choose('Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(editorText()).toBe('xone\n');
+    expect(disk.contents.save).not.toHaveBeenCalled();
+
+    await userEvent.click(row('other.txt'));
+    await choose('Save');
     await shows('two\n');
     expect(disk.read('notes.txt')).toBe('xone\n');
+
+    type('y');
+    await userEvent.click(row('notes.txt'));
+    await choose('Don’t Save');
+    await shows('xone\n');
+    expect(disk.read('other.txt')).toBe('two\n');
   });
 
-  it('asks when they can’t be saved: Keep Editing, or Switch Without Saving', async () => {
+  it('keeps the file open and says why when Save fails', async () => {
     const { disk } = await openText({ 'notes.txt': 'one\n', 'other.txt': 'two\n' });
     type('mine ');
     disk.write('notes.txt', 'theirs\n');
     await userEvent.click(row('other.txt'));
+    await choose('Save');
     const sheet = await screen.findByRole('dialog', { name: 'Unsaved edits' });
-    expect(sheet).toHaveTextContent('Couldn’t save “notes.txt”');
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Keep Editing' }));
+    expect(sheet).toHaveTextContent('Couldn’t save “notes.txt”. It changed on disk.');
+    await choose('Keep Editing');
     expect(editorText()).toBe('mine one\n');
-    await userEvent.click(row('other.txt'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Switch Without Saving' }));
-    await shows('two\n');
+    expect(document.title).toBe('notes.txt');
+
+    await act(() => window.ganymede!.command('close-notebook'));
+    disk.contents.get.mockRejectedValueOnce(new Error('offline'));
+    await choose('Save');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('could not be saved: offline.');
+    await choose('Switch Without Saving');
+    await waitFor(() => expect(editorView()).toBeUndefined());
     expect(disk.read('notes.txt')).toBe('theirs\n');
   });
 
-  it('saves before switching backend, and asks when it can’t', async () => {
+  it('asks before switching backend', async () => {
     const { disk } = await openText();
     const connectTo = async () => {
       expect(await act(() => window.ganymede!.command('connect'))).toBe(true);
       await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+      expect(
+        await screen.findByText('Save the changes to “notes.txt”? If you don’t, they are lost.'),
+      ).toBeInTheDocument();
     };
     type('x');
+    await connectTo();
+    await choose('Cancel');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(editorText()).toBe('xone\n');
+
+    await connectTo();
     disk.contents.save.mockRejectedValueOnce(new Error('disk full'));
-    await connectTo();
-    expect(await screen.findByRole('button', { name: 'Keep Editing' })).toBeInTheDocument();
+    await choose('Save');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('could not be saved: disk full.');
     expect(mocks.connect).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole('button', { name: 'Keep Editing' }));
+    await choose('Keep Editing');
+
     await connectTo();
+    await choose('Save');
     await waitFor(() => expect(mocks.connect).toHaveBeenLastCalledWith({ kind: 'browser' }));
     expect(disk.read('notes.txt')).toBe('xone\n');
+  });
+
+  it('switches backend without saving when told not to', async () => {
+    const { disk } = await openText();
+    type('x');
+    await act(() => window.ganymede!.command('connect'));
+    await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await choose('Don’t Save');
+    await waitFor(() => expect(mocks.connect).toHaveBeenLastCalledWith({ kind: 'browser' }));
+    expect(disk.contents.save).not.toHaveBeenCalled();
   });
 
   it('keeps unsaved edits through a rename in the sidebar', async () => {
@@ -237,7 +334,7 @@ describe('text files in the page (#1488)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('tells the app of unsaved edits; its close discards and Close Notebook saves', async () => {
+  it('tells the app of unsaved edits; its close discards and Close Notebook asks', async () => {
     const posted: { path: string | null; dirty: boolean }[] = [];
     vi.stubGlobal('webkit', {
       messageHandlers: {
@@ -255,6 +352,8 @@ describe('text files in the page (#1488)', () => {
     await shows('one\n');
     type('y');
     await act(() => window.ganymede!.command('close-notebook'));
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    await choose('Save');
     await waitFor(() => expect(editorView()).toBeUndefined());
     expect(disk.read('notes.txt')).toBe('yone\n');
   });
@@ -318,5 +417,165 @@ describe('text files in the page (#1488)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
     await shows('one\n');
     expect(screen.queryByTestId('sidebar-scrim')).toBeNull();
+  });
+
+  it('names the file in the toolbar, with nothing to run or share', async () => {
+    await openText();
+    const bar = screen.getByRole('banner');
+    expect(within(bar).getByText('notes.txt')).toBeInTheDocument();
+    expect(within(bar).queryByText('Ganymede')).toBeNull();
+    for (const name of ['Run Cell', 'More run actions', 'Interrupt', 'Share']) {
+      expect(within(bar).getByRole('button', { name })).toBeDisabled();
+    }
+    expect(bar.querySelector('.run-group')).toHaveClass('off');
+  });
+
+  it.each(['another file', 'another server'])(
+    'goes nowhere when Cancel comes during the save (%s)',
+    async way => {
+      const { disk } = await openText({ 'notes.txt': 'one\n', 'other.txt': 'two\n' });
+      type('x');
+      if (way === 'another file') await userEvent.click(row('other.txt'));
+      else {
+        await act(() => window.ganymede!.command('connect'));
+        await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+      }
+      const release = holdCall(disk.contents.save);
+      await choose('Save');
+      const ask = await screen.findByRole('alert');
+      expect(within(ask).getByRole('button', { name: 'Saving…' })).toBeDisabled();
+      expect(within(ask).getByRole('button', { name: 'Don’t Save' })).toBeDisabled();
+      await choose('Cancel');
+      await act(async () => release());
+      await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+      expect(disk.read('notes.txt')).toBe('xone\n');
+      expect(document.title).toBe('notes.txt');
+      expect(mocks.connect).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('saves for the app’s Save hook', async () => {
+    const { disk } = await openText();
+    type('x');
+    expect(await act(() => window.ganymede!.save())).toBe(true);
+    expect(disk.read('notes.txt')).toBe('xone\n');
+  });
+
+  it('saves before a rename that makes it a notebook', async () => {
+    const { disk } = await openText();
+    type('x');
+    await rename('notes.txt', 'notes.ipynb');
+    await waitFor(() => expect(disk.exists('notes.ipynb')).toBe(true));
+    expect(disk.read('notes.ipynb')).toBe('xone\n');
+  });
+
+  it('holds a save until a rename is done, so the old file isn’t made again', async () => {
+    const { disk, contents } = await openText();
+    type('x');
+    const release = holdCall(contents.rename!);
+    await rename('notes.txt', 'renamed.txt');
+    await waitFor(() => expect(contents.rename).toHaveBeenCalled());
+    ctrlS();
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    await act(async () => release());
+    await waitFor(() => expect(disk.read('renamed.txt')).toBe('xone\n'));
+    expect(disk.exists('notes.txt')).toBe(false);
+  });
+
+  it('writes nothing for a save still looking when the file is deleted', async () => {
+    const { disk } = await openText();
+    type('x');
+    const release = holdCall(disk.contents.get);
+    ctrlS();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for notes.txt' }));
+    // The delete is held too, so the look answers while the file is still there.
+    const { contents } = await mocks.connect.mock.results[0]!.value.then(
+      (b: Backend) => b.services,
+    );
+    const releaseDelete = holdCall(contents.delete as unknown as ReturnType<typeof vi.fn>);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }));
+    await act(async () => release());
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    await act(async () => releaseDelete());
+    await waitFor(() => expect(editorView()).toBeUndefined());
+  });
+
+  it('writes nothing once its mounted folder is removed', async () => {
+    const { disk } = await openText();
+    type('x');
+    const release = holdCall(disk.contents.get);
+    ctrlS();
+    act(() => mocks.mountEvent!({ action: 'removed', name: 'notes.txt' }));
+    await act(async () => release());
+    expect(editorView()).toBeUndefined();
+    expect(disk.contents.save).not.toHaveBeenCalled();
+  });
+
+  it('leaves the file of the server switched to where it is, after a late rename', async () => {
+    const { disk, contents, backend } = await openText();
+    const release = holdCall(contents.rename!);
+    await rename('notes.txt', 'renamed.txt');
+    await waitFor(() => expect(contents.rename).toHaveBeenCalled());
+    // The same files, on another backend.
+    const next = fakeBackend(backend.services, { kind: 'browser' });
+    mocks.connect.mockResolvedValue(next);
+    await act(() => window.ganymede!.command('connect'));
+    await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(editorView()).toBeUndefined());
+    await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
+    await shows('one\n');
+    await act(async () => release());
+    await act(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(disk.exists('renamed.txt')).toBe(true);
+    expect(document.title).toBe('notes.txt');
+    expect(document.querySelector('.text-pane .data-name')).toHaveTextContent('notes.txt');
+  });
+
+  it('downloads it, edits and all, from the palette', async () => {
+    await openText();
+    type('x');
+    await userEvent.click((await palette())(/^Download/));
+    expect(mocks.download.mock.calls[0]!.slice(0, 2)).toEqual(['notes.txt', 'xone\n']);
+  });
+
+  it('offers no Save in the palette for a read-only file', async () => {
+    const { disk } = server({ 'notes.txt': 'one\n' });
+    disk.write('notes.txt', 'one\n', false);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
+    await shows('one\n');
+    expect((await palette())(/^Save/)).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('says where browser storage keeps a text file', async () => {
+    server({ 'notes.txt': 'one\n' }, { kind: 'browser' });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
+    await shows('one\n');
+    expect(await screen.findByRole('note')).toHaveTextContent(/browser/);
+  });
+
+  it('says a text file dropped on the editor isn’t taken', async () => {
+    await openText();
+    const file = new File(['x'], 'drop.txt');
+    fireEvent.drop(editorView()!.contentDOM, { dataTransfer: { files: [file], types: ['Files'] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Only notebooks (.ipynb) can be dropped here, not “drop.txt”.',
+    );
+    expect(editorText()).toBe('one\n');
+  });
+
+  it.each([false, true])('tells the data view who opens large text (app: %s)', async app => {
+    if (app) {
+      vi.stubGlobal('webkit', { messageHandlers: { openFile: { postMessage: () => {} } } });
+    }
+    server({ 'moons.csv': 'a,b\n' });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'moons.csv' }));
+    expect(await screen.findByTestId('data-pane')).toHaveAttribute('data-large', String(app));
   });
 });

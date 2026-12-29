@@ -41,6 +41,8 @@ test.afterEach(async () => {
 test('opens an HTML file highlighted, and saves an edit to disk', async ({ page }) => {
   await open(page, 'io.html', HTML);
   await expect(page.locator('.text-pane .cm-lineNumbers .cm-gutterElement').nth(1)).toHaveText('1');
+  // The code font's size, as cells have it.
+  await expect(editor(page, 'io.html')).toHaveCSS('font-size', '12.5px');
   // Highlighted: the tag name is another color than the text between tags.
   const content = editor(page, 'io.html');
   const tag = content.locator('span', { hasText: /^title$/ }).first();
@@ -89,10 +91,15 @@ test('a change on disk shows at once without edits, and asks with them', async (
   expect(read('europa.py')).toBe('radius = 3111\n');
 });
 
-test('unsaved edits are saved or asked about on the way out', async ({ page }) => {
+test('unsaved edits are asked about on the way out', async ({ page }) => {
   writeFileSync(at('europa.py'), 'radius = 1\n');
   await open(page, 'io.html', HTML);
   await addToFirstLine(page, 'io.html', '<!-- a -->');
+  // The toolbar is the file's: its name, and nothing to run.
+  const bar = page.locator('header.toolbar');
+  await expect(bar.getByText('io.html')).toBeVisible();
+  await expect(bar.getByRole('button', { name: 'Run Cell' })).toBeDisabled();
+  await expect(bar.getByRole('button', { name: 'Share' })).toBeDisabled();
 
   // Closing the page asks.
   const asked = page.waitForEvent('dialog');
@@ -102,12 +109,21 @@ test('unsaved edits are saved or asked about on the way out', async ({ page }) =
   await dialog.dismiss();
   expect(read('io.html')).toBe(HTML);
 
-  // Opening another file saves first.
+  // Opening another file asks, and saves nothing by itself.
+  const sheet = page.getByRole('dialog', { name: 'Unsaved edits' });
+  const choose = (name: string) => sheet.getByRole('button', { name, exact: true }).click();
   await sidebarItem(page, 'europa.py').click();
+  await expect(sheet).toContainText('Save the changes to “io.html”?');
+  expect(read('io.html')).toBe(HTML);
+  await choose('Cancel');
+  await expect(sheet).toHaveCount(0);
+  await expect(editor(page, 'io.html')).toContainText('<!-- a -->');
+  await sidebarItem(page, 'europa.py').click();
+  await choose('Save');
   await expect(editor(page, 'europa.py')).toBeVisible();
   expect(read('io.html')).toContain('<!-- a -->');
 
-  // And when it can't be saved, asks.
+  // A save that fails keeps the file open and says why.
   await page.route('**/api/contents/europa.py*', route =>
     route.request().method() === 'PUT'
       ? route.fulfill({ status: 500, body: '{"message":"Disk full"}' })
@@ -115,16 +131,84 @@ test('unsaved edits are saved or asked about on the way out', async ({ page }) =
   );
   await addToFirstLine(page, 'europa.py', '0');
   await sidebarItem(page, 'io.html').click();
-  const sheet = page.getByRole('dialog', { name: 'Unsaved edits' });
-  await sheet.getByRole('button', { name: 'Keep Editing' }).click();
-  await expect(sheet).toHaveCount(0);
+  await choose('Save');
+  await expect(sheet).toContainText('could not be saved');
+  await choose('Keep Editing');
   await expect(editor(page, 'europa.py')).toContainText('radius = 10');
   expect(read('europa.py')).toBe('radius = 1\n');
 
   await sidebarItem(page, 'io.html').click();
-  await sheet.getByRole('button', { name: 'Switch Without Saving' }).click();
+  await choose('Don’t Save');
   await expect(editor(page, 'io.html')).toBeVisible();
   expect(read('europa.py')).toBe('radius = 1\n');
+});
+
+test('the editor’s keys: brackets, indent, undo, cursors, folds and find', async ({ page }) => {
+  await open(page, 'europa.py', 'def f():\n    return 1\n\nio = io\n');
+  const content = editor(page, 'europa.py');
+  const lines = content.locator('.cm-line');
+
+  await lines.last().click();
+  await page.keyboard.type('x = (');
+  await expect(lines.last()).toHaveText('x = ()');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(lines.last()).toHaveText('');
+
+  // `else:` moves out to its `if` as it is typed.
+  await page.keyboard.type('if x:\ny\nelse:');
+  await expect(lines.filter({ hasText: 'else:' })).toHaveText('else:');
+
+  // Two cursors, one edit.
+  await lines.nth(0).click();
+  await page.keyboard.press('Home');
+  await lines.nth(3).click({ modifiers: ['ControlOrMeta'], position: { x: 1, y: 5 } });
+  await page.keyboard.type('#');
+  await expect(lines.nth(0)).toHaveText('#def f():');
+  await expect(lines.nth(3)).toHaveText('#io = io');
+  await page.keyboard.press('ControlOrMeta+z');
+
+  await page.locator('.text-pane .cm-foldGutter span[title="Fold line"]').first().click();
+  await expect(content.locator('.cm-foldPlaceholder')).toBeVisible();
+
+  // Find Next and Previous, with the focus in the find field.
+  await lines.nth(0).click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const field = page.locator('.text-pane input[name=search]');
+  await field.pressSequentially('io');
+  const place = () =>
+    page.locator('.text-pane .cm-searchMatch-selected').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.x;
+    });
+  await field.press('Enter');
+  const first = await place();
+  await field.press('ControlOrMeta+g');
+  await expect.poll(place).toBeGreaterThan(first);
+  await field.press('ControlOrMeta+Shift+g');
+  await expect.poll(place).toBe(first);
+  await field.press('F3');
+  await expect.poll(place).toBeGreaterThan(first);
+  await field.press('Shift+F3');
+  await expect.poll(place).toBe(first);
+  await expect(field).toBeFocused();
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+
+  test('the text and the find field are 16px, so iOS doesn’t zoom', async ({ page }) => {
+    writeFileSync(at('europa.py'), 'radius = 1\n');
+    await openWithToken(page);
+    await page.getByRole('button', { name: 'Show Sidebar' }).click();
+    await sidebarItem(page, 'europa.py').click();
+    const content = editor(page, 'europa.py');
+    await expect(content).toBeVisible();
+    await expect(content).toHaveCSS('font-size', '16px');
+    await expect(content).not.toBeFocused();
+    await content.locator('.cm-line').first().click();
+    await page.keyboard.press('ControlOrMeta+f');
+    await expect(page.locator('.text-pane input[name=search]')).toHaveCSS('font-size', '16px');
+  });
 });
 
 test('a CRLF file saved after one edit keeps CRLF', async ({ page }) => {

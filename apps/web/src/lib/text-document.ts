@@ -187,7 +187,8 @@ export class TextDocument {
    */
   async checkForChanges(): Promise<void> {
     const { loaded, conflict } = this.state;
-    if (!loaded || this.pending || conflict || this.discarded) return;
+    // A deleted file is still asked about: it may come back.
+    if (!loaded || this.pending || conflict === 'changed' || this.discarded) return;
     const before = this.changes;
     let meta: Contents.IModel;
     try {
@@ -197,6 +198,10 @@ export class TextDocument {
       return;
     }
     if (this.pending || this.changes !== before) return;
+    if (conflict === 'deleted') {
+      this.set({ conflict: 'changed' });
+      return;
+    }
     const readOnly = meta.writable === false;
     if (readOnly !== this.state.readOnly) this.set({ readOnly });
     const at = meta.last_modified;
@@ -221,10 +226,27 @@ export class TextDocument {
    */
   move(path: string, move: () => Promise<{ last_modified?: string } | void>): Promise<void> {
     return this.enqueue(async () => {
+      // `move` answers with the file as moved, or nothing when it moved a
+      // folder. A server keeps the file's time then; the in-browser backend
+      // stamps each file anew.
+      const restamps = this.backend.config.kind === 'browser';
+      const before = restamps ? await this.modifiedAt(this.path) : undefined;
       const moved = await move();
-      this.lastModified = (moved && moved.last_modified) || this.lastModified;
+      let at = moved ? moved.last_modified : undefined;
+      // Not over a change nobody has seen: that one is still a conflict.
+      if (!moved && restamps && before === this.lastModified) at = await this.modifiedAt(path);
+      this.lastModified = at ?? this.lastModified;
       this.relocate(path);
     });
+  }
+
+  private async modifiedAt(path: string): Promise<string | undefined> {
+    try {
+      return (await this.backend.services.contents.get(path, { content: false })).last_modified;
+    } catch {
+      // Not known: the next save looks, and asks if it has to.
+      return undefined;
+    }
   }
 
   /**
@@ -233,11 +255,13 @@ export class TextDocument {
    */
   discard(): () => void {
     const dirty = this.state.dirty;
+    const edits = this.edits;
     this.discarded = true;
     this.set({ dirty: false });
     return () => {
       this.discarded = false;
-      this.set({ dirty });
+      // What was typed while the delete was under way is unsaved too.
+      this.set({ dirty: dirty || this.edits !== edits });
     };
   }
 
@@ -311,18 +335,22 @@ export class TextDocument {
     const write = ++this.writes;
     this.set({ saving: true });
     try {
-      if (checking) {
+      // A deleted file is written again only while it is still gone.
+      const gone = !checking && this.state.conflict === 'deleted';
+      if (checking || gone) {
         // jupyter_server and the in-browser backend ignore `last_modified` on
         // a save, so look first.
-        let current: Contents.IModel;
+        let current: Contents.IModel | undefined;
         try {
           current = await within(contents.get(path, { content: false }), 'the save');
         } catch (e) {
           if (status(e) !== 404) throw e;
+        }
+        if (!current && checking) {
           this.set({ conflict: 'deleted', problem: undefined });
           return false;
         }
-        if (current.last_modified !== this.lastModified) {
+        if (current && (gone || current.last_modified !== this.lastModified)) {
           this.set({ conflict: 'changed', problem: undefined });
           return false;
         }
@@ -353,7 +381,8 @@ export class TextDocument {
         if (e instanceof Timeout) {
           request.then(
             saved => {
-              if (this.writes === write && !this.discarded) done(saved);
+              // Also once discarded: the delete may fail, and this is on disk.
+              if (this.writes === write) done(saved);
             },
             () => {
               // The timeout is what was said.

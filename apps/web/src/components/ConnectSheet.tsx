@@ -20,6 +20,8 @@ type Props = {
   unsaved?: string;
   /** Why it didn't save, when the pane doesn't say (it timed out). */
   unsavedWhy?: string;
+  /** Asks before saving, for a text file (#1488): Save saves, then connects. */
+  onSaveUnsaved?(): void;
   canCancel: boolean;
   onCancel(): void;
   onConnect(config: BackendConfig): void;
@@ -62,6 +64,7 @@ export function ConnectSheet({
   saving = false,
   unsaved,
   unsavedWhy,
+  onSaveUnsaved,
   canCancel,
   onCancel,
   onConnect,
@@ -236,6 +239,8 @@ export function ConnectSheet({
           <UnsavedChoice
             name={unsaved}
             why={unsavedWhy}
+            saving={saving}
+            onSave={onSaveUnsaved}
             onKeepEditing={onCancel}
             onDownloadCopy={onDownloadCopy}
             onSwitchAnyway={onSwitchAnyway}

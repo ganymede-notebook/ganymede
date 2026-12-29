@@ -1,10 +1,10 @@
 // The cases of apps/apple's EditorDocument.swift, over a contents API held in
 // memory, and the ones the web's backends add (#1488).
-import type { Contents, ServiceManager } from '@jupyterlab/services';
+import { ContentsManager, type Contents, type ServiceManager } from '@jupyterlab/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
-import type { BackendConfig } from './backends';
+import { settingsFor, type BackendConfig } from './backends';
 import { SAVE_TIMEOUT_MS } from './saver';
 import { MAX_TEXT_FILE_BYTES, TextDocument } from './text-document';
 
@@ -41,7 +41,10 @@ function hold<A extends unknown[], R>(fn: {
   return release;
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('reading', () => {
   it('loads the file’s text, byte for byte', async () => {
@@ -414,5 +417,285 @@ describe('renaming', () => {
       doc.move('dir/new.txt', () => Promise.reject(new Error('already exists'))),
     ).rejects.toThrow('already exists');
     expect(state().path).toBe(PATH);
+  });
+});
+
+describe('a server that doesn’t answer', () => {
+  it('gives up on a read', async () => {
+    const { disk, doc, state } = open();
+    vi.useFakeTimers();
+    disk.contents.get.mockImplementationOnce(() => new Promise(() => {}));
+    const load = doc.load();
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    await load;
+    expect(state().problem).toBe('The server didn’t answer the read.');
+  });
+
+  it('gives up on the look before a save, and writes nothing', async () => {
+    const { disk, doc, state } = await loaded();
+    vi.useFakeTimers();
+    doc.edited(() => 'two');
+    disk.contents.get.mockImplementationOnce(() => new Promise(() => {}));
+    const save = doc.save();
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    expect(await save).toBe(false);
+    expect(state().problem).toContain('didn’t answer the save');
+    expect(disk.contents.save).not.toHaveBeenCalled();
+  });
+
+  it('keeps a later save’s version when an earlier one answers late', async () => {
+    const { disk, doc, state } = await loaded();
+    vi.useFakeTimers();
+    doc.edited(() => 'first');
+    const release = hold(disk.contents.save);
+    const first = doc.save();
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    await first;
+    doc.edited(() => 'second');
+    expect(await doc.overwrite()).toBe(true);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    doc.edited(() => 'third');
+    expect(await doc.save()).toBe(true);
+    expect(state().conflict).toBeUndefined();
+  });
+
+  it('knows a late write as its own though a delete came and failed', async () => {
+    const { disk, doc, state } = await loaded();
+    vi.useFakeTimers();
+    doc.edited(() => 'two');
+    const release = hold(disk.contents.save);
+    const save = doc.save();
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    await save;
+    const undo = doc.discard();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    undo();
+    expect(await doc.save()).toBe(true);
+    expect(state().conflict).toBeUndefined();
+  });
+});
+
+describe('when not to ask about the disk', () => {
+  it('not before it has loaded, nor once discarded', async () => {
+    const early = open();
+    await early.doc.checkForChanges();
+    expect(early.disk.contents.get).not.toHaveBeenCalled();
+    const { disk, doc } = await loaded();
+    doc.discard();
+    const asked = disk.contents.get.mock.calls.length;
+    await doc.checkForChanges();
+    expect(disk.contents.get).toHaveBeenCalledTimes(asked);
+  });
+
+  it('ignores an answer that arrives while a save is under way', async () => {
+    const { disk, doc, state } = await loaded();
+    disk.write(PATH, 'theirs');
+    const answer = hold(disk.contents.get);
+    const poll = doc.checkForChanges();
+    doc.edited(() => 'mine');
+    const written = hold(disk.contents.save);
+    const save = doc.overwrite();
+    await vi.waitFor(() => expect(disk.contents.save).toHaveBeenCalled());
+    answer();
+    await poll;
+    expect(state().conflict).toBeUndefined();
+    written();
+    await save;
+  });
+
+  it('sees a file become read-only, its time unchanged', async () => {
+    const { disk, doc, state } = await loaded();
+    disk.chmod(PATH, false);
+    await doc.checkForChanges();
+    expect(state().readOnly).toBe(true);
+  });
+});
+
+describe('a file deleted and back', () => {
+  async function deleted() {
+    const made = await loaded();
+    made.disk.remove(PATH);
+    made.doc.edited(() => 'mine');
+    await made.doc.save();
+    expect(made.state().conflict).toBe('deleted');
+    return made;
+  }
+
+  it('is not written over by Save Mine', async () => {
+    const { disk, doc, state } = await deleted();
+    disk.write(PATH, 'back');
+    expect(await doc.overwrite()).toBe(false);
+    expect(state()).toMatchObject({ conflict: 'changed', dirty: true });
+    expect(disk.read(PATH)).toBe('back');
+    // Asked about what is there now, it writes.
+    expect(await doc.overwrite()).toBe(true);
+    expect(disk.read(PATH)).toBe('mine');
+  });
+
+  it('is seen by the poll', async () => {
+    const { disk, doc, state } = await deleted();
+    await doc.checkForChanges();
+    expect(state().conflict).toBe('deleted');
+    disk.write(PATH, 'back');
+    await doc.checkForChanges();
+    expect(state().conflict).toBe('changed');
+    expect(disk.read(PATH)).toBe('back');
+  });
+});
+
+describe('a file moved away and back, unchanged', () => {
+  it('is no longer called deleted', async () => {
+    const { disk, doc, state } = await loaded();
+    disk.move(PATH, 'elsewhere');
+    doc.edited(() => 'mine');
+    await doc.save();
+    disk.move('elsewhere', PATH);
+    await doc.checkForChanges();
+    expect(state().conflict).toBe('changed');
+  });
+});
+
+describe('after what failed', () => {
+  it('reads on Try Again after a read failed, though a save had before', async () => {
+    const { disk, doc } = await loaded();
+    doc.edited(() => 'mine');
+    disk.contents.save.mockRejectedValueOnce(new Error('disk full'));
+    await doc.save();
+    disk.contents.get.mockRejectedValueOnce(new Error('offline'));
+    await doc.load();
+    await doc.retry();
+    expect(disk.contents.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps edits made since a read failed, on Try Again', async () => {
+    const { disk, doc, state } = await loaded();
+    disk.write(PATH, 'theirs');
+    disk.contents.get.mockImplementationOnce(disk.contents.get.getMockImplementation()!);
+    disk.contents.get.mockRejectedValueOnce(new Error('offline'));
+    await doc.checkForChanges();
+    expect(state().problem).toBe('offline');
+    doc.edited(() => 'mine');
+    await doc.retry();
+    expect(doc.text()).toBe('mine');
+    expect(state()).toMatchObject({ conflict: 'changed', dirty: true, problem: undefined });
+  });
+
+  it('keeps edits typed during a delete that fails as unsaved', async () => {
+    const { doc, state } = await loaded();
+    const undo = doc.discard();
+    doc.edited(() => 'typed');
+    undo();
+    expect(state().dirty).toBe(true);
+  });
+
+  it('says a file that is gone, and a folder, in words', async () => {
+    const gone = open();
+    gone.disk.remove(PATH);
+    await gone.doc.load();
+    expect(gone.state().problem).toBe('The file no longer exists.');
+    const folder = open();
+    folder.disk.contents.get.mockResolvedValueOnce({ type: 'directory' } as never);
+    await folder.doc.load();
+    expect(folder.state().problem).toBe('This is a folder, not a file.');
+  });
+
+  it('refuses a large file of the in-browser backend whose size isn’t said', async () => {
+    const { disk, doc, state } = open('x'.repeat(MAX_TEXT_FILE_BYTES + 1), { kind: 'browser' });
+    const real = disk.contents.get.getMockImplementation()!;
+    disk.contents.get.mockImplementation(async (path, options) => {
+      const { size: _, ...model } = await real(path, options);
+      return model as Contents.IModel;
+    });
+    await doc.load();
+    expect(state()).toMatchObject({ loaded: false, problem: expect.stringContaining('over the') });
+  });
+});
+
+describe('a folder renamed around the file', () => {
+  const NEXT = 'moons/notes.txt';
+  /** A server keeps the file's time; the in-browser backend stamps it anew. */
+  async function moved(config: BackendConfig | undefined, before?: string) {
+    const made = await loaded('one\n', config);
+    const { disk, doc } = made;
+    if (before !== undefined) disk.write(PATH, before);
+    await doc.move(NEXT, async () => {
+      disk.move(PATH, NEXT);
+      if (config) disk.write(NEXT, disk.read(NEXT));
+    });
+    doc.edited(() => 'mine');
+    return made;
+  }
+
+  it.each([
+    ['a server', undefined],
+    ['the in-browser backend', { kind: 'browser' } as const],
+  ])('saves without a false conflict on %s', async (_, config) => {
+    const { disk, doc, state } = await moved(config);
+    expect(await doc.save()).toBe(true);
+    expect(disk.read(NEXT)).toBe('mine');
+    expect(state().conflict).toBeUndefined();
+  });
+
+  it('still asks about a change made in the browser before the rename', async () => {
+    const { disk, doc, state } = await moved({ kind: 'browser' }, 'theirs');
+    expect(await doc.save()).toBe(false);
+    expect(state().conflict).toBe('changed');
+    expect(disk.read(NEXT)).toBe('theirs');
+  });
+
+  it('takes the time a moved file answers with', async () => {
+    const { disk, doc, state } = await loaded();
+    await doc.move(NEXT, async () => {
+      disk.write(NEXT, disk.read(PATH));
+      disk.remove(PATH);
+      return disk.contents.get(NEXT, { content: false });
+    });
+    doc.edited(() => 'mine');
+    expect(await doc.save()).toBe(true);
+    expect(state().conflict).toBeUndefined();
+  });
+});
+
+describe('a connected machine’s file', () => {
+  it('is read, looked at and written through the machine’s mount', async () => {
+    const config = { kind: 'ganymede', url: '', token: '', machine: 'europa' } as const;
+    const asked: string[] = [];
+    let modified = '2026-01-01T00:00:00Z';
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const url = new URL(request.url);
+      const content = url.searchParams.get('content');
+      asked.push(`${request.method} ${url.pathname}${content === '0' ? ' (look)' : ''}`);
+      if (request.method === 'PUT') modified = '2026-01-01T00:00:01Z';
+      const model = {
+        name: 'notes.txt',
+        path: PATH,
+        type: 'file',
+        writable: true,
+        created: modified,
+        last_modified: modified,
+        mimetype: 'text/plain',
+        content: null,
+        format: null,
+      };
+      return new Response(
+        JSON.stringify(
+          content === '1' ? { ...model, format: 'base64', content: btoa('one') } : model,
+        ),
+        { status: 200 },
+      );
+    });
+    const serverSettings = settingsFor(config, window.location.origin);
+    const services = {
+      contents: new ContentsManager({ serverSettings }),
+    } as unknown as ServiceManager.IManager;
+    const doc = new TextDocument(fakeBackend(services, config), PATH);
+    await doc.load();
+    expect(doc.text()).toBe('one');
+    doc.edited(() => 'two');
+    expect(await doc.save()).toBe(true);
+    const at = `/machines/europa/api/contents/${PATH}`;
+    expect(asked).toEqual([`GET ${at} (look)`, `GET ${at}`, `GET ${at} (look)`, `PUT ${at}`]);
   });
 });

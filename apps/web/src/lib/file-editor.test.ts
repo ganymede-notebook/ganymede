@@ -2,7 +2,8 @@
 // its language, indentation and keys (#1488).
 import '../test/notebook-env';
 import { cursorDocEnd, indentMore, undo, redo } from '@codemirror/commands';
-import { indentUnit, language } from '@codemirror/language';
+import { ensureSyntaxTree, foldedRanges, indentUnit, language } from '@codemirror/language';
+import { EditorSelection } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { searchPanelOpen } from '@codemirror/search';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -203,6 +204,74 @@ describe('keys and settings', () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     press(content, 'f', { ctrlKey: true });
     expect(searchPanelOpen(view.state)).toBe(true);
+  });
+
+  it('finds next and previous with the focus in the find field', () => {
+    const { view, file } = editor('foo foo foo');
+    file.find();
+    const field = view.dom.querySelector<HTMLInputElement>('input[name="search"]')!;
+    field.value = 'foo';
+    field.dispatchEvent(new Event('change'));
+    const at = () => view.state.selection.main.from;
+    const g = (more: KeyboardEventInit) => press(field, 'g', { ctrlKey: true, ...more });
+    const f3 = (more: KeyboardEventInit = {}) =>
+      press(field, 'F3', { code: 'F3', keyCode: 114, ...more });
+    for (const [event, from] of [
+      [() => g({}), 0],
+      [() => g({}), 4],
+      [() => g({ shiftKey: true }), 0],
+      [() => f3(), 4],
+      [() => f3({ shiftKey: true }), 0],
+    ] as const) {
+      expect(event().defaultPrevented).toBe(true);
+      expect(at()).toBe(from);
+    }
+  });
+
+  it('finds next and previous in the text, and undoes, on their keys', () => {
+    const { view, content, file, type } = editor('foo foo');
+    file.find();
+    const field = view.dom.querySelector<HTMLInputElement>('input[name="search"]')!;
+    field.value = 'foo';
+    field.dispatchEvent(new Event('change'));
+    press(content, 'g', { ctrlKey: true });
+    press(content, 'g', { ctrlKey: true });
+    expect(view.state.selection.main.from).toBe(4);
+    press(content, 'g', { ctrlKey: true, shiftKey: true });
+    expect(view.state.selection.main.from).toBe(0);
+    type('!');
+    press(content, 'z', { ctrlKey: true });
+    expect(file.text()).toBe('foo foo');
+  });
+
+  it('takes several cursors, folds, and reindents as you type', async () => {
+    const { view } = editor('ab\ncd');
+    view.dispatch({
+      selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(3)]),
+    });
+    expect(view.state.selection.ranges).toHaveLength(2);
+
+    const js = editor('function f() {\n  return 1;\n  ', 'a.js');
+    await vi.waitFor(() => expect(js.view.state.facet(language)?.name).toBe('javascript'));
+    js.view.dispatch({
+      changes: { from: js.view.state.doc.length, insert: '}' },
+      selection: { anchor: js.view.state.doc.length + 1 },
+      userEvent: 'input.type',
+    });
+    expect(js.file.text()).toBe('function f() {\n  return 1;\n}');
+    ensureSyntaxTree(js.view.state, js.view.state.doc.length, 5000);
+    js.view.dispatch({ selection: { anchor: 14 } });
+    press(js.content, '{', { code: 'BracketLeft', keyCode: 219, ctrlKey: true, shiftKey: true });
+    expect(foldedRanges(js.view.state).size).toBe(1);
+  });
+
+  it('closes a bracket as it is typed', () => {
+    const { view, file } = editor('');
+    const handled = view.state
+      .facet(EditorView.inputHandler)
+      .some(f => f(view, 0, 0, '(', () => view.state.update({})));
+    expect(handled).toBe(true);
+    expect(file.text()).toBe('()');
   });
 
   it('follows a rebinding', () => {

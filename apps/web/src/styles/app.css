@@ -816,6 +816,16 @@ button {
   opacity: 0.6;
 }
 
+/* Over a text file there is nothing to run (#1488): no accent fill. */
+.run-group.off {
+  background: var(--control-bg);
+}
+
+.run-group.off button {
+  color: var(--text-2);
+  opacity: 0.5;
+}
+
 .run-button:focus-visible,
 .run-menu-button:focus-visible,
 .status-line:focus-visible,
@@ -6496,9 +6506,10 @@ button {
   flex: 1;
   min-height: 0;
   border-top: 1px solid var(--separator, rgba(128, 128, 128, 0.35));
-  /* The code font setting (#354), as cells use it. */
-  font-family: var(--code-font, var(--font-mono));
-  font-size: var(--code-font-size, 12.5px);
+  /* The code font setting (#354), as cells use it: JupyterLab's editor theme
+   * takes its font from these, over any set on a box around it. */
+  --jp-code-font-family: var(--code-font, var(--font-mono));
+  --jp-code-font-size: var(--code-font-size, 12.5px);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -6506,7 +6517,7 @@ button {
 /* 16px or more, as cells: iOS zooms the page on a smaller one. */
 @media (hover: none), (pointer: coarse) {
   .file-editor {
-    font-size: max(16px, var(--code-font-size, 16px));
+    --jp-code-font-size: max(16px, var(--code-font-size, 16px));
   }
 }
 
@@ -6560,4 +6571,10 @@ button {
   border: 1px solid var(--separator);
   border-radius: 6px;
   font-size: inherit;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .file-editor .cm-textfield {
+    font-size: 16px;
+  }
 }

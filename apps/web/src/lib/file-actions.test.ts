@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Contents, Session } from '@jupyterlab/services';
+import type { Contents, ServiceManager, Session } from '@jupyterlab/services';
 import type { NotebookController } from '../components/NotebookPane';
-import type { TextDocument } from './text-document';
+import { fakeBackend } from '../test/fakes';
+import { textFiles } from '../test/text-files';
+import { TextDocument } from './text-document';
 import { deletePrompt, fileActions, within } from './file-actions';
 
 function contents(existing: string[] = []) {
@@ -413,5 +415,41 @@ describe('deletePrompt', () => {
   it('names what goes', () => {
     expect(deletePrompt(nb('Io.ipynb'))).toMatch(/^Delete “Io”\?/);
     expect(deletePrompt(dir('moons'))).toMatch(/^Delete the folder “moons” and everything in it\?/);
+  });
+});
+
+// The real document: what a move answers with decides what the next save sees.
+describe('a folder renamed around a text file (#1488)', () => {
+  it.each(['ganymede', 'browser'] as const)('saves after it on %s', async kind => {
+    const disk = textFiles({ 'moons/io.txt': 'one' });
+    let folderTime = 0;
+    const manager = {
+      ...disk.contents,
+      get: vi.fn(async (path: string, options?: Contents.IFetchOptions) => {
+        if (path === 'planets') throw Object.assign(new Error('no'), { response: { status: 404 } });
+        return disk.contents.get(path, options);
+      }),
+      rename: vi.fn(async () => {
+        disk.move('moons/io.txt', 'planets/io.txt');
+        // The in-browser backend stamps each file as it renames it.
+        if (kind === 'browser') disk.write('planets/io.txt', 'one');
+        return { last_modified: new Date(Date.UTC(2027, 0, ++folderTime)).toISOString() };
+      }),
+    };
+    const services = { contents: manager } as unknown as ServiceManager.IManager;
+    const config = kind === 'browser' ? { kind } : { kind, url: '', token: '' };
+    const doc = new TextDocument(fakeBackend(services, config), 'moons/io.txt');
+    await doc.load();
+    doc.edited(() => 'mine');
+    await fileActions({
+      contents: manager as unknown as Contents.IManager,
+      openPath: 'moons/io.txt',
+      document: doc,
+      setOpenPath: () => {},
+    }).rename(dir('moons'), 'planets');
+    await doc.checkForChanges();
+    expect(doc.snapshot().conflict).toBeUndefined();
+    expect(await doc.save()).toBe(true);
+    expect(disk.read('planets/io.txt')).toBe('mine');
   });
 });

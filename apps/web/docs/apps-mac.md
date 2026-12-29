@@ -498,14 +498,17 @@ version to keep.
 > the latest release.
 
 In a browser there is no window for it, so the file opens in an editor in
-the notebook's place (the apps keep their own). It highlights by the file's
+the notebook's place (on their own server, or its mount of a connected
+machine, the apps keep their own). It highlights by the file's
 name as cells do, HTML and CSS included, with line numbers, folding, find
 and replace, undo, several cursors, and indentation read from the file. Tab
 indents; Escape then Tab leaves the editor. **Save** (or ⌘S, Ctrl+S) writes
 the file with the line endings and byte order mark it had. A file that
 changes on disk reloads, or, with unsaved edits, asks which version to keep.
-Opening something else saves first, and asks when that fails; closing the
-page with unsaved edits asks. A file over 10 MB or one that isn't UTF-8 text
+With unsaved edits, opening something else, **Show Data**, closing the file
+and switching server ask first: **Save**, **Don't Save** or **Cancel**. A
+save that fails keeps the file open and says why. Closing the page asks too.
+Duplicating the file, and renaming it to `.ipynb`, save it first. A file over 10 MB or one that isn't UTF-8 text
 says so and isn't opened, and a file the server won't let you write opens
 read-only. Files over a million characters open without highlighting.
 

@@ -171,7 +171,8 @@ export function TextPane({ backend, path, onDocument, onShowData }: Props) {
         </div>
       )}
       {!loaded && !problem && <p className="subtle data-loading">Loading…</p>}
-      <div className="file-editor" ref={host} />
+      {/* A file dropped here isn't pasted into this one (lib/file-drop.ts). */}
+      <div className="file-editor" ref={host} data-refuses-files="" />
     </div>
   );
 }

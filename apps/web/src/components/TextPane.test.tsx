@@ -176,6 +176,47 @@ describe('TextPane', () => {
     expect(searchPanelOpen(editor().state)).toBe(true);
   });
 
+  it('turns read-only when the file does', async () => {
+    const { disk, editor } = await open();
+    disk.chmod('notes.txt', false);
+    await check();
+    await waitFor(() => expect(editor().state.readOnly).toBe(true));
+  });
+
+  it('asks about the disk as the page shows again, and not while hidden', async () => {
+    const { disk, editor } = await open();
+    disk.write('notes.txt', 'two\n');
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await check();
+    expect(editor().state.doc.toString()).toBe('one\n');
+    state.mockReturnValue('visible');
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(editor().state.doc.toString()).toBe('two\n'));
+    state.mockRestore();
+  });
+
+  it('doesn’t take the focus on a touch screen', async () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as MediaQueryList);
+    await open();
+    expect(screen.getByRole('textbox', { name: 'notes.txt' })).not.toHaveFocus();
+    vi.restoreAllMocks();
+  });
+
+  it('doesn’t take the focus from a field in use', async () => {
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    await open();
+    expect(field).toHaveFocus();
+    field.remove();
+  });
+
   it('goes back to the data of a data file', async () => {
     const onShowData = vi.fn();
     await open('a,b\n', { onShowData });

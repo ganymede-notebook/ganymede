@@ -67,6 +67,8 @@ export function textFiles(initial: Record<string, string | Uint8Array> = {}) {
   return {
     contents,
     write,
+    /** A change of permissions, which leaves the file's time alone. */
+    chmod: (path: string, writable: boolean) => void (found(path).writable = writable),
     remove: (path: string) => void files.delete(path),
     move: (from: string, to: string) => {
       files.set(to, found(from));
