@@ -276,18 +276,22 @@ final class MacVariablesInspectorUITests: MacMachineUITestCase {
     }
 
     /// The inspector's texts and controls stay between its edges. One
-    /// snapshot, as the list may still be loading rows, and only what is in
-    /// the inspector: a row the list isn't drawing can report any place.
+    /// snapshot, as the list may still be loading rows. In the list, only what
+    /// is drawn in the inspector: a row it isn't drawing can report any place.
     private func assertEverythingIsInside(except skipped: Set<String> = []) throws {
-        func all(in element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
-            element.children.flatMap { [$0] + all(in: $0) }
+        func all(in element: any XCUIElementSnapshot, list: Bool = false) -> [(item: any XCUIElementSnapshot, list: Bool)] {
+            element.children.flatMap { child in
+                let list = list || child.elementType == .outline || child.elementType == .table
+                return [(child, list)] + all(in: child, list: list)
+            }
         }
         let snapshot = try inspector.snapshot()
         let frame = snapshot.frame
         let types: [XCUIElement.ElementType] = [.staticText, .button, .menuButton, .textField]
         let items = all(in: snapshot).filter {
-            types.contains($0.elementType) && $0.frame.width > 0 && $0.frame.intersects(frame)
-        }
+            types.contains($0.item.elementType) && $0.item.frame.width > 0
+                && (!$0.list || $0.item.frame.intersects(frame))
+        }.map(\.item)
         XCTAssertGreaterThan(items.count, 5)
         for item in items {
             let text = item.label.isEmpty ? (item.value as? String ?? "") : item.label

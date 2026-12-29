@@ -26,6 +26,8 @@ enum TabDragGeometry {
         let stripFrame: CGRect
         /// Ordered tab chip frames in the same coordinate space as `stripFrame`.
         let tabFrames: [TabSlot]
+        /// Where the first tab would start, at the strip's text size (#1451).
+        var leadingPadding: CGFloat = TabStripLayout.leadingPadding
     }
 
     enum DragOutcome: Equatable {
@@ -107,7 +109,7 @@ enum TabDragGeometry {
                 let slot = insertionSlot(
                     pointerX: pointer.x,
                     in: strip.tabFrames,
-                    leadingEdgeFallback: strip.stripFrame.minX + TabStripLayout.leadingPadding
+                    leadingEdgeFallback: strip.stripFrame.minX + strip.leadingPadding
                 )
                 return .dock(
                     targetWindowID: strip.windowID,
@@ -127,7 +129,7 @@ enum TabDragGeometry {
                 let slot = insertionSlot(
                     pointerX: pointer.x,
                     in: source.tabFrames,
-                    leadingEdgeFallback: source.stripFrame.minX + TabStripLayout.leadingPadding
+                    leadingEdgeFallback: source.stripFrame.minX + source.leadingPadding
                 )
                 let sourceIndex = source.tabFrames.firstIndex(where: { $0.id == sourceTabID }) ?? 0
                 let destination = reorderDestinationIndex(

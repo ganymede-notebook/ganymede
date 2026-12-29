@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The interface's text size (#1451, `CodeFontSetting.interfaceSize`): the
 /// size of body text, which every other text and symbol scales with. The Mac
-/// window's sidebar and Variables inspector follow it. Unset, views keep the
-/// system's own fonts.
+/// window's sidebar, Variables inspector and tab strip follow it. Unset, views
+/// keep their own fonts.
 struct InterfaceFonts: Equatable {
     /// Points for body text; nil keeps the system's own fonts.
     var size: Double?

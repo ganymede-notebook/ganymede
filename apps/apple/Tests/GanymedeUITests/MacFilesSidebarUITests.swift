@@ -169,8 +169,8 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
     /// The interface's text size in Settings › Appearance (#1451) reaches the
     /// open window's sidebar. At the largest size the texts in its tabs, the
     /// fields and the place menu are larger, everything stays inside it, and
-    /// the row of tabs stops growing early. Use Default Size brings the first
-    /// sizes back.
+    /// the row of tabs stops growing early. The tab strip follows it too. Use
+    /// Default Size brings the first sizes back.
     func testTheSidebarFollowsItsTextSize() throws {
         try writeNotebook(relativePath: "A notebook with a very long name.ipynb", cells: [markdownCell("Long name")])
         // The place menu shows only beside another place, and the Find tab
@@ -181,6 +181,9 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         let place = waitFor(element("place-menu"), timeout: 5).frame.height
         let tabs = element("sidebar-tab-running").frame.height
         XCTAssertGreaterThan(rowHeight, 0)
+        let strip = { self.element("workspace-tab-strip").frame }
+        let stripHeight = strip().height
+        let plus = element("workspace-tab-new").frame.size
         let standard = try sidebarHeights()
         XCTAssertEqual(
             Set(standard.keys), ["files", "find", "results", "running", "journals", "recents", "reference"])
@@ -201,6 +204,17 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         XCTAssertGreaterThan(tabsNow, tabs, "the row of tabs")
         XCTAssertLessThan(tabsNow, tabs * 1.3, "the row of tabs grew past its limit")
 
+        XCTAssertGreaterThan(strip().height, stripHeight * 1.2, "the tab strip grew")
+        let largePlus = element("workspace-tab-new").frame.size
+        XCTAssertGreaterThan(largePlus.width, plus.width * 1.2, "the + button grew")
+        XCTAssertGreaterThan(largePlus.height, plus.height * 1.2, "the + button grew")
+        for id in ["workspace-tab", "workspace-tab-new"] {
+            let frame = element(id).frame
+            XCTAssertGreaterThanOrEqual(frame.minY, strip().minY - 1, id)
+            XCTAssertLessThanOrEqual(frame.maxY, strip().maxY + 1, id)
+            XCTAssertLessThanOrEqual(frame.maxX, strip().maxX + 1, id)
+        }
+
         let large = try sidebarHeights()
         for (tab, before) in standard {
             let after = try XCTUnwrap(large[tab])
@@ -220,6 +234,7 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         _ = sizeStepper()
         element("interface-text-size-default").click()
         XCTAssertTrue(waitUntil(timeout: 5) { abs(row() - rowHeight) < 1 }, "rows stayed large, \(row())")
+        XCTAssertEqual(strip().height, stripHeight, accuracy: 1)
     }
 
     /// The heights of what each tab shows, by text: its list's texts, and the
