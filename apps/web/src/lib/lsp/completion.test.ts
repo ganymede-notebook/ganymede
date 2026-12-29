@@ -28,10 +28,9 @@ const { KERNEL_LATE_MS, LATE_MS, RESOLVE_WAIT_MS, ServerCompleterModel } =
   await import('../server-completion');
 const { attachCellProblems } = await import('./cell-problems');
 
-const URI = 'file:///root/.virtual_documents/a.ipynb';
+const URI = 'file:///root/a.ipynb';
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   servers: [
     { name: 'pyright', languages: ['python'], mimeTypes: [] },
     { name: 'ruff', languages: ['python'], mimeTypes: [] },
@@ -398,7 +397,10 @@ async function setup({
   Widget.attach(notebook, holder);
   const problems = none
     ? undefined
-    : attachCellProblems(notebook, fakeSettings(), STATUS, () => 'a.ipynb');
+    : attachCellProblems(notebook, fakeSettings(), STATUS, () => 'a.ipynb', {
+        list: () => Promise.resolve([]),
+        open: () => {},
+      });
   const owner = {};
   const session = {
     session: kernel ? { kernel } : null,

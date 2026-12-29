@@ -7,10 +7,12 @@
 // file as it last read it), and finds references in the document and in that file beside it (#1541). Run with `second`, it
 // only marks `lspbad` and completes `lspsecond`. The first also takes
 // workspace folders (#1538): a folder whose pyproject.toml says
-// `forbid = "<word>"` makes that word an error in the files under it. Given a
+// `forbid = "<word>"` makes that word an error in the files under it. A
+// module named `lspmod_…` is looked for beside the document that imports it
+// (#1552): an error when it isn't there, where its names are defined. Given a
 // file, it appends what it is told about documents to it, a line of JSON each.
 import { Buffer } from 'node:buffer';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import process from 'node:process';
 import { URL } from 'node:url';
 
@@ -57,10 +59,29 @@ function check({ uri, version }, text) {
       message: second ? 'the second server objects too' : `${match[0]} is not allowed here`,
     })),
   );
+  for (const { line, column, module, file } of modules(uri, text)) {
+    if (existsSync(new URL(file))) continue;
+    diagnostics.push({
+      range: range(line, column, module.length),
+      severity: 1,
+      source: 'fake',
+      message: `${module} could not be resolved`,
+    });
+  }
   send({ method: 'textDocument/publishDiagnostics', params: { uri, version, diagnostics } });
 }
 
 const documents = new Map();
+
+/** Each `from lspmod_… import …` line of `text`, and the file it names. */
+const modules = (uri, text) =>
+  text.split('\n').flatMap((content, line) => {
+    const found = /^from (lspmod_\w+) import (.+)$/.exec(content);
+    if (!found) return [];
+    const [, module, names] = found;
+    const file = sibling(uri, `${module}.py`);
+    return [{ line, column: 5, module, file, names: names.split(/,\s*/) }];
+  });
 
 /** The word at `position` of `text`, and where it starts. */
 function wordAt(text, { line, character }) {
@@ -189,6 +210,11 @@ function language(method, uri, params) {
     ];
   }
   if (method === 'textDocument/definition') {
+    const from = modules(uri, text).find(m => m.names.includes(at.word));
+    if (from && existsSync(new URL(from.file))) {
+      const there = declaration(readFileSync(new URL(from.file), 'utf8'), at.word);
+      if (there) return { uri: from.file, range: range(there.line, 4, at.word.length) };
+    }
     const found = declaration(text, at.word);
     return found ? { uri, range: range(found.line, 4, at.word.length) } : null;
   }

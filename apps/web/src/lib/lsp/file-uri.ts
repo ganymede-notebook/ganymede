@@ -20,3 +20,10 @@ export function pathUnder(rootUri: string, uri: string): string | null {
   // A way out of the root written as if inside it.
   return parts.length && !parts.some(p => p === '.' || p === '..') ? parts.join('/') : null;
 }
+
+/**
+ * Whether the page won't open the file at `path` in an editor: a notebook, or
+ * anything hidden (a `.venv`), which the contents API doesn't serve.
+ */
+export const unopened = (path: string) =>
+  path.split('/').some(part => part.startsWith('.')) || /\.ipynb$/i.test(path);

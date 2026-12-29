@@ -242,7 +242,7 @@ mime_types = ["text/x-python", "text/x-ipython"]
 | `languages`, `mime_types` | What the frontend matches a document against to pick a server. cdp-kernel's notebooks are `application/typescript` (since cdp-kernel 0.8.0). |
 | `display_name` | Shown in JupyterLab. |
 | `env` | Added to the server's environment. `$VAR` and `${VAR}` are replaced from Ganymede's environment. |
-| `requires_documents_on_disk` | Default `true`: notebooks are written to `.virtual_documents/` under the root dir before the server sees them, for servers that read files themselves. Set `false` for servers that work from memory. |
+| `requires_documents_on_disk` | Default `true`: notebooks are written to `.virtual_documents/` under the root dir before the server sees them, for servers that read files themselves. Set `false` for servers that work from memory. The apps name their document at the notebook's own path instead: the servers' document is never written there (the app saves the notebook there). |
 
 Other `jupyter-lsp` keys (`workspace_configuration`, `config_schema`,
 `urls`, ...) are passed to the frontend as they are. A server starts when
@@ -323,7 +323,7 @@ pattern that takes only changes). A server that registers nothing
 
 What is watched is the editors' workspace folders, those below the root dir,
 and the root dir itself unless it is a whole filesystem or drive. A `rootUri`
-alone isn't watched, so a server no editor gave a folder, as a notebook's,
+alone isn't watched, so a server no editor gave a folder, as JupyterLab's,
 hears of nothing. A folder that isn't there yet, or is deleted and made
 again, is looked for every two seconds, and the files then in it are told.
 

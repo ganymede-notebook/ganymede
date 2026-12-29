@@ -58,19 +58,16 @@ import {
   type ProjectRename,
   type ReferencePlace,
 } from './file-load';
-import { fileUri, pathUnder } from './file-uri';
+import { fileUri, pathUnder, unopened } from './file-uri';
 import { keepReturns, minimalChanges, sameLineAndColumn } from './minimal-edits';
 import { NotebookDocument, type Position } from './notebook-document';
-import { findProject, hasProjects } from './project';
+import { projectSearch } from './project';
 import { codeMirrorSnippet } from './snippet';
 import type { LanguageServerStatus } from './status';
 import { decodedUri, sameUri } from './workspace';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
-
-/** How long the document waits for its project to be found. */
-export const PROJECT_WAIT_MS = 2000;
 
 /** How far back from the cursor the word being typed is read. */
 const WORD_LOOKBACK = 250;
@@ -107,10 +104,6 @@ const sent = (doc: Text) => doc.toString().replace(/\r(?!\n)/g, ' ');
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** The contents API serves nothing hidden (a `.venv`, the virtual documents). */
-const unopened = (path: string) =>
-  path.split('/').some(part => part.startsWith('.')) || /\.ipynb$/i.test(path);
 
 const isPosition = (v: unknown): v is Position =>
   isObject(v) && Number.isInteger(v.line) && Number.isInteger(v.character);
@@ -176,16 +169,8 @@ export function attachFileServers(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let prompt: { cancel(): void } | undefined;
   let disposed = false;
-  /** The search under way for the file’s project. */
-  let search: AbortController | undefined;
-  /** While the document waits for that search. */
-  let held: ReturnType<typeof setTimeout> | undefined;
-  /**
-   * Settles once that search answers, or has had `PROJECT_WAIT_MS`: for the
-   * questions whose answer the project changes, which don't end the wait.
-   */
-  let locating: Promise<void> | undefined;
-  let settleLocating: (() => void) | undefined;
+  /** The search for the file’s project, which the document waits for. */
+  const project = projectSearch(() => sync());
   /** Changes made since each completion whose import is still awaited. */
   const trackers = new Set<{ changes: ChangeSet }>();
 
@@ -213,17 +198,11 @@ export function attachFileServers(
 
   /** Have the servers read `source` now, unless they have it. */
   const show = (source: string): Shown | null => {
-    if (disposed || held !== undefined || !connections.size) return null;
+    if (disposed || project.held || !connections.size) return null;
     if (shown?.uri !== fileUri(status.rootUri, at) || shown.document.text !== source) {
       give(new NotebookDocument([{ id: PART, source }], undefined, { file: true }));
     }
     return shown!;
-  };
-
-  /** Wait no longer for the project: the search goes on. */
-  const unhold = () => {
-    clearTimeout(held);
-    held = undefined;
   };
 
   const sync = () => {
@@ -237,13 +216,14 @@ export function attachFileServers(
       connections: () => [...connections.values()],
       // Asked for something: better answered without the project than not.
       show: cells => {
-        unhold();
+        project.unhold();
         return show(cells[0]!.source);
       },
     },
     LANGUAGE_TIMEOUT_MS,
     {
       completionTimeout: FILE_COMPLETION_TIMEOUT_MS,
+      language: () => language,
     },
   );
 
@@ -631,7 +611,7 @@ export function attachFileServers(
       host.notify('The file changed while looking for references, so none are listed.');
       return true;
     };
-    const [inTime] = await Promise.all([started('referencesProvider'), locating]);
+    const [inTime] = await Promise.all([started('referencesProvider'), project.locating]);
     // Before asking: a server mustn't be shown the older text.
     if (stale()) return false;
     const answer = inTime ? await backend.references(query) : 'unanswered';
@@ -686,8 +666,8 @@ export function attachFileServers(
     const unanswered = 'Nothing was renamed: the language service didn’t answer.';
     const changed = 'The file changed while renaming, so nothing was renamed.';
     let current = wordAt(query.cells[0]!.source, query.cursor);
-    if (locating) {
-      await locating;
+    if (project.locating) {
+      await project.locating;
       if (disposed) return false;
       // Before asking: a server mustn't be shown the older text.
       if (view.state.doc !== doc) {
@@ -766,6 +746,29 @@ export function attachFileServers(
       if (!answer) return false;
     }
     if (!answer.edits.length && !answer.files) return false;
+    // pyright's rename passes over an open notebook (#1552), though its
+    // references find the uses there.
+    if (language === 'python') {
+      const uses = await backend.references(query);
+      if (disposed) return false;
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return false;
+      }
+      // Without them it isn't known that no notebook has one.
+      if (uses === 'unanswered' || (typeof uses === 'object' && 'error' in uses)) {
+        host.notify(unanswered);
+        return false;
+      }
+      const notebook = (typeof uses === 'string' ? [] : uses.places)
+        .map(place => pathUnder(status.rootUri, place.uri))
+        .find(to => to !== null && to !== at && /\.ipynb$/i.test(to));
+      if (notebook) {
+        host.notify(`Can’t rename: ${notebook} uses it too, and would be left with the old name.`);
+        return false;
+      }
+    }
+    // After the last wait: a read-only editor takes the edit all the same.
     if (view.state.readOnly) {
       host.notify('Nothing was renamed: the file is read-only now.');
       return false;
@@ -868,7 +871,7 @@ export function attachFileServers(
     const { from, to, empty } = selection.main;
     const provider = empty ? 'documentFormattingProvider' : 'documentRangeFormattingProvider';
     const asked = offering(provider);
-    if (asked.length) unhold();
+    if (asked.length) project.unhold();
     const now = asked.length ? sync() : null;
     if (!now) {
       const what = empty ? 'this file' : 'a selection';
@@ -976,53 +979,18 @@ export function attachFileServers(
     }),
   ];
 
-  const stopSearch = () => {
-    search?.abort();
-    settleLocating?.();
-    unhold();
-  };
-
-  /**
-   * Find the project the file is in (#1538), and tell the servers. The
-   * document waits, so that they first read it as the project's; for a
-   * slow listing only so long, and no longer than a request.
-   */
+  /** Find the project the file is in (#1538), and tell the servers. */
   const locate = () => {
-    stopSearch();
-    // No search, and no wait, for a language that has no project files, or
-    // where folders can't be named.
-    if (!status.workspaceFolders || !connections.size || !hasProjects(language)) return;
+    project.stop();
+    if (!connections.size) return;
+    const searching = project.start(at, language, status, host.list, uri => {
+      for (const connection of connections.values()) connection.setFolder(uri);
+    });
     // The old name's document is gone, whatever the search finds.
-    if (shown && shown.uri !== fileUri(status.rootUri, at)) {
+    if (searching && shown && shown.uri !== fileUri(status.rootUri, at)) {
       for (const connection of connections.values()) connection.hide();
       shown = undefined;
     }
-    const abort = new AbortController();
-    search = abort;
-    let limit: ReturnType<typeof setTimeout> | undefined;
-    locating = new Promise(resolve => {
-      settleLocating = () => {
-        clearTimeout(limit);
-        locating = undefined;
-        resolve();
-      };
-      // Its own timer: another question ends the document's wait, not this one.
-      limit = setTimeout(() => settleLocating!(), PROJECT_WAIT_MS);
-    });
-    const release = () => {
-      unhold();
-      sync();
-    };
-    held = setTimeout(release, PROJECT_WAIT_MS);
-    findProject(at, language, status.rootUri, host.list, abort.signal)
-      .then(folder => {
-        if (abort.signal.aborted) return;
-        const uri = folder === null ? null : fileUri(status.rootUri, folder);
-        for (const connection of connections.values()) connection.setFolder(uri);
-        release();
-        settleLocating!();
-      })
-      .catch((e: unknown) => console.warn('Couldn’t set the file’s project:', e));
   };
 
   const disconnect = () => {
@@ -1099,7 +1067,7 @@ export function attachFileServers(
     dispose() {
       if (disposed) return;
       prompt?.cancel();
-      stopSearch();
+      project.stop();
       disconnect();
       disposed = true;
       unswitch();

@@ -7,6 +7,7 @@ import type { Notebook } from '@jupyterlab/notebook';
 import type { IDisposable } from '@lumino/disposable';
 import { LANGUAGES } from '../kernel-comm';
 import type { LanguageBackend } from '../language-service';
+import type { NotebookHost } from './cell-problems';
 import { fetchLanguageServers } from './status';
 
 export type LanguageServers = ReturnType<typeof attachLanguageServers>;
@@ -15,6 +16,7 @@ export function attachLanguageServers(
   notebook: Notebook,
   settings: ServerConnection.ISettings,
   path: () => string,
+  host: NotebookHost,
 ): IDisposable & {
   /** What answers hover and the rest (#1476), once the client has loaded. */
   backend(): LanguageBackend | undefined;
@@ -33,7 +35,7 @@ export function attachLanguageServers(
       const { attachCellProblems } = await import('./cell-problems');
       // Disposed while the client loaded.
       if (!(disposed as boolean)) {
-        attached = attachCellProblems(notebook, settings, status, path);
+        attached = attachCellProblems(notebook, settings, status, path, host);
       }
     })
     .catch((e: unknown) => console.warn('Couldn’t start the language servers:', e))
