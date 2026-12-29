@@ -119,7 +119,8 @@ before anything is sent.
 
 Release builds upload the archive's dSYMs to Sentry
 (`scripts/sentry-dsyms.sh`, needs `SENTRY_AUTH_TOKEN`), including
-TestFlight-only runs. ganymede-ffi's static library keeps its line
+TestFlight-only runs. An error from Sentry is tried once more, then only
+warns. ganymede-ffi's static library keeps its line
 tables, so Rust frames show files and lines too.
 
 ## In-app engine

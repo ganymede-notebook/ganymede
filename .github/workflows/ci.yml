@@ -641,6 +641,7 @@ jobs:
           shellcheck scripts/build-xcframework.sh scripts/test-build-xcframework.sh
           shellcheck scripts/prepend-changelog.sh scripts/test-prepend-changelog.sh
           shellcheck scripts/release.sh scripts/test-release.sh scripts/test-changelog.sh
+          shellcheck scripts/sentry-upload.sh scripts/cli-debug-files.sh scripts/test-sentry-upload.sh scripts/test-sentry-upload-platform.sh apps/apple/scripts/sentry-dsyms.sh apps/web/scripts/sentry-sourcemaps.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-ci-changes.sh
       - if: needs.changes.outputs.code != 'false'
@@ -657,6 +658,8 @@ jobs:
         run: scripts/test-build-xcframework.sh
       - if: needs.changes.outputs.code != 'false'
         run: scripts/test-prepend-changelog.sh
+      - if: needs.changes.outputs.code != 'false'
+        run: scripts/test-sentry-upload.sh
       - if: needs.changes.outputs.code != 'false'
         run: node --test scripts/check-pr-tests.test.mjs
       - if: needs.changes.outputs.code != 'false'

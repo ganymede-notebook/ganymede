@@ -797,12 +797,12 @@ final class PageModelTests: XCTestCase {
         var held: CheckedContinuation<Bool, Never>?
         page.commandCall = { _, _ in await withCheckedContinuation { held = $0 } }
         let answer = Task {
-            await page.commandWhenNotebookOpens("insert-snippet", arg: "{}", timeout: .milliseconds(200))
+            await page.commandWhenNotebookOpens("insert-snippet", arg: "{}", timeout: .seconds(1))
         }
         await settle { page.awaitingNotebookCount == 1 }
         page.update(openNotebook)
         await settle { held != nil }
-        try await Task.sleep(for: .milliseconds(400)) // allow-sleep: outlasts the wait for a notebook
+        try await Task.sleep(for: .milliseconds(1500)) // allow-sleep: outlasts the wait for a notebook
         held?.resume(returning: true)
         let took = await answer.value
         XCTAssertTrue(took)
