@@ -304,6 +304,84 @@ final class TabStripSizeTests: XCTestCase {
         check("plus", plus)
     }
 
+    /// The strip's spaces and lines grow too, not only its marks (#1518):
+    /// each is measured as drawn, against its standard length.
+    func testSpacesAndLinesGrow() throws {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        let scale = CGFloat(InterfaceFonts(size: CodeFont.maxSize).scale)
+        let plain = TabStripLayout.Metrics()
+        let large = TabStripLayout.Metrics(scale: scale)
+
+        for (metrics, factor) in [(plain, CGFloat(1)), (large, scale)] {
+            let indicator = NSHostingView(rootView: TabDropIndicator(color: .red, metrics: metrics))
+            XCTAssertEqual(indicator.fittingSize.height, 36 * factor, accuracy: 1, "drop indicator")
+
+            func size(_ kind: WorkspaceTabKind, selected: Bool) -> CGSize {
+                let tab = WorkspaceTabDescriptor(id: UUID(), kind: kind, title: "", toolTip: "")
+                let view = chip(tab, isSelected: selected, width: nil, metrics)
+                return NSHostingView(rootView: view.fixedSize()).fittingSize
+            }
+            // An empty title and no mark leave the sides' padding.
+            XCTAssertEqual(size(.notebook, selected: true).width, 36 * factor, accuracy: 1, "selected sides")
+            XCTAssertEqual(size(.notebook, selected: false).width, 24 * factor, accuracy: 1, "other sides")
+            // A chip's height with the space under it.
+            XCTAssertEqual(size(.notebook, selected: false).height, 36 * factor, accuracy: 1, "under a notebook")
+            XCTAssertEqual(
+                NSHostingView(
+                    rootView: chip(.machine(id: UUID(), name: ""), isSelected: false, width: nil, metrics)
+                ).fittingSize.height,
+                35 * factor, accuracy: 1, "under a capsule")
+        }
+
+        let notebook = WorkspaceTabDescriptor(id: UUID(), kind: .notebook, title: "A", toolTip: "")
+        var separatorWidths: [CGFloat] = []
+        for (size, factor) in [(nil, CGFloat(1)), (CodeFont.maxSize, scale)] as [(Double?, CGFloat)] {
+            setSize(size)
+            let ink = try stripInk(tabs: [notebook, .machine(id: UUID(), name: "m4mini")]) { chips, _ in
+                (chips[0].maxX + 2, chips[1].minX - 2)
+            }
+            XCTAssertEqual(ink.rect.height, 18 * factor, accuracy: 1.5, "separator")
+            XCTAssertEqual(ink.stripHeight - ink.rect.maxY, 11 * factor, accuracy: 1.5, "under the separator")
+            separatorWidths.append(ink.rect.width)
+        }
+        XCTAssertGreaterThan(separatorWidths[1], separatorWidths[0] + 0.9, "\(separatorWidths)")
+
+        // The + button after a lone tab: the symbol sits in the middle of its
+        // frame. Only at a size is it a button that keeps that frame.
+        setSize(CodeFont.maxSize)
+        let ink = try stripInk(tabs: [notebook]) { chips, metrics in
+            (chips[0].maxX + 2, chips[0].maxX + metrics.tabSpacing + metrics.newTabButtonSize + 4)
+        }
+        XCTAssertEqual(ink.rect.midX - ink.chips[0].maxX, (4 + 15) * scale, accuracy: 2, "+ button's width")
+        XCTAssertEqual(ink.stripHeight - ink.rect.midY, (6 + 15) * scale, accuracy: 2, "+ button and under it")
+    }
+
+    /// What a strip 900 points wide draws between two of its x positions.
+    private func stripInk(
+        tabs: [WorkspaceTabDescriptor], between: ([CGRect], TabStripLayout.Metrics) -> (CGFloat, CGFloat)
+    ) throws -> (rect: CGRect, chips: [CGRect], stripHeight: CGFloat) {
+        let window = open(tabs: tabs, width: 900)
+        defer {
+            TabDragCoordinator.shared.unregisterStrip(windowNumber: window.windowNumber)
+            window.close()
+        }
+        let fonts = InterfaceFonts(setting: CodeFont.setting)
+        let metrics = TabStripLayout.Metrics(scale: CGFloat(fonts.scale))
+        XCTAssertTrue(pump(window) {
+            strip(in: window)?.tabFrames.count == tabs.count
+                && abs((selected(in: window, tabs)?.height ?? 0) - metrics.activeTabHeight) < 1
+        })
+        let view = try XCTUnwrap(window.contentView)
+        let chips = try XCTUnwrap(strip(in: window)).tabFrames.map {
+            view.convert(window.convertFromScreen($0.frame), from: nil)
+        }
+        let (from, to) = between(chips, metrics)
+        let area = CGRect(x: from, y: 1, width: to - from, height: metrics.stripHeight - 2)
+        let rect = try XCTUnwrap(inkBounds(in: view, area, white: false), "nothing drawn in \(area)")
+        return (rect, chips, metrics.stripHeight)
+    }
+
     /// The height of what `view` draws in `area` of its bounds.
     private func inkHeight(_ view: some View, white: Bool = false, in area: (CGRect) -> CGRect) -> CGFloat {
         let host = NSHostingView(rootView: view)
@@ -325,21 +403,39 @@ final class TabStripSizeTests: XCTestCase {
     /// The height of the pixels in `rect` that aren't its corner's color, or
     /// with `white`, of the white ones.
     private func inkHeight(in view: NSView, _ rect: CGRect, white: Bool) -> CGFloat {
-        guard let image = view.bitmapImageRepForCachingDisplay(in: rect) else { return 0 }
+        inkBounds(in: view, rect, white: white)?.height ?? 0
+    }
+
+    /// The bounds of those pixels, in the view's coordinates.
+    private func inkBounds(in view: NSView, _ rect: CGRect, white: Bool) -> CGRect? {
+        guard let image = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
         view.cacheDisplay(in: rect, to: image)
         func components(_ x: Int, _ y: Int) -> [CGFloat] {
             guard let color = image.colorAt(x: x, y: y) else { return [0, 0, 0] }
             return [color.redComponent, color.greenComponent, color.blueComponent]
         }
         let plain = components(0, 0)
-        let inked = (0..<image.pixelsHigh).filter { y in
-            (0..<image.pixelsWide).contains { x in
+        var columns = (min: Int.max, max: Int.min)
+        var rows = (min: Int.max, max: Int.min)
+        for y in 0..<image.pixelsHigh {
+            for x in 0..<image.pixelsWide {
                 let pixel = components(x, y)
-                return white ? pixel.allSatisfy { $0 > 0.85 } : zip(pixel, plain).contains { abs($0 - $1) > 0.06 }
+                let inked = white
+                    ? pixel.allSatisfy { $0 > 0.85 }
+                    : zip(pixel, plain).contains { abs($0 - $1) > 0.06 }
+                guard inked else { continue }
+                columns = (min(columns.min, x), max(columns.max, x))
+                rows = (min(rows.min, y), max(rows.max, y))
             }
         }
-        guard let first = inked.first, let last = inked.last else { return 0 }
-        return CGFloat(last - first + 1) * rect.height / CGFloat(image.pixelsHigh)
+        guard rows.min <= rows.max else { return nil }
+        let across = rect.width / CGFloat(image.pixelsWide)
+        let down = rect.height / CGFloat(image.pixelsHigh)
+        return CGRect(
+            x: rect.minX + CGFloat(columns.min) * across,
+            y: rect.minY + CGFloat(rows.min) * down,
+            width: CGFloat(columns.max - columns.min + 1) * across,
+            height: CGFloat(rows.max - rows.min + 1) * down)
     }
 
     private static let shortTitle = "Fremont"

@@ -144,20 +144,32 @@ struct InterfaceLabel: View {
     }
 }
 
-/// A text that is a list row by itself, wrapping while a size is set. A
-/// sidebar's list gives such a row its own font and one line, over the row's
-/// environment, so the size is set on the text inside a stack.
+/// A text that is a list row by itself, wrapping while a size is set, or at
+/// any size with `wraps`. A sidebar's list gives such a row its own font and
+/// one line, over the row's environment, so both are set on the text inside a
+/// stack. A `style` other than body text is drawn at any size.
 struct InterfaceRowText: View {
     let text: String
+    var style: Font.TextStyle
+    var wraps: Bool
     @Environment(\.interfaceFonts) private var fonts
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, style: Font.TextStyle = .body, wraps: Bool = false) {
+        self.text = text
+        self.style = style
+        self.wraps = wraps
+    }
 
     var body: some View {
         HStack {
             Text(text)
-                .interfaceText()
-                .transformEnvironment(\.lineLimit) { [fonts] in if fonts.size != nil { $0 = nil } }
+                .transformEnvironment(\.font) { [fonts, style] font in
+                    if fonts.size != nil || style != .body { font = fonts.font(style) }
+                }
+                .transformEnvironment(\.lineLimit) { [fonts, wraps] limit in
+                    if wraps || fonts.size != nil { limit = nil }
+                }
+                .fixedSize(horizontal: false, vertical: wraps)
         }
     }
 }

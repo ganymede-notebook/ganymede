@@ -411,7 +411,7 @@ private struct FindNavigator: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .accessibilityIdentifier("find-results")
-            .overlay { status }
+            .overlay { FindStatusOverlay(status: status) }
         }
     }
 
@@ -455,10 +455,8 @@ private struct FindNavigator: View {
     /// "Contents" is ticked: the old Search tab's rows.
     private var fileSection: some View {
         let matches = results.names + results.contents
-        return Section {
+        return FindFilesSection(title: "In \(folderName)", status: status) {
             ForEach(Array(matches.enumerated()), id: \.offset) { _, match in row(match) }
-        } header: {
-            Text("In \(folderName)").interfaceHeader()
         }
     }
 
@@ -471,20 +469,11 @@ private struct FindNavigator: View {
     /// What the list says while it has no rows (#879): the layout decides,
     /// so the notebook's late answer keeps "Searching…" up rather than
     /// letting the files' empty scan say "No matches" first.
-    @ViewBuilder
-    private var status: some View {
-        switch FindLayout.status(
+    private var status: FindLayout.Status {
+        FindLayout.status(
             query: query, hasNotebook: page?.state.hasNotebook == true, find: page?.state.notebookFind,
             searchingFiles: searching, fileMatches: results.names.count + results.contents.count,
-            stoppedEarly: results.stoppedEarly) {
-        case .none:
-            EmptyView()
-        case .searching:
-            Text("Searching…").foregroundStyle(SidebarCaption())
-        case .nothing(let stoppedEarly):
-            Text(stoppedEarly ? "No matches in the files searched" : "No matches")
-                .foregroundStyle(SidebarCaption())
-        }
+            stoppedEarly: results.stoppedEarly)
     }
 
     private func row(_ match: FileSearch.Match) -> some View {
