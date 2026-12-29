@@ -194,9 +194,9 @@ describe('a new version from disk', () => {
     ['its line changed', 'one\ntwo\nth|ree\n', 'one\ntwo\n|THREE\n'],
     ['repeated lines removed', 'a\na\n|a', 'a\na|'],
   ])('keeps a cursor with its own line: %s', (_, before, after) => {
-    const { file, view } = editor(before.replace('|', ''));
+    const { file, view } = editor(before.replaceAll('|', ''));
     view.dispatch({ selection: { anchor: before.indexOf('|') } });
-    file.setText(after.replace('|', ''));
+    file.setText(after.replaceAll('|', ''));
     expect(view.state.selection.main.head).toBe(after.indexOf('|'));
   });
 
