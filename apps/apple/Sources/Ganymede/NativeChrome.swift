@@ -453,7 +453,7 @@ private struct FolderContents: View {
                     Text(error).foregroundStyle(SidebarCaption()).font(fonts.font(.caption))
                 }
             } else if entries.isEmpty {
-                Text("No files").foregroundStyle(SidebarCaption()).interfaceText()
+                InterfaceRowText("No files").foregroundStyle(SidebarCaption())
             }
         }
         .onChange(of: folder) {
@@ -530,7 +530,7 @@ struct RunningList: View {
                     KernelRow(session: session, place: place, page: page, onOpenNotebook: onOpenNotebook)
                 }
                 if sessions.isEmpty {
-                    Text("No kernels running").foregroundStyle(SidebarCaption()).interfaceText()
+                    InterfaceRowText("No kernels running").foregroundStyle(SidebarCaption())
                 }
             } header: {
                 Text("Kernels").interfaceHeader()
@@ -554,7 +554,7 @@ struct RunningList: View {
                     }
                 }
                 if terminals.entries.isEmpty {
-                    Text("No terminals open").foregroundStyle(SidebarCaption()).interfaceText()
+                    InterfaceRowText("No terminals open").foregroundStyle(SidebarCaption())
                 }
             } header: {
                 Text("Terminals").interfaceHeader()

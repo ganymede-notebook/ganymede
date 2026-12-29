@@ -27,5 +27,8 @@ Appearance. It is `interfaceSize` in the code font setting, clamped to 8 to
   the row has no room for them beside the notebook's title.
 - A borderless menu ignores every font, so the place menu is a plain button's
   menu while a size is set.
+- A sidebar's list replaces the font of a row that is only a `Text` when that
+  font is the list's own, so "No kernels running" kept its size. Such a text now
+  sits in an `HStack` (`InterfaceRowText`), and wraps while a size is set.
 - `MacFilesSidebarUITests` sets the size in Settings and measures the real
   sidebar; the unit tests can't host it.

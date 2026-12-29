@@ -126,6 +126,24 @@ struct InterfaceLabel: View {
     }
 }
 
+/// A text that is a list row by itself, wrapping while a size is set. A
+/// sidebar's list gives such a row its own font and one line, over the row's
+/// environment, so the size is set on the text inside a stack.
+struct InterfaceRowText: View {
+    let text: String
+    @Environment(\.interfaceFonts) private var fonts
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        HStack {
+            Text(text)
+                .interfaceText()
+                .transformEnvironment(\.lineLimit) { [fonts] in if fonts.size != nil { $0 = nil } }
+        }
+    }
+}
+
 /// A list row's symbol and title, with what `trailing` adds at its end. While
 /// a size is set, that shows whole or, when it would cut the title shorter
 /// than `titleRoom`, not at all.

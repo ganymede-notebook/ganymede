@@ -99,6 +99,33 @@ final class InterfaceFontsTests: XCTestCase {
         )
     }
 
+    /// A text that is a list row by itself, such as "No kernels running",
+    /// takes the size too, and wraps rather than being cut.
+    func testATextAloneInItsRowTakesTheSizeAndWraps() {
+        func height(_ text: String, at size: Double?) -> CGFloat {
+            let list = List { InterfaceRowText(text) }
+                .listStyle(.sidebar)
+                // As `followingInterfaceSize` does: the list replaces a row's
+                // font only when it is the list's own.
+                .interfaceText()
+                .environment(\.sidebarRowSize, .small)
+                .environment(\.interfaceFonts, InterfaceFonts(size: size))
+            let window = open(list)
+            defer { window.close() }
+            _ = pump(window) { rowHeight(in: window) > 0 }
+            // Let the row take its height.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            return rowHeight(in: window)
+        }
+        let standard = height("No files", at: nil)
+        XCTAssertGreaterThan(standard, 0)
+        XCTAssertEqual(height("No kernels running", at: nil), standard, accuracy: 0.5)
+        // A line of 32-point text is about 38 points tall.
+        let line = height("No files", at: 32)
+        XCTAssertGreaterThan(line, max(37, standard * 1.2))
+        XCTAssertGreaterThan(height("No kernels running", at: 32), line + 30)
+    }
+
     /// Views under `followingInterfaceSize` get the setting's fonts and row
     /// size, and the ones chosen in System Settings again without it.
     func testFollowingSetsTheFontsAndRowSize() {
