@@ -52,8 +52,18 @@ export type SignatureHelp = {
 export type Span = { cell: number; from: number; to: number };
 export type CellEdit = Span & { text: string };
 
+/** A change to a file that isn't open, its places as the server counts them: from zero. */
+export type FileEdit = {
+  start: { line: number; character: number };
+  end: { line: number; character: number };
+  text: string;
+};
+
 export type RenameAnswer =
-  { kind: 'edits'; edits: CellEdit[] } | { kind: 'error'; message: string } | null;
+  /** `files`: what a text file's rename changes in other files, by URI. */
+  | { kind: 'edits'; edits: CellEdit[]; files?: { uri: string; edits: FileEdit[] }[] }
+  | { kind: 'error'; message: string }
+  | null;
 
 /** The code cells as they read now, one of them, and a UTF-16 cursor in it. */
 export type Query = {

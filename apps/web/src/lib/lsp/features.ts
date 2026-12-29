@@ -15,6 +15,7 @@ import type {
   CompletionEntry,
   Completions,
   Definition,
+  FileEdit,
   Hover,
   LanguageBackend,
   Prepared,
@@ -178,7 +179,7 @@ function fileName(uri: string): string {
 }
 
 /** A file's name with its folder's: `__init__.pyi` alone says little. */
-function fileAndFolder(uri: string): string {
+export function fileAndFolder(uri: string): string {
   const path = uri.split(/[?#]/)[0]!.replace(/^[a-z][a-z0-9+.-]*:(\/\/[^/]*)?/i, '');
   const parts = path.split('/').filter(Boolean).slice(-2);
   return parts.length ? parts.map(fileName).join('/') : uri;
@@ -305,29 +306,27 @@ const refusal = (message: string): RenameAnswer => ({ kind: 'error', message });
 
 const OPERATIONS: Record<string, string> = { create: 'create', rename: 'move', delete: 'delete' };
 
-/** How many files other than `uri` a `WorkspaceEdit` would change, create, move or delete. */
-function otherFiles(uri: string, edit: Record<string, unknown>): number {
-  const named: unknown[] = [];
-  if (Array.isArray(edit.documentChanges)) {
-    for (const change of edit.documentChanges as unknown[]) {
-      if (!isObject(change)) continue;
-      if (typeof change.kind === 'string') named.push(change.uri ?? change.oldUri, change.newUri);
-      else if (
-        Array.isArray(change.edits) &&
-        change.edits.length &&
-        isObject(change.textDocument)
-      ) {
-        named.push(change.textDocument.uri);
-      }
+/**
+ * Another file's `TextEdit[]`, with its places as they are: the file isn't
+ * here to read them against (`project-rename.ts` does). Null when one can't
+ * be read.
+ */
+function fileEdits(list: unknown[]): FileEdit[] | null {
+  const out: FileEdit[] = [];
+  for (const entry of list) {
+    if (!isObject(entry) || typeof entry.newText !== 'string' || !isObject(entry.range)) {
+      return null;
     }
-  } else if (isObject(edit.changes)) {
-    for (const [name, list] of Object.entries(edit.changes)) {
-      if (Array.isArray(list) && list.length) named.push(name);
-    }
+    const start = position(entry.range.start);
+    const end = position(entry.range.end);
+    if (!counted(start) || !counted(end) || before(end, start)) return null;
+    out.push({ start, end, text: entry.newText });
   }
-  const files = named.filter((n): n is string => typeof n === 'string' && !sameUri(n, uri));
-  return files.filter((n, i) => files.findIndex(other => sameUri(n, other)) === i).length;
+  return out;
 }
+
+const before = (a: Position, b: Position) =>
+  a.line < b.line || (a.line === b.line && a.character < b.character);
 
 /**
  * Whether the edit puts whole lines above a command the server didn't read,
@@ -344,21 +343,17 @@ function above(cell: DocumentCell, from: number, to: number, text: string): bool
  * another file, a file operation, an edit past a cell's end or on text
  * the server didn't read as it is refuses the lot. Null when it holds
  * nothing, or can't be read. With `inserting`, lines may also be put above
- * a command.
+ * a command. A text file (`file`) may change other files too: those are
+ * given apart, each once.
  */
 export function toRenameEdits(
   shown: Shown,
   raw: unknown,
   inserting = false,
-  /** A file's refusal of an edit that reaches `count` other files. */
-  others?: (count: number) => string,
+  file = false,
 ): RenameAnswer {
   if (!isObject(raw)) return null;
   const { document } = shown;
-  if (others) {
-    const count = otherFiles(shown.uri, raw);
-    if (count) return refusal(others(count));
-  }
   const files: [string, unknown][] = [];
   if (Array.isArray(raw.documentChanges)) {
     for (const change of raw.documentChanges as unknown[]) {
@@ -377,11 +372,22 @@ export function toRenameEdits(
     files.push(...Object.entries(raw.changes));
   }
   const edits: CellEdit[] = [];
+  /** A file's edits of other files, by decoded URI. */
+  const others = new Map<string, { uri: string; edits: FileEdit[] }>();
   for (const [uri, list] of files) {
     if (!Array.isArray(list)) return null;
     if (!list.length) continue;
     if (!sameUri(uri, shown.uri)) {
-      return refusal(`it would also change ${fileName(uri)}, which is outside this notebook.`);
+      if (!file) {
+        return refusal(`it would also change ${fileName(uri)}, which is outside this notebook.`);
+      }
+      const more = fileEdits(list);
+      if (!more) return null;
+      const key = decodedUri(uri);
+      const other = others.get(key);
+      if (other) other.edits.push(...more);
+      else others.set(key, { uri, edits: more });
+      continue;
     }
     for (const entry of list as unknown[]) {
       if (!isObject(entry) || typeof entry.newText !== 'string') return null;
@@ -403,13 +409,21 @@ export function toRenameEdits(
       });
     }
   }
-  if (!edits.length) return null;
+  if (!edits.length && !others.size) return null;
   edits.sort((a, b) => a.cell - b.cell || a.from - b.from || a.to - b.to);
   for (let i = 1; i < edits.length; i++) {
     const [a, b] = [edits[i - 1]!, edits[i]!];
     if (a.cell === b.cell && b.from < a.to) return null;
   }
-  return { kind: 'edits', edits };
+  for (const other of others.values()) {
+    const list = other.edits.sort((a, b) =>
+      before(a.start, b.start) ? -1 : before(b.start, a.start) ? 1 : 0,
+    );
+    if (list.some((e, i) => i && before(e.start, list[i - 1]!.end))) {
+      return refusal(`two of its changes to ${fileName(other.uri)} overlap.`);
+    }
+  }
+  return { kind: 'edits', edits, ...(others.size ? { files: [...others.values()] } : {}) };
 }
 
 /**
@@ -666,8 +680,6 @@ interface Outcome<T> {
 export interface FileAsks {
   /** How long a server has to complete: there is no completer's deadline. */
   completionTimeout: number;
-  /** A rename that reaches `count` other files is refused with this. */
-  others(count: number): string;
 }
 
 export function createServerBackend(
@@ -944,7 +956,7 @@ export function createServerBackend(
       const at = place(query);
       if (!at) return 'unanswered';
       const params = () => ({ ...at.params(), newName: query.newName });
-      const read = (result: unknown) => toRenameEdits(at.shown, result, false, file?.others);
+      const read = (result: unknown) => toRenameEdits(at.shown, result, false, !!file);
       const outcome = await first(asked, 'textDocument/rename', params, read);
       if (outcome.value) {
         // The server never saw the uses in IPython syntax, so it can't

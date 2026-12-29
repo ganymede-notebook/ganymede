@@ -151,6 +151,18 @@ export class LanguageServerConnection<T> {
   }
 
   /**
+   * Files were written outside the editor. A server told of no watching
+   * (pyright, for one) reads them again only when told.
+   */
+  changedOnDisk(uris: string[]): void {
+    if (!this.session?.ready || !uris.length) return;
+    this.session.client!.notification('workspace/didChangeWatchedFiles', {
+      // 2: changed.
+      changes: uris.map(uri => ({ uri, type: 2 })),
+    });
+  }
+
+  /**
    * Close the document until `show` is next called. In turn with the other
    * notifications, for a connection that stays.
    */

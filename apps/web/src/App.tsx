@@ -864,6 +864,10 @@ export function App() {
     },
     [openNotebook],
   );
+  /** A rename whose text pane closed before it ended (#1542). */
+  const onRenameNotice = useCallback((message: string) => {
+    setSwitchSaveErrors(list => [...list, { id: nextSwitchSaveError++, message }]);
+  }, []);
   const onTextReferences = useCallback((found: FoundReferences | undefined) => {
     const asked = backendRef.current;
     if (!found || !asked) return setReferences(undefined);
@@ -2865,6 +2869,7 @@ export function App() {
                     onEmmet={onTextEmmet}
                     onCursor={onTextCursor}
                     onReferences={onTextReferences}
+                    onRenameNotice={onRenameNotice}
                     onOpenAt={openDefinition}
                     takePosition={takePosition}
                     onShowData={

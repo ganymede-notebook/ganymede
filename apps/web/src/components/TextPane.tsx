@@ -9,12 +9,15 @@ import {
   pageServers,
   type FileLanguage,
   type FoundReferences,
+  type ProjectRename,
 } from '../lib/lsp/file-load';
+import { renameAcross, type RenamedFile } from '../lib/lsp/project-rename';
 import { guardReload } from '../lib/reload';
 import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import { matches } from '../lib/shortcuts';
 import { TextDocument } from '../lib/text-document';
 import { TOUCH_QUERY } from '../lib/useNarrow';
+import { RenameSheet } from './RenameSheet';
 
 type Props = {
   backend: Backend;
@@ -31,6 +34,8 @@ type Props = {
   onCursor?(cursor: TextCursor | undefined): void;
   /** Where a name is used, to list; undefined takes an earlier list away. */
   onReferences?(found: FoundReferences | undefined): void;
+  /** What a rename of several files came to, once this pane is gone. */
+  onRenameNotice?(message: string): void;
   /** Open another file at a position: a definition that is in it. */
   onOpenAt?(path: string, position: Position): void;
   /** The position to show in the file, asked for once as it opens. */
@@ -78,6 +83,7 @@ export function TextPane({
   onEmmet,
   onCursor,
   onReferences,
+  onRenameNotice,
   onOpenAt,
   takePosition,
 }: Props) {
@@ -91,9 +97,27 @@ export function TextPane({
   const language = useRef<FileLanguage>(undefined);
   /** A language server's answer for the person: a refusal, or where a definition is. */
   const [notice, setNotice] = useState<{ message: string; info?: boolean }>();
+  /** A rename of several files being asked about or written (#1542). */
+  const [renaming, setRenaming] = useState<{
+    oldName: string;
+    newName: string;
+    files: RenamedFile[];
+    own: boolean;
+    writing?: string;
+    answer(yes: boolean): void;
+  }>();
   // As the page is now, for the editor made once.
-  const page = useRef({ onLanguage, onEmmet, onCursor, onReferences, onOpenAt, takePosition });
-  page.current = { onLanguage, onEmmet, onCursor, onReferences, onOpenAt, takePosition };
+  const callbacks = {
+    onLanguage,
+    onEmmet,
+    onCursor,
+    onReferences,
+    onRenameNotice,
+    onOpenAt,
+    takePosition,
+  };
+  const page = useRef(callbacks);
+  page.current = callbacks;
   const { loaded, dirty, readOnly, conflict, problem, saving } = state;
 
   useEffect(() => {
@@ -122,6 +146,68 @@ export function TextPane({
       },
     });
     editor.current = made;
+    /** Set as the editor goes: a rename under way then writes nothing more. */
+    let gone = false;
+    /** One rename of several files at a time: the sheet is its own. */
+    let busy = false;
+    const renameFiles = async (rename: ProjectRename) => {
+      if (busy) {
+        setNotice({ message: 'Nothing was renamed: another rename is under way.' });
+        return false;
+      }
+      busy = true;
+      const { oldName, newName } = rename;
+      const own = rename.here > 0;
+      /** While files are written, a reload or a closing of the page waits. */
+      let release: (() => void) | undefined;
+      const hold = () => {
+        if (release) return;
+        let done!: () => void;
+        const written = new Promise<boolean>(resolve => (done = () => resolve(true)));
+        const unguard = guardReload(() => written);
+        const ask = (e: BeforeUnloadEvent) => {
+          e.preventDefault();
+          e.returnValue = '';
+        };
+        window.addEventListener('beforeunload', ask);
+        release = () => {
+          unguard();
+          window.removeEventListener('beforeunload', ask);
+          done();
+        };
+      };
+      try {
+        return await renameAcross(
+          {
+            backend,
+            document: doc,
+            gone: () => gone,
+            ask: files =>
+              new Promise<boolean>(answer => setRenaming({ oldName, newName, files, own, answer })),
+            writing: path => {
+              hold();
+              setRenaming(r => r && { ...r, writing: path });
+            },
+            close: () => {
+              if (gone) return;
+              // At once: undo refuses a locked editor, and it takes no focus.
+              made.setReadOnly(doc.snapshot().readOnly);
+              setRenaming(undefined);
+              made.focus();
+            },
+            notify: (message, info) => {
+              if (gone) page.current.onRenameNotice?.(message);
+              else setNotice({ message, info });
+            },
+            written: () => page.current.onReferences?.(undefined),
+          },
+          rename,
+        );
+      } finally {
+        release?.();
+        busy = false;
+      }
+    };
     const failed = (message: string) => setNotice({ message });
     page.current.onEmmet?.({
       expand: () => expandAbbreviationIn(made.view, failed),
@@ -151,6 +237,7 @@ export function TextPane({
                 if (!found) setNotice(undefined);
                 page.current.onReferences?.(found);
               },
+              renameFiles,
               list: async folder => {
                 const { content } = await services.contents.get(folder, { content: true });
                 return content as { name: string; type: string }[];
@@ -175,6 +262,7 @@ export function TextPane({
       made.focus();
     }
     return () => {
+      gone = true;
       doc.onReplace = undefined;
       doc.onSaved = undefined;
       language.current = undefined;
@@ -189,7 +277,8 @@ export function TextPane({
 
   useEffect(() => editor.current?.setName(name), [name]);
   useEffect(() => language.current?.setPath(state.path), [state.path]);
-  useEffect(() => editor.current?.setReadOnly(readOnly), [readOnly]);
+  const locked = !!renaming;
+  useEffect(() => editor.current?.setReadOnly(readOnly || locked), [readOnly, locked]);
 
   // A change on disk, asked while the page shows and as it comes back.
   useEffect(() => {
@@ -298,6 +387,17 @@ export function TextPane({
       {!loaded && !problem && <p className="subtle data-loading">Loading…</p>}
       {/* A file dropped here isn't pasted into this one (lib/file-drop.ts). */}
       <div className="file-editor" ref={host} data-refuses-files="" />
+      {renaming && (
+        <RenameSheet
+          oldName={renaming.oldName}
+          newName={renaming.newName}
+          files={renaming.files}
+          own={renaming.own}
+          writing={renaming.writing}
+          onRename={() => renaming.answer(true)}
+          onCancel={() => renaming.answer(false)}
+        />
+      )}
     </div>
   );
 }

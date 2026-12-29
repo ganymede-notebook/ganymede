@@ -1441,6 +1441,31 @@ button {
   flex-wrap: wrap;
 }
 
+/* A rename's files (#1542), which scroll when there are many. */
+.rename-files {
+  max-height: min(220px, 40vh);
+  margin: 0 0 12px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.rename-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.rename-files li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rename-files li > span:last-child {
+  flex: none;
+}
+
 .shortcuts-sheet {
   width: min(520px, calc(100vw - 32px));
 }
