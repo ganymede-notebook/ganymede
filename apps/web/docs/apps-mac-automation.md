@@ -333,7 +333,9 @@ the background server only once it has restarted. After **Later**, it uses the
 earlier settings until you choose **Restart Server** in the menu bar. A server
 the app can't check (an unsigned build, one listening on all addresses, or one
 started from another copy of the app) is restarted fully without asking, kernels
-included.
+included. So is one whose state stays unreadable. That one, and one listening on
+all addresses, is restarted after about a minute, so turning MCP off applies to
+it only then.
 
 When a verified background
 server advertises `kernel_providers_socket` in its `jpserver-<pid>.json`
