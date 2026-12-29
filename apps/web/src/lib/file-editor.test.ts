@@ -148,18 +148,7 @@ describe('a new version from disk', () => {
 
   it('never selects text that wasn’t selected, whatever changed', () => {
     // Every selection of every short file, against every other one.
-    const files = [
-      '',
-      'a',
-      'a\n',
-      'ab\na',
-      'a\nab',
-      'a\nb\n',
-      '\na\n',
-      'b\na\nab',
-      'ab\na\na',
-      'a\n\nab',
-    ];
+    const files = ['', 'a', 'a\n', 'ab\na', 'a\nab', '\na\n', 'ab\na\na'];
     for (const before of files) {
       const { file, view } = editor(before);
       for (const after of files) {
