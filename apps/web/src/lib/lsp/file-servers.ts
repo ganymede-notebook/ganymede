@@ -223,6 +223,7 @@ export function attachFileServers(
     LANGUAGE_TIMEOUT_MS,
     {
       completionTimeout: FILE_COMPLETION_TIMEOUT_MS,
+      language: () => language,
     },
   );
 
@@ -758,7 +759,12 @@ export function attachFileServers(
         host.notify(changed);
         return false;
       }
-      const notebook = (typeof uses === 'string' || 'error' in uses ? [] : uses.places)
+      // Without them it isn't known that no notebook has one.
+      if (uses === 'unanswered' || (typeof uses === 'object' && 'error' in uses)) {
+        host.notify(unanswered);
+        return false;
+      }
+      const notebook = (typeof uses === 'string' ? [] : uses.places)
         .map(place => pathUnder(status.rootUri, place.uri))
         .find(to => to !== null && to !== at && /\.ipynb$/i.test(to));
       if (notebook) {

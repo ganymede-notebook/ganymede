@@ -618,29 +618,113 @@ describe('rename', () => {
     expect(view.state.doc.toString()).toBe('let a = a;');
   });
 
-  // pyright finds the uses in an open notebook, and renames around them.
-  it.each([
-    ['refuses', 'file:///root/pkg/nb.ipynb', false, 'a = 1'],
-    ['makes', 'file:///root/pkg/other.py', true, 'bee = 1'],
-  ])('%s a Python rename by where its name is used', async (_, uri, renames, text) => {
-    const { view, language, host } = start('a = 1', 'pkg/moons.py');
-    const [py] = await ready(['py']);
-    cursor(view, 0);
-    const done = language.rename('bee');
-    await asked(py!, 'textDocument/rename');
-    const here = 'file:///root/pkg/moons.py';
-    py!.answer('textDocument/rename', {
-      changes: { [here]: [{ range: range(0, 0, 0, 1), newText: 'bee' }] },
+  describe('a Python file’s', () => {
+    const HERE = 'file:///root/pkg/moons.py';
+    const OTHER = 'file:///root/pkg/other.py';
+    const NOTEBOOK = 'file:///root/pkg/nb.ipynb';
+    const at = (uri: string) => ({ uri, range: range(1, 0, 1, 1) });
+    const unanswered = 'Nothing was renamed: the language service didn’t answer.';
+    const changed = 'The file changed while renaming, so nothing was renamed.';
+
+    /** Rename the `a` of `a = 1` to `bee`, up to where its definition is asked. */
+    async function renaming(files: string[] = []) {
+      const made = start('a = 1', 'pkg/moons.py');
+      const [py] = await ready(['py']);
+      cursor(made.view, 0);
+      const done = made.language.rename('bee');
+      await asked(py!, 'textDocument/rename');
+      const edits = [{ range: range(0, 0, 0, 1), newText: 'bee' }];
+      py!.answer('textDocument/rename', {
+        changes: Object.fromEntries([HERE, ...files].map(uri => [uri, edits])),
+      });
+      await asked(py!, 'textDocument/definition');
+      return { ...made, py: py!, done };
+    }
+
+    /** The same, on to where the references are asked. */
+    async function checking() {
+      const t = await renaming();
+      t.py.answer('textDocument/definition', at(HERE));
+      await asked(t.py, 'textDocument/references');
+      return t;
+    }
+
+    // pyright finds the uses in an open notebook, and renames around them.
+    it.each([
+      ['refuses', NOTEBOOK, false, 'a = 1'],
+      ['makes', OTHER, true, 'bee = 1'],
+    ])('%s by where its name is used', async (_, uri, renames, text) => {
+      const t = await checking();
+      t.py.answer('textDocument/references', [at(uri)]);
+      expect(await t.done).toBe(renames);
+      expect(t.view.state.doc.toString()).toBe(text);
+      expect(t.host.notify.mock.calls).toEqual(
+        renames
+          ? []
+          : [['Can’t rename: pkg/nb.ipynb uses it too, and would be left with the old name.']],
+      );
     });
-    await asked(py!, 'textDocument/references');
-    py!.answer('textDocument/references', [{ uri, range: range(1, 0, 1, 1) }]);
-    expect(await done).toBe(renames);
-    expect(view.state.doc.toString()).toBe(text);
-    expect(host.notify.mock.calls).toEqual(
-      renames
-        ? []
-        : [['Can’t rename: pkg/nb.ipynb uses it too, and would be left with the old name.']],
-    );
+
+    it('is refused where the file that defines the name is left alone', async () => {
+      const t = await renaming();
+      t.py.answer('textDocument/definition', at(OTHER));
+      expect(await t.done).toBe(false);
+      expect(t.view.state.doc.toString()).toBe('a = 1');
+      expect(t.host.notify).toHaveBeenCalledWith(
+        'Can’t rename: it is defined in pkg/other.py, which the rename would leave as it is.',
+      );
+    });
+
+    it('is made where the file that defines the name is renamed too', async () => {
+      const t = await renaming([OTHER]);
+      t.py.answer('textDocument/definition', at(OTHER));
+      // A server is told of the other file, and asked once more.
+      await asked(t.py, 'textDocument/rename', 2);
+      const edits = [{ range: range(0, 0, 0, 1), newText: 'bee' }];
+      t.py.answer('textDocument/rename', { changes: { [HERE]: edits, [OTHER]: edits } });
+      await asked(t.py, 'textDocument/definition', 2);
+      t.py.answer('textDocument/definition', at(OTHER));
+      await asked(t.py, 'textDocument/references');
+      t.py.answer('textDocument/references', []);
+      expect(await t.done).toBe(true);
+      expect(t.host.renameFiles).toHaveBeenCalled();
+    });
+
+    it('is refused when the references question fails', async () => {
+      const t = await checking();
+      t.py.fail('textDocument/references', 'Busy.');
+      expect(await t.done).toBe(false);
+      expect(t.view.state.doc.toString()).toBe('a = 1');
+      expect(t.host.notify).toHaveBeenCalledWith(unanswered);
+    });
+
+    it('is refused when Find References takes its question’s place', async () => {
+      const t = await checking();
+      const listing = t.language.references();
+      await asked(t.py, 'textDocument/references', 2);
+      expect(await t.done).toBe(false);
+      expect(t.view.state.doc.toString()).toBe('a = 1');
+      expect(t.host.notify).toHaveBeenCalledWith(unanswered);
+      t.py.answer('textDocument/references', []);
+      await listing;
+    });
+
+    it('is dropped when the text changes while the references are asked', async () => {
+      const t = await checking();
+      t.view.dispatch({ changes: { from: t.view.state.doc.length, insert: ' ' } });
+      t.py.answer('textDocument/references', [at(HERE)]);
+      expect(await t.done).toBe(false);
+      expect(t.view.state.doc.toString()).toBe('a = 1 ');
+      expect(t.host.notify).toHaveBeenCalledWith(changed);
+    });
+
+    it('says nothing once the editor has gone', async () => {
+      const t = await checking();
+      t.language.dispose();
+      expect(await t.done).toBe(false);
+      expect(t.view.state.doc.toString()).toBe('a = 1');
+      expect(t.host.notify).not.toHaveBeenCalled();
+    });
   });
 
   it('changes nothing when the file changed before the answer', async () => {

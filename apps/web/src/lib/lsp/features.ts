@@ -306,6 +306,32 @@ export function toDefinition(shown: Shown, raw: unknown, keep = false): Definiti
 
 const refusal = (message: string): RenameAnswer => ({ kind: 'error', message });
 
+/** The files of `Location`, `Location[]` or `LocationLink[]`; null when there are none. */
+function definingFiles(raw: unknown): string[] | null {
+  const uris = (Array.isArray(raw) ? raw : [raw]).flatMap((entry: unknown) => {
+    const uri = isObject(entry) ? (entry.targetUri ?? entry.uri) : undefined;
+    return typeof uri === 'string' ? [uri] : [];
+  });
+  return uris.length ? uris : null;
+}
+
+/**
+ * A file that defines the name and that the rename leaves as it is. None when
+ * what is renamed is the name an import gives it (`import a as b`): that one
+ * is the document's own, whatever defines what it stands for.
+ */
+function leftDefining(
+  { uri, document }: Shown,
+  answer: Extract<RenameAnswer, { kind: 'edits' }>,
+  defining: string[],
+): string | undefined {
+  const alias = answer.edits.some(e =>
+    /\bas\s+$/.test(document.cells[e.cell]!.source.slice(0, e.from)),
+  );
+  const changed = [uri, ...(answer.files ?? []).map(f => f.uri)];
+  return alias ? undefined : defining.find(to => !changed.some(c => sameUri(c, to)));
+}
+
 const OPERATIONS: Record<string, string> = { create: 'create', rename: 'move', delete: 'delete' };
 
 /**
@@ -682,6 +708,8 @@ interface Outcome<T> {
 export interface FileAsks {
   /** How long a server has to complete: there is no completer's deadline. */
   completionTimeout: number;
+  /** The file's language id, which a rename of it may turn on. */
+  language(): string;
 }
 
 export function createServerBackend(
@@ -971,6 +999,26 @@ export function createServerBackend(
           for (const cell of at.shown.document.cells) {
             const used = cell.masked?.uses(old);
             if (used !== undefined) return ipython(cell.source, used);
+          }
+        }
+        // Without a project, pyright renames an imported name where it is
+        // used and leaves it where it is defined. Other servers of a text
+        // file aren't checked: theirs may give the import another name.
+        const defines = able('definition');
+        if (
+          outcome.value.kind === 'edits' &&
+          defines.length &&
+          (!file || file.language() === 'python')
+        ) {
+          const found = await first(defines, 'textDocument/definition', at.params, definingFiles);
+          if (!found.value && (found.error !== undefined || found.silent)) return 'unanswered';
+          const left = found.value && leftDefining(at.shown, outcome.value, found.value);
+          if (left) {
+            return refusal(
+              file
+                ? `it is defined in ${fileAndFolder(left)}, which the rename would leave as it is.`
+                : `it would also change ${fileName(left)}, which is outside this notebook.`,
+            );
           }
         }
         return outcome.value;

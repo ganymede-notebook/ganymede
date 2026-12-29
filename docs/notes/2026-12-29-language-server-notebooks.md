@@ -21,3 +21,12 @@ import, and pyright and ruff ignored the project's settings.
   them out, so the edit never reached the refusal that was there. A Python
   rename in a text file now asks for the references first, and is refused
   when one is in a notebook.
+- Without a project pyright renames an imported or library name where the
+  notebook or file uses it and leaves its definition. A rename asks for the
+  definition first, and is refused when that is in a file the rename leaves
+  alone, unless it renames the name an `as` gives an import. Text files are
+  checked for Python only: another server's rename of an import may be right
+  as it is.
+- By hand with pyright 1.1.414 and ruff 0.16.9, a notebook below a
+  `pyproject.toml`: its `reportUnusedImport = "error"` and ruff's
+  `extend-select = ["B006"]` both applied, and the module beside it resolved.

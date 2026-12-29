@@ -646,6 +646,15 @@ describe('go to definition', () => {
 });
 
 describe('rename', () => {
+  /** Answer what a rename asks before it is applied: where the name is defined. */
+  const defined = async (t: { pyright: FakeSocket; ruff: FakeSocket }, result: unknown = null) => {
+    await flush();
+    for (const socket of [t.pyright, t.ruff]) {
+      if (socket.asked('textDocument/definition').length) {
+        socket.answer('textDocument/definition', result);
+      }
+    }
+  };
   const edit = (r: object, newText = 'sum_') => ({ range: r, newText });
   const changes = (uri: string, edits: unknown[]) => ({ changes: { [uri]: edits } });
   const go = async (result: unknown, cells = CELLS) => {
@@ -655,6 +664,7 @@ describe('rename', () => {
     await flush();
     t.pyright.answer('textDocument/rename', result);
     t.ruff.answer('textDocument/rename', null);
+    await defined(t);
     return { ...t, done: await done };
   };
 
@@ -768,6 +778,7 @@ describe('rename', () => {
         TOTAL.map(r => edit(r)),
       ),
     );
+    await defined(t);
     expect(await done).toBe(true);
   });
 
@@ -821,6 +832,7 @@ describe('rename', () => {
         changes(URI, [edit(range(0, 0, 4), 'size'), edit(range(1, 0, 4), 'size')]),
       );
       t.ruff.answer('textDocument/rename', null);
+      await defined(t);
       return { ...t, done: await done };
     };
 
@@ -871,7 +883,82 @@ describe('rename', () => {
       await flush();
       t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 0, 4), 't')]));
       t.ruff.answer('textDocument/rename', null);
+      await defined(t);
       expect(await done).toBe(true);
+    });
+  });
+
+  // pyright, with no project, renames an imported name in the notebook alone.
+  describe('the name’s definition', () => {
+    const MOONS = 'file:///root/pkg/moons.py';
+    /** Rename the last `comet` of `source`, the server changing each of `spots`. */
+    const renaming = async (source: string, spots: object[]) => {
+      const t = await setup(undefined, [code('a', source)]);
+      select(0, source.length);
+      const done = t.service.rename('moon');
+      await flush();
+      t.pyright.answer(
+        'textDocument/rename',
+        changes(
+          URI,
+          spots.map(r => edit(r, 'moon')),
+        ),
+      );
+      t.ruff.answer('textDocument/rename', null);
+      await flush();
+      return { ...t, done };
+    };
+    const imported = () =>
+      renaming('from moons import comet\ncomet', [range(0, 18, 23), range(1, 0, 5)]);
+
+    it.each([
+      ['a module’s', MOONS, 'moons.py'],
+      ['the standard library’s', 'file:///lib/os/__init__.pyi', '__init__.pyi'],
+    ])('leaves %s name alone', async (_, uri, name) => {
+      const t = await imported();
+      await defined(t, [{ uri, range: range(0, 0, 5) }]);
+      expect(await t.done).toBe(false);
+      expect(t.notify).toHaveBeenCalledWith(
+        `Can’t rename: it would also change ${name}, which is outside this notebook.`,
+      );
+      expect(text(0)).toBe('from moons import comet\ncomet');
+    });
+
+    it.each([
+      ['in the notebook', [{ uri: URI, range: range(0, 18, 23) }]],
+      ['nowhere to be found', []],
+    ])('renames a name defined %s', async (_, result) => {
+      const t = await imported();
+      await defined(t, result);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import moon\nmoon');
+    });
+
+    it('renames the name an import gives, whatever it stands for', async () => {
+      const t = await renaming('from moons import plume as comet\ncomet', [
+        range(0, 27, 32),
+        range(1, 0, 5),
+      ]);
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import plume as moon\nmoon');
+    });
+
+    it.each([
+      ['an error', async (s: FakeSocket) => s.fail('textDocument/definition', 'Busy.')],
+      ['no answer', async () => void (await vi.advanceTimersByTimeAsync(LANGUAGE_TIMEOUT_MS))],
+    ])('renames nothing on %s about it', async (_, answer) => {
+      const t = await imported();
+      await answer(t.pyright);
+      // ruff is asked too, and has nothing to say.
+      if (t.ruff.asked('textDocument/definition').length) {
+        t.ruff.answer('textDocument/definition', null);
+      }
+      expect(await t.done).toBe(false);
+      expect(t.notify).toHaveBeenCalledWith(
+        'Nothing was renamed: the language service didn’t answer.',
+      );
+      expect(text(0)).toBe('from moons import comet\ncomet');
     });
   });
 
@@ -991,6 +1078,7 @@ describe('rename', () => {
           TOTAL.map(r => edit(r)),
         ),
       );
+      await defined(t);
       expect(await done).toBe(true);
     },
   );
@@ -1018,6 +1106,7 @@ describe('rename', () => {
     await flush();
     Object.defineProperty(cell(0), 'editor', { get: () => null });
     t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 7, 11), 'm')]));
+    await defined(t);
     expect(await done).toBe(true);
     expect(text(0)).toBe('import m');
   });

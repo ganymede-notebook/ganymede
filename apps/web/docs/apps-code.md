@@ -65,12 +65,13 @@ message, the server's name and its code. The servers read the code cells
 as one document, in order, so a name one cell defines is known in the
 next, whether or not it has run. The servers take that document to be at
 the notebook's own path, so an import of a module beside the notebook
-resolves, though nothing is ever written there. A notebook's project is
-found and its settings apply as
-[a text file's do](#language-servers-in-text-files). IPython syntax (`%magic`, `!command`,
-`%%cell` magics, `name?`), top-level `await` and a value on a cell's last
-line aren't reported. A lint rule about a file's layout, such as ruff's
-import sorting (`I001`), can still flag a place where two cells meet.
+resolves. The servers' document is never written there (the app saves the
+notebook there). A notebook's project is found and its settings apply as [a
+text file's do](#language-servers-in-text-files). IPython syntax (`%magic`,
+`!command`, `%%cell` magics, `name?`), top-level `await` and a value on a
+cell's last line aren't reported. A lint rule about a file's layout, such
+as ruff's import sorting (`I001`), can still flag a place where two cells
+meet.
 
 **Show or Hide Type Errors** hides these marks too. The connections stay,
 so [hover, signature help, go to definition and
@@ -236,8 +237,11 @@ menus and the built-in agent's definition lookup are the same as above.
 - **Rename symbol.** Renames in every cell, as one change per cell. If the
   rename would also change a file outside the notebook, create, move or
   delete a file, cross from one cell into the next, or change IPython
-  syntax, nothing changes and a message says why. A server's refusal is
-  shown.
+  syntax, nothing changes and a message says why. So too for a name defined
+  in another file, such as one imported from a module or from the standard
+  library: without a project pyright would rename it in the notebook only.
+  The name an `as` gives an import is the notebook's own, and is renamed. A
+  server's refusal is shown.
 
 IPython syntax is not read, so it has no hover, and a name in it can't be
 renamed; the statement in `%time f(x)` is read as Python. A rename also
@@ -339,20 +343,22 @@ languages = ["css", "scss"]
   in another tab moved or altered it), when a file is read-only, outside the
   server's folder, hidden or a notebook, when the server would create, move
   or delete a file, when more than 200 other files would change, or when the
-  server keeps naming further files. A Python rename is also refused when a
-  notebook open in another tab or window uses the name. A notebook that isn't
-  open isn't looked at, so its uses keep the old name. Unsaved edits elsewhere
-  that leave the renamed places as they are don't stop it: that editor then
-  says the file changed on disk, and keeps its edits until you choose. This
-  file is saved first; if it can't be, no other file is written (if the server
-  doesn't answer that save, the change stays in the editor, as the file may
-  have been written). The others are written one at a time, stopping at the
-  first that fails, and a message names the files changed and those not.
-  Reloading or closing the page while they are written asks first. Line
-  endings, a byte order mark and a missing final newline stay as they were. An
-  open References list is closed. A rename within the file is made as before,
-  unsaved and without asking. A rename waits for the search for the file's
-  project first, as Find References does.
+  server keeps naming further files. A Python rename is also refused when the
+  name is defined in a file the rename would leave as it is (as with an
+  imported name in a file with no project; the name an `as` gives an import is
+  renamed), and when a notebook open in another tab or window uses the name. A
+  notebook that isn't open isn't looked at, so its uses keep the old name.
+  Unsaved edits elsewhere that leave the renamed places as they are don't stop
+  it: that editor then says the file changed on disk, and keeps its edits
+  until you choose. This file is saved first; if it can't be, no other file is
+  written (if the server doesn't answer that save, the change stays in the
+  editor, as the file may have been written). The others are written one at a
+  time, stopping at the first that fails, and a message names the files
+  changed and those not. Reloading or closing the page while they are written
+  asks first. Line endings, a byte order mark and a missing final newline stay
+  as they were. An open References list is closed. A rename within the file is
+  made as before, unsaved and without asking. A rename waits for the search
+  for the file's project first, as Find References does.
 - **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
   where the name at the cursor is used, its declaration included, under the
   editor: by file, this one first, each place with its line. The first server

@@ -1,8 +1,9 @@
 /**
  * The project a text file (#1538) or a notebook (#1552) is in, which the
- * language servers are told as a workspace folder: pyright reads its settings, and finds references in
- * files that aren't open, only in such a folder. The server's root isn't
- * named instead: it may be `/`, and a server reads all of a folder.
+ * language servers are told as a workspace folder: pyright reads its settings,
+ * and finds references in files that aren't open, only in such a folder. The
+ * server's root isn't named instead: it may be `/`, and a server reads all of
+ * a folder.
  */
 import { fileUri } from './file-uri';
 import type { LanguageServerStatus } from './status';
