@@ -167,7 +167,7 @@ import {
   onLiveMarkdownChange,
   setLiveMarkdownEnabled,
 } from './lib/markdown-preview';
-import { setWrapCodeEnabled, wrapCodeEnabled } from './lib/wrap-code';
+import { setWrapCodeEnabled, subscribeWrapCode, wrapCodeEnabled } from './lib/wrap-code';
 import { emmetTabEnabled, setEmmetTabEnabled } from './lib/emmet/settings';
 import type { TextEmmet } from './components/TextPane';
 import { setTypeErrorsEnabled, typeErrorsEnabled } from './lib/type-errors';
@@ -2361,6 +2361,7 @@ export function App() {
   );
   const consoleShown = !!backend && !openPath && duckFolder !== undefined && !!duck;
   const consoleKeyed = JSON.stringify(consoleShown && duck ? duck : null);
+  const wrapped = useSyncExternalStore(subscribeWrapCode, wrapCodeEnabled, wrapCodeEnabled);
   useEffect(() => {
     const kernel = shown?.kernelName ?? null;
     postState({
@@ -2392,6 +2393,7 @@ export function App() {
       accessWanted: JSON.parse(accessKey) as string[],
       cellType: shown?.cellType ?? null,
       editingCell: shown?.editingCell ?? false,
+      wrapCode: wrapped,
       activeCell: shown?.activeCell ?? null,
       cellCount: shown?.cellCount ?? 0,
       notebookOpen: !!shown,
@@ -2452,6 +2454,7 @@ export function App() {
     findQuery,
     liveMarkdown,
     heardMoves,
+    wrapped,
   ]);
 
   // What the command palette lists, now: for its rows, and to find the

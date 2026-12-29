@@ -448,6 +448,12 @@ export type PageState = {
    */
   editingCell?: boolean;
   /**
+   * The Wrap Code switch (#813), which the app keeps for its own text editor
+   * (file.html, ganymede#1502): that page is another origin, without this
+   * one's storage.
+   */
+  wrapCode?: boolean;
+  /**
    * The 0-based index of the active cell in Notebook view, or the current
    * visible reading cell in Journal view (#913); null when no notebook is open
    * or it has no cells.

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Only the app's own bundle, which serves the page as ganymede-file: (ganymede#1502). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' ganymede-file:; style-src 'self' ganymede-file: 'unsafe-inline'; font-src 'self' ganymede-file:; img-src 'self' ganymede-file: data:; connect-src 'none'; manifest-src 'self' ganymede-file:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Ganymede Editor</title>
+    <!-- No icon to fetch: the page is never a browser tab. -->
+    <link rel="icon" href="data:," />
+  </head>
+  <body class="file-body">
+    <!-- The apps' text editor; see src/file.ts. -->
+    <div id="file-root" class="file-editor"></div>
+    <script type="module" src="/src/file.ts"></script>
+  </body>
+</html>
