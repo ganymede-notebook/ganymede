@@ -362,9 +362,11 @@ kernels may use a newer TypeScript.
 > the latest release.
 
 Some of what a cell holds is another language, and is highlighted as
-that language, in the cell editor, the file editor, the expanded source
-view, code fences in Markdown cells, code in the agent's replies and the
-reference pages. It needs no kernel and no language server.
+that language, in the cell editor, the expanded source view, code fences
+in Markdown cells and the reference pages. In the browser it is too in
+the file editor and in code in the agent's replies; the Mac, iPad and
+iPhone apps draw those two with their own highlighter, which leaves the
+text a string. It needs no kernel and no language server.
 
 - **TypeScript and JavaScript:** a template tagged `html` or `css`
   (`` html`…` ``, `` ganymede.html`…` ``), with `${…}` left as
@@ -385,11 +387,13 @@ Embedded HTML is highlighted as an HTML file is: `<style>` and `style`
 attributes as CSS, `<script>` as JavaScript. The HTML and CSS around a
 `${…}` or `{…}` read as if a name stood there, except where the hole is
 alone on its line and could be a whole CSS declaration (a mixin). A tag
-you type inside closes itself, and in the file editor Toggle Comment
-comments in the embedded language. It comments whole lines, so it leaves
-alone a line that starts inside the embedded text and holds the quote
-that closes the string: the comment would take the quote in. With a
-selection, the other lines are toggled. A string with thousands of holes
+you type inside closes itself, and in the browser's file editor Toggle
+Comment comments in the embedded language. It comments whole lines, so
+it leaves alone a line that starts inside the embedded text and holds the
+quote that closes the string: the comment would take the quote in. With
+a selection, the other lines are toggled (except Python lines after the
+string, where the selection starts inside it), and a selection that takes
+in the line the string starts on is commented whole. A string with thousands of holes
 or escapes stays a plain string. There is no completion for the embedded
 language.
 

@@ -11,7 +11,7 @@ import {
   syntaxTree,
   type LanguageSupport,
 } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, type DecorationSet } from '@codemirror/view';
 import { EditorLanguageRegistry, PythonBuiltin } from '@jupyterlab/codemirror';
 import {
@@ -1011,6 +1011,32 @@ describe('tags beside a hole', () => {
     ['TypeScript', 'html`<p>{}|`', '>', 'html`<p>{}>`'],
   ])('typing in %s %j gives %s', (language, marked, text, want) => {
     expect(type(language, marked, text)).toBe(want);
+  });
+
+  it.each<[string, { cursors?: number[]; composing?: boolean; readOnly?: boolean }]>([
+    ['with several cursors', { cursors: [12, 13] }],
+    ['while text is composed', { composing: true }],
+    ['when read only', { readOnly: true }],
+  ])('leaves a tag open %s', (_, { cursors = [12], composing = false, readOnly = false }) => {
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: 'html`<p ${a}`',
+        selection: EditorSelection.create(cursors.map(at => EditorSelection.cursor(at))),
+        extensions: [
+          supports['TypeScript']!,
+          EditorState.allowMultipleSelections.of(true),
+          EditorState.readOnly.of(readOnly),
+        ],
+      }),
+    });
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    Object.defineProperty(view, 'composing', { value: composing });
+    const insert = () => view.state.update(view.state.replaceSelection('>'));
+    const handled = view.state
+      .facet(EditorView.inputHandler)
+      .some(handler => handler(view, 12, 12, '>', insert));
+    expect(handled).toBe(false);
+    view.destroy();
   });
 });
 

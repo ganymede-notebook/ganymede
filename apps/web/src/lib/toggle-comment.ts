@@ -12,7 +12,8 @@ import { NodeProp, type SyntaxNode } from '@lezer/common';
 // Toggle Comment comments whole lines. On a line that starts inside embedded
 // text (#1517) and also ends the host's string, `<!--` would go inside the
 // string and `-->` after its quote, where no second Toggle Comment finds it.
-// Such a line is never commented.
+// Such a line is only commented with the line the string starts on: then the
+// comment holds all of the string.
 
 const STRINGS = new Set(['TemplateString', 'String', 'FormatString']);
 
@@ -27,11 +28,12 @@ function isEmbedded(string: SyntaxNode): boolean {
   return false;
 }
 
-function endsEmbeddedString(state: EditorState, line: Line): boolean {
+/** Whether `line` ends an embedded string that starts before `start`. */
+function endsEmbeddedString(state: EditorState, line: Line, start: number): boolean {
   // The stack has the host's nodes too, under the embedded language's.
   for (let at: ReturnType<typeof stackAt> | null = stackAt(state, line.from); at; at = at.next) {
     const { node } = at;
-    if (!STRINGS.has(node.name) || node.from >= line.from || node.to > line.to) continue;
+    if (!STRINGS.has(node.name) || node.from >= start || node.to > line.to) continue;
     if (/['"`]/.test(state.sliceDoc(node.to - 1, node.to)) && isEmbedded(node)) return true;
   }
   return false;
@@ -40,8 +42,8 @@ function endsEmbeddedString(state: EditorState, line: Line): boolean {
 const stackAt = (state: EditorState, pos: number) => syntaxTree(state).resolveStack(pos, 1);
 
 /**
- * `range` without the lines that end an embedded string: null if it has none of
- * those, and else the runs of lines around them.
+ * `range` without the lines that end an embedded string started above it: null
+ * if it has none of those, and else the runs of lines around them.
  */
 function around(state: EditorState, range: SelectionRange): SelectionRange[] | null {
   const first = state.doc.lineAt(range.from).number;
@@ -53,7 +55,7 @@ function around(state: EditorState, range: SelectionRange): SelectionRange[] | n
   let open = false;
   for (let n = first; n <= last.number; n++) {
     const line = state.doc.line(n);
-    if (endsEmbeddedString(state, line)) {
+    if (endsEmbeddedString(state, line, open ? runs.at(-1)!.from : line.from)) {
       left = true;
       open = false;
     } else if (open) runs.at(-1)!.to = line.to;
@@ -66,8 +68,9 @@ function around(state: EditorState, range: SelectionRange): SelectionRange[] | n
 }
 
 /**
- * Toggle Comment where a selected line ends an embedded string: the other lines
- * are toggled. False, for `toggleComment` to run, where none does.
+ * Toggle Comment where a selected line ends an embedded string started above
+ * the selection: the other lines are toggled. False, for `toggleComment` to
+ * run, where none does.
  */
 export function toggleCommentBesideQuotes(view: EditorView): boolean {
   const { state } = view;

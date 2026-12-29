@@ -564,6 +564,47 @@ describe('HTML embedded in a file', () => {
     expect(file.text()).toBe(doc);
   });
 
+  // The comment holds all of the string, so its last line goes with the rest.
+  it.each([
+    ['a template', 'a.ts', 'const a = html`\n  <p>x</p>\n`;'],
+    ['an SQL template', 'a.ts', 'const a = sql`\n  select 1\n`;'],
+    [
+      'a function around a template',
+      'a.ts',
+      'function f() {\n  return html`\n    <p>x</p>\n  `;\n}',
+    ],
+    ['a Python string', 'a.py', 'a = HTML("""\n<p>x</p>\n""")'],
+  ])('comments a whole statement with %s, and back', async (_, name, doc) => {
+    const { view, file } = await at(name, `|${doc}\n`);
+    const token = name === 'a.py' ? '# ' : '// ';
+    view.dispatch({ selection: { anchor: 0, head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe(doc.replace(/^/gm, token) + '\n');
+    comment(view);
+    expect(file.text()).toBe(`${doc}\n`);
+  });
+
+  it('comments a statement after the end of another’s string, and back', async () => {
+    const doc = 'sql`\nselect 1\n`;\nconst b = html`\n<p>x</p>\n`;';
+    const { view, file } = await at('a.ts', `|${doc}`);
+    view.dispatch({ selection: { anchor: doc.indexOf('select'), head: doc.length } });
+    comment(view);
+    expect(file.text()).toBe('sql`\n-- select 1\n`;\n// const b = html`\n// <p>x</p>\n// `;');
+    comment(view);
+    expect(file.text()).toBe(doc);
+  });
+
+  it('comments an element with a whole template in it as one, and back', async () => {
+    const list = '<ul>${xs.map(x => html`\n<li>${x}</li>\n`)}\n</ul>';
+    const { view, file } = await at('a.ts', `html\`\n|${list}\n\`;`);
+    const from = file.text().indexOf('<ul>');
+    view.dispatch({ selection: { anchor: from, head: from + list.length } });
+    comment(view);
+    expect(file.text()).toBe(`html\`\n<!-- ${list} -->\n\`;`);
+    comment(view);
+    expect(file.text()).toBe(`html\`\n${list}\n\`;`);
+  });
+
   it('toggles one cursor’s line while another is on a line that ends a string', async () => {
     const { view, file } = await at('a.ts', '|html`\n<p>a</p>\n`;');
     view.dispatch({
@@ -586,6 +627,7 @@ describe('HTML embedded in a file', () => {
       'x\n// const a = html`<p></p>`;',
     ],
     ['a string on one line', 'a.ts', '  html`<p>|</p>`;', '  // html`<p></p>`;'],
+    ['a string that starts its line', 'a.py', 'HTML("<a>"\n"<b>|")', 'HTML("<a>"\n# "<b>")'],
     ['a line of a %%html file', 'a.py', '%%html\n<p title="|">', '%%html\n<!-- <p title=""> -->'],
     ['an unterminated template', 'a.ts', 'html`\n<p>|', 'html`\n<!-- <p> -->'],
   ])('still comments %s', async (_, name, marked, want) => {

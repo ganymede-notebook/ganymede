@@ -82,12 +82,18 @@ or a string the closing quote would go inside the markers, and `-->` or
 `*/` would land in the host's code, where a second Toggle Comment doesn't
 find it. CodeMirror's commands take the comment tokens from the language
 and have no way to bound the range, so `toggle-comment.ts` puts a command
-before theirs on `Mod-/` in the file editor: it never comments a line
+before theirs on `Mod-/` in the file editor: it doesn't comment a line
 that starts inside embedded text and holds the closing quote, and toggles
-the other selected lines. SQL templates are included.
+the other selected lines. A selection that takes in the line the string
+starts on is commented whole, since the comment then holds all of the
+string. SQL templates are included.
 
 The agent's code and the reference pages use a registry of their own,
 which now wraps the same languages, so they also highlight SQL templates.
 
-Not covered: completion or a language server inside embedded text, the
-Swift highlighter, and t-strings, which `@lezer/python` doesn't parse.
+Not covered: completion or a language server inside embedded text, and
+t-strings, which `@lezer/python` doesn't parse. The Mac, iPad and iPhone
+apps draw text files and the agent's code with tree-sitter
+(`Highlighting.swift`), which knows no embedded text: text files get these
+colors when the apps take the shared editor (#1502), the agent's code with
+#1536.

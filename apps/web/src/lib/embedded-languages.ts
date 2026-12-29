@@ -329,7 +329,6 @@ const closeAfterHole = EditorView.inputHandler.of((view, from, to, text, insertT
   const { state } = view;
   if (text !== '>' || from !== to || view.composing || state.readOnly) return false;
   if (state.selection.ranges.length > 1 || state.sliceDoc(from - 1, from) !== '}') return false;
-  if (htmlLanguage.isActiveAt(state, from, -1)) return false;
   const base = insertTransaction();
   const end = syntaxTree(base.state).resolveInner(from + 1, -1);
   const open = end.name === 'EndTag' ? end.parent : null;
