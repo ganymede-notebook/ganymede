@@ -144,6 +144,14 @@ the first from this repository alone.
    is pushed, GitHub creates it as private: make it public in the
    package's settings.
 
+Debug files (the `build`, `macos` and `ios` jobs) and source maps (the
+`web`, `macos` and `ios` jobs) go to Sentry. An error there is tried once
+more, then leaves a warning on the run and doesn't stop the release
+(`scripts/sentry-upload.sh`); crash reports from that build then lack
+function names or lines. A missing binary or missing debug info for the CLI
+(`scripts/cli-debug-files.sh`), or an app archive without a dSYM, still
+fails the job.
+
 The release's assets are therefore: `ganymede-X.Y.Z-<target>.tar.gz` (`.zip`
 on Windows) and `.sha256` for each target, `GanymedeFFI.xcframework.zip`
 and `.sha256`, `ganymede-ui-X.Y.Z.tar.gz` and `.zip` with `.sha256`,

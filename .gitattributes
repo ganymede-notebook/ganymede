@@ -3,3 +3,5 @@ crates/ganymede-nbformat/src/page.css text eol=lf
 plugins/ganymede-journal/skills/page-style/page.css text eol=lf
 # The apps' build reads these into the wheel they bundle (#1096).
 clients/python/** text eol=lf
+# Git Bash on the Windows runner can't run a script checked out with CRLF.
+scripts/*.sh text eol=lf

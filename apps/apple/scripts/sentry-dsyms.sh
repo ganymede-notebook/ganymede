@@ -4,11 +4,15 @@
 # app's dSYM carries ganymede-ffi's line tables: its build-xcframework.sh
 # keeps them in the static library (ganymede-notebook/ganymede#389).
 #   apps/apple/scripts/sentry-dsyms.sh apps/apple/build/Ganymede.xcarchive
-# Without SENTRY_AUTH_TOKEN (a fork, a local build) it does nothing.
+# Without SENTRY_AUTH_TOKEN (a fork, a local build) it uploads nothing.
+# An error from Sentry only warns (scripts/sentry-upload.sh).
 set -euo pipefail
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 archive=${1:?usage: sentry-dsyms.sh <xcarchive>}
 dsyms="$archive/dSYMs"
 [ -d "$dsyms" ] || { echo "error: no $dsyms" >&2; exit 1; }
+# A Release archive always has the app's (dwarf-with-dsym).
+compgen -G "$dsyms/*.dSYM" >/dev/null || { echo "error: no *.dSYM in $dsyms" >&2; exit 1; }
 
 # Warn, not fail: a release without Rust lines still ships. grep -c, not
 # -q: it reads to the end, so dwarfdump gets no SIGPIPE under pipefail.
@@ -25,6 +29,6 @@ if [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
   echo "SENTRY_AUTH_TOKEN isn't set: not uploading dSYMs." >&2
   exit 0
 fi
-npx --yes @sentry/cli@3.8.2 debug-files upload \
+"$root/scripts/sentry-upload.sh" "The app's dSYMs" debug-files upload \
   --org "${SENTRY_ORG:-lockney-technologies}" --project "${SENTRY_PROJECT:-ganymede-apple}" \
   "$dsyms"

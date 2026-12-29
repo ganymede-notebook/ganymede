@@ -34,7 +34,7 @@ on:
   schedule:
     - cron: "7 10 * * *"
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, scripts/release-plan.sh, scripts/last-nightly.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, Cargo.toml]
+    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, scripts/release-plan.sh, scripts/last-nightly.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, scripts/cli-debug-files.sh, scripts/sentry-upload.sh, Cargo.toml]
   workflow_dispatch:
 
 permissions:
@@ -254,6 +254,11 @@ jobs:
             echo "::error::target/$TARGET/release/$exe does not contain GANYMEDE_UI_SHA256 ($GANYMEDE_UI_SHA256)"
             exit 1
           fi
+      # Fails the job when the binary or its debug info is missing, which
+      # the upload below only warns about (#1493). Pull requests run it too,
+      # to try it on every target.
+      - name: Check the debug files
+        run: scripts/cli-debug-files.sh "$TARGET" "target/$TARGET/release"
       - name: Upload debug files to Sentry
         if: ${{ github.event_name != 'pull_request' }}
         env:
@@ -265,11 +270,13 @@ jobs:
             echo "SENTRY_AUTH_TOKEN is not set; skipping"
             exit 0
           fi
+          # Assigned first, so that a failure of the script stops the step.
+          list=$(scripts/cli-debug-files.sh "$TARGET" "target/$TARGET/release")
           files=()
-          for f in ganymede ganymede.exe ganymede.pdb ganymede.dSYM; do
-            [[ -e "target/$TARGET/release/$f" ]] && files+=("target/$TARGET/release/$f")
-          done
-          npx --yes @sentry/cli@3.8.2 debug-files upload --wait "${files[@]}"
+          while IFS= read -r f; do files+=("$f"); done <<< "$list"
+          # An error from Sentry only warns. --wait-for, not --wait: a stuck
+          # Sentry must not use up the job's time.
+          scripts/sentry-upload.sh "The CLI's debug files for $TARGET" debug-files upload --wait-for 300 "${files[@]}"
       - name: Strip debug info
         if: ${{ !contains(matrix.target, 'windows') }}
         run: |
