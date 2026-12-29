@@ -293,6 +293,31 @@ const wrapsProse = (name: string): Extension =>
 /** Mod-F and Mod-G come from the shortcuts table (`tableKeys`, `findKey`). */
 const SEARCH_KEYS = searchKeymap.filter(k => !['Mod-f', 'Mod-g'].includes(k.key ?? ''));
 
+/**
+ * What Select All from a menu selected: only the lines in the page, for a
+ * file longer than those. CodeMirror takes that for the whole file in Chrome
+ * and on iOS, and by the same rule this does in WebKit on a Mac, where the
+ * menu's command reaches the page and not a key.
+ */
+export function selectsAll(
+  { from, to }: { from: number; to: number },
+  shown: { from: number; to: number },
+  length: number,
+): boolean {
+  if (from === to || (from === 0 && to === length)) return false;
+  if (shown.from === 0 && shown.to === length) return false;
+  const starts = from === 0 || from === shown.from || from === shown.from - 1;
+  const ends = to === length || to === shown.to || to === shown.to + 1;
+  return starts && ends;
+}
+
+const wholeSelectAll = EditorView.updateListener.of(({ view, transactions, selectionSet }) => {
+  if (!selectionSet || transactions.at(-1)?.annotation(Transaction.userEvent) !== 'select') return;
+  const { doc, selection } = view.state;
+  if (!selectsAll(selection.main, view.viewport, doc.length)) return;
+  view.dispatch({ selection: { anchor: 0, head: doc.length }, userEvent: 'select' });
+});
+
 export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
   let name = options.name;
   let format = parse(options.text);
@@ -367,6 +392,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         label.of(labelled()),
         readOnly.of(locked(!!options.readOnly)),
         separator.of(separating()),
+        wholeSelectAll,
         EditorView.updateListener.of(update => {
           if (update.docChanged && !replacing) options.onEdit?.();
           tellHistory(update.state);
