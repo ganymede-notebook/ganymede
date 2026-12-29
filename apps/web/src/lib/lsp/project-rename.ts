@@ -13,7 +13,7 @@ import {
   readTextFile,
   saveTextFile,
   statFile,
-  Timeout,
+  saveUnsure,
   within,
   type TextDocument,
 } from '../text-document';
@@ -151,8 +151,7 @@ export async function writeFiles(
       await within(saveTextFile(services, path, text, lastModified), 'the save');
     } catch (e) {
       if (status(e) === 409) return fail('it changed on disk.');
-      // A save nothing answered may still land.
-      return fail(messageOf(e), saving && e instanceof Timeout);
+      return fail(messageOf(e), saving && saveUnsure(e));
     }
     written.push(path);
   }
@@ -247,10 +246,12 @@ export async function renameAcross(host: RenameHost, rename: ProjectRename): Pro
   if (rename.here) {
     host.writing(rename.path);
     const revert = rename.apply();
-    if (!(await document.save())) {
+    // A document discarded while saving, as when its machine is removed,
+    // answers yes without writing.
+    if (!(await document.save()) || document.lastSave === 'nothing') {
       const { conflict, problem: failed } = document.snapshot();
       host.close();
-      if (document.saveMayLand) {
+      if (document.lastSave === 'unsure') {
         // The change stays: a save that lands then matches the editor.
         const here = host.gone() ? '' : ' The change is still here, unsaved.';
         host.notify(

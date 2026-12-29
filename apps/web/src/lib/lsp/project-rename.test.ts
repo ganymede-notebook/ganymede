@@ -1,6 +1,6 @@
 // A rename that reaches other files (#1542): reading and checking them,
 // writing them, and the order it is all done in, over files in memory.
-import type { ServiceManager } from '@jupyterlab/services';
+import { ServerConnection, type ServiceManager } from '@jupyterlab/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBackend } from '../../test/fakes';
 import { textFiles } from '../../test/text-files';
@@ -25,6 +25,18 @@ const at = (line: number, from: number, text = 'spew', length = 5): FileEdit => 
 });
 
 afterEach(() => vi.useRealTimers());
+
+const answered = (status: number) =>
+  Object.assign(new Error('Unreachable'), { response: { status } });
+/** Failures of a save that was sent, after which the file may have changed. */
+const LOST: [string, () => Error][] = [
+  [
+    'its connection is lost',
+    () => new ServerConnection.NetworkError(new TypeError('Failed to fetch')),
+  ],
+  ['a connected machine is lost', () => answered(502)],
+  ['a connected machine doesn’t answer', () => answered(504)],
+];
 
 function disk(files: Record<string, string>) {
   const made = textFiles(files);
@@ -243,6 +255,7 @@ describe('writing', () => {
     });
     const applied = await writeFiles(made.backend, made.files, go);
     expect(applied).toMatchObject({ written: ['a.py'], failed: { path: 'b.py', why } });
+    expect(applied.failed!.unsure).toBeFalsy();
     expect(made.contents.save).toHaveBeenCalledTimes(2);
     expect(reads(made)).toEqual(['spew', 'plum', 'plum']);
   });
@@ -254,6 +267,18 @@ describe('writing', () => {
     const applying = writeFiles(made.backend, made.files, go);
     await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
     expect(await applying).toMatchObject({ written: [], failed: { path: 'a.py', unsure: true } });
+  });
+
+  it.each(LOST)('says the file may have changed when %s', async (_, lost) => {
+    const made = await ready();
+    const save = made.contents.save.getMockImplementation()!;
+    made.contents.save.mockImplementation(async (path, body) => {
+      await save(path, body);
+      throw lost();
+    });
+    const applied = await writeFiles(made.backend, made.files, go);
+    expect(applied).toMatchObject({ written: [], failed: { path: 'a.py', unsure: true } });
+    expect(reads(made)).toEqual(['spew', 'plum', 'plum']);
   });
 
   it('knows a look nothing answered wrote nothing', async () => {
@@ -511,6 +536,62 @@ describe('the whole rename', () => {
     expect(s.host.notify).toHaveBeenCalledWith(
       'No other file was written. main.py may have changed on disk: the server didn’t answer the save. The change is still here, unsaved.',
     );
+  });
+
+  it.each(LOST)('keeps the change when %s during the save of this file', async (_, lost) => {
+    const s = await setUp();
+    const save = s.contents.save.getMockImplementation()!;
+    s.contents.save.mockImplementation(async (path, body) => {
+      await save(path, body);
+      throw lost();
+    });
+    expect(await renameAcross(s.host, s.plan())).toBe(false);
+    expect(s.read('main.py')).toBe('spew()\n');
+    expect(s.read('lib.py')).toBe('plume = 1\n');
+    expect(s.revert).not.toHaveBeenCalled();
+    expect(s.host.notify.mock.calls[0]![0]).toContain('main.py may have changed on disk');
+  });
+
+  it('doesn’t count this file as renamed when it was discarded before the write', async () => {
+    const s = await setUp();
+    const get = s.contents.get.getMockImplementation()!;
+    s.host.writing.mockImplementation(() => {
+      s.contents.get.mockImplementationOnce(async (path, options) => {
+        s.document.discard();
+        return get(path, options);
+      });
+    });
+    expect(await renameAcross(s.host, s.plan())).toBe(false);
+    expect(s.contents.save).not.toHaveBeenCalled();
+    expect(s.revert).toHaveBeenCalled();
+    expect(s.host.notify).toHaveBeenCalledWith(
+      'No other file was written, and the change here was undone. main.py wasn’t saved.',
+    );
+  });
+
+  it.each([
+    [
+      'read-only',
+      async (s: Awaited<ReturnType<typeof setUp>>) => {
+        s.chmod('main.py', false);
+        await s.document.checkForChanges();
+        expect(s.document.snapshot().readOnly).toBe(true);
+      },
+    ],
+    [
+      'in conflict',
+      async (s: Awaited<ReturnType<typeof setUp>>) => {
+        s.document.edited(() => 'mine');
+        s.write('main.py', 'theirs');
+        await s.document.checkForChanges();
+        expect(s.document.snapshot().conflict).toBe('changed');
+      },
+    ],
+  ])('changes other files when this one, unchanged by it, is %s', async (_, make) => {
+    const s = await setUp();
+    await make(s);
+    expect(await renameAcross(s.host, s.plan({ here: 0 }))).toBe(true);
+    expect(s.contents.save.mock.calls.map(c => c[0])).toEqual(['lib.py']);
   });
 
   it.each([

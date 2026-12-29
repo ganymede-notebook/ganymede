@@ -11,7 +11,7 @@ import type { Backend } from './backends';
 import { megabytes, modelBytes } from './data-read';
 import { downloadFile } from './download';
 import { messageOf } from './problems';
-import { SAVE_TIMEOUT_MS, status } from './saver';
+import { isSaveUnconfirmed, SAVE_TIMEOUT_MS, status } from './saver';
 
 /** Files over this are refused: the whole text is held, and saved whole. */
 export const MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024;
@@ -77,6 +77,15 @@ function textOf(model: Contents.IModel): string {
 }
 
 export class Timeout extends Error {}
+
+/**
+ * Whether a save that failed with `e`, once sent, may still have reached the
+ * disk: nothing answered, or a connected machine's server (502, 504) got no
+ * answer to pass on. A refusal by the server itself is definite.
+ */
+export function saveUnsure(e: unknown): boolean {
+  return e instanceof Timeout || isSaveUnconfirmed(e) || status(e) === 502;
+}
 
 /** `promise`, or a `Timeout` that says what the server didn't answer. */
 export function within<T>(promise: Promise<T>, what: string): Promise<T> {
@@ -177,8 +186,11 @@ export class TextDocument {
     return this.state.dirty;
   }
 
-  /** The last save wasn't answered in time: it may still reach the disk. */
-  saveMayLand = false;
+  /**
+   * What the last save came to. `unsure` when nothing says whether it reached
+   * the disk: it wasn't answered in time, or the connection was lost.
+   */
+  lastSave: 'written' | 'unsure' | 'nothing' = 'nothing';
 
   /** As the notebook's controller has it; a timed-out save here stays `dirty`. */
   readonly saveUnconfirmed = false;
@@ -370,7 +382,7 @@ export class TextDocument {
     const edits = this.edits;
     const content = this.text();
     const write = ++this.writes;
-    this.saveMayLand = false;
+    this.lastSave = 'nothing';
     this.set({ saving: true });
     try {
       // A deleted file is written again only while it is still gone.
@@ -396,6 +408,7 @@ export class TextDocument {
       );
       const done = (saved: Contents.IModel) => {
         this.lastModified = saved.last_modified;
+        this.lastSave = 'written';
         this.changes++;
         this.set({
           conflict: undefined,
@@ -408,9 +421,9 @@ export class TextDocument {
       try {
         done(await within(request, 'the save'));
       } catch (e) {
+        if (saveUnsure(e)) this.lastSave = 'unsure';
         // A write that lands after all is our own, not a change on disk.
         if (e instanceof Timeout) {
-          this.saveMayLand = true;
           request.then(
             saved => {
               // Also once discarded: the delete may fail, and this is on disk.

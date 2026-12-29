@@ -731,9 +731,9 @@ describe('a save nothing answers', () => {
     const saving = doc.save();
     await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
     expect(await saving).toBe(false);
-    expect(doc.saveMayLand).toBe(true);
+    expect(doc.lastSave).toBe('unsure');
     vi.useRealTimers();
     expect(await doc.save()).toBe(true);
-    expect(doc.saveMayLand).toBe(false);
+    expect(doc.lastSave).toBe('written');
   });
 });
