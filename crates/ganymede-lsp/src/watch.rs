@@ -389,6 +389,9 @@ mod os {
         /// The events in the channel.
         queued: AtomicUsize,
         loss: Mutex<Loss>,
+        /// How often the thread has gone round.
+        #[cfg(test)]
+        passes: AtomicUsize,
     }
 
     struct Loss {
@@ -409,6 +412,8 @@ mod os {
                     pending: false,
                     since: SystemTime::now(),
                 }),
+                #[cfg(test)]
+                passes: AtomicUsize::new(0),
             }
         }
     }
@@ -622,6 +627,8 @@ mod os {
             // When to look for a lost folder again.
             let mut again = None;
             while !self.stopped() {
+                #[cfg(test)]
+                self.shared.passes.fetch_add(1, Ordering::SeqCst);
                 let folders = self.shared.folders.lock().unwrap().take();
                 if let Some(uris) = folders {
                     self.set_folders(&uris);
@@ -1829,6 +1836,60 @@ mod os {
                     "{held} {gone_a_while}"
                 );
             }
+        }
+
+        /// How often the thread wakes in `time`, with no changes on disk.
+        fn passes(watching: &Watching, time: Duration) -> usize {
+            let before = watching.shared.passes.load(Ordering::SeqCst);
+            std::thread::sleep(time); // allow-sleep: counts what happens in it
+            watching.shared.passes.load(Ordering::SeqCst) - before
+        }
+
+        #[test]
+        fn a_folder_that_stays_missing_is_looked_for_with_pauses() {
+            let (_dir, root) = temp();
+            let (watching, _rx) = lone(&root.join("p"));
+            let passes = passes(&watching, Duration::from_millis(500));
+            // Every 20 ms, twice round each time.
+            assert!((2..=60).contains(&passes), "{passes}");
+        }
+
+        #[test]
+        fn looking_ends_when_a_change_elsewhere_finds_the_folder() {
+            let (_dir, root) = temp();
+            make(&root, &["q"]);
+            let (p, q) = (root.join("p"), root.join("q"));
+            let (tx, rx) = mpsc::channel();
+            let deliver = move |changes| {
+                let _ = tx.send(changes);
+            };
+            // Long enough for the change to come first.
+            let retry = Duration::from_millis(1500);
+            let watching = Watching::start_with(root, deliver, os_watcher, retry).unwrap();
+            watching.folders(vec![uri(&p), uri(&q)]);
+            std::thread::sleep(Duration::from_millis(200)); // allow-sleep: the folders are taken while p is missing
+            std::fs::create_dir(&p).unwrap();
+            std::fs::write(q.join("f"), "").unwrap();
+            told_of(&rx, "f");
+            std::thread::sleep(retry); // allow-sleep: past when it would look again
+            let passes = passes(&watching, Duration::from_millis(500));
+            assert!(passes <= 5, "{passes}");
+        }
+
+        #[test]
+        fn a_folder_found_or_inside_another_isnt_looked_for() {
+            let (_dir, root) = temp();
+            let (mut w, _, _) = limited(&root, 9);
+            w.set_folders(&[uri(&root.join("p"))]);
+            assert!(w.lost());
+            make(&root, &["p/in"]);
+            w.restore();
+            assert!(!w.lost());
+
+            w.recursive = true;
+            w.set_folders(&[uri(&root.join("p")), uri(&root.join("p/in"))]);
+            assert_eq!(watched(&w, &root), ["p"]);
+            assert!(!w.lost());
         }
 
         /// Only a folder that may yet be found is looked for.
