@@ -183,6 +183,8 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         let standard = try sidebarHeights()
         XCTAssertEqual(
             Set(standard.keys), ["files", "find", "results", "running", "journals", "recents", "reference"])
+        XCTAssertTrue(
+            standard["find"]?.keys.contains { $0.hasPrefix("A heading") } == true, "\(standard["find"] ?? [:])")
         // It ends on the Find tab; the row is in Files.
         waitFor(element("sidebar-tab-files"), timeout: 5).click()
         waitFor(folder, timeout: 10)
@@ -238,15 +240,20 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
                 XCTAssertLessThanOrEqual(text.frame.maxX, sidebar.frame.maxX + 1, "\(tab): \(Self.name(text))")
             }
             if let list = lists[tab] {
+                // A heading and a recent notebook are buttons, whose words
+                // are the button's own.
+                let types: [XCUIElement.ElementType] =
+                    ["find", "recents"].contains(tab) ? [.staticText, .button] : [.staticText]
                 for text in Self.all(in: try element(list).snapshot())
-                where text.elementType == .staticText && text.frame.height > 0 && !Self.name(text).isEmpty {
+                where types.contains(text.elementType) && text.frame.height > 0 && !Self.name(text).isEmpty {
                     heights[tab, default: [:]][Self.name(text)] = text.frame.height
                 }
             }
             if tab == "journals" {
-                // None here: what it says instead.
+                // None here: what it says instead, not the tab's own name.
                 for text in Self.all(in: sidebar)
-                where text.elementType == .staticText && Self.name(text).localizedCaseInsensitiveContains("journals") {
+                where text.elementType == .staticText && Self.name(text) != "Journals"
+                    && Self.name(text).localizedCaseInsensitiveContains("journals") {
                     heights[tab, default: [:]][Self.name(text)] = text.frame.height
                 }
             }
