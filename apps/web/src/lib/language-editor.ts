@@ -360,13 +360,15 @@ export interface LanguageFeatures extends IDisposable {
  * Give the code cells of `notebook` signature help, go to definition and
  * rename while their kernel answers the language comm, or else, with hover,
  * while one of `servers` is ready. `notify` shows a message the person should
- * see: a refusal, or where a definition is.
+ * see: a refusal, or where a definition is. `canEdit` says whether a rename
+ * may change the notebook.
  */
 export function attachLanguageFeatures(
   notebook: Notebook,
   session: ISessionContext,
   notify: LanguageHooks['notify'],
   servers?: () => LanguageBackend | undefined,
+  canEdit?: LanguageHooks['canEdit'],
 ): LanguageFeatures {
   let prompt: { cancel(): void } | undefined;
   const hooks: LanguageHooks = {
@@ -377,6 +379,7 @@ export function attachLanguageFeatures(
       return asking.result;
     },
     notify,
+    canEdit,
   };
   const service = createLanguageService(notebook, session, hooks, LANGUAGE_TIMEOUT_MS, servers);
   const injected = new WeakSet<Cell>();

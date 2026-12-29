@@ -224,11 +224,19 @@ const language = vi.hoisted(() => ({
   rename: vi.fn(async () => true),
   definitionAt: vi.fn(async () => null as unknown),
   notify: undefined as ((message: string) => void) | undefined,
+  canEdit: undefined as (() => boolean) | undefined,
 }));
 vi.mock('../lib/language-editor', () => ({
   attachLanguageFeatures: vi.fn(
-    (_notebook: unknown, _session: unknown, notify: (m: string) => void) => {
+    (
+      _notebook: unknown,
+      _session: unknown,
+      notify: (m: string) => void,
+      _servers: unknown,
+      canEdit: () => boolean,
+    ) => {
       language.notify = notify;
+      language.canEdit = canEdit;
       return {
         service: {
           goToDefinition: language.goToDefinition,
@@ -4837,10 +4845,13 @@ describe('NotebookPane read-only when another Ganymede server owns the notebook 
     expect(screen.getByTestId('keyboard-bar')).toBeInTheDocument();
     expect(fakes.notebooks).toHaveLength(1);
     expect(fakes.notebooks[0]).toBe(initialNotebook);
+    expect(language.canEdit!()).toBe(true);
 
     // Also reacts immediately to room state transitions without waiting for a poll.
     act(() => shared.setState('read_only', true));
     await waitFor(() => expect(latest()!.readOnly).toBe(true));
+    // A rename under way asks once more before it edits (#1554).
+    expect(language.canEdit!()).toBe(false);
     act(() => shared.setState('read_only', false));
     await waitFor(() => expect(latest()!.readOnly).toBe(false));
 

@@ -1205,6 +1205,7 @@ export function NotebookPane({
         session,
         (message, info) => setNotice({ kind: info ? 'info' : 'failed', message, actions: [] }),
         () => lsp.servers?.backend(),
+        () => !cantEditNow(),
       );
       const outputLabels = attachOutputLabels(notebook, {
         runs: runStatus,

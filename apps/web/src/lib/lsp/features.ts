@@ -317,7 +317,7 @@ function definingFiles(raw: unknown): string[] | null {
 
 /** Python's import statements, one with its names in brackets up to the bracket's end. */
 const IMPORTS =
-  /(?<=^|[\n;:])[ \t]*(?:from\b(?:\\\n|[^\n;#(])*\bimport[\s\\]*\((?:#[^\n]*\n|[^)#])*|(?:from|import)\b(?:\\\n|[^\n;#])*)/g;
+  /(?<=^|(?<!\\)\n|[;:])[ \t]*(?:from\b(?:\\\n|[^\n;#(])*\bimport[\s\\]*\((?:#[^\n]*\n|[^)#])*|(?:from|import)\b(?:\\\n|[^\n;#])*)/g;
 
 /**
  * Whether the edits rename only a name that an import gives (`import a as b`),

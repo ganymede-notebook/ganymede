@@ -1904,7 +1904,7 @@ const keys = (view: EditorView, text: string) => {
 };
 
 /** An editor whose two servers ask on their own trigger characters. */
-async function typing(text: string) {
+async function typing(text: string, resolveProvider = false) {
   const { view, host } = start(text);
   await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThanOrEqual(2));
   const sockets = (['alpha', 'beta'] as const).map((name, i) => {
@@ -1912,7 +1912,10 @@ async function typing(text: string) {
     const triggerCharacters = i ? ['.'] : ['.', '"', "'", '/'];
     socket.start({
       result: {
-        capabilities: { ...CAPABILITIES, completionProvider: { triggerCharacters } },
+        capabilities: {
+          ...CAPABILITIES,
+          completionProvider: { triggerCharacters, resolveProvider },
+        },
       },
     });
     return socket;
@@ -2079,6 +2082,46 @@ describe('Enter while typing', () => {
     await answered(view, [alpha, beta], [{ label: 'sqrt', additionalTextEdits: top('i\n') }]);
     press(view, 'Enter');
     expect(view.state.doc.toString()).toBe('i\nsqrt');
+  });
+
+  it('takes a whole name whose snippet has fields to fill in', async () => {
+    const { view, alpha, beta } = await typing('');
+    keys(view, 'else');
+    const item = { label: 'else', insertText: 'el${1:se}', insertTextFormat: 2 };
+    await answered(view, [alpha, beta], [item]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('else');
+    expect(view.state.selection.main).toMatchObject({ from: 2, to: 4 });
+  });
+
+  it('starts a line where what is listed goes after the word, not on from it', async () => {
+    const { view, alpha, beta } = await typing('');
+    keys(view, 'foo');
+    const after = { range: range(0, 3, 0, 3), newText: 'bar' };
+    await answered(view, [alpha, beta], [{ label: 'bar', textEdit: after }]);
+    expect(currentCompletions(view.state)).toEqual([]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('foo\n');
+  });
+
+  // The import comes with `completionItem/resolve`.
+  it.each([
+    ['Enter starts a line before', 'Enter', false, 'sqrt\n'],
+    ['Enter brings', 'Enter', true, 'i\nsqrt'],
+    ['Tab waits for', 'Tab', false, 'i\nsqrt'],
+  ])('%s an import the server sends later', async (_, key, first, text) => {
+    const { view, alpha, beta } = await typing('', true);
+    keys(view, 'sqrt');
+    await answered(view, [alpha, beta], [{ label: 'sqrt', data: 1 }]);
+    await asked(alpha, 'completionItem/resolve');
+    const resolve = async () => {
+      alpha.answer('completionItem/resolve', { label: 'sqrt', additionalTextEdits: top('i\n') });
+      await later(20);
+    };
+    if (first) await resolve();
+    press(view, key);
+    if (!first) await resolve();
+    expect(view.state.doc.toString()).toBe(text);
   });
 
   it('takes the first member after a trigger character', async () => {

@@ -343,6 +343,8 @@ export type LanguageHooks = {
    * with `info`, one that reports no failure.
    */
   notify(message: string, info?: boolean): void;
+  /** Whether the notebook can be edited now; it can without this. */
+  canEdit?(): boolean;
 };
 
 export interface LanguageService extends IDisposable {
@@ -692,6 +694,11 @@ export function createLanguageService(
         return false;
       }
       if (!answer.edits.length) return false;
+      // It was when asked, but the name and the answer took a while.
+      if (hooks.canEdit?.() === false) {
+        hooks.notify('Nothing was renamed: the notebook can’t be edited now.');
+        return false;
+      }
       if (answer.edits.some(e => isLocked(snap.cells[e.cell]))) {
         hooks.notify('Can’t rename: the name is in a locked cell.');
         return false;
