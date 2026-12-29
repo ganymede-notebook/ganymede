@@ -102,8 +102,11 @@ export type ServerCompletion = {
    * query's cells; null when they can't all be made.
    */
   edits(): CellEdit[] | null;
-  /** `completionItem/resolve`, when the server offers it. */
-  resolve?(): Promise<{ documentation: string } | null>;
+  /**
+   * `completionItem/resolve`, when the server offers it: null when nothing
+   * answered, with `error` when the answer was one.
+   */
+  resolve?(): Promise<{ documentation: string; error?: { code?: number } } | null>;
 };
 
 /** A completion item as JupyterLab's completer takes it, with the server's part. */

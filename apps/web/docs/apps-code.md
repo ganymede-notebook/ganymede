@@ -258,8 +258,9 @@ same setup as [for notebooks](#problems-from-language-servers). Every server
 whose `languages` or `mime_types` matches the file is used. The file's
 language id goes by its name: `typescript` (`.ts`), `typescriptreact`
 (`.tsx`), `javascript` (`.js`), `javascriptreact` (`.jsx`), `python`, `html`,
-`css`, `scss`, `json`, `jsonc`, `yaml`, `toml`, `rust`, `shellscript` and
-`markdown`, or else the name of the editor's language, such as `go`. For
+`css`, `scss`, `json`, `jsonc`, `yaml`, `toml`, `rust`, `shellscript`,
+`markdown`, `cpp` (`.cpp`, `.cc`, `.hpp` and the like), `csharp` (`.cs`),
+`fsharp` (`.fs`) and `objective-cpp` (`.mm`), or else the name of the editor's language, such as `go`. For
 TypeScript, HTML and CSS:
 
 ```sh
@@ -291,7 +292,8 @@ languages = ["css", "scss"]
   automatic import is made with it, in one step of undo. Where the server
   sends the import only when asked about the item, the name goes in at once
   and the import when the answer comes, as its own step of undo if you have
-  typed or moved since. A notice says when it can't be made. Two items of one
+  typed or moved since. A notice says when it can't be made, or when the
+  asking the server for it fails. Two items of one
   name from different places are both listed.
 - **Hover, signature help, go to definition and rename** work as
   [in cells](#with-a-language-server), with the same keys and clicks: where a

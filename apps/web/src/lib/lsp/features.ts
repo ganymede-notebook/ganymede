@@ -410,6 +410,11 @@ export interface Asked {
 /** A server's `completionItem/resolve`, or nothing where it has none. */
 type Resolve = (item: object) => Promise<unknown>;
 
+/** A resolve the server answered with an error, apart from one nothing answered. */
+class Refused {
+  constructor(readonly code: number | undefined) {}
+}
+
 /** `detail` and `documentation`, as the text of the panel. */
 const describe = (item: Record<string, unknown>): string =>
   [typeof item.detail === 'string' ? item.detail : '', documentation(item.documentation)]
@@ -546,6 +551,9 @@ export function toCompletions(
             ? {
                 async resolve() {
                   const resolved = await resolve({ ...original });
+                  if (resolved instanceof Refused) {
+                    return { documentation: '', error: { code: resolved.code } };
+                  }
                   if (!isObject(resolved)) return null;
                   if (!edits!.length) {
                     // Sent only now, they may be about a later text; what
@@ -714,12 +722,13 @@ export function createServerBackend(
             connection.capability(PROVIDERS.completion).resolveProvider;
           const resolve: Resolve | undefined = offered
             ? async item => {
-                const resolved = await connection.request(
+                const reply = await connection.request(
                   'completionItem/resolve',
                   item,
                   LANGUAGE_TIMEOUT_MS,
                 );
-                return resolved?.kind === 'result' ? resolved.result : null;
+                if (reply?.kind === 'error') return new Refused(reply.code);
+                return reply?.result ?? null;
               }
             : undefined;
           return toCompletions(about, reply.result, resolve, !!file) ?? [];

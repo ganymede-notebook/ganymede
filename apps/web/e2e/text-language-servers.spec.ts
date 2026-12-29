@@ -201,6 +201,18 @@ test('a definition in another file opens there, asking about edits; outside the 
   await expect(lines(page).nth(1)).toHaveText('const at_lspother = 1');
 });
 
+test('a definition far down another file is scrolled to', async ({ page }) => {
+  writeFileSync(
+    at('lsp-other.tsx'),
+    Array.from({ length: 600 }, (_, i) => `line ${i + 1}\n`).join(''),
+  );
+  await open(page, 'lspfar\n');
+  await click(page, 0, 'lspfar');
+  await page.keyboard.press('F12');
+  await expect(editor(page, 'lsp-other.tsx')).toBeVisible();
+  await expect(page.locator('.file-editor .cm-line', { hasText: /^line 500$/ })).toBeInViewport();
+});
+
 test('a rename that would change another file changes nothing and says so', async ({ page }) => {
   await open(page, 'lspshared = 1\n');
   await click(page, 0, 'lspshared');

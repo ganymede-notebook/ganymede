@@ -3,11 +3,17 @@
 import '../test/notebook-env';
 import { cursorDocEnd, indentMore, undo, redo } from '@codemirror/commands';
 import { ensureSyntaxTree, foldedRanges, indentUnit, language } from '@codemirror/language';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { searchPanelOpen } from '@codemirror/search';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFileEditor, detectIndent, languageForFile, type FileEditor } from './file-editor';
+import {
+  createFileEditor,
+  detectIndent,
+  joinUndo,
+  languageForFile,
+  type FileEditor,
+} from './file-editor';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
 import { setKeys, resetKeys } from './shortcuts';
 import { resetWrapCodeForTests, setWrapCodeEnabled } from './wrap-code';
@@ -439,4 +445,16 @@ describe('keys and settings', () => {
     expect(drop.defaultPrevented).toBe(true);
     expect(file.text()).toBe('a');
   });
+});
+
+it('still joins a late change to its undo after a new version', () => {
+  const { file, view, type } = editor('a\nb\n');
+  file.setText('c\nd\n');
+  type('e');
+  view.dispatch({
+    changes: { from: 0, insert: 'f' },
+    annotations: [Transaction.time.of(Date.now()), joinUndo.of(true)],
+  });
+  undo(view);
+  expect(view.state.doc.toString()).toBe('c\nd\n');
 });

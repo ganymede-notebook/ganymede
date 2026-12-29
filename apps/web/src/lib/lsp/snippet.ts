@@ -7,6 +7,24 @@
 /** Text as it is, or a tab stop with what it holds to start with. */
 type Part = string | { stop: number; value: string };
 
+/**
+ * Past the `}` that closes `${1/regex/format/options}`, `at` on its first
+ * `/`: the format may hold `${1:/upcase}`, with braces and a `/` of its own.
+ */
+function afterTransform(source: string, at: number): number {
+  let slashes = 0;
+  let depth = 0;
+  for (let i = at; i < source.length; i++) {
+    const c = source[i];
+    if (c === '\\') i++;
+    else if (slashes === 3 && c === '}') return i + 1;
+    else if (slashes === 2 && c === '$' && source[i + 1] === '{') depth++;
+    else if (depth && c === '}') depth--;
+    else if (c === '/' && !depth) slashes++;
+  }
+  return source.length;
+}
+
 /** A variable's default, or a nested tab stop, is taken as its plain text. */
 function parse(source: string, from = 0, nested = false): { parts: Part[]; end: number } {
   const parts: Part[] = [];
@@ -54,9 +72,9 @@ function parse(source: string, from = 0, nested = false): { parts: Part[]; end: 
       value = plain(inner.parts);
       at = inner.end + 1;
     } else {
-      // `${1}`, or a variable with a transform: up to the closing brace.
-      while (at < source.length && source[at] !== '}') at++;
-      at++;
+      // `${1}`, or one with a transform: past its closing brace.
+      at = source[at] === '/' ? afterTransform(source, at) : source.indexOf('}', at) + 1;
+      if (!at) at = source.length;
     }
     flush();
     if (braced[1] !== undefined) parts.push({ stop: Number(braced[1]), value });
@@ -87,17 +105,35 @@ export const plainSnippet = (source: string): string => plain(stops(source));
 const QUOTES = new Set(['"', "'", '`']);
 const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 
-/** What closes the brackets and quotes `text` leaves open, the innermost first. */
-function unclosed(text: string): string[] {
+/** Whether a `quote` that isn't escaped is in `text` from `from` on. */
+function closes(text: string, quote: string, from: number): boolean {
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === quote) return true;
+  }
+  return false;
+}
+
+/** A Rust lifetime, `<'a` or `&'a`: its quote opens nothing. */
+const lifetime = (text: string, at: number) =>
+  /[<&]$/.test(text.slice(0, at)) && /^'\w+(?!['\w])/.test(text.slice(at));
+
+/**
+ * What closes the brackets and quotes open after `before`, the innermost
+ * first. A quote the whole snippet never closes is taken as text, so that
+ * the brackets after it still count.
+ */
+function unclosed(before: string, whole: string): string[] {
   const open: string[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
+  for (let i = 0; i < before.length; i++) {
+    const c = before[i]!;
     const last = open.at(-1);
     if (last && QUOTES.has(last)) {
       if (c === '\\') i++;
       else if (c === last) open.pop();
-    } else if (QUOTES.has(c)) open.push(c);
-    else if (CLOSERS[c]) open.push(CLOSERS[c]);
+    } else if (QUOTES.has(c)) {
+      if (closes(whole, c, i + 1) && !lifetime(whole, i)) open.push(c);
+    } else if (CLOSERS[c]) open.push(CLOSERS[c]);
     else if (c === last) open.pop();
   }
   return open.reverse();
@@ -120,7 +156,7 @@ export function cutSnippet(source: string): { text: string; caret: number } {
   // Only those the snippet closes itself: a Rust lifetime opens no quote.
   const rest = plain(parts.slice(at));
   let found = 0;
-  const closing = unclosed(before).filter(closer => {
+  const closing = unclosed(before, before + rest).filter(closer => {
     const next = rest.indexOf(closer, found);
     if (next < 0) return false;
     found = next + 1;

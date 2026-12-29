@@ -26,6 +26,7 @@ import { getIndentUnit, indentUnit } from '@codemirror/language';
 import { setDiagnostics } from '@codemirror/lint';
 import {
   ChangeSet,
+  EditorSelection,
   EditorState,
   MapMode,
   Prec,
@@ -55,6 +56,12 @@ import type { LanguageServerStatus } from './status';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
+
+/** A completion item's `resolve`. */
+type Resolving = NonNullable<CompletionEntry['server']['resolve']>;
+
+/** JSON-RPC's code for a request the server doesn't know. */
+const METHOD_NOT_FOUND = -32601;
 
 /** The one part of the document. */
 const PART = 'file';
@@ -228,7 +235,7 @@ export function attachFileServers(
    */
   const importLate = async (
     server: CompletionEntry['server'],
-    resolve: () => Promise<unknown>,
+    resolve: Resolving,
     from: number,
     time: number,
   ) => {
@@ -240,7 +247,12 @@ export function attachFileServers(
       host.notify(`Inserted ${server.text} without its import${why}`);
     const edits = server.edits();
     if (!edits) return without(': the edit it needs can’t be made.');
-    if (!reply) return without(': the language server didn’t answer.');
+    const missed = (why: string) =>
+      host.notify(`Inserted ${server.text}. ${why}, so any import it needs wasn’t added.`);
+    if (!reply) return missed('The language server didn’t answer');
+    // A server that offers no resolve after all has no import to give.
+    if (reply.error?.code === METHOD_NOT_FOUND) return;
+    if (reply.error) return missed('The language server answered with an error');
     if (!edits.length) return;
     const at = since.changes.mapPos(from, 1);
     const stem = /^[^\s([{<"'`]*/.exec(server.text)![0];
@@ -269,7 +281,7 @@ export function attachFileServers(
   const insert = (
     item: CompletionEntry,
     asked: { doc: Text; pos: number },
-    resolve: (() => Promise<unknown>) | undefined,
+    resolve: Resolving | undefined,
     completion: Completion,
   ) => {
     const { server } = item;
@@ -283,6 +295,8 @@ export function attachFileServers(
     const typed = doc.length - asked.doc.length;
     const own =
       typed >= 0 &&
+      // Text after a cursor at the end is no typing.
+      (!typed || state.selection.main.head === asked.pos + typed) &&
       doc.sliceString(0, asked.pos) === asked.doc.sliceString(0, asked.pos) &&
       doc.sliceString(asked.pos + typed) === asked.doc.sliceString(asked.pos);
     if (!own) {
@@ -296,22 +310,42 @@ export function attachFileServers(
       host.notify(`Inserted ${server.text} without its import: the edit it needs can’t be made.`);
     }
     const others = (edits ?? []).map(e => {
-      const shift = e.from >= server.to ? typed : 0;
+      // What was typed at an empty word stays after what goes in there.
+      const before = e.from === server.from && e.to === e.from;
+      const shift = e.from >= server.to && !before ? typed : 0;
       return { from: e.from + shift, to: e.to + shift, insert: e.text };
     });
+    // The edits elsewhere first, so that one at the same place goes before
+    // the item; the item is then made in the text they leave.
+    const moves = state.changes(others);
+    const map = (at: number) => moves.mapPos(at, at > from ? -1 : 1);
+    const first = state.update({
+      changes: moves,
+      selection: EditorSelection.create(
+        state.selection.ranges.map(r => EditorSelection.range(map(r.anchor), map(r.head))),
+        state.selection.mainIndex,
+      ),
+    });
+    const mid = others.length ? first.state : state;
+    const start = others.length ? map(from) : from;
+    const end = others.length ? map(to) : to;
     let main = undefined as TransactionSpec | undefined;
     if (server.snippet === undefined) {
-      main = insertCompletionText(state, server.text, from, to);
+      main = insertCompletionText(mid, server.text, start, end);
     } else {
       snippet(codeMirrorSnippet(server.snippet))(
-        { state, dispatch: tr => (main = tr) },
+        { state: mid, dispatch: tr => (main = tr) },
         completion,
-        from,
-        to,
+        start,
+        end,
       );
     }
     // The dispatch closes the list, so a second accept finds none.
-    const tr = others.length ? state.update(main!, { changes: others }) : state.update(main!);
+    // Composed by hand: CodeMirror's merging of specs maps a snippet's fields
+    // as if they were places in the text from before.
+    const tr = state.update(
+      others.length ? { ...main!, changes: moves.compose(mid.changes(main!.changes)) } : main!,
+    );
     view.dispatch(tr);
     // Its import may come only on resolve: the name doesn't wait for it.
     if (edits && !edits.length && resolve) {
@@ -334,7 +368,8 @@ export function attachFileServers(
     const doc = state.doc;
     const query = queryAt(pos);
     const answer = await backend.completion!(query);
-    if (!answer || context.aborted || view.state.doc !== doc) return null;
+    // CodeMirror drops or asks again for an answer the text has moved past.
+    if (!answer || context.aborted) return null;
     const text = query.cells[0]!.source;
     const ranked = answer.items.flatMap((item, index) => {
       const typed = text.slice(item.server.from, pos);
@@ -348,7 +383,7 @@ export function attachFileServers(
       ranked.map(r => r.item.label).filter((l, i, all) => all.indexOf(l) !== i),
     );
     const options = ranked.map(({ item, match }): Completion => {
-      let resolving: Promise<{ documentation: string } | null> | undefined;
+      let resolving: ReturnType<Resolving> | undefined;
       const resolve = item.server.resolve
         ? () => (resolving ??= item.server.resolve!())
         : undefined;

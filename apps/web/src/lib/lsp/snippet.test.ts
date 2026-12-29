@@ -22,6 +22,10 @@ describe('snippets', () => {
       'for (let ${1:i} = 0; ${1:i} < n; ${1:i}++)',
     ],
     ['$1 = ${1:x}', 'x = x', '${1:x} = ${1:x}'],
+    // A transform, braces and slashes of its own and all, is no text.
+    ['${1/(.*)/${1:/upcase}/}', '', '${1}'],
+    ['a ${TM_FILENAME/(.*)\\.ts/${1:/upcase}/i} b', 'a  b', 'a  b${9999}'],
+    ['${1/a{2}\\//${1:?x/y:z}/g};', ';', '${1};'],
   ])('%s', (source, plain, template) => {
     expect(plainSnippet(source)).toBe(plain);
     expect(codeMirrorSnippet(source)).toBe(template);
@@ -39,6 +43,11 @@ describe('snippets', () => {
     ['done()$0', 'done()|'],
     ['True', 'True|'],
     ['${1:name} = value', 'name = value|'],
+    // A quote the snippet never closes hides no bracket.
+    ["fn<'a>($1)", "fn<'a>(|)"],
+    ["fn<'a>(x: &'a T, $1)", "fn<'a>(x: &'a T, |)"],
+    ["f(don't, [$1])", "f(don't, [|])"],
+    ["Array<'a'>($1)", "Array<'a'>(|)"],
   ])('cuts %j for a cell to %j', (source, cut) => {
     const { text, caret } = cutSnippet(source);
     expect(`${text.slice(0, caret)}|${text.slice(caret)}`).toBe(cut);

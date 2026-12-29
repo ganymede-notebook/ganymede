@@ -16,6 +16,8 @@ describe('minimalChanges', () => {
     ['a\nb\nc', 'c\nb\na'],
     ['x🌍y\n', 'x🌎y\n'],
     ['  a\n  b\n', 'a\nb\n'],
+    // Spaces that slide back stop at the change before them.
+    ['  ab', ' b  a'],
   ])('turns %j into %j', (before, after) => {
     expect(apply(before, after).text).toBe(after);
   });
@@ -65,6 +67,24 @@ describe('minimalChanges', () => {
     const before = numbered(3000, i => `a${i}\n`);
     const after = numbered(3000, i => `b${i}\n`);
     expect(minimalChanges(before, after)).toBeNull();
+  });
+
+  it.each([
+    // The two share their high half, then their low one.
+    ['\u{1F30D}', '\u{1F30E}'],
+    ['\u{1F30D}', '\u{1F70D}'],
+  ])('splits no character past the bound, %s to %s', (from, to) => {
+    const line = (indent: string, word: string) => (i: number) =>
+      `${indent}${i % 2 ? `keep${i}` : `${word}${i} ${word.repeat(40)}`}\n`;
+    const before = `  a${from}b\n` + numbered(1200, line('  ', 'x'));
+    const after = `    a${to}b\n` + numbered(1200, line('    ', 'y'));
+    const { changes, text } = apply(before, after);
+    expect(text).toBe(after);
+    const inside = (s: string, at: number) => /^[\uDC00-\uDFFF]/.test(s.slice(at, at + 1));
+    changes.iterChanges((fromA, toA, fromB, toB) => {
+      expect([inside(before, fromA), inside(before, toA)]).toEqual([false, false]);
+      expect([inside(after, fromB), inside(after, toB)]).toEqual([false, false]);
+    });
   });
 
   it('leaves a lone \\r that was sent as a space, and came back as one', () => {

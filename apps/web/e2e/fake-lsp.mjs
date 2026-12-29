@@ -2,8 +2,8 @@
 // stdin and stdout, one error on every `lspbad` in an open document, and
 // hover, signature help, definition and rename by looking the name up in the
 // text (#1476), and completion of two names of its own (#1486). For text
-// files (#1513) it formats by trimming line ends, sends `lspother` to
-// lsp-other.tsx, and renames `lspshared` there as well. Run with `second`, it
+// files (#1513) it formats by trimming line ends, sends `lspother` and
+// `lspfar` to lsp-other.tsx, and renames `lspshared` there as well. Run with `second`, it
 // only marks `lspbad` and completes `lspsecond`. Given a file, it appends
 // what it is told about documents to it, a line of JSON each.
 import { Buffer } from 'node:buffer';
@@ -128,6 +128,10 @@ function language(method, uri, params) {
   }
   if (method === 'textDocument/definition' && at.word === 'lspother') {
     return { uri: sibling(uri, 'lsp-other.tsx'), range: range(1, 6, at.word.length) };
+  }
+  // Far down that file: the page has to scroll to it.
+  if (method === 'textDocument/definition' && at.word === 'lspfar') {
+    return { uri: sibling(uri, 'lsp-other.tsx'), range: range(499, 0, 3) };
   }
   if (method === 'textDocument/hover') {
     return {

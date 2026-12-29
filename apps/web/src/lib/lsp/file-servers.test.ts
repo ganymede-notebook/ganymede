@@ -801,10 +801,35 @@ describe('an import that comes with the resolve', () => {
     alpha.answer('completionItem/resolve', null);
     await vi.waitFor(() =>
       expect(host.notify).toHaveBeenCalledWith(
-        'Inserted sqrt without its import: the language server didn’t answer.',
+        'Inserted sqrt. The language server didn’t answer, so any import it needs wasn’t added.',
       ),
     );
     expect(view.state.doc.toString()).toBe('\nsqrt');
+  });
+
+  it.each([
+    [
+      'went',
+      (alpha: FakeSocket) => alpha.close(),
+      'Inserted sqrt. The language server didn’t answer, so any import it needs wasn’t added.',
+    ],
+    [
+      'answered with an error',
+      (alpha: FakeSocket) => alpha.fail('completionItem/resolve', 'broke'),
+      'Inserted sqrt. The language server answered with an error, so any import it needs wasn’t added.',
+    ],
+    [
+      'doesn’t know the method',
+      (alpha: FakeSocket) => alpha.fail('completionItem/resolve', 'no such method', -32601),
+      null,
+    ],
+  ])('tells what happened when the server %s', async (_, end, message) => {
+    const { view, alpha, host } = await accepted();
+    end(alpha);
+    await later();
+    expect(view.state.doc.toString()).toBe('\nsqrt');
+    if (message) expect(host.notify.mock.calls).toEqual([[message]]);
+    else expect(host.notify).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1261,4 +1286,291 @@ it('takes a formatter’s edits in any order', async () => {
   const { view, did } = await format('ab', [at(2, '2'), at(0, '0'), at(1, '1')]);
   expect(did).toBe(true);
   expect(view.state.doc.toString()).toBe('0a1b2');
+});
+
+/** Accept the one item alpha offers, asked at the end of `text`. */
+async function take(text: string, item: object) {
+  const made = await complete(text, [{ label: 'sqrt', ...item }]);
+  acceptCompletion(made.view);
+  return made;
+}
+
+const before = (line: number, newText: string) => [{ range: range(line, 0, line, 0), newText }];
+const MATH = 'from math import sqrt\n';
+/** The text with a `|` at the cursor. */
+const spot = (view: EditorView) => {
+  const { head } = view.state.selection.main;
+  return `${view.state.sliceDoc(0, head)}|${view.state.sliceDoc(head)}`;
+};
+
+describe('an import where the name goes', () => {
+  it.each([
+    ['on an empty line', 'import os\n', 1, `import os\n${MATH}`],
+    ['at the start of an empty file', '', 0, MATH],
+  ])('goes before it %s', async (_, text, line, above) => {
+    const { view } = await take(text, { additionalTextEdits: before(line, MATH) });
+    expect(spot(view)).toBe(`${above}sqrt|`);
+    undo(view);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  it.each([
+    ['on an empty line', 'import os\n', 1, `import os\n${MATH}`],
+    ['at the start of an empty file', '', 0, MATH],
+  ])('goes before a snippet %s, its fields after it', async (_, text, line, above) => {
+    const { view } = await take(text, {
+      insertText: '$1.sqrt($2)',
+      insertTextFormat: 2,
+      additionalTextEdits: before(line, MATH),
+    });
+    expect(spot(view)).toBe(`${above}|.sqrt()`);
+    type(view, 'm');
+    press(view, 'Tab');
+    expect(spot(view)).toBe(`${above}m.sqrt(|)`);
+  });
+
+  it('goes before what was typed at an empty word since the list was asked', async () => {
+    const { view } = start('');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    startCompletion(view);
+    await asked(alpha!, 'textDocument/completion');
+    await asked(beta!, 'textDocument/completion');
+    alpha!.answer('textDocument/completion', [
+      { label: 'sqrt', additionalTextEdits: before(0, MATH) },
+    ]);
+    beta!.answer('textDocument/completion', []);
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    const [option] = currentCompletions(view.state);
+    type(view, 'sq');
+    (option!.apply as (v: EditorView, c: unknown, from: number, to: number) => void)(
+      view,
+      option!,
+      0,
+      2,
+    );
+    expect(spot(view)).toBe(`${MATH}sqrt|`);
+  });
+
+  it('goes before it when it comes with the resolve', async () => {
+    const { view, alpha } = await take('import os\n', {});
+    await asked(alpha, 'completionItem/resolve');
+    alpha.answer('completionItem/resolve', {
+      label: 'sqrt',
+      additionalTextEdits: before(1, MATH),
+    });
+    await vi.waitFor(() => expect(spot(view)).toBe(`import os\n${MATH}sqrt|`));
+  });
+
+  it('leaves an edit after the name after it', async () => {
+    const { view } = await take('sq', {
+      additionalTextEdits: [{ range: range(0, 2, 0, 2), newText: ';' }],
+    });
+    expect(spot(view)).toBe('sqrt|;');
+  });
+});
+
+describe('a list kept to what still holds', () => {
+  it('uses no answer once the text after the cursor changed', async () => {
+    const { view } = start('co\n');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 2);
+    startCompletion(view);
+    await asked(alpha!, 'textDocument/completion');
+    await asked(beta!, 'textDocument/completion');
+    view.dispatch({ changes: { from: 3, insert: 'x' } });
+    alpha!.answer('textDocument/completion', [{ label: 'const' }]);
+    beta!.answer('textDocument/completion', []);
+    await later(100);
+    expect(currentCompletions(view.state)).toEqual([]);
+  });
+
+  it.each([
+    ['what followed the cursor was replaced, as something was typed', '\nend', 'con\nEND'],
+    ['text was added after a cursor at the end', '', 'co x'],
+  ])('inserts nothing when %s', async (_, rest, changed) => {
+    const { view, host } = start(`co${rest}`);
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 2);
+    startCompletion(view);
+    await asked(alpha!, 'textDocument/completion');
+    await asked(beta!, 'textDocument/completion');
+    alpha!.answer('textDocument/completion', [{ label: 'const' }]);
+    beta!.answer('textDocument/completion', []);
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    const [option] = currentCompletions(view.state);
+    if (rest) {
+      type(view, 'n');
+      view.dispatch({ changes: { from: 4, to: 7, insert: 'END' } });
+    } else view.dispatch({ changes: { from: 2, insert: ' x' } });
+    (option!.apply as (v: EditorView, c: unknown, from: number, to: number) => void)(
+      view,
+      option!,
+      0,
+      2,
+    );
+    expect(view.state.doc.toString()).toBe(changed);
+    expect(host.notify).toHaveBeenCalledWith(
+      'Nothing was inserted: the file changed while the list was open.',
+    );
+  });
+
+  it('keeps the servers’ order and matching, not the editor’s', async () => {
+    const { view } = await complete('co', [
+      { label: 'cob', sortText: '1' },
+      { label: 'coa', sortText: '2' },
+      { label: '• dot', filterText: 'codot', sortText: '3' },
+    ]);
+    expect(currentCompletions(view.state).map(c => c.label)).toEqual(['cob', 'coa', '• dot']);
+  });
+});
+
+describe('Tab with a selection', () => {
+  it('indents', async () => {
+    const { view } = start('abc');
+    const [alpha] = await ready(['alpha', 'beta']);
+    cursor(view, 1, 3);
+    press(view, 'Tab');
+    expect(view.state.doc.toString()).toBe('  abc');
+    await later();
+    expect(alpha!.asked('textDocument/completion')).toEqual([]);
+  });
+});
+
+describe('typing after a change the server made', () => {
+  it('is undone apart from a format', async () => {
+    const { view } = await format('a ', [{ range: range(0, 1, 0, 2), newText: '' }], 1);
+    type(view, 'b');
+    undo(view);
+    expect(view.state.doc.toString()).toBe('a');
+  });
+
+  it('is undone apart from a rename', async () => {
+    const made = start('let a = 1;');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(made.view, 5);
+    const done = made.language.rename('bee');
+    await asked(alpha!, 'textDocument/rename');
+    alpha!.answer('textDocument/rename', {
+      changes: { 'file:///root/src/a.ts': [{ range: range(0, 4, 0, 5), newText: 'bee' }] },
+    });
+    beta!.answer('textDocument/rename', null);
+    await done;
+    type(made.view, '!');
+    undo(made.view);
+    expect(made.view.state.doc.toString()).toBe('let bee = 1;');
+  });
+});
+
+describe('a rename and other files', () => {
+  const URI = 'file:///root/src/a.ts';
+  const other = (name: string) => `file:///root/src/${name}`;
+  const of = (uri: string, edits: object[] = uses) => ({ textDocument: { uri }, edits });
+
+  it.each([
+    ['a file made', [of(URI), { kind: 'create', uri: other('n.ts') }], 'another file'],
+    ['this file moved', [{ kind: 'rename', oldUri: URI, newUri: other('n.ts') }], 'another file'],
+    [
+      'another file moved',
+      [{ kind: 'rename', oldUri: other('o.ts'), newUri: other('n.ts') }],
+      '2 other files',
+    ],
+    ['one file named twice', [of(other('o.ts')), of(other('o.ts'))], 'another file'],
+  ])('counts %s', async (_, documentChanges, count) => {
+    const { did, host } = await renamed({ documentChanges });
+    expect(did).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(`Can’t rename: it would also change ${count}.`);
+  });
+
+  it.each([
+    ['changes', { changes: { [URI]: uses, [other('o.ts')]: [] } }],
+    ['documentChanges', { documentChanges: [of(URI), of(other('o.ts'), [])] }],
+  ])('takes no file with no edits in %s for one', async (_, edit) => {
+    const { did, view } = await renamed(edit);
+    expect(did).toBe(true);
+    expect(view.state.doc.toString()).toBe('let bee = bee;');
+  });
+});
+
+describe('the rename prompt', () => {
+  const prompts = () => [...document.querySelectorAll('.rename-prompt input')];
+
+  it('goes with the editor', async () => {
+    const { view, language } = start('let a = 1;');
+    await ready(['alpha', 'beta']);
+    cursor(view, 4);
+    const done = language.rename();
+    await vi.waitFor(() => expect(prompts()).toHaveLength(1));
+    language.dispose();
+    expect(prompts()).toEqual([]);
+    expect(await done).toBe(false);
+  });
+
+  it('is replaced by a second rename’s, which stays', async () => {
+    const { view, language } = start('let a = 1;');
+    await ready(['alpha', 'beta']);
+    cursor(view, 4);
+    const first = language.rename();
+    await vi.waitFor(() => expect(prompts()).toHaveLength(1));
+    const [old] = prompts();
+    language.rename().catch(console.error);
+    await vi.waitFor(() => expect(prompts()[0]).not.toBe(old));
+    await later(50);
+    expect(prompts()).toHaveLength(1);
+    expect(document.activeElement).toBe(prompts()[0]);
+    expect(await first).toBe(false);
+  });
+});
+
+describe('a file left for another', () => {
+  it('keeps none of the old name’s marks', async () => {
+    const { view, language } = start('abc');
+    const [alpha] = await ready(['alpha', 'beta']);
+    alpha!.publish('file:///root/src/a.ts', 0, [diagnostic(0, 0, 3)]);
+    expect(marks(view)).toHaveLength(1);
+    language.setPath('src/a.tsx');
+    setTypeErrorsEnabled(false);
+    setTypeErrorsEnabled(true);
+    expect(marks(view)).toEqual([]);
+  });
+
+  it('leaves the format key to the page once no server is left', async () => {
+    const { view, language } = start('a');
+    await ready(['alpha', 'beta']);
+    language.setPath('a.txt');
+    const event = new KeyboardEvent('keydown', {
+      key: 'F',
+      code: 'KeyF',
+      keyCode: 70,
+      altKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+});
+
+it('says what it takes of a server’s answers', async () => {
+  start('a');
+  const [alpha] = await ready(['alpha', 'beta']);
+  const { capabilities } = alpha!.of('initialize')[0];
+  expect(capabilities.textDocument.rangeFormatting).toEqual({});
+  expect(capabilities.textDocument.synchronization.didSave).toBe(true);
+});
+
+it('opens no connection when closed while its client loads', async () => {
+  let close = () => {};
+  const status = {
+    ...STATUS,
+    // Read just before the client is imported: close during the import.
+    get servers() {
+      queueMicrotask(close);
+      return STATUS.servers;
+    },
+  };
+  const { language } = start('x', 'a.py', { status });
+  close = () => language.dispose();
+  await later(50);
+  expect(FakeSocket.all.filter(s => s.readyState !== s.CLOSED)).toEqual([]);
 });

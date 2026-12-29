@@ -56,8 +56,8 @@ interface ClientCapabilities {
  * What the completers do with completion items (`features.ts`). They show
  * documentation as text and narrow their lists themselves. Edits elsewhere
  * are not asked for later: a server sends them with the item. Snippets are
- * taken: a file's editor fills them in, a cell inserts their plain text, and
- * the HTML and CSS servers offer no completion without them.
+ * taken: a file's editor fills them in, a cell inserts them cut at their
+ * first field, and the HTML and CSS servers offer no completion without them.
  */
 const COMPLETION = {
   contextSupport: true,
