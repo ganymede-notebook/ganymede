@@ -206,6 +206,10 @@ function tableKeys(onSave: (() => void) | undefined): Extension {
   });
 }
 
+/** Text to read wraps whatever Wrap Code says: its paragraphs are often one line. */
+const wrapsProse = (name: string): Extension =>
+  /\.(md|markdown|txt|text|rst)$/i.test(name) ? EditorView.lineWrapping : [];
+
 /** Mod-F and Mod-G come from the shortcuts table (`tableKeys`, `findKey`). */
 const SEARCH_KEYS = searchKeymap.filter(k => !['Mod-f', 'Mod-g'].includes(k.key ?? ''));
 
@@ -223,6 +227,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
   const separator = new Compartment();
   const indent = new Compartment();
   const past = new Compartment();
+  const prose = new Compartment();
 
   const labelled = () => EditorView.contentAttributes.of({ 'aria-label': name });
   const locked = (on: boolean) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
@@ -254,6 +259,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         search({ top: true }),
         jupyterTheme,
         wrapCode(),
+        prose.of(wrapsProse(name)),
         tableKeys(options.onSave),
         // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).
         keymap.of([
@@ -334,7 +340,11 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
       if (next === name) return;
       name = next;
       view.dispatch({
-        effects: [label.reconfigure(labelled()), indent.reconfigure(indented(text()))],
+        effects: [
+          label.reconfigure(labelled()),
+          indent.reconfigure(indented(text())),
+          prose.reconfigure(wrapsProse(name)),
+        ],
       });
       highlight();
     },

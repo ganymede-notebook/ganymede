@@ -508,6 +508,7 @@ changes on disk reloads, or, with unsaved edits, asks which version to keep.
 With unsaved edits, opening something else, **Show Data**, closing the file
 and switching server ask first: **Save**, **Don't Save** or **Cancel**. A
 save that fails keeps the file open and says why. Closing the page asks too.
+Markdown and plain text always wrap; code follows Wrap Code.
 Duplicating the file, and renaming it to `.ipynb`, save it first. A file over 10 MB or one that isn't UTF-8 text
 says so and isn't opened, and a file the server won't let you write opens
 read-only. Files over a million characters open without highlighting.

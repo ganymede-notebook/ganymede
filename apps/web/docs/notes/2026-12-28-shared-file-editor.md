@@ -29,3 +29,4 @@ Things that are easy to get wrong:
   a `font-size` on a box around the editor does nothing.
 - The highlight limit for files is a million characters. The 20,000 one is for
   static code blocks and would have left ordinary source files plain.
+- Markdown and plain text files always wrap; code follows Wrap Code.

@@ -299,10 +299,17 @@ describe('keys and settings', () => {
   });
 
   it('wraps lines with the cells’ switch', () => {
-    const { view } = editor('a');
+    const { view } = editor('a', 'a.py');
     expect(view.contentDOM.classList.contains('cm-lineWrapping')).toBe(false);
     setWrapCodeEnabled(true);
     expect(view.contentDOM.classList.contains('cm-lineWrapping')).toBe(true);
+  });
+
+  it('wraps prose whatever the switch says, and follows a rename', () => {
+    const { file, view } = editor('a', 'notes.md');
+    expect(view.contentDOM.classList.contains('cm-lineWrapping')).toBe(true);
+    file.setName('notes.py');
+    expect(view.contentDOM.classList.contains('cm-lineWrapping')).toBe(false);
   });
 
   it('leaves dropped files to the app', () => {
