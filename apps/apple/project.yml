@@ -21,7 +21,7 @@ packages:
   swift-nio:
     url: https://github.com/apple/swift-nio
     exactVersion: 2.104.0
-  # The text editor's highlighting (#122): Neon (BSD-3) on tree-sitter
+  # The highlighting of the agent's code blocks (#122): Neon (BSD-3) on tree-sitter
   # (MIT). Neon's main branch is not tagged, so it is pinned to a commit.
   # Neon asks for SwiftTreeSitter's main branch, and SwiftPM refuses a
   # second, different requirement on the same package, so it follows main.

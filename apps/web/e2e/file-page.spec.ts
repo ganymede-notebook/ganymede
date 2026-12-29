@@ -81,7 +81,7 @@ test('tells the app of an edit at once, the text after it, and the save key', as
   await expect(page.locator('.cm-line span').first()).toBeVisible();
 
   await content.click();
-  await page.keyboard.press('Control+End');
+  await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.type('# Io');
   const edits = async () => (await told(page)).filter(m => m.type === 'edited');
   await expect.poll(edits).toEqual([{ type: 'edited', generation: 1, revision: 1 }]);
@@ -90,7 +90,7 @@ test('tells the app of an edit at once, the text after it, and the save key', as
     .toMatchObject({ generation: 1, text: 'def moons():\r\n    return 4\r\n# Io' });
   expect(await told(page)).toContainEqual({ type: 'history', canUndo: true, canRedo: false });
 
-  await page.keyboard.press('Control+s');
+  await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(() => told(page)).toContainEqual({ type: 'save' });
 
   await page.evaluate(() => window.__ganymedeFile!.command('undo'));
@@ -102,6 +102,8 @@ test('tells the app of an edit at once, the text after it, and the save key', as
   await page.locator('.cm-search input[name=search]').pressSequentially('return');
   await page.evaluate(() => window.__ganymedeFile!.command('find-next'));
   await expect(page.locator('.cm-searchMatch-selected')).toHaveText('return');
+  await page.evaluate(() => window.__ganymedeFile!.command('focus'));
+  await expect(content).toBeFocused();
 
   expect(await page.evaluate(() => (window as unknown as Told).violations)).toEqual([]);
   expect(errors).toEqual([]);
@@ -131,7 +133,7 @@ test('refuses a text from disk when there are edits the app had not heard', asyn
   await open(page);
   await set(page, { text: 'one\n' });
   await page.locator('.cm-content').click();
-  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('ControlOrMeta+Home');
   await page.keyboard.type('mine ');
   const refused = await set(page, { text: 'theirs\n', generation: 2, unlessEditedAfter: 0 });
   expect(refused.accepted).toBe(false);
@@ -153,12 +155,20 @@ test('follows the theme, the code font and Wrap', async ({ page }) => {
   await expect(content).toHaveCSS('font-size', '20px');
   await expect(content).toHaveCSS('font-family', /JetBrains Mono/);
   await expect(content).toHaveClass(/cm-lineWrapping/);
+  const jupyterColor = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.body).getPropertyValue('--jp-mirror-editor-variable-color'),
+    );
+  const dark = await jupyterColor();
+  expect(dark).not.toBe('');
   await page.evaluate(() => {
     window.__ganymedeFile!.setWrap(false);
     window.ganymedeSetTheme!({ theme: 'ganymede', appearance: 'light' });
   });
   await expect(content).not.toHaveClass(/cm-lineWrapping/);
   await expect(page.locator('html')).toHaveAttribute('data-scheme', 'light');
+  await expect(page.locator('body')).toHaveAttribute('data-jp-theme-light', 'true');
+  await expect.poll(jupyterColor).not.toBe(dark);
 });
 
 test('Tab expands an Emmet abbreviation unless the app says it is off', async ({ page }) => {
@@ -173,6 +183,24 @@ test('Tab expands an Emmet abbreviation unless the app says it is off', async ({
   await expect.poll(async () => (await text(page)).text).toContain('<li></li>');
   await page.evaluate(() => void window.__ganymedeFile!.command('undo'));
   expect((await text(page)).text).toMatch(/^\s+ul>li\*2$/);
+});
+
+test('undo in the find field is the field’s, not the file’s', async ({ page }) => {
+  await open(page);
+  await set(page, { text: 'one\n', name: 'notes.txt' });
+  await page.locator('.cm-content').click();
+  await page.keyboard.type('mine');
+  const before = (await text(page)).text;
+  await page.evaluate(() => window.__ganymedeFile!.command('find'));
+  const field = page.locator('.cm-search input[name=search]');
+  await field.fill('');
+  await field.pressSequentially('moons');
+  await page.evaluate(() => window.__ganymedeFile!.command('undo'));
+  await expect(field).not.toHaveValue('moons');
+  expect((await text(page)).text).toBe(before);
+  await page.evaluate(() => window.__ganymedeFile!.command('focus'));
+  await page.evaluate(() => window.__ganymedeFile!.command('undo'));
+  await expect.poll(async () => (await text(page)).text).toBe('one\n');
 });
 
 test('selecting all from a menu takes the whole of a long file', async ({ page }) => {
@@ -204,5 +232,6 @@ test.describe('on a touch screen', () => {
     await expect
       .poll(() => page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom))
       .toBeLessThanOrEqual(300);
+    await expect(page.locator('#file-root')).toHaveCSS('height', '300px');
   });
 });

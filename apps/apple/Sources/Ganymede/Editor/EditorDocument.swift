@@ -36,6 +36,8 @@ struct EditorPageShown: Equatable, Sendable {
 /// being ready, at first and after its process ended, with `pageReady()`.
 @MainActor
 protocol EditorPage: AnyObject {
+    /// Loaded, and its process running.
+    var ready: Bool { get }
     /// Gives the page a text. `reply` gets nil when the page couldn't say.
     /// A page that isn't ready accepts: it is given the text once it is.
     func show(_ content: EditorPageContent, reply: @escaping @MainActor (EditorPageShown?) -> Void)
@@ -125,6 +127,8 @@ final class EditorDocument {
         path.split(separator: "/").last.map(String.init) ?? path
     }
 
+    private static let notShown = "The editor couldn’t show the file. Close it and open it again."
+
     private var client: TextFileClient? {
         request.endpoint(local: local()).map { TextFileClient(endpoint: $0, path: path) }
     }
@@ -156,6 +160,8 @@ final class EditorDocument {
         if held < edits {
             problem = "The editor stopped and was started again. What you typed just before may be missing."
             failedSave = true
+        } else if problem == Self.notShown {
+            problem = nil
         }
         showText()
     }
@@ -209,7 +215,12 @@ final class EditorDocument {
         pageGeneration += 1
         edits = 0
         held = 0
-        page?.show(content(generation: pageGeneration)) { _ in }
+        page?.show(content(generation: pageGeneration)) { [weak self] shown in
+            // The page kept its old text, whose edits no longer count. One
+            // whose process ended starts again and is given the text then.
+            guard shown == nil, let self, self.page?.ready == true else { return }
+            self.problem = Self.notShown
+        }
     }
 
     /// Asks for the page's text without waiting, as a tab moves windows.

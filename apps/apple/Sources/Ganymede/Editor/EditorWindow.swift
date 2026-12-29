@@ -16,8 +16,8 @@ struct EditorWindow: View {
     /// True when hosted inside an iPad tab in `IPadTabHost`, where the tab
     /// strip and shared iPad toolbar own navigation title, Save, and Close.
     var embeddedInTab = false
-    /// True while the iPad tab holding it isn't selected: its text view is
-    /// then out of the accessibility tree (#1227).
+    /// True while the iPad tab holding it isn't selected: its page is then
+    /// out of the accessibility tree (#1227).
     var hidesFromAccessibility = false
     @State private var confirmingClose = false
     #endif

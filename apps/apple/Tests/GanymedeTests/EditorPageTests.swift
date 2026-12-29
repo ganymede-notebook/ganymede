@@ -244,6 +244,41 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(page.closed)
     }
 
+    func testClosingTheOtherIPadTabsTearsTheirPagesDown() {
+        let store = IPadTabStore(editorDocumentFactory: { EditorDocument($0, local: { nil }) })
+        let ids = ["io.txt", "europa.txt"].map { store.openEditor(request: EditorRequest(path: $0)) }
+        let pages = ids.map { id in
+            let document = store.allEditorTabs.first { $0.id == id }!.document
+            let page = StandInPage(document)
+            document.attach(page: page)
+            return page
+        }
+
+        store.closeOtherTabs(keeping: ids[1])
+
+        XCTAssertTrue(pages[0].closed)
+        XCTAssertFalse(pages[1].closed)
+    }
+
+    func testSaysWhenThePageCouldNotShowTheText() async throws {
+        let document = try await loadedDocument()
+        let page = StandInPage(document)
+        page.shows = false
+        document.attach(page: page)
+        // Its process ended: it starts again, which isn't a failure.
+        page.ready = false
+        document.pageReady()
+        XCTAssertNil(document.problem)
+
+        page.ready = true
+        document.pageReady()
+        XCTAssertNotNil(document.problem)
+
+        page.shows = true
+        document.pageReady()
+        XCTAssertNil(document.problem)
+    }
+
     /// The real web view, with a small page standing in for `file.html`: the
     /// bundle's scheme, the messages and the calls.
     func testTheWebViewShowsTellsAndGivesItsText() async throws {
@@ -351,6 +386,9 @@ private final class StandInPage: EditorPage {
     private(set) var text = ""
     private(set) var name = ""
     private(set) var closed = false
+    var ready = true
+    /// False for a page whose editor fails to show a text.
+    var shows = true
     /// False for a page that is hung: it never replies.
     var answers = true
     /// Runs once the text has been given, as typing right after would.
@@ -361,6 +399,7 @@ private final class StandInPage: EditorPage {
     }
 
     func show(_ content: EditorPageContent, reply: @escaping @MainActor (EditorPageShown?) -> Void) {
+        guard shows else { return reply(nil) }
         if let after = content.unlessEditedAfter, revision > after {
             return reply(EditorPageShown(accepted: false, revision: revision))
         }
