@@ -34,7 +34,7 @@ on:
   schedule:
     - cron: "7 10 * * *"
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, scripts/release-plan.sh, scripts/last-nightly.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, Cargo.toml]
+    paths: [.github/workflows/release.yml, scripts/ensure-main-build.sh, scripts/offer-release-on-main-build.sh, scripts/release-plan.sh, scripts/last-nightly.sh, release.toml, cliff.toml, apps/web/cliff.toml, scripts/release.sh, scripts/release-apps.sh, scripts/prepend-changelog.sh, Cargo.toml]
   workflow_dispatch:
 
 permissions:
@@ -604,6 +604,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
 
+  # Macs on the Bleeding edge channel read `main-build`'s update feed, which
+  # only the nightly Mac build replaces: offer them the release now (#1495).
+  # A job of its own, so a failure shows and holds nothing back. Not for a
+  # prerelease: the Mac main builds are numbered above the latest release,
+  # which a prerelease isn't, so its feed would hide them.
+  bleeding-edge:
+    if: (github.ref_type == 'tag' || needs.version.outputs.release == 'true') && needs.release.outputs.skipped != 'true' && !contains(needs.version.outputs.version, '-')
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # apple-main-build.yml's publish job writes the same feed: one at a time.
+    concurrency:
+      group: Apple main build-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/offer-release-on-main-build.sh
+          sparse-checkout-cone-mode: false
+      - run: scripts/offer-release-on-main-build.sh "v$VERSION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+
   # A main build: the archives replace the assets of the `main-build`
   # prerelease, so its download URLs never change. `--clobber` deletes
   # each asset before uploading its replacement, so a download during an
@@ -672,7 +699,8 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
       # This job and apple-main-build.yml share the prerelease (#1191):
-      # each uploads only its own assets and never deletes the other's.
+      # each uploads only its own assets and never deletes the other's,
+      # except appcast.xml after a release (the bleeding-edge job above).
       # This one (the CLI archives, the XCFramework, SHA256SUMS) owns the
       # notes and the tag, so the notes cover the Mac zip too, in one
       # paragraph that doesn't depend on which build ran last. The Mac
@@ -689,7 +717,7 @@ jobs:
           curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
           \`\`\`
 
-          \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, on nights when the app has changed, so it can be older than the files above (its update feed, \`appcast.xml\`, names its commit). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
+          \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, on nights when the app has changed, so it can be older than the files above (\`appcast.xml\`, the update feed, names the commit it was built from, or, for the time after a release until the next Mac build, that release). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
           EOF
           scripts/ensure-main-build.sh --move-tag "$RUNNER_TEMP/notes.md"
           # Archives before checksums: a download in between fails its
