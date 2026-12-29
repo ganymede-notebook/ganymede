@@ -226,6 +226,7 @@ test("a TeX output renders as MathML, on one line", () => {
   assert.throws(() => show("$$\\frac{a$$"), /KaTeX/);
   assert.match(show("price \\$5 and \\$10"), />price \$5 and \$10<\/div>$/);
   assert.match(show("$\\$5$ or $$\\$6$$"), /<mi[^>]*>\$<\/mi><mn>5<\/mn>.* or .*display="block".*<mi[^>]*>\$<\/mi><mn>6<\/mn>/);
+  assert.match(show("$$a\\$$$"), /^<div class="nb-output nb-math" v-pre><span class="katex"><math [^>]*display="block"><semantics><mrow><mi>a<\/mi><mi[^>]*>\$<\/mi><\/mrow><annotation [^>]*>a\\\$<\/annotation><\/semantics><\/math><\/span><\/div>$/);
 });
 
 test("titleOf", () => {
