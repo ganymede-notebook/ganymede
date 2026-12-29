@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests scripts/sentry-upload.sh, scripts/cli-debug-files.sh, and the apps'
 # upload scripts (#1493), with a stub `npx` on PATH that records its
-# arguments and fails when told to, and a stub `dwarfdump`. Uploads nothing.
+# arguments and fails or hangs when told to, and stubs of `dwarfdump` and
+# `sleep`. Uploads nothing.
 # Needs gcc and readelf.
 #
 # Usage: scripts/test-sentry-upload.sh
@@ -16,11 +17,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 # FAILS: how many calls fail, from the first. FAIL_ON: calls with this
-# argument fail.
+# argument fail. DIE: calls end by a signal. HANG: calls wait on a child of
+# their own, which ignores TERM, and record its process ID.
 cat > "$work/bin/npx" <<'STUB'
 #!/usr/bin/env bash
 echo call >> "$CALLS"
 printf '%s\n' "$@" >> "$ARGS"
+echo "${SENTRY_ORG:-}/${SENTRY_PROJECT:-}" >> "$ENVS"
+[[ -z "${DIE:-}" ]] || kill -KILL $$
+if [[ -n "${HANG:-}" ]]; then
+  (trap '' TERM; exec sleep 60) &
+  echo $! >> "$PIDS"
+  wait
+fi
 [[ $(wc -l < "$CALLS") -gt ${FAILS:-0} ]] || exit 1
 for a in "$@"; do [[ $a != "${FAIL_ON:-}" ]] || exit 1; done
 STUB
@@ -28,15 +37,24 @@ cat > "$work/bin/dwarfdump" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "${LINES_OUT:-}"
 STUB
-chmod +x "$work/bin/npx" "$work/bin/dwarfdump"
+mkdir "$work/sleep"
+cat > "$work/sleep/sleep" <<'STUB'
+#!/usr/bin/env bash
+echo "$1" >> "$SLEEPS"
+STUB
+chmod +x "$work/bin/npx" "$work/bin/dwarfdump" "$work/sleep/sleep"
 export PATH="$work/bin:$PATH" CALLS="$work/calls" ARGS="$work/args" SENTRY_RETRY_DELAY=0
-unset SENTRY_AUTH_TOKEN SENTRY_ORG SENTRY_PROJECT
+export ENVS="$work/envs" PIDS="$work/pids" SLEEPS="$work/sleeps"
+unset SENTRY_AUTH_TOKEN SENTRY_ORG SENTRY_PROJECT SENTRY_UPLOAD_TIMEOUT
 
 fails=0
 # run COMMAND...: sets status, out and calls (how often npx ran).
 run() {
   : > "$CALLS"
   : > "$ARGS"
+  : > "$ENVS"
+  : > "$PIDS"
+  : > "$SLEEPS"
   status=0
   out=$("$@" 2>&1) || status=$?
   calls=$(($(wc -l < "$CALLS")))
@@ -72,6 +90,58 @@ check "fails once, then works: two calls, no warning" passed 2 0
 FAILS=2 run "$upload" "These files" debug-files upload a
 check "fails twice: two calls, exit 0, one warning" passed 2 1
 check "the warning names the upload" grep -q '^::warning title=Sentry upload failed::These files: ' <<< "$out"
+
+DIE=1 run "$upload" "These files" debug-files upload a
+check "an upload ended by a signal is a failure" passed 2 1
+run "$upload" "These files"
+check "one argument is a usage error" test "$status:$calls" = "2:0"
+FAILS=1 SENTRY_RETRY_DELAY=7 PATH="$work/sleep:$PATH" run "$upload" "These files" debug-files upload a
+check "waits SENTRY_RETRY_DELAY before the retry" test "$(cat "$SLEEPS")" = 7
+FAILS=1 PATH="$work/sleep:$PATH" run env -u SENTRY_RETRY_DELAY "$upload" "These files" debug-files upload a
+check "waits 15 seconds by default" test "$(cat "$SLEEPS")" = 15
+
+# No process the stub started is still running (a zombie has ended).
+# shellcheck disable=SC2329
+none_left() {
+  local pid
+  [[ -s "$PIDS" ]] || return 1
+  while IFS= read -r pid; do
+    [[ $(ps -o stat= -p "$pid" || true) == @(|Z*) ]] || return 1
+  done < "$PIDS"
+}
+start=$SECONDS
+HANG=1 SENTRY_UPLOAD_TIMEOUT=1 run "$upload" "These files" debug-files upload a
+took=$((SECONDS - start))
+check "hangs: two attempts, exit 0, one warning" passed 2 1
+check "hangs: says why" grep -q 'took more than 1 seconds' <<< "$out"
+check "hangs: done in a few seconds (took $took)" test "$took" -lt 20
+check "hangs: no process left" none_left
+
+# interrupt SIGNAL: sends it to the script alone, during an attempt. perl
+# gives INT back its default, which a background job starts without.
+interrupt() {
+  : > "$CALLS"
+  : > "$PIDS"
+  HANG=1 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$upload" x y > "$work/out" 2>&1 &
+  local script=$!
+  for _ in {1..100}; do
+    [[ -s "$PIDS" ]] && break
+    sleep 0.1
+  done
+  start=$SECONDS
+  kill "-$1" "$script"
+  status=0
+  wait "$script" || status=$?
+  took=$((SECONDS - start))
+  out=$(cat "$work/out")
+  calls=$(($(wc -l < "$CALLS")))
+}
+for signal in INT:130 TERM:143; do
+  interrupt "${signal%:*}"
+  check "${signal%:*}: the script stops, without a retry" test "$status:$calls" = "${signal#*:}:1"
+  check "${signal%:*}: no process left" none_left
+  check "${signal%:*}: stops at once (took $took)" test "$took" -lt 20
+done
 
 debug="$here/cli-debug-files.sh"
 # build NAME SOURCE FLAGS...: a binary called ganymede in $work/NAME, from a
@@ -152,6 +222,8 @@ SENTRY_AUTH_TOKEN=t FAIL_ON=upload run "$maps" "$work/dist"
 # inject, then two tries to upload.
 check "source maps, upload fails: exit 0 and a warning" passed 3 1
 check "source maps, upload fails: no map left" test ! -e "$work/dist/assets/a.js.map"
+want=$(printf '%s\n' lockney-technologies/ganymede-web{,,})
+check "source maps: the organization and project" test "$(cat "$ENVS")" = "$want"
 site
 SENTRY_AUTH_TOKEN=t FAIL_ON=inject run "$maps" "$work/dist"
 check "source maps, inject fails: the script fails" test "$status:$calls" = "1:1"

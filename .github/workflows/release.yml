@@ -274,9 +274,10 @@ jobs:
           list=$(scripts/cli-debug-files.sh "$TARGET" "target/$TARGET/release")
           files=()
           while IFS= read -r f; do files+=("$f"); done <<< "$list"
-          # An error from Sentry only warns. --wait-for, not --wait: a stuck
-          # Sentry must not use up the job's time.
-          scripts/sentry-upload.sh "The CLI's debug files for $TARGET" debug-files upload --wait-for 300 "${files[@]}"
+          # An error from Sentry only warns. --wait-for 120, not --wait (up
+          # to 300 s): the wait must end inside sentry-upload.sh's limit for
+          # an attempt.
+          scripts/sentry-upload.sh "The CLI's debug files for $TARGET" debug-files upload --wait-for 120 "${files[@]}"
       - name: Strip debug info
         if: ${{ !contains(matrix.target, 'windows') }}
         run: |

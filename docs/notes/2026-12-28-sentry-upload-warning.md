@@ -1,8 +1,9 @@
 ## 2026-12-28, A Sentry error no longer stops a release (#1493)
 
-In the 0.26.0 release, `sentry-cli debug-files upload --wait` got
-`An unknown error occurred` from Sentry and exited 1. That failed the two
-macOS build jobs, and with them the release.
+In the 0.26.0 release, both macOS build jobs failed, and with them the
+release. `sentry-cli debug-files upload --wait` waits at most 300 seconds
+for Sentry to process the files. Sentry was still processing them when that
+ran out, and `sentry-cli` reported `An unknown error occurred` and exited 1.
 
 Uploads of debug files and source maps now go through
 `scripts/sentry-upload.sh`. It tries twice, then leaves a warning on the
@@ -17,5 +18,6 @@ section, from Rust's standard library. On Windows it checks that the `.exe`
 and `.pdb` exist. It runs on pull requests too, which tries it on all five
 targets before a release.
 
-The CLI's upload uses `--wait-for 300` instead of `--wait`, so a stuck
-Sentry can't use up the job's 45 minutes.
+Each attempt has a limit of 240 seconds, so a Sentry that accepts the
+connection and never answers can't use up a job's time. The CLI's upload
+waits for processing with `--wait-for 120`, which ends inside that limit.
