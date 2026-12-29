@@ -222,6 +222,81 @@ final class MacVariablesInspectorUITests: MacMachineUITestCase {
                       "The viewer shows")
     }
 
+    // MARK: Text size
+
+    /// #1451: the interface's text size grows the Variables rows while they
+    /// show, and at 32 points their texts and controls stay inside the
+    /// inspector, also at its narrowest with a focused collection. The unit
+    /// tests can't measure the drawn text. They cover an expression's result,
+    /// which the TypeScript kernel here can't give.
+    func testTheInspectorFollowsItsTextSize() throws {
+        try putInApp("size.ipynb", cells: [
+            codeCell("const aVariableWithAVeryLongNameIndeed = Array.from({ length: 5000 }, (_, i) => i);"),
+            codeCell("const nested = { items: Array.from({ length: 500 }, (_, i) => i) };"),
+        ])
+        try openOnThisMac("size.ipynb")
+        runAll()
+        showVariables()
+        let name = "aVariableWithAVeryLongNameIndeed"
+        XCTAssertTrue(waitUntil(timeout: 20) { self.inspectorShows(name) }, "The variables list")
+        let height = row(name).frame.height
+
+        key(",", .command)
+        let appearance = app.toolbars.buttons["Appearance"].firstMatch
+        waitFor(appearance, timeout: 10).click()
+        let window = app.windows.containing(.any, identifier: "interface-text-size").firstMatch
+        waitFor(window, timeout: 10)
+        let stepper = window.steppers.matching(identifier: "interface-text-size").firstMatch
+        waitFor(stepper, timeout: 5)
+        for _ in 0..<20 where !isHittableNow(stepper) {
+            window.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -120)
+        }
+        for _ in 0..<19 { stepper.incrementArrows.firstMatch.click() }
+        key("w", .command)
+
+        XCTAssertTrue(waitUntil(timeout: 10) { self.row(name).frame.height > height * 1.5 }, "The row kept its size")
+        try assertEverythingIsInside()
+
+        // The narrowest inspector: drag its leading edge far to the right.
+        let edge = inspector.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: 2, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 400, dy: 0)))
+        XCTAssertTrue(waitUntil(timeout: 5) { self.inspector.frame.width < 240 }, "\(inspector.frame.width)")
+
+        // A nested collection, focused: breadcrumbs and the footer pager.
+        inspector.buttons["Expand nested"].firstMatch.click()
+        waitFor(row("items"), timeout: 10).rightClick()
+        let focus = app.menuItems["Focus items"].firstMatch
+        waitFor(focus, timeout: 5)
+        focus.click()
+        waitFor(inspector.buttons["Next page of items"].firstMatch, timeout: 10)
+
+        // The breadcrumbs scroll sideways, so theirs may reach past the edge.
+        try assertEverythingIsInside(except: ["Globals", "nested", "items", "›"])
+    }
+
+    /// The inspector's texts and controls stay between its edges. One
+    /// snapshot, as the list may still be loading rows, and only what is in
+    /// the inspector: a row the list isn't drawing can report any place.
+    private func assertEverythingIsInside(except skipped: Set<String> = []) throws {
+        func all(in element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+            element.children.flatMap { [$0] + all(in: $0) }
+        }
+        let snapshot = try inspector.snapshot()
+        let frame = snapshot.frame
+        let types: [XCUIElement.ElementType] = [.staticText, .button, .menuButton, .textField]
+        let items = all(in: snapshot).filter {
+            types.contains($0.elementType) && $0.frame.width > 0 && $0.frame.intersects(frame)
+        }
+        XCTAssertGreaterThan(items.count, 5)
+        for item in items {
+            let text = item.label.isEmpty ? (item.value as? String ?? "") : item.label
+            if skipped.contains(text) { continue }
+            XCTAssertGreaterThanOrEqual(item.frame.minX, frame.minX - 1, text)
+            XCTAssertLessThanOrEqual(item.frame.maxX, frame.maxX + 1, text)
+        }
+    }
+
     // MARK: Expand and collapse
 
     /// #1202 (#1195): Expand All opens a nested object three levels down

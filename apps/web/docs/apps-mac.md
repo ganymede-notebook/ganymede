@@ -655,26 +655,37 @@ Code in the panel (code blocks, inline code, language labels, and what tool,
 approval and edit cards show) is in the code font, with its style and
 ligatures. Its size follows the agent text, not the code font's size.
 
-### Sidebar text
+### Sidebar and inspector text
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
 > the latest release.
 
-Sidebar, also in Settings > Appearance, sets the size of the text and symbols
-in the window's sidebar, from 8 to 32 points of body text (13 is standard).
-Open windows change at once. Rows, section headers, the name at the top, the
-folder line at the foot, the place menu and the Find and Filter fields follow
-it. The tab strip's symbols and name stop growing at 15 points, the system
-draws folder arrows and the Contents checkbox at their own size, and a name
-that doesn't fit its row is cut short. In the Running tab, a kernel's name and
-memory show only where there is room for them. The notice about a missing start
-folder stops growing at 18 points. A size also picks the sidebar's
-row size (small below 12 points, large from 15). Use Default Size goes back to
-the sidebar's own fonts, and Sidebar icon size in System Settings > Appearance
-applies again, as it does while no size is set. The agent panel keeps its own
-size, and the inspectors don't follow this one. ⌘+, ⌘− and ⌘0 change the code
-font only. iPad and iPhone have no such setting.
+Sidebar and Inspector, also in Settings > Appearance, sets the size of the text
+and symbols in the window's sidebar and Variables inspector, from 8 to 32 points
+of body text (13 is standard). Open windows change at once. In the sidebar,
+rows, section headers, the name at the top, the folder line at the foot, the
+place menu and the Find and Filter fields follow it. The tab strip's symbols and
+name stop growing at 15 points, the system draws folder arrows and the Contents
+checkbox at their own size, and a name that doesn't fit its row is cut short. In
+the Running tab, a kernel's name and memory show only where there is room for
+them. The notice about a missing start folder stops growing at 18 points. A size
+also picks the sidebar's row size (small below 12 points, large from 15).
+
+In the inspector, the filter, sort and expand controls, the rows, the pinned
+watches, the expression bar and its result, the breadcrumbs and the pagers
+follow it, and so does the column of icons a filled area folds into. What a
+narrow row has no room for wraps to the next line, and names and values that
+don't fit are still cut short. Rows indent no further than at 18 points, and
+less where a narrow inspector would leave a name no room. While a size is set, a
+row's Focus and Open in Modal buttons show over its end under the pointer. The
+system draws the titles of the inspector's tab picker at its own size.
+
+Use Default Size goes back to the standard fonts, and Sidebar icon size in
+System Settings > Appearance applies again, as it does while no size is set. The
+Agent tab keeps its own size. The icons in a row over or under the terminal
+panel don't follow this one. ⌘+, ⌘− and ⌘0 change the code font only. iPad and
+iPhone have no such setting.
 
 Ganymede > Agent Settings… (⌥⌘,) and Kernel > Manage Remotes… open those
 Settings tabs, as do the command palette's Settings… and Connect to a

@@ -5,16 +5,6 @@ import AppKit
 import UIKit
 #endif
 
-/// Puts `text` on the pasteboard.
-func copyToPasteboard(_ text: String) {
-    #if os(macOS)
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
-    #else
-    UIPasteboard.general.string = text
-    #endif
-}
-
 /// Settings: the kernels installed on the server kernels run on, each with
 /// its details (#206, #694). On the Mac this is Settings > Kernels; on the
 /// iPad and iPhone it follows the location picker.
