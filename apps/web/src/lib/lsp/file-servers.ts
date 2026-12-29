@@ -683,7 +683,7 @@ export function attachFileServers(
     const { from, to, empty } = selection.main;
     const provider = empty ? 'documentFormattingProvider' : 'documentRangeFormattingProvider';
     const asked = offering(provider);
-    unhold();
+    if (asked.length) unhold();
     const now = asked.length ? sync() : null;
     if (!now) {
       const what = empty ? 'this file' : 'a selection';
@@ -815,7 +815,7 @@ export function attachFileServers(
         if (abort.signal.aborted) return;
         const uri = folder === null ? null : fileUri(status.rootUri, folder);
         for (const connection of connections.values()) connection.setFolder(uri);
-        if (held !== undefined) release();
+        release();
       })
       .catch((e: unknown) => console.warn('Couldn’t set the file’s project:', e));
   };

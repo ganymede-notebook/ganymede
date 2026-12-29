@@ -1822,12 +1822,12 @@ describe('the file’s project', () => {
   }
 
   /** A Python file's editor whose server is ready and whose listing isn't. */
-  async function waiting(path = 'a/x.py') {
+  async function waiting(path = 'a/x.py', capabilities: object = TAKES) {
     const { asked, list } = listing();
     const started = start('x = 1', path, { list });
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const py = FakeSocket.of('py');
-    py.start({ result: { capabilities: TAKES } });
+    py.start({ result: { capabilities } });
     // The server's `initialized` shows its answer was taken.
     await vi.waitFor(() => expect(py.methods()).toContain('initialized'));
     return { ...started, asked, py };
@@ -1913,6 +1913,16 @@ describe('the file’s project', () => {
     // The search goes on.
     found.asked[0]!.answer('pyproject.toml');
     await vi.waitFor(() => expect(added(py)).toEqual(['file:///root/a']));
+  });
+
+  it('is waited for when no server can format, and the file is read then', async () => {
+    const takes = { ...TAKES, documentFormattingProvider: false };
+    const { asked, py, language, host } = await waiting('a/x.py', takes);
+    await language.format();
+    expect(host.notify.mock.calls.flat().join()).toMatch(/No language server/);
+    asked[0]!.answer('pyproject.toml');
+    await vi.waitFor(() => expect(py.of('textDocument/didOpen')).toHaveLength(1));
+    expect(py.methods()).toEqual(['initialize', 'initialized', FOLDERS, 'textDocument/didOpen']);
   });
 
   it('isn’t waited for after a rename to a language without project files', async () => {

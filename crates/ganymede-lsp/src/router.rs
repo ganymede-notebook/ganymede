@@ -1232,6 +1232,21 @@ mod tests {
         assert_eq!(told(&mut r, 3, &["file:///b"], &[]), []);
     }
 
+    /// The first client leaves before the server refuses its `initialize`:
+    /// the server isn't told to remove a folder it never had.
+    #[test]
+    fn a_refused_initialize_leaves_no_removal() {
+        let mut r = Router::default();
+        let first = sent(init_in(&mut r, 1, &["file:///a"]));
+        init(&mut r, 2, 8);
+        r.disconnect(1, &[2]);
+        r.leave_folders(1);
+        r.server_message(&refused(&first["id"]), &[2]);
+        let out = outbox(&mut r);
+        r.server_message(&ok(&out[0].1["id"]), &[2]);
+        assert_eq!(outbox(&mut r), [relays_initialized()]);
+    }
+
     #[test]
     fn cancel_names_the_relays_id() {
         let mut r = Router::default();

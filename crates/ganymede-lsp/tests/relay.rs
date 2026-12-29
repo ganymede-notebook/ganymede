@@ -511,6 +511,28 @@ async fn open_documents_are_reopened_around_a_change_of_folders() {
     assert_eq!(got, [close, change(&none, &folder), reopened]);
 }
 
+/// A client of a stopped process can still be there when the next one is
+/// told of a folder: its documents aren't opened in the new process.
+#[tokio::test]
+async fn a_change_of_folders_reopens_nothing_of_a_stopped_server() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("echo", &["cat"], false)]);
+    let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+        "textDocument": {"uri": "file:///w/a.py", "languageId": "python", "version": 0,
+            "text": "a\n"}}});
+    let add = json!({"jsonrpc": "2.0", "method": "workspace/didChangeWorkspaceFolders",
+        "params": {"event": {"added": [{"uri": "file:///w", "name": "w"}], "removed": []}}});
+    let mut a = m.connect("echo").unwrap();
+    a.send(open.to_string()).await;
+    next(&mut a).await.unwrap();
+    m.shutdown_all();
+    let mut b = m.connect("echo").unwrap();
+    b.send(add.to_string()).await;
+    let first: serde_json::Value = serde_json::from_str(&next(&mut b).await.unwrap()).unwrap();
+    assert_eq!(first, add);
+    drop(a);
+}
+
 /// A request is routed by its method, even when its text names a
 /// document notification (#356).
 #[tokio::test]
