@@ -34,6 +34,7 @@ import {
   Text,
   Transaction,
   type Extension,
+  type SelectionRange,
 } from '@codemirror/state';
 import {
   crosshairCursor,
@@ -166,22 +167,58 @@ function replacement(before: string, after: string) {
 }
 
 /**
- * Where a position inside the replaced range goes: the same column of the
- * nearest line with the same text. Undefined when no line has it.
+ * Carries selections from `before` to `after`, line by line: the lines both
+ * start and end with are the same ones, and a line in between is the nearest
+ * one there with the same text. A comparison by characters won't do: a line
+ * added above one that starts alike reads as text put into that line.
+ * `nearby` says where a position goes when its line is gone.
  */
-function samePlace(before: string, after: string, cursor: number): number | undefined {
-  const start = before.lastIndexOf('\n', cursor - 1) + 1;
-  const end = before.indexOf('\n', cursor);
-  const line = before.slice(start, end < 0 ? before.length : end);
-  if (!line.trim()) return undefined;
-  let best: number | undefined;
-  for (let at = after.indexOf(line); at >= 0; at = after.indexOf(line, at + 1)) {
-    const whole =
-      (at === 0 || after[at - 1] === '\n') &&
-      (at + line.length === after.length || after[at + line.length] === '\n');
-    if (whole && (best === undefined || Math.abs(at - start) < Math.abs(best - start))) best = at;
-  }
-  return best === undefined ? undefined : best + (cursor - start);
+function carry(before: Text, after: Text, nearby: (at: number) => number) {
+  const old = before.toJSON();
+  const now = after.toJSON();
+  const shorter = Math.min(old.length, now.length);
+  let head = 0;
+  while (head < shorter && old[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < shorter - head && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+
+  /** The number of the line in `after` that line `n` of `before` became. */
+  const lineFor = (n: number): number | undefined => {
+    if (n <= head) return n;
+    if (n > old.length - tail) return n + now.length - old.length;
+    let best: number | undefined;
+    for (let m = head + 1; m <= now.length - tail; m++) {
+      if (now[m - 1] !== old[n - 1]) continue;
+      if (best === undefined || Math.abs(m - n) < Math.abs(best - n)) best = m;
+    }
+    return best;
+  };
+  /** A position's place on its own line, while `after` has that line. */
+  const own = (at: number): number | undefined => {
+    const line = before.lineAt(at);
+    const next = lineFor(line.number);
+    return next === undefined ? undefined : after.line(next).from + at - line.from;
+  };
+  /**
+   * A selection stays only while it holds the very text that was selected, or
+   * the next key would replace text nobody chose. Otherwise its cursor stays.
+   */
+  return (range: SelectionRange): SelectionRange => {
+    const length = range.to - range.from;
+    if (length) {
+      const text = before.sliceString(range.from, range.to);
+      const start = own(range.from);
+      const end = own(range.to);
+      for (const from of [start, end === undefined ? undefined : end - length]) {
+        if (from === undefined || after.sliceString(from, from + length) !== text) continue;
+        const to = from + length;
+        return range.anchor < range.head
+          ? EditorSelection.range(from, to)
+          : EditorSelection.range(to, from);
+      }
+    }
+    return EditorSelection.cursor(own(range.head) ?? nearby(range.head));
+  };
 }
 
 /** Find next or previous, on the shortcuts table's keys. */
@@ -331,19 +368,12 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
           to: change.to,
           insert: Text.of(change.insert.split('\n')),
         });
-        // Each end of the selection goes with its own line, the start of the
-        // change when that line is gone.
-        const place = (at: number) =>
-          (at > change.from && at < change.to ? samePlace(before, after, at) : undefined) ??
-          changes.mapPos(at, -1);
+        const carried = carry(view.state.doc, Text.of(format.lines), at => changes.mapPos(at, -1));
         view.dispatch({
           changes,
           // The line at the top stays at the top, though lines came in above it.
           effects: view.scrollSnapshot().map(changes),
-          selection: EditorSelection.create(
-            ranges.map(r => EditorSelection.range(place(r.anchor), place(r.head))),
-            mainIndex,
-          ),
+          selection: EditorSelection.create(ranges.map(carried), mainIndex),
           annotations: Transaction.addToHistory.of(false),
         });
         view.dispatch({
