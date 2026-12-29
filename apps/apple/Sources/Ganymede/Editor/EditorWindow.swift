@@ -78,11 +78,9 @@ struct EditorWindow: View {
             }
             if document.loaded {
                 #if os(iOS)
-                CodeTextView(
-                    document: document, generation: document.generation,
-                    hidesFromAccessibility: hidesFromAccessibility)
+                FileEditorView(document: document, hidesFromAccessibility: hidesFromAccessibility)
                 #else
-                CodeTextView(document: document, generation: document.generation)
+                FileEditorView(document: document)
                 #endif
             } else if let problem = document.problem {
                 VStack(spacing: 12) {

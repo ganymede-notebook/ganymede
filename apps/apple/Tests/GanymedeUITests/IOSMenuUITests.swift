@@ -108,7 +108,7 @@ final class IOSMenuUITests: GanymedeUITestCase {
         if !row.isHittable { sidebar.swipeDown() }
         row.tap()
 
-        let editor = app.textViews["editor-text-view"].firstMatch
+        let editor = editorText
         waitFor(editor, timeout: 15)
         editor.tap()
         // Typing first shows the editor is the first responder.
@@ -116,7 +116,7 @@ final class IOSMenuUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { (editor.value as? String ?? "").contains("delta") })
 
         // The find bar's field: a search field, or a text field that says
-        // Find or Search, whichever UIFindInteraction draws. Not the
+        // Find or Search, as the editor's find panel draws it. Not the
         // sidebar's Find tab field (`find-field`), which the page's own
         // find command shows.
         let textFieldFind = app.textFields.matching(NSPredicate(

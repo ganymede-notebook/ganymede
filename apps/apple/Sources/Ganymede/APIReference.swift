@@ -91,7 +91,7 @@ enum APIReferenceResources {
     /// Resolves `url` to a regular file strictly inside `root`, refusing wrong
     /// schemes/hosts/ports, traversal segments, backslashes, control bytes,
     /// directories, missing files, and symlinks pointing outside `root`.
-    static func file(for url: URL, in root: URL) -> URL? {
+    static func file(for url: URL, in root: URL, scheme: String = APIReferenceResources.scheme) -> URL? {
         guard url.scheme?.lowercased() == scheme,
               url.host?.lowercased() == host,
               url.port == nil
@@ -283,12 +283,14 @@ enum APIReferencePasteboard {
 }
 
 /// Serves bundled `web/` assets synchronously to the offline API reference
-/// `WKWebView` (#423).
+/// `WKWebView` (#423), and under its own scheme to the text editor's (#1502).
 final class APIReferenceSchemeHandler: NSObject, WKURLSchemeHandler {
     let root: URL
+    let scheme: String
 
-    init(root: URL) {
+    init(root: URL, scheme: String = APIReferenceResources.scheme) {
         self.root = root
+        self.scheme = scheme
     }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -314,7 +316,7 @@ final class APIReferenceSchemeHandler: NSObject, WKURLSchemeHandler {
             task.didFinish()
             return
         }
-        guard let file = APIReferenceResources.file(for: url, in: root),
+        guard let file = APIReferenceResources.file(for: url, in: root, scheme: scheme),
               let data = try? Data(contentsOf: file)
         else {
             task.didFailWithError(URLError(.fileDoesNotExist))

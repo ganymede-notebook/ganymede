@@ -234,7 +234,7 @@ final class IPadOpenFiles {
         }
         for request in Array(documents.keys) {
             if let path = request.thisDevicePath, FolderEntry.path(path, isAt: mountName) {
-                documents.removeValue(forKey: request)
+                documents.removeValue(forKey: request)?.close()
             }
         }
     }
@@ -260,7 +260,7 @@ final class IPadOpenFiles {
     /// Closes the file's screen and forgets its document.
     func close(_ request: EditorRequest) {
         stack = FileStack.closing(request, in: stack)
-        documents[request] = nil
+        documents.removeValue(forKey: request)?.close()
     }
 
     /// Saves the kept documents with edits that no screen shows, whose

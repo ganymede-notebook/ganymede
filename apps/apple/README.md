@@ -28,10 +28,15 @@ it. The iPad and iPhone app is built from the same sources as the Mac's
 - Opened from the Finder, the app takes `PATH` from your login shell, so
   kernelspecs that run `node`, `deno` or `python3` start.
 - The window's sidebar, toolbar, custom tab strip, status bar, menus,
-  terminals, text editor and inspector are SwiftUI and AppKit (UIKit on
-  iPadOS); the page shows just the notebook.
+  terminals and inspector are SwiftUI and AppKit (UIKit on iPadOS); the page
+  shows just the notebook. Text files are edited in a second bundled page,
+  `file.html`, in a web view with no server.
   [docs/architecture.md](../web/docs/architecture.md) has the split between the
   shell and the page.
+
+  > **Unreleased.** The `file.html` editor is available only from a build of
+  > `main` (HEAD); the latest release edits files in the system text view.
+
 - On the Mac, settings shared with `ganymede serve` (MCP, Tailnet allow
   list, and host read defaults) are stored in `ganymede.toml` through
   ganymede-ffi's C API rather than `UserDefaults`. Settings › General can

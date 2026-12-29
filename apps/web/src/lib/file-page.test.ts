@@ -113,6 +113,16 @@ describe('the file page', () => {
     expect(page.text()!.text).toBe('theirs');
   });
 
+  it('keeps the old text’s number when the editor fails to show a new one', () => {
+    open('one\n', 4);
+    type('mine');
+    vi.spyOn(page.editor()!, 'setText').mockImplementation(() => {
+      throw new RangeError('outside of document');
+    });
+    expect(() => open('theirs\n', 5)).toThrow(RangeError);
+    expect(page.text()).toEqual({ generation: 4, revision: 1, text: 'one\nmine' });
+  });
+
   it('takes a name and read-only', () => {
     open();
     page.setName('europa.py');

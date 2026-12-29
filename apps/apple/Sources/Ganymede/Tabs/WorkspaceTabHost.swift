@@ -236,7 +236,7 @@ struct WorkspaceTabHost: View {
             case .page(let tab):
                 window.makeFirstResponder(tab.page.webView)
             case .editor(let tab):
-                window.makeFirstResponder(tab.document.textView)
+                tab.document.filePage().focus()
             case .reference:
                 if let web = window.contentView.map({
                     Self.referenceWebView(in: $0)
@@ -256,8 +256,8 @@ struct WorkspaceTabHost: View {
             guard let web = tab.page.webView else { return false }
             return view === web || view.isDescendant(of: web)
         case .editor(let tab):
-            guard let textView = tab.document.textView else { return false }
-            return view === textView || view.isDescendant(of: textView)
+            guard let web = (tab.document.page as? FileEditorPage)?.webView else { return false }
+            return view === web || view.isDescendant(of: web)
         case .reference:
             return Self.enclosingReferenceWebView(of: view) != nil
         case .terminal:
