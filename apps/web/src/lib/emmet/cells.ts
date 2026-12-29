@@ -29,12 +29,15 @@ export function attachCellEmmet(notebook: Notebook, canEdit: () => boolean): IDi
     const listed = editor.host.classList.contains('jp-mod-completer-active');
     const { state } = view;
     let run: (() => unknown) | undefined;
-    if (tab && e.shiftKey) {
-      if (hasPrevSnippetField(state)) run = () => prevSnippetField(view);
-    } else if (tab && hasNextSnippetField(state)) {
-      run = () => nextSnippetField(view);
-    } else if (!tab && !listed && (hasNextSnippetField(state) || hasPrevSnippetField(state))) {
-      run = () => clearSnippet(view);
+    // With the completion list open, the keys are its.
+    if (!listed) {
+      if (tab && e.shiftKey) {
+        if (hasPrevSnippetField(state)) run = () => prevSnippetField(view);
+      } else if (tab && hasNextSnippetField(state)) {
+        run = () => nextSnippetField(view);
+      } else if (!tab && (hasNextSnippetField(state) || hasPrevSnippetField(state))) {
+        run = () => clearSnippet(view);
+      }
     }
     if (run) run();
     else if (!tab || e.shiftKey || listed || !canEdit()) return;

@@ -189,6 +189,51 @@ describe('Tab in a cell', () => {
     expect(cursor()).toBe(source().indexOf('</li>', source().indexOf('</li>') + 1));
   });
 
+  it.each([
+    ['Tab', false],
+    ['Shift+Tab', true],
+  ])('leaves %s to an open completion list, fields or not', async (_, shift) => {
+    const later = vi.fn();
+    document.addEventListener('keydown', later, true);
+    await type(`${HTML}ul>li*3|`);
+    press();
+    press();
+    notebook.activeCell!.editor!.host.classList.add('jp-mod-completer-active');
+    later.mockClear();
+    press('Tab', shift);
+    // Passed on to the list's own handling, not taken for a field.
+    expect(later).toHaveBeenCalled();
+    document.removeEventListener('keydown', later, true);
+  });
+
+  it('leaves a Tab that is composing text alone', async () => {
+    await type(`${HTML}ul|`);
+    view().contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Tab',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(source()).not.toContain('<ul>');
+  });
+
+  it('leaves a Tab from outside the editor’s text alone', async () => {
+    await type(`${HTML}ul|`);
+    holder.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+    );
+    expect(source()).toBe(`${HTML}ul`);
+  });
+
+  it('has the library fetched once a cell has somewhere to expand', async () => {
+    const load = vi.fn(() => import('./expand'));
+    resetEmmetForTests(load);
+    await type(`${HTML}ul|`);
+    expect(load).toHaveBeenCalledOnce();
+  });
+
   it('leaves Tab with a modifier alone', async () => {
     await type(`${HTML}ul|`);
     view().contentDOM.dispatchEvent(

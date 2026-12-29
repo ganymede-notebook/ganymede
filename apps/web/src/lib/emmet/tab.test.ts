@@ -13,6 +13,7 @@ import { resetEmmetTabForTests, setEmmetTabEnabled } from './settings';
 import {
   expandAbbreviationIn,
   loadEmmet,
+  LOAD_WAIT_MS,
   NOTHING,
   resetEmmetForTests,
   wrapWithAbbreviationIn,
@@ -222,6 +223,30 @@ describe('the library', () => {
     expect(view.state.doc.toString()).toBe('ulx');
   });
 
+  it('does what Tab did when the library takes too long', async () => {
+    resetEmmetForTests(() => new Promise(() => {}));
+    const view = await open('a.html', 'ul|');
+    vi.useFakeTimers();
+    press(view);
+    await vi.advanceTimersByTimeAsync(LOAD_WAIT_MS - 1);
+    expect(view.state.doc.toString()).toBe('ul');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(view.state.doc.toString()).toBe('  ul');
+  });
+
+  it('drops the Tab when the cursor moved meanwhile', async () => {
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('./expand')));
+    const view = await open('a.html', 'ul|');
+    press(view);
+    view.dispatch({ selection: { anchor: 0 } });
+    arrive();
+    await loadEmmet();
+    await new Promise(r => setTimeout(r, 0));
+    expect(view.state.doc.toString()).toBe('ul');
+  });
+
   it('indents when it can’t be loaded, and asks again the next time', async () => {
     const load = vi
       .fn<() => Promise<typeof import('./expand')>>()
@@ -268,6 +293,48 @@ describe('the commands', () => {
     expect(view.state.doc.toString()).toBe('  <div class="a"><p>x</p></div>\n');
     undo(view);
     expect(view.state.doc.toString()).toBe('  <p>x</p>\n');
+  });
+
+  it.each([
+    ['left to right', 0, 4],
+    ['right to left', 4, 0],
+  ])('refuses to expand over text selected %s', async (_, anchor, head) => {
+    const view = await open('a.html', 'ultext|');
+    view.dispatch({ changes: { from: 0, to: 6, insert: 'ultext' } });
+    view.dispatch({ selection: { anchor: anchor ? anchor + 2 : 2, head: head ? head + 2 : 2 } });
+    const notify = vi.fn();
+    expect(await expandAbbreviationIn(view, notify)).toBe(false);
+    expect(view.state.doc.toString()).toBe('ultext');
+    expect(notify).toHaveBeenCalledWith(NOTHING);
+  });
+
+  it('expands nothing once the text has changed while loading', async () => {
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('./expand')));
+    const view = await open('a.html', 'ul|\n');
+    const done = expandAbbreviationIn(view, vi.fn());
+    view.dispatch({ changes: { from: view.state.doc.length, insert: 'x' } });
+    arrive();
+    expect(await done).toBe(false);
+    expect(view.state.doc.toString()).toBe('ul\nx');
+  });
+
+  it('says when the library can’t be loaded', async () => {
+    resetEmmetForTests(() => Promise.reject(new Error('gone')));
+    const view = await open('a.html', 'ul|');
+    const notify = vi.fn();
+    expect(await expandAbbreviationIn(view, notify)).toBe(false);
+    expect(await wrapWithAbbreviationIn(view, notify, 'div')).toBe(false);
+    expect(notify.mock.calls).toEqual([['Couldn’t load Emmet.'], ['Couldn’t load Emmet.']]);
+    expect(view.state.doc.toString()).toBe('ul');
+  });
+
+  it('says when Emmet can’t wrap with what was typed', async () => {
+    const view = await open('a.html', '<p>x|</p>');
+    const notify = vi.fn();
+    expect(await wrapWithAbbreviationIn(view, notify, 'li)')).toBe(false);
+    expect(notify).toHaveBeenCalledWith('Emmet can’t wrap with “li)”.');
   });
 
   it('edits nothing that is read-only', async () => {

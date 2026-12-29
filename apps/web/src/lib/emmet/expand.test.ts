@@ -75,9 +75,7 @@ describe('expandAt', () => {
     '2.5|',
     'and/or|',
     'well-known|',
-    'ul|' /* a tag, in `<` below */,
   ])('leaves prose %j', async text => {
-    if (text === 'ul|') return expect(await expand('HTML', '<ul|')).toBeNull();
     expect(await expand('HTML', text)).toBeNull();
   });
 
@@ -155,6 +153,71 @@ describe('expandAt', () => {
   });
 });
 
+describe('what would be wrong in its host (review of #1526)', () => {
+  it.each(["'", '"'])('writes into a %%html cell after a lone %s', async q => {
+    expect(await expand('Python', `%%html\n<p>Don${q}t</p> <p style="ffa|">`)).toBe(
+      `%%html\n<p>Don${q}t</p> <p style="font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif;|">`,
+    );
+    expect(await expand('Python', `%%html\n<p>Don${q}t</p> p.a|`)).toBe(
+      `%%html\n<p>Don${q}t</p> <p class="a">|</p>`,
+    );
+  });
+
+  it.each(["'", '"'])('writes into a %%css cell after a lone %s', async q => {
+    const out = await expand('Python', `%%css\n/* Don${q}t */ .b { cnt| }`);
+    expect(out).toContain("content: ''|;");
+  });
+
+  it.each([
+    ['CSS', '.a{m10|}', '.a{margin: 10px;|}'],
+    ['CSS', '.a{color:red;m10|}', '.a{color:red;margin: 10px;|}'],
+    ['HTML', '<style>.a{m10|}</style>', '<style>.a{margin: 10px;|}</style>'],
+    ['HTML', '<style>.a{color:red;m10|}</style>', '<style>.a{color:red;margin: 10px;|}</style>'],
+  ])('leaves a rule’s own brace in %s: %j', async (language, text, out) => {
+    expect(await expand(language, text)).toBe(out);
+  });
+
+  it.each(['c|', '!|', '!!!|'])('writes no `<!` into JSX for %j', async abbreviation => {
+    expect(await expand('TSX', `const a = <div>${abbreviation}</div>;`)).toBeNull();
+  });
+
+  it('still writes a comment and a doctype into HTML', async () => {
+    expect(await expand('HTML', 'c|')).toContain('<!--');
+    expect(await expand('HTML', '!|')).toContain('<!DOCTYPE');
+  });
+
+  it.each([`HTML(r'<p style="ffa|">')`, `HTML(r"<p style='ffa|'>")`])(
+    'refuses where no quote is free: %s',
+    async text => {
+      expect(await expand('Python', text)).toBeNull();
+    },
+  );
+
+  it.each([
+    [`HTML(r'<p style="m10|">')`, `<p style="margin: 10px;|">`],
+    [`HTML(r'''<p style="ffa|">''')`, `style="font-family: Arial, 'Helvetica Neue'`],
+    [`HTML(r"""<p style="ffa|">""")`, `style="font-family: Arial, 'Helvetica Neue'`],
+    [`HTML(r'''<p style='ffa|'>''')`, `style='font-family: Arial, "Helvetica Neue"`],
+    [`HTML(r"""<p style='ffa|'>""")`, `style='font-family: Arial, "Helvetica Neue"`],
+  ])('writes where a quote is free: %s', async (text, out) => {
+    expect(await expand('Python', text)).toContain(out);
+  });
+
+  it.each(['<div style=m10|>', '<div style=m10|></div>'])(
+    'leaves an unquoted style attribute: %s',
+    async text => {
+      expect(await expand('HTML', text)).toBeNull();
+    },
+  );
+});
+
+describe('limits', () => {
+  it('repeats no more than a thousand times', async () => {
+    const out = await expand('HTML', 'i*5000|');
+    expect(out!.match(/<i>/g)).toHaveLength(1000);
+  });
+});
+
 describe('encode', () => {
   const python = {
     kind: 'python',
@@ -196,8 +259,9 @@ describe('what is meant as an abbreviation', () => {
     'not markup: %s',
     text => expect(meantAsMarkup(text)).toBe(false),
   );
-  it.each(['m10', 'df', 'p10-20', 'c#f00', 'fz14', 'pos:r', '@m'])('style: %s', text =>
-    expect(meantAsStyle(text)).toBe(true),
+  it.each(['m10', 'df', 'p10-20', 'c#f00', 'fz14', 'pos:r', '@m', 'box-shadow', 'margin-top'])(
+    'style: %s',
+    text => expect(meantAsStyle(text)).toBe(true),
   );
   it.each(['hello', 'red', 'display:flex', 'a:hover', 'the', '.b', 'x.y', 'z-index:1'])(
     'not style: %s',
@@ -236,6 +300,10 @@ describe('wrapWith', () => {
     expect(await wrap('TSX', 'const a = |<p>x</p>|;', 'div.a')).toBe(
       'const a = <div className="a"><p>x</p></div>;',
     );
+  });
+
+  it('is nothing for an abbreviation that drops the lines', async () => {
+    expect(await wrap('HTML', '|x|', 'lorem')).toBeNull();
   });
 
   it('is nothing for what Emmet can’t read', async () => {

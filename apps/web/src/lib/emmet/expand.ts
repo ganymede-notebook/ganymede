@@ -175,10 +175,19 @@ function generate(
   } catch {
     return null;
   }
+  // JSX has no comment or doctype written so.
+  if (ctx.syntax === 'jsx' && out.includes('<!')) return null;
   if (!lines) out = out.replace(/\n\t*/g, css ? ' ' : '');
   // A `style` attribute's own quote would end it.
   const own = ctx.attributeQuote;
-  if (css && own) out = out.replaceAll(own, own === '"' ? "'" : '"');
+  if (css && own) {
+    out = out.replaceAll(own, own === '"' ? "'" : '"');
+    // A raw one-line string whose quote is the other one leaves neither: it
+    // has no escape, and `encode` would write the attribute's own again.
+    const { host } = ctx;
+    const taken = host?.kind === 'python' && host.raw && host.quote.length === 1;
+    if (taken && host.quote !== own && /["']/.test(out)) return null;
+  }
   return out || null;
 }
 
@@ -197,7 +206,10 @@ function template(out: string, host: HostString | undefined): string {
   return codeMirrorSnippet(lsp);
 }
 
-/** The closing brackets after the cursor that an open one before it wants. */
+/**
+ * The closing brackets after the cursor that an open one before it wants. In
+ * CSS only one the abbreviation itself opened: a rule's `}` is not its.
+ */
 function closers(before: string, after: string): string {
   const open: string[] = [];
   const pairs: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
@@ -220,7 +232,8 @@ export function expandAt(state: EditorState, pos: number, ctx: EmmetContext): Ex
   const line = state.doc.lineAt(pos);
   const before = decode(state.sliceDoc(ctx.from, pos), ctx.host);
   const after = decode(state.sliceDoc(pos, line.to), ctx.host);
-  const close = closers(before.text, after.text);
+  const own = css ? /[^\s{};]*$/.exec(before.text)![0] : before.text;
+  const close = closers(own, after.text);
   const found = extract(before.text + close, before.text.length + close.length, {
     type: css ? 'stylesheet' : 'markup',
     lookAhead: false,

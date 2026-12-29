@@ -409,7 +409,8 @@ and `df` writes `display: flex;`. The cursor lands in the first place to
 type, Tab goes to the next, Shift+Tab goes back and Esc leaves those places.
 One undo gives the abbreviation back. It needs no language server and no
 kernel, in code cells and in [text files](#language-servers-in-text-files)
-opened in the browser.
+opened in the browser. In the expanded source view Tab moves the focus, and
+Emmet is not there.
 
 Tab expands:
 
@@ -424,25 +425,35 @@ In HTML and JSX, the text before the cursor must be a tag's name, an Emmet
 snippet's, or have Emmet's operators: `.card`, `#main`, `ul>li` and
 `item*3` expand, while `hello`, `e.g`, `example.com` and a word ending a
 sentence don't. A word that is also a tag, such as `a` or `main`, does.
-In CSS it must be one of Emmet's abbreviations for a property. Everywhere
-else Tab does what it did before: in code, comments, strings, inside a tag
-or `<script>`, in a CSS selector or value, and after `<`. With a completion
-list open, Tab expands nothing.
+In CSS it must be one of Emmet's abbreviations for a property. Directly in
+`@media`, `@supports`, `@container`, `@layer`, `@scope` or
+`@starting-style` rules are written, so declarations expand only in a rule
+there. Everywhere else Tab does what it did before: in code, comments,
+strings, inside a tag or `<script>`, in an unquoted `style` attribute, in a
+CSS selector or value, in XML and SVG files, and after `<`. With a completion
+list open, Tab expands nothing, and Tab and Shift+Tab leave the places of an
+expansion to the list.
 
 Where JSX could be written in code, as after `return (`, Tab leaves the text
 alone, since `div.card` there may be an expression. Use **Expand
-Abbreviation** for it.
+Abbreviation** for it. With text selected it does nothing but say so. In
+JSX an abbreviation that would write `<!` (a comment or a doctype) is left
+as it is.
 
 The [Command Palette](shortcuts.md#command-palette) has **Expand
 Abbreviation**, and **Wrap with Abbreviation…**, which puts the selection,
 or else the cursor's line, inside what you type (`ul>li*` makes an item of
-each line). Neither has a key until you give it one. **Expand Emmet
+each line). Wrap takes HTML and JSX whose two ends are in the same element
+and the same string, so it doesn't split an element or take code with it.
+Neither has a key until you give it one. **Expand Emmet
 Abbreviations with Tab**, on unless you turn it off, is there too.
 
 Inside a string the result is written for that string: the other quote for
 attributes, braces doubled in an f-string, `${` and backticks escaped in a
 template, one line in a string that can't hold two. An abbreviation with a
-backslash escape other than a quote's or `$`'s is left as it is.
+backslash escape other than a quote's or `$`'s is left as it is, and so is a
+`style` attribute that needs quotes in a one-line raw Python string whose
+own quote is the only one left.
 
 ## Live Markdown preview
 

@@ -124,6 +124,98 @@ describe('emmetContext', () => {
   });
 });
 
+describe('emmetContext, review of #1526', () => {
+  it.each([
+    ['TypeScript', 'const a = css`.a { m10| width: ${w}px; }`;'],
+    ['Python', 'css(f".a {{ m10| width: {w}px; }}")'],
+  ])('takes a hole’s brace for no rule’s in %s: %j', async (language, text) => {
+    expect(await at(language, text)).toBe('css declaration');
+  });
+
+  it.each([
+    '@media screen',
+    '@supports (a: b)',
+    '@layer base',
+    '@layer a.b',
+    '@layer',
+    '@container (width > 1px)',
+    '@container card (min-width: 1px)',
+    '@scope (.a) to (.b)',
+    '@scope',
+    '@starting-style',
+    '@-moz-document url(x)',
+  ])('writes rules directly in %s, declarations in a rule there', async head => {
+    expect(await at('CSS', `${head} {\n  p|\n}`)).toBe('css selector');
+    expect(await at('CSS', `${head} { p| }`)).toBe('css selector');
+    expect(await at('CSS', `.z {}\n/* c */ ${head} { p| }`)).toBe('css selector');
+    expect(await at('CSS', `${head} { .b { m10| } }`)).toBe('css declaration');
+    expect(await at('CSS', `.b { ${head} { m10| } }`)).toBe('css declaration');
+    expect(await at('Python', `css(f"""${head} {{ p| }}""")`)).toBe('css selector');
+  });
+
+  it.each(['@font-face', '@page', '@page :first'])('writes declarations in %s', async head => {
+    expect(await at('CSS', `${head} { m10| }`)).toBe('css declaration');
+    expect(await at('CSS', `@media print { ${head} { m10| } }`)).toBe('css declaration');
+  });
+
+  it.each([
+    ['TSX', 'const a = <Foo ul| />;'],
+    ['TSX', 'const a = <img alt="ul|" />;'],
+    ['TSX', 'const a = <img alt=ul| />;'],
+    ['TSX', 'const a = <div>x</div|>;'],
+    ['HTML', '<div style=m10|>'],
+  ])('is nothing in %s: %j', async (language, text) => {
+    expect(await at(language, text)).toBeNull();
+  });
+
+  it.each(['a.xml', 'a.svg'])('is nothing in %s, whose nodes have HTML’s names', async name => {
+    const { editorLanguages } = await import('../editor-setup');
+    const found = editorLanguages.findByFileName(name)!;
+    const language = found.name;
+    expect(await at(language, '<a>ul|</a>')).toBeNull();
+    const state = await stateAt(language, '<a>|<b></b>|</a>');
+    const { from, to } = state.selection.main;
+    expect(wrapContext(state, from, to)).toBeNull();
+  });
+});
+
+describe('wrapContext across what it can’t wrap', () => {
+  const wrap = async (language: string, text: string) => {
+    const state = await stateAt(language, text);
+    const { from, to } = state.selection.main;
+    return wrapContext(state, from, to)?.syntax ?? null;
+  };
+
+  it.each([
+    ['HTML', '<div>|<p>a</p></div><p>b</p>|'],
+    ['HTML', '|<p>a</p><div><p>b</p>|</div>'],
+    ['HTML', '<p>a|</p><p>|b</p>'],
+    ['HTML', '<div><p>a|</p></div>|'],
+    ['TSX', 'const a = |<p>x</p>;\nconst b = <p>y</p>|;'],
+    ['TSX', 'const a = [|<p/>, <p/>|];'],
+    ['TSX', 'const a = <ul>{f(() => |<li/>)}{g(() => <li/>|)}</ul>;'],
+    ['TSX', 'const a = <div><p>x|</p></div>;\nconst b = <div>|y</div>;'],
+    ['TypeScript', 'const a = html`|<p>a</p>`;\nconst b = html`<p>b</p>|`;'],
+    ['Python', 'HTML("|a")\nHTML("b|")'],
+    ['Python', 'HTML("|<p>a</p>" "<p>b</p>|")'],
+  ])('is nothing in %s %j', async (language, text) => {
+    expect(await wrap(language, text)).toBeNull();
+  });
+
+  it.each([
+    ['HTML', '<div>|<p>a</p><p>b</p>|</div>', 'html'],
+    ['HTML', '|<p>a</p>\n<p>b</p>|', 'html'],
+    ['HTML', '<div>t|ex|t</div>', 'html'],
+    ['TSX', 'const a = <div>|<p/>{x}<p/>|</div>;', 'jsx'],
+    ['TSX', 'const a = <div>t|ex|t</div>;', 'jsx'],
+    ['TSX', 'const a = <ul>{f(() => |<li/>|)}</ul>;', 'jsx'],
+    ['TypeScript', 'html`|<p>${a}</p><p>b</p>|`', 'html'],
+    ['Python', '%%html\n<p>Don\'t</p>\n|<p>"a</p>|', 'html'],
+  ] as const)('wraps siblings in %s %j', async (language, text, syntax) => {
+    expect(await wrap(language, text)).toBe(syntax);
+  });
+});
+
 describe('wrapContext', () => {
   const wrap = async (language: string, text: string) => {
     const state = await stateAt(language, text);

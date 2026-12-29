@@ -4,7 +4,8 @@
  * languages resolved. Small and always loaded: it decides whether Tab may ask
  * Emmet (`tab.ts`); the library is in `expand.ts`, loaded on first need.
  */
-import { ensureSyntaxTree, language, syntaxTree } from '@codemirror/language';
+import { htmlLanguage } from '@codemirror/lang-html';
+import { ensureSyntaxTree, language, languageDataProp, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { PYTHON_OPENING } from '../host-strings';
@@ -51,12 +52,28 @@ function chain(node: SyntaxNode | null): SyntaxNode[] {
   return out;
 }
 
-/** The host string around `pos`, outside any of its holes. */
+/** Whether `node` is the top of an HTML tree: XML's nodes have the same names. */
+const htmlTop = (node: SyntaxNode) =>
+  node.name === 'Document' && node.type.prop(languageDataProp) === htmlLanguage.data;
+
+/**
+ * The host string around `pos`, outside any of its holes: the one the text at
+ * `pos` is embedded in. A quote in a `%%html` cell's body opens a Python
+ * string too, to Python, but the embedded text doesn't lie within it.
+ */
 export function hostString(state: EditorState, tree: Tree, pos: number): HostString | undefined {
+  // The outermost tree mounted in the host's.
+  const embedded = chain(inner(tree, pos, -1))
+    .filter(n => n.type.isTop)
+    .at(-2);
+  if (!embedded) return;
   for (let node: SyntaxNode | null = tree.resolve(pos, -1); node; node = node.parent) {
     const { name } = node;
     if (name === 'Interpolation' || name === 'FormatReplacement' || name === 'JSXElement') return;
     if (name !== 'TemplateString' && name !== 'String' && name !== 'FormatString') continue;
+    // `"a" "b"` is one string.
+    const whole = node.parent?.name === 'ContinuedString' ? node.parent : node;
+    if (embedded.from < whole.from || embedded.to > whole.to) return;
     const holes: { from: number; to: number }[] = [];
     for (let child = node.firstChild; child; child = child.nextSibling) {
       if (child.name === 'Interpolation' || child.name === 'FormatReplacement') {
@@ -103,6 +120,30 @@ function codeBefore(state: EditorState, tree: Tree, pos: number, floor: number):
   return at;
 }
 
+/**
+ * The CSS from `from` to `to` as it reads: holes and comments blanked, an
+ * f-string's doubled braces single. A hole's braces open no rule.
+ */
+function cssText(
+  state: EditorState,
+  from: number,
+  to: number,
+  host: HostString | undefined,
+): string {
+  let text = state.sliceDoc(from, to);
+  for (const hole of host?.holes ?? []) {
+    const a = Math.max(hole.from, from) - from;
+    const b = Math.min(hole.to, to) - from;
+    if (a < b) text = text.slice(0, a) + ' '.repeat(b - a) + text.slice(b);
+  }
+  if (host?.kind === 'python' && host.format) text = text.replace(/([{}])\1/g, '$1');
+  return text.replace(/\/\*[^]*?\*\//g, ' ');
+}
+
+/** The at-rules whose blocks hold rules; `@font-face`'s and `@page`'s hold declarations. */
+const GROUPING =
+  /^\s*@(media|supports|container|layer|scope|starting-style|-moz-document)(?![\w-])/;
+
 /** Where `pos` is in a style sheet or a `style` attribute. */
 function cssPlace(
   state: EditorState,
@@ -129,16 +170,21 @@ function cssPlace(
     if (!'{};'.includes(previous)) return 'selector';
   }
   // A selector with its `{` after the cursor.
-  if (/^[^;}]*\{/.test(state.sliceDoc(pos, line.to))) return 'selector';
+  if (/^[^;}]*\{/.test(cssText(state, pos, line.to, host))) return 'selector';
   if (attribute) return 'declaration';
   const blocks = nodes.filter(n => n.name === 'Block');
   if (!blocks.length) return 'selector';
-  // Directly in `@media` and the like, rules are written, not declarations.
-  const holder = blocks[0]!.parent?.name ?? '';
-  const grouping = /^(Media|Supports)Statement$/.test(holder);
-  // The typed word is itself a `RuleSet` to the parser: only one around the block counts.
-  const inRule = nodes.slice(nodes.indexOf(blocks[0]!)).some(n => n.name === 'RuleSet');
-  return grouping && !inRule ? 'selector' : 'declaration';
+  // Directly in `@media` and the like rules are written, not declarations,
+  // unless a rule is around it. By the text before each `{`: the parser
+  // doesn't know every at-rule, and reads `@layer a.b` as a selector.
+  const grouping = (block: SyntaxNode) =>
+    GROUPING.test(
+      cssText(state, floor, block.from + 1, host)
+        .slice(0, -1)
+        .split(/[{};]/)
+        .at(-1)!,
+    );
+  return blocks.every(grouping) ? 'selector' : 'declaration';
 }
 
 /** What is written just before `pos`; null when it isn't HTML, CSS or JSX. */
@@ -158,6 +204,8 @@ export function emmetContext(state: EditorState, pos: number): EmmetContext | nu
   const region = nodes.find(n => n.name === 'StyleSheet' || n.name === 'Styles');
   if (region) {
     const quote = region.name === 'Styles' ? state.sliceDoc(region.from - 1, region.from) : '';
+    // Unquoted, what is written would end the attribute at its first space.
+    if (region.name === 'Styles' && quote !== '"' && quote !== "'") return null;
     return {
       syntax: 'css',
       place: cssPlace(state, tree, pos, nodes, region, host),
@@ -166,7 +214,7 @@ export function emmetContext(state: EditorState, pos: number): EmmetContext | nu
       ...(quote === '"' || quote === "'" ? { attributeQuote: quote } : {}),
     };
   }
-  if (node.name === 'Text' && nodes.some(n => n.name === 'Document')) {
+  if (node.name === 'Text' && nodes.some(htmlTop)) {
     return { syntax: 'html', place: 'markup', from, host };
   }
   // JSX: text between tags, and the `}` that ends an abbreviation's `{…}`.
@@ -188,7 +236,11 @@ export function emmetContext(state: EditorState, pos: number): EmmetContext | nu
   if (
     !escape &&
     readsJsx(state) &&
-    !nodes.some(n => /^(String|TemplateString|LineComment|BlockComment|JSXOpenTag)$/.test(n.name))
+    !nodes.some(n =>
+      /^(String|TemplateString|LineComment|BlockComment|JSX(OpenTag|CloseTag|SelfClosingTag|Attribute|AttributeValue))$/.test(
+        n.name,
+      ),
+    )
   ) {
     return { syntax: 'jsx', place: 'expression', from: line.from };
   }
@@ -227,19 +279,56 @@ export function wrapContext(state: EditorState, from: number, to: number): Emmet
       ) {
         return null;
       }
-      if (node.name === 'JSXElement') return { syntax: 'jsx' as const, pos };
+      if (node.name === 'JSXElement') return { syntax: 'jsx' as const, pos, nodes };
       // lang-html's top; a `<script>`'s code is a Script inside it.
       if (node.name === 'Script' && nodes.some(n => n.name === 'Element')) return null;
-      if (node.name === 'Document') return { syntax: 'html' as const, pos };
+      if (htmlTop(node)) return { syntax: 'html' as const, pos, nodes };
     }
     return null;
   };
   const start = at(from, 1);
-  if (!start || at(to, -1)?.syntax !== start.syntax) return null;
-  return {
-    syntax: start.syntax,
-    place: 'markup',
-    from: state.doc.lineAt(from).from,
-    host: start.syntax === 'html' ? hostString(state, tree, start.pos + 1) : undefined,
-  };
+  const end = at(to, -1);
+  if (!start || end?.syntax !== start.syntax) return null;
+  if (!sameParent(start.syntax, start.nodes, end.nodes, from, to)) return null;
+  if (start.syntax === 'jsx')
+    return { syntax: 'jsx', place: 'markup', from: state.doc.lineAt(from).from };
+  // The same string too: two templates have code between them.
+  const host = hostString(state, tree, start.pos + 1);
+  if (host?.from !== hostString(state, tree, end.pos)?.from) return null;
+  return { syntax: 'html', place: 'markup', from: state.doc.lineAt(from).from, host };
+}
+
+const same = (a: SyntaxNode | undefined, b: SyntaxNode | undefined) =>
+  a?.from === b?.from && a?.to === b?.to && a?.name === b?.name;
+
+/**
+ * Whether what is at `from` and at `to` has one parent, so that wrapping it
+ * nests properly and takes no code with it.
+ */
+function sameParent(
+  syntax: 'html' | 'jsx',
+  start: readonly SyntaxNode[],
+  end: readonly SyntaxNode[],
+  from: number,
+  to: number,
+): boolean {
+  if (syntax === 'html') {
+    const around = (n: SyntaxNode) => n.name === 'Element' || n.type.isTop;
+    return same(
+      start.find(n => around(n) && (n.type.isTop || n.from < from)),
+      end.find(n => around(n) && (n.type.isTop || n.to > to)),
+    );
+  }
+  // One element, whole.
+  const whole = (n: SyntaxNode) => n.name === 'JSXElement' && n.from === from && n.to === to;
+  if (start.some(whole)) return true;
+  // Or siblings in one: code around elements has no such parent.
+  const a = start.find(n => n.from < from && n.name !== 'JSXText');
+  return (
+    a?.name === 'JSXElement' &&
+    same(
+      a,
+      end.find(n => n.to > to && n.name !== 'JSXText'),
+    )
+  );
 }

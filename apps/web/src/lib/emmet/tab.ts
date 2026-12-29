@@ -160,6 +160,11 @@ export async function expandAbbreviationIn(
 ): Promise<boolean> {
   if (view.state.readOnly) return false;
   const { doc, selection } = view.state;
+  // What is selected isn't an abbreviation, and would be written over.
+  if (!selection.main.empty) {
+    notify(NOTHING);
+    return false;
+  }
   const emmet = await tryLoad();
   if (!emmet) {
     notify('Couldn’t load Emmet.');

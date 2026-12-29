@@ -7,7 +7,6 @@ import { EditorView } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { Widget } from '@lumino/widgets';
 import { createEditorExtensions, editorLanguages, sharedModelBinding } from '../lib/editor-setup';
-import { emmetKeys } from '../lib/emmet/tab';
 import type { ExpandedTarget } from '../lib/expanded-view';
 import { useModalFocus } from '../lib/modal-focus';
 import { forgetFrame, renderFrame } from '../lib/output-frames';
@@ -80,8 +79,6 @@ export function ExpandedView({ target, onClose }: Props) {
         tabindex: '0',
       }),
     ];
-    // Tab expands Emmet abbreviations, as in a cell (#1526).
-    if (!target.readOnly) extra.push(emmetKeys());
     if (yShared?.ysource) {
       extra.push(sharedModelBinding(yShared, { readOnly: target.readOnly }));
     }
