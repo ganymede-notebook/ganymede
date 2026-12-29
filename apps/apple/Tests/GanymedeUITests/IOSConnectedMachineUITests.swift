@@ -63,7 +63,7 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
             .firstMatch
         waitFor(noteRow, timeout: 25)
         noteRow.tap()
-        let noteEditor = app.textViews["editor-text-view"].firstMatch
+        let noteEditor = editorText
         waitFor(noteEditor, timeout: 15)
         closeEditor()
 
@@ -213,7 +213,7 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         openMachine(remote)
 
         sidebarFile("ios-edit-me.txt").tap()
-        let editor = app.textViews["editor-text-view"].firstMatch
+        let editor = editorText
         waitFor(editor, timeout: 15)
         XCTAssertTrue(
             waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("from the machine") },

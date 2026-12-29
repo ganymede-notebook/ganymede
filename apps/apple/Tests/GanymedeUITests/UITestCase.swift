@@ -139,6 +139,12 @@ class GanymedeUITestCase: XCTestCase {
 
     // MARK: - Element Queries & Wait Helpers
 
+    /// The text editor (#1502): the text area of the web view the app names
+    /// `editor-text-view`.
+    var editorText: XCUIElement {
+        app.webViews["editor-text-view"].textViews.firstMatch
+    }
+
     func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }

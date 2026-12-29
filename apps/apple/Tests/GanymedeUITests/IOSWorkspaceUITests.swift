@@ -20,7 +20,7 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
 
         openSidebarItem("draft.txt")
 
-        let editor = app.textViews["editor-text-view"].firstMatch
+        let editor = editorText
         waitFor(editor, timeout: 15)
         editor.tap()
         editor.typeText("\nEDITED_IN_STACK")
@@ -352,10 +352,11 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         launchApp()
         waitFor(element("navigator-sidebar"), timeout: 25)
 
-        // Rapidly switch across text files & notebooks to stress line-number gutter lifecycle (#517).
+        // Rapidly switch across text files & notebooks, opening and closing the
+        // editor's page under typing (#517, #1502).
         for _ in 0..<2 {
             openSidebarItem("gutter1.txt")
-            let editor = app.textViews["editor-text-view"].firstMatch
+            let editor = editorText
             waitFor(editor, timeout: 15)
             editor.tap()
             editor.typeText("x")

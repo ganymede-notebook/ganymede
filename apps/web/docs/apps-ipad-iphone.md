@@ -391,9 +391,15 @@ Terminals and text files cover the screen.
   [Tailscale SSH](#tailscale-ssh).
 - **Data files** (CSV, TSV, JSON, Parquet) open in the page, as on the
   Mac ([Data files](apps-mac.md#data-files)); Open as Text opens the editor.
-- **Text files** open in an editor with the same highlighting, line
-  numbers, auto-indent and pairing as on the Mac. Edits are saved when
-  the app goes to the background, since iOS may close the editor there.
+- **Text files** open in the same editor as on the Mac
+  ([Text files](apps-mac.md#text-files)), with no autocorrection,
+  capitalization, smart quotes or spell check. The keyboard's Done button
+  puts the keyboard away. Edits are saved when the app goes to the
+  background, since iOS may close the editor there.
+
+  > **Unreleased.** The shared editor is available only from a build of
+  > `main` (HEAD). The latest release edits files in the system text view.
+
 - **Example notebooks**: Open Example Notebooks, in the folder list's +
   menu (and the File menu with a keyboard), copies TypeScript notebooks that show
   APIs, charts, DuckDB, generative art, widgets, UI frameworks and the `device`

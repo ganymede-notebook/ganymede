@@ -1,0 +1,20 @@
+## 2026-12-29, the shared file editor in the Apple apps (#1502)
+
+The Mac, iPad and iPhone apps edit files in `lib/file-editor.ts`, held by
+`file.html`. The native text view, its typing help and line numbers are gone.
+
+Things that are easy to get wrong:
+
+- The page owns the text. The app has a copy that may be a moment old, so a
+  save asks first, and a reload from disk is something the page may refuse.
+- Change the document's state inside the page's reply, not after an `await`
+  of it: a script message delivered in between would be read against the old
+  state.
+- `edited` is posted at once on the first edit after a set or a taken text.
+  That is what makes a close right after typing see a dirty file.
+- The web view is the document's, not the SwiftUI view's. A container takes
+  it when it comes on screen, and an update takes it back only if no
+  container on screen has it.
+- The editor's page has no storage that lasts, so it can't read the cells'
+  Wrap Code switch: the notebook page tells the app in its `state` message,
+  and only a change counts, or a page never switched would turn wrap off.

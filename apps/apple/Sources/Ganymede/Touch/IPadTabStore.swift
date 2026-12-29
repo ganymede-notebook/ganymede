@@ -1053,6 +1053,7 @@ final class IPadTabStore {
         if sessions.count == 1 {
             if sessions[0].isBlankStartTab { return }
             sessions[0].pageTab?.retireWebView()
+            sessions[0].editorTab?.document.close()
             let replacement = IPadPageTabState(
                 target: .blank(place: .thisDevice, folder: nil),
                 page: pageModelFactory(),
@@ -1066,6 +1067,7 @@ final class IPadTabStore {
 
         let removed = sessions.remove(at: index)
         removed.pageTab?.retireWebView()
+        removed.editorTab?.document.close()
 
         if selectedID == id {
             let nextIndex = min(index, sessions.count - 1)

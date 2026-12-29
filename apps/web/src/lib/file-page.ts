@@ -100,10 +100,6 @@ export function createFilePage(
       if (editor && unlessEditedAfter !== undefined && revision > unlessEditedAfter) {
         return { accepted: false, revision };
       }
-      stopTimer();
-      generation = content.generation;
-      revision = 0;
-      told = false;
       if (editor) {
         editor.setName(content.name);
         editor.setText(content.text);
@@ -118,6 +114,12 @@ export function createFilePage(
           onHistory: (canUndo, canRedo) => post({ type: 'history', canUndo, canRedo }),
         });
       }
+      // Last: if the editor fails to show the text, the one it still has must
+      // not pass for the new one.
+      stopTimer();
+      generation = content.generation;
+      revision = 0;
+      told = false;
       return { accepted: true, revision };
     },
     setName: name => editor?.setName(name),

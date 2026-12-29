@@ -2381,7 +2381,7 @@ private struct IPadPageButton: View {
     }
 
     /// Sends Find to the first responder: a text editor tab's
-    /// `CodeTextView`, whose find interaction shows its find bar.
+    /// `FileEditorWebView`, which opens the editor's find panel.
     static func findInFirstResponder() {
         let handled = UIApplication.shared.sendAction(
             #selector(UIResponderStandardEditActions.find(_:)), to: nil, from: nil, for: nil)

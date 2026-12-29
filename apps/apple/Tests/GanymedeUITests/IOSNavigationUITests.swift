@@ -240,7 +240,8 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         waitFor(row, timeout: 15)
         row.tap()
 
-        let editor = app.textViews.matching(identifier: "editor-text-view")
+        let editor = app.webViews.matching(identifier: "editor-text-view")
+            .descendants(matching: .textView)
         func showsDraft() -> Bool {
             editor.firstMatch.exists && (editor.firstMatch.value as? String ?? "").contains("HIDDEN_DRAFT_TEXT")
         }

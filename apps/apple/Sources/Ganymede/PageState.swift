@@ -496,6 +496,9 @@ struct PageState: Decodable, Equatable {
     /// hides its bars under an on-screen keyboard; absent from a page older
     /// than that.
     var editingCell: Bool?
+    /// The cells' Wrap Code switch, which text files follow too (#1502);
+    /// absent from a page older than that.
+    var wrapCode: Bool?
     /// The 0-based active cell index in Notebook view, or the current reading
     /// cell index in Journal view (#913); absent from a page older than that.
     var activeCell: Int?

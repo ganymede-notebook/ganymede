@@ -5,21 +5,14 @@ import TreeSitterBash
 import TreeSitterJavaScript
 import TreeSitterJSON
 import TreeSitterMarkdown
-import TreeSitterMarkdownInline
 import TreeSitterPython
 import TreeSitterTOML
 import TreeSitterTSX
 import TreeSitterTypeScript
 import TreeSitterYAML
-#if os(macOS)
-import AppKit
-#else
-import UIKit
-#endif
 
-/// Syntax highlighting with Neon and tree-sitter (#122): each language's
-/// parser and highlight query, and the colors for the names the queries
-/// give. The colors are the system's, so they follow light and dark.
+/// Each language's tree-sitter parser and highlight query (#122), which the
+/// built-in agent's code blocks are colored with (`AgentCodeHighlight`).
 enum Highlighting {
     /// The language's parser and queries; nil when they can't be loaded,
     /// and the file is shown without highlighting.
@@ -34,10 +27,9 @@ enum Highlighting {
         case .json:
             return configuration(tree_sitter_json(), name: "JSON", highlights: [("TreeSitterJSON_TreeSitterJSON", "highlights")])
         case .markdown:
-            let bundle = "TreeSitterMarkdown_TreeSitterMarkdown"
             return configuration(
-                tree_sitter_markdown(), name: "Markdown", highlights: [(bundle, "highlights")],
-                injections: (bundle, "injections"))
+                tree_sitter_markdown(), name: "Markdown",
+                highlights: [("TreeSitterMarkdown_TreeSitterMarkdown", "highlights")])
         case .python:
             return configuration(
                 tree_sitter_python(), name: "Python", highlights: [("TreeSitterPython_TreeSitterPython", "highlights")])
@@ -57,22 +49,13 @@ enum Highlighting {
         }
     }
 
-    /// Markdown's inline syntax, which Markdown's injections ask for.
-    static func injected(_ name: String) -> LanguageConfiguration? {
-        guard name == "markdown_inline" else { return nil }
-        return configuration(
-            tree_sitter_markdown_inline(), name: "MarkdownInline",
-            highlights: [("TreeSitterMarkdown_TreeSitterMarkdownInline", "highlights")])
-    }
-
     /// Builds a configuration from query files in the grammars' resource
-    /// bundles. Only highlights (and injections) are compiled: a grammar's
-    /// other queries aren't needed here.
+    /// bundles. Only highlights are compiled: a grammar's other queries
+    /// aren't needed here.
     private static func configuration(
         _ parser: OpaquePointer?,
         name: String,
-        highlights: [(bundle: String, file: String)],
-        injections: (bundle: String, file: String)? = nil
+        highlights: [(bundle: String, file: String)]
     ) -> LanguageConfiguration? {
         guard let parser else { return nil }
         let language = Language(parser)
@@ -83,10 +66,7 @@ enum Highlighting {
             source.append(0x0A)
         }
         do {
-            var queries: [Query.Definition: Query] = [.highlights: try Query(language: language, data: source)]
-            if let injections, let data = query(injections.bundle, injections.file) {
-                queries[.injections] = try Query(language: language, data: data)
-            }
+            let queries: [Query.Definition: Query] = [.highlights: try Query(language: language, data: source)]
             return LanguageConfiguration(language, name: name, queries: queries)
         } catch {
             return nil
@@ -119,57 +99,6 @@ enum Highlighting {
         bundles.append(contentsOf: Bundle.allBundles)
         bundles.append(contentsOf: Bundle.allFrameworks)
         return bundles
-    }
-
-    /// The code font setting's face and size (#354).
-    static var font: PlatformFont {
-        CodeFont.font()
-    }
-
-    static var textColor: PlatformColor {
-        #if os(macOS)
-        .textColor
-        #else
-        .label
-        #endif
-    }
-
-    static func attributes(for token: Token) -> [NSAttributedString.Key: Any] {
-        color(for: token.name).map { [.foregroundColor: $0] } ?? [:]
-    }
-
-    /// The color for a capture name, by its first part (`keyword.return`
-    /// is a keyword). Nil leaves the text's own color.
-    static func color(for name: String) -> PlatformColor? {
-        let kind = name.split(separator: ".").first.map(String.init) ?? name
-        switch kind {
-        case "keyword", "conditional", "repeat", "include", "exception", "storageclass":
-            return .systemPink
-        case "string", "character":
-            return name.hasPrefix("string.special") ? PlatformColor.systemOrange : PlatformColor.systemRed
-        case "number", "float", "boolean", "constant":
-            return .systemPurple
-        case "comment":
-            #if os(macOS)
-            return .secondaryLabelColor
-            #else
-            return .secondaryLabel
-            #endif
-        case "function", "method":
-            return .systemBlue
-        case "type", "constructor", "class":
-            return .systemTeal
-        case "attribute", "tag", "label", "namespace", "module", "escape", "embedded":
-            return .systemOrange
-        // Markdown: headings, code, links.
-        case "text", "markup":
-            if name.contains("title") || name.contains("heading") { return .systemBlue }
-            if name.contains("literal") || name.contains("raw") { return .systemRed }
-            if name.contains("uri") || name.contains("link") || name.contains("reference") { return .systemTeal }
-            return nil
-        default:
-            return nil
-        }
     }
 }
 
