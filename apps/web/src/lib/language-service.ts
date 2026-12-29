@@ -258,6 +258,10 @@ export function wordAt(code: string, offset: number): string {
   return /^\p{ID_Start}|^[$_]/u.test(word) ? word : '';
 }
 
+/** Whether the person may not edit the cell: `editable: false` in its metadata. */
+export const isLocked = (cell: Cell | undefined): boolean =>
+  cell?.model.getMetadata('editable') === false;
+
 /**
  * Apply `edits` to the cells of `notebook`, one change per cell, so an
  * undo in a cell takes back that cell's part of the rename. `cells` are
@@ -646,6 +650,10 @@ export function createLanguageService(
         return false;
       }
       if (!answer.edits.length) return false;
+      if (answer.edits.some(e => isLocked(snap.cells[e.cell]))) {
+        hooks.notify('Can’t rename: the name is in a locked cell.');
+        return false;
+      }
       applyEdits(snap.cells, answer.edits);
       return true;
     },

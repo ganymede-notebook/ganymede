@@ -111,8 +111,9 @@ has not answered within 0.9 seconds is left out; a kernel that has not
 answered within a second is left out too.
 
 Neither side holds the other back for long: once the kernel or the servers
-have answered with names, the other has 150 ms more, and then the list
-opens without it. Its answer, when it comes, is dropped, because adding to
+have answered with names, the servers have 150 ms more and the kernel, which
+alone knows the names made while running, half a second. Then the list opens
+without the late side. Its answer, when it comes, is dropped, because adding to
 an open list would move the highlight back to the top; close the list and
 press Tab to ask again.
 
@@ -126,7 +127,8 @@ or else at the top of the notebook: above a `%magic` line, but in the next
 cell when the first one is a `%%` magic it doesn't read. An item is not
 offered when its edits would cross the end of a cell or change IPython
 syntax. If the notebook changed elsewhere while the list was open, or the
-edit turns out not to be possible, the name is inserted alone and a notice
+edit turns out not to be possible or is in a locked cell, the name is
+inserted alone and a notice
 says the import was not added. If the cell you are in changed other than by
 your typing, nothing is inserted, and the notice says why. A server that
 sends the import only when asked about the highlighted item is given up to

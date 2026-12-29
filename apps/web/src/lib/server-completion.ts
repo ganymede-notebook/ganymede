@@ -34,13 +34,16 @@ import {
   applyEdits,
   type CellEdit,
   type CompletionEntry,
+  isLocked,
   type LanguageBackend,
   type Query,
 } from './language-service';
 
 export const SERVER_PROVIDER_ID = 'CompletionProvider:language-servers';
-/** How long the kernel or the server has to answer once the other has with items. */
+/** How long the server has to answer once the kernel has with items. */
 export const LATE_MS = 150;
+/** The same for the kernel, longer: only it knows names made at run time. */
+export const KERNEL_LATE_MS = 500;
 /** How long choosing an item waits for a resolve under way, which may add its import. */
 export const RESOLVE_WAIT_MS = 300;
 
@@ -78,7 +81,7 @@ function deadline() {
 
 /**
  * `answer`, or `none` when the other of the two answered `request` with
- * items `LATE_MS` ago. The completer's model can't add to a list and keep
+ * items `LATE_MS` ago (`KERNEL_LATE_MS` for the kernel's). The completer's model can't add to a list and keep
  * its selection, so an answer that comes later is dropped.
  */
 export function beside<T extends CompletionHandler.ICompletionItemsReply>(
@@ -95,7 +98,7 @@ export function beside<T extends CompletionHandler.ICompletionItemsReply>(
   const other = race[1 - side]!;
   void answer.then(
     reply => {
-      if (reply.items.length) setTimeout(other.pass, LATE_MS);
+      if (reply.items.length) setTimeout(other.pass, side === 1 ? KERNEL_LATE_MS : LATE_MS);
     },
     () => {
       // The completer hears of it from the race below.
@@ -212,7 +215,6 @@ function insert(
   const typed = now.length - before.length;
   const patch = { start: server.from, end: server.to + typed, value: server.text };
   const edits = server.edits();
-  if (edits && !edits.length && !waited) return patch;
   const own =
     typed >= 0 &&
     now.slice(0, server.cursor) === before.slice(0, server.cursor) &&
@@ -221,6 +223,7 @@ function insert(
     notify(`Nothing was inserted: the cell changed while the list was open.`);
     return undefined;
   }
+  if (edits && !edits.length && !waited) return patch;
   const main: CellEdit = { cell: at, from: patch.start, to: patch.end, text: patch.value };
   const unchanged =
     cells.length === server.cells.length &&
@@ -229,10 +232,11 @@ function insert(
         c.model.id === server.cells[i]!.id &&
         (i === server.cell || c.model.sharedModel.getSource() === server.cells[i]!.source),
     );
+  const locked = !!edits?.some(e => isLocked(cells[e.cell]));
   let others: CellEdit[] = [];
   if (edits?.length === 0) {
     // Nothing elsewhere to make.
-  } else if (edits && unchanged) {
+  } else if (edits && unchanged && !locked) {
     others = edits.map(e =>
       e.cell === server.cell && e.from >= server.to
         ? { ...e, from: e.from + typed, to: e.to + typed }
@@ -241,9 +245,11 @@ function insert(
   } else {
     notify(
       `Inserted ${server.text} without its import: ` +
-        (edits
-          ? 'the notebook changed while the list was open.'
-          : 'the edit it needs can’t be made.'),
+        (!edits
+          ? 'the edit it needs can’t be made.'
+          : unchanged
+            ? 'it goes in a locked cell.'
+            : 'the notebook changed while the list was open.'),
     );
     if (!waited) return patch;
   }

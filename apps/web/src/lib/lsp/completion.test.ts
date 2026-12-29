@@ -24,7 +24,8 @@ const { Widget } = await import('@lumino/widgets');
 const { NotebookDocument } = await import('./notebook-document');
 const { maskPython, python } = await import('./python');
 const { COMPLETION_TIMEOUT_MS, toCompletions, toRenameEdits } = await import('./features');
-const { LATE_MS, RESOLVE_WAIT_MS, ServerCompleterModel } = await import('../server-completion');
+const { KERNEL_LATE_MS, LATE_MS, RESOLVE_WAIT_MS, ServerCompleterModel } =
+  await import('../server-completion');
 const { attachCellProblems } = await import('./cell-problems');
 
 const URI = 'file:///root/.virtual_documents/a.ipynb';
@@ -48,7 +49,7 @@ describe('toCompletions', () => {
   function ask(...sources: string[]) {
     const last = sources.length - 1;
     const cursor = sources[last]!.indexOf('|');
-    const cells = sources.map((source, i) => ({ id: `${i}`, source: source.replace('|', '') }));
+    const cells = sources.map((source, i) => ({ id: `${i}`, source: source.replaceAll('|', '') }));
     const document = new NotebookDocument(cells, python);
     return { shown: { uri: URI, document }, cell: document.cells[last]!, cursor };
   }
@@ -857,6 +858,44 @@ describe('choosing a server’s item', () => {
     ]);
   });
 
+  it.each([
+    ['shorter', '', 'a = \ndeq'],
+    ['as long', '2', 'a = 2\ndeq'],
+  ])('and so for an item without edits, the cell now %s', async (_, digit, expected) => {
+    const { tab, pyright, text, notify } = await setup({
+      cells: ['import os', 'a = 1\ndeq'],
+      pyright: { textDocumentSync: 1, completionProvider: { resolveProvider: false } },
+    });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'deque' }]);
+    await flush();
+    notebook.widgets[1]!.model.sharedModel.updateSource(4, 5, digit);
+    await flush();
+    await choose('deque');
+    expect(text(1)).toBe(expected);
+    expect(notify.mock.calls).toEqual([
+      ['Nothing was inserted: the cell changed while the list was open.'],
+    ]);
+  });
+
+  it('leaves a locked cell alone: the name goes in without its import', async () => {
+    const { tab, pyright, text, notify } = await setup({ cells: ['import os', 'deq'] });
+    notebook.widgets[0]!.model.setMetadata('editable', false);
+    await tab();
+    pyright.answer(METHOD, [
+      {
+        label: 'deque',
+        additionalTextEdits: [{ range: range(0, 9), newText: '\nfrom collections import deque' }],
+      },
+    ]);
+    await flush();
+    await choose('deque');
+    expect([text(0), text(1)]).toEqual(['import os', 'deque']);
+    expect(notify.mock.calls).toEqual([
+      ['Inserted deque without its import: it goes in a locked cell.'],
+    ]);
+  });
+
   it('moves an edit after the cursor along with what was typed', async () => {
     const { tab, type, pyright, text, cursorAt } = await setup({ cells: ['deq\nx = 1'] });
     cursorAt(3);
@@ -905,6 +944,14 @@ describe('choosing a server’s item', () => {
     expect(text()).toBe('deq');
     await vi.advanceTimersByTimeAsync(40);
     expect([text(0), text(1)]).toEqual(['import os', 'deque']);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when the notebook closed during the wait', async () => {
+    const { notify } = await late();
+    notebook.widgets[1]!.model.sharedModel.setSource('x');
+    notebook.dispose();
+    await vi.advanceTimersByTimeAsync(RESOLVE_WAIT_MS);
     expect(notify).not.toHaveBeenCalled();
   });
 
@@ -1069,22 +1116,25 @@ describe('a slow side', () => {
   });
 
   it.each([
-    ['server', 'live', ['sq_live', 'sq_word']],
-    ['kernel', 'server', ['isqrt', 'sq_word']],
-  ] as const)('leaves the list without the %s, slow or silent', async (_, first, expected) => {
-    const the = await held();
-    await the[first]();
-    // `first` answered 20ms ago.
-    await the.after(LATE_MS - 40);
-    expect(names()).toEqual([]);
-    await the.after(40);
-    expect(names()).toEqual(expected);
-    // The other's answer, later, changes nothing.
-    await (first === 'live' ? the.server() : the.live());
-    await the.after(1000);
-    expect(names()).toEqual(expected);
-    expect(the.renders).toHaveBeenCalledTimes(1);
-  });
+    ['server', 'live', LATE_MS, ['sq_live', 'sq_word']],
+    ['kernel', 'server', KERNEL_LATE_MS, ['isqrt', 'sq_word']],
+  ] as const)(
+    'leaves the list without the %s, slow or silent',
+    async (_, first, late, expected) => {
+      const the = await held();
+      await the[first]();
+      // `first` answered 20ms ago.
+      await the.after(late - 40);
+      expect(names()).toEqual([]);
+      await the.after(40);
+      expect(names()).toEqual(expected);
+      // The other's answer, later, changes nothing.
+      await (first === 'live' ? the.server() : the.live());
+      await the.after(1000);
+      expect(names()).toEqual(expected);
+      expect(the.renders).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('keeps a dropped answer out of the documentation too', async () => {
     const { live, server, after } = await held(['sqrt']);

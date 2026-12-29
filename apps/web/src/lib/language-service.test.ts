@@ -642,6 +642,16 @@ describe('rename', () => {
     expect(text(2)).toBe('console.log(sum, sum)');
   });
 
+  it('renames nothing when a cell it would change is locked', async () => {
+    start({ answer: () => EDITS });
+    await settle();
+    cell(2).model.setMetadata('editable', false);
+    cursorAt(0, T0.utf16[0] + 2);
+    expect(await service.rename('sum')).toBe(false);
+    expect([text(0), text(2)]).toEqual([CELL0, CELL2]);
+    expect(hooks.notify).toHaveBeenCalledWith('Can’t rename: the name is in a locked cell.');
+  });
+
   it('undoes per cell', async () => {
     start({ answer: () => EDITS });
     await settle();
