@@ -2185,7 +2185,15 @@ describe('App', () => {
     });
     await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: true }));
     act(() => setWrapCodeEnabled(false));
-    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: false }));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: false, emmetTab: true }));
+    await act(async () => {
+      await window.ganymede!.command('toggle-emmet-tab');
+    });
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: false }));
+    // Switched back in another window.
+    localStorage.clear();
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: true }));
     resetWrapCodeForTests();
     vi.unstubAllGlobals();
   });

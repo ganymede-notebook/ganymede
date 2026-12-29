@@ -19,6 +19,7 @@ declare global {
     __ganymedeFile?: {
       set(content: FileContent): { accepted: boolean; revision: number };
       setWrap(on: boolean): void;
+      setEmmetTab(on: boolean): void;
       text(): FileText | null;
       command(name: string): boolean;
     };
@@ -158,6 +159,20 @@ test('follows the theme, the code font and Wrap', async ({ page }) => {
   });
   await expect(content).not.toHaveClass(/cm-lineWrapping/);
   await expect(page.locator('html')).toHaveAttribute('data-scheme', 'light');
+});
+
+test('Tab expands an Emmet abbreviation unless the app says it is off', async ({ page }) => {
+  await open(page, { ganymedeEmmetTab: false });
+  await set(page, { text: '', name: 'a.html' });
+  await page.locator('.cm-content').click();
+  await page.keyboard.type('ul>li*2');
+  await page.keyboard.press('Tab');
+  expect((await text(page)).text).toMatch(/^\s+ul>li\*2$/);
+  await page.evaluate(() => window.__ganymedeFile!.setEmmetTab(true));
+  await page.keyboard.press('Tab');
+  await expect.poll(async () => (await text(page)).text).toContain('<li></li>');
+  await page.evaluate(() => void window.__ganymedeFile!.command('undo'));
+  expect((await text(page)).text).toMatch(/^\s+ul>li\*2$/);
 });
 
 test('selecting all from a menu takes the whole of a long file', async ({ page }) => {

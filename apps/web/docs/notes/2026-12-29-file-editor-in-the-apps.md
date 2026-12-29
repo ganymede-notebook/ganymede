@@ -18,3 +18,5 @@ Things that are easy to get wrong:
 - The editor's page has no storage that lasts, so it can't read the cells'
   Wrap Code switch: the notebook page tells the app in its `state` message,
   and only a change counts, or a page never switched would turn wrap off.
+- Emmet's Tab switch starts on, so there a page's first word counts only
+  when it is off.

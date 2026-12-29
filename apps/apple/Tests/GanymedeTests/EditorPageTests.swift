@@ -312,8 +312,8 @@ final class EditorPageTests: XCTestCase {
     func testTheEditorFollowsTheCellsWrapSwitch() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "EditorPageTests-\(UUID().uuidString)"))
         func heard(_ wrap: Bool?, previous: Bool?) -> Bool {
-            EditorWrapCode.heard(wrap, previous: previous, defaults: defaults, center: NotificationCenter())
-            return EditorWrapCode.isOn(in: defaults)
+            EditorSwitch.wrapCode.heard(wrap, previous: previous, defaults: defaults, center: NotificationCenter())
+            return EditorSwitch.wrapCode.isOn(in: defaults)
         }
         XCTAssertFalse(heard(nil, previous: nil))
         XCTAssertTrue(heard(true, previous: nil))
@@ -321,6 +321,24 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(heard(false, previous: nil))
         XCTAssertTrue(heard(false, previous: false))
         XCTAssertFalse(heard(false, previous: true))
+    }
+
+    func testTheEditorFollowsTheCellsEmmetSwitchWhichStartsOn() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "EditorPageTests-\(UUID().uuidString)"))
+        func heard(_ on: Bool?, previous: Bool?) -> Bool {
+            EditorSwitch.emmetTab.heard(on, previous: previous, defaults: defaults, center: NotificationCenter())
+            return EditorSwitch.emmetTab.isOn(in: defaults)
+        }
+        XCTAssertTrue(heard(nil, previous: nil))
+        XCTAssertFalse(heard(false, previous: nil))
+        // Another notebook, never switched, says on.
+        XCTAssertFalse(heard(true, previous: nil))
+        XCTAssertEqual(EditorSwitch.emmetTab.pageScript(in: defaults), "window.ganymedeEmmetTab = false;")
+        XCTAssertFalse(EditorSwitch.wrapCode.isOn(in: defaults))
+        XCTAssertTrue(heard(true, previous: false))
+        XCTAssertEqual(
+            EditorSwitch.emmetTab.updateScript(in: defaults),
+            "window.ganymedeEmmetTab = true; window.__ganymedeFile?.setEmmetTab(true);")
     }
 }
 

@@ -52,30 +52,48 @@ extension EditorPageText {
 }
 
 extension Notification.Name {
-    /// The Wrap Code switch the text editor follows changed.
-    static let editorWrapCodeChanged = Notification.Name("GanymedeEditorWrapCodeChanged")
+    /// A switch of the cells' that the text editor follows changed.
+    static let editorSwitchChanged = Notification.Name("GanymedeEditorSwitchChanged")
 }
 
-/// The cells' Wrap Code switch, which text files follow too (#1502). The
-/// app's notebook page keeps it and tells the app in its `state` message; the
-/// editor's page has no server, so no storage of the notebook page's.
-enum EditorWrapCode {
-    static let key = "editorWrapCode"
+/// The cells' switches that text files follow too: Wrap Code (#1502) and
+/// Expand Emmet Abbreviations with Tab (#1526). The app's notebook page keeps
+/// them and tells the app in its `state` message; the editor's page has no
+/// server, so no storage of the notebook page's.
+enum EditorSwitch: String, CaseIterable {
+    case wrapCode = "editorWrapCode"
+    case emmetTab = "editorEmmetTab"
 
-    static func isOn(in defaults: UserDefaults) -> Bool {
-        defaults.bool(forKey: key)
+    /// What it is until the person changes it.
+    private var untouched: Bool { self == .emmetTab }
+
+    func isOn(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: rawValue) as? Bool ?? untouched
     }
 
     /// Records what a notebook page says, `previous` being what it said
-    /// before. A page's first word counts only when it is on: one whose
-    /// switch was never touched says off, and must not undo another's.
-    static func heard(
-        _ wrap: Bool?, previous: Bool?, defaults: UserDefaults, center: NotificationCenter = .default
+    /// before. A page's first word counts only when it was changed: one whose
+    /// switch was never touched must not undo another's.
+    func heard(
+        _ on: Bool?, previous: Bool?, defaults: UserDefaults, center: NotificationCenter = .default
     ) {
-        guard let wrap, wrap != previous, previous != nil || wrap, wrap != isOn(in: defaults) else { return }
-        defaults.set(wrap, forKey: key)
-        center.post(name: .editorWrapCodeChanged, object: nil)
+        guard let on, on != previous, previous != nil || on != untouched, on != isOn(in: defaults) else { return }
+        defaults.set(on, forKey: rawValue)
+        center.post(name: .editorSwitchChanged, object: nil)
     }
+
+    /// What the page reads as it loads.
+    func pageScript(in defaults: UserDefaults) -> String {
+        "window.\(global) = \(isOn(in: defaults));"
+    }
+
+    /// The same, told to a loaded page too.
+    func updateScript(in defaults: UserDefaults) -> String {
+        "\(pageScript(in: defaults)) window.__ganymedeFile?.\(setter)(\(isOn(in: defaults)));"
+    }
+
+    private var global: String { self == .wrapCode ? "ganymedeWrapCode" : "ganymedeEmmetTab" }
+    private var setter: String { self == .wrapCode ? "setWrap" : "setEmmetTab" }
 }
 
 /// The editor page of one document (#1502): a web view of the bundled
@@ -100,7 +118,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDele
     private(set) var needsReload = false
     private var themeObserver: ThemeObserver?
     private var fontObserver: CodeFontObserver?
-    private var wrapObserver: ForegroundObserver?
+    private var switchObserver: ForegroundObserver?
     private var foregroundObserver: ForegroundObserver?
     var openExternally: (URL) -> Void = { url in
         #if os(macOS)
@@ -162,23 +180,23 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDele
         fontObserver = observeCodeFont { [weak self] in
             self?.scriptsChanged(CodeFont.updateScript)
         }
-        wrapObserver = ForegroundObserver(name: .editorWrapCodeChanged, center: notificationCenter) { [weak self] in
+        switchObserver = ForegroundObserver(name: .editorSwitchChanged, center: notificationCenter) { [weak self] in
             guard let self else { return }
-            let on = EditorWrapCode.isOn(in: self.defaults)
-            self.scriptsChanged("window.ganymedeWrapCode = \(on); window.__ganymedeFile?.setWrap(\(on));")
+            self.scriptsChanged(
+                EditorSwitch.allCases.map { $0.updateScript(in: self.defaults) }.joined(separator: "\n"))
         }
         installScripts()
         webView.load(URLRequest(url: Self.pageURL))
     }
 
-    /// What the page reads as it loads: theme, code font and Wrap Code.
+    /// What the page reads as it loads: theme, code font and the cells' switches.
     private func installScripts() {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         controller.addUserScript(themeStore.pageScript)
         controller.addUserScript(CodeFont.pageScript)
         controller.addUserScript(WKUserScript(
-            source: "window.ganymedeWrapCode = \(EditorWrapCode.isOn(in: defaults));",
+            source: EditorSwitch.allCases.map { $0.pageScript(in: defaults) }.joined(separator: "\n"),
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
@@ -239,7 +257,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDele
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
         themeObserver = nil
         fontObserver = nil
-        wrapObserver = nil
+        switchObserver = nil
         foregroundObserver = nil
         ready = false
         webView.stopLoading()

@@ -453,6 +453,8 @@ export type PageState = {
    * one's storage.
    */
   wrapCode?: boolean;
+  /** Expand Emmet Abbreviations with Tab (#1526), kept by the app as Wrap Code is. */
+  emmetTab?: boolean;
   /**
    * The 0-based index of the active cell in Notebook view, or the current
    * visible reading cell in Journal view (#913); null when no notebook is open
