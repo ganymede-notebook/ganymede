@@ -2708,30 +2708,6 @@ describe('NotebookPane', () => {
     expect(notebook.mode).toBe('edit');
   });
 
-  it('wraps nothing once the journal shows while Emmet loads (#1526)', async () => {
-    const nb = structuredClone(NOTEBOOK);
-    nb.cells = [{ ...nb.cells[0]!, source: '<p>x</p>' }];
-    const { latest } = setup(vi.fn(async () => ({ path: 'moons/Io.ipynb', content: nb })));
-    await waitFor(() => expect(latest()?.cellCount).toBe(1));
-    giveActiveEditor([html()]);
-    const { activeCell } = fakes.notebooks[0] as unknown as {
-      activeCell: { editor: { editor: EditorView } };
-    };
-    const view = activeCell.editor.editor;
-    view.dispatch({ selection: { anchor: view.state.doc.length } });
-    let arrive!: () => void;
-    const arrived = new Promise<void>(r => (arrive = r));
-    resetEmmetForTests(() => arrived.then(() => import('../lib/emmet/expand')));
-    const done = latest()!.wrapWithAbbreviation('div');
-    act(() => latest()!.toggleJournal());
-    await act(async () => {
-      arrive();
-      expect(await done).toBe(false);
-    });
-    resetEmmetForTests();
-    expect(view.state.doc.toString()).toBe('<p>x</p>');
-  });
-
   it('searches the cells for the app’s Find tab, and follows edits and a cleared field (#879)', async () => {
     const nb = structuredClone(NOTEBOOK);
     nb.cells = [
@@ -5194,6 +5170,36 @@ describe('NotebookPane room reconnecting read-only (#702)', () => {
     };
     return { ...view, model, setLive, room, stop, closeForGood };
   }
+
+  it.each(
+    (['the room is lost', 'the journal shows'] as const).flatMap(why => [
+      [why, 'Expand', 'ul'] as const,
+      [why, 'Wrap', '<p>x</p>'] as const,
+    ]),
+  )('leaves the cell alone when %s while Emmet loads: %s (#1526)', async (why, name, text) => {
+    const { latest, setLive } = await joinWithLive();
+    giveActiveEditor([html()]);
+    const { activeCell } = fakes.notebooks[0] as unknown as {
+      activeCell: { editor: { editor: EditorView } };
+    };
+    const view = activeCell.editor.editor;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      selection: { anchor: text.length },
+    });
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('../lib/emmet/expand')));
+    const c = latest()!;
+    const done = name === 'Expand' ? c.expandAbbreviation() : c.wrapWithAbbreviation('div');
+    act(() => (why === 'the room is lost' ? setLive(false) : c.toggleJournal()));
+    await act(async () => {
+      arrive();
+      expect(await done).toBe(false);
+    });
+    resetEmmetForTests();
+    expect(view.state.doc.toString()).toBe(text);
+  });
 
   afterEach(() => vi.restoreAllMocks());
 

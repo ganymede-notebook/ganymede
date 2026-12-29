@@ -225,7 +225,7 @@ function closers(before: string, after: string): string {
   return after.slice(0, taken);
 }
 
-/** Whether `before` ends in a template language's `{{ … }}` or `{% … %}`, which is text to HTML. */
+/** Whether `before` ends in a template language's `{{ … }}` or `{% … %}`, which HTML and CSS don't know. */
 const inExpression = (before: string) =>
   Math.max(before.lastIndexOf('{{'), before.lastIndexOf('{%')) >
   Math.max(before.lastIndexOf('}}'), before.lastIndexOf('%}'));
@@ -253,7 +253,7 @@ export function expandAt(state: EditorState, pos: number, ctx: EmmetContext): Ex
   const { abbreviation, location } = found;
   // A tag, an entity or an escape isn't an abbreviation.
   if (/[<&]\/?$/.test(before.text.slice(0, location))) return null;
-  if (ctx.syntax === 'html' && inExpression(before.text.slice(0, location))) return null;
+  if (ctx.syntax !== 'jsx' && inExpression(before.text.slice(0, location))) return null;
   const from = ctx.from + before.at[location]!;
   const to = pos + after.at[close.length]!;
   // The host's escapes beyond quotes and `$` mean something else here.

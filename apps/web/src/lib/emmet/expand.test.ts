@@ -68,12 +68,20 @@ describe('expandAt', () => {
     expect(performance.now() - start).toBeLessThan(5000);
   });
 
-  it.each(['{{ a|', '{{ a| }}', '{% if x %}{% a|', 'x }} {{ ul>li|'])(
-    'leaves a template language’s expression alone: %j',
-    async text => {
-      expect(await expand('HTML', text)).toBeNull();
-    },
-  );
+  it.each([
+    '{{ a|',
+    '{{ a| }}',
+    '{% if x %}{% a|',
+    'x }} {{ ul>li|',
+    '<style>.a{ {{ m10| }}</style>',
+    '<p style="{{ m10|">',
+  ])('leaves a template language’s expression alone: %j', async text => {
+    expect(await expand('HTML', text)).toBeNull();
+  });
+
+  it('expands after two braces in JSX text, where they are code', async () => {
+    expect(await expand('TSX', 'const a = <p>{{}}{"{{"} ul|</p>;')).toContain('<ul>');
+  });
 
   it.each(['{{ x }} ul|', '{% if x %} ul|'])('expands after an expression: %j', async text => {
     expect(await expand('HTML', text)).toContain('<ul>|</ul>');
