@@ -237,7 +237,11 @@ impl FakeKernel {
                     self.reply(channel, &msg, "complete_reply", &reply).await;
                 }
                 // The process dying while asked: as for `execute_request`.
-                (Channel::Shell, "inspect_request") if msg.content["code"] == "die" => return,
+                (Channel::Shell, "inspect_request")
+                    if msg.content.get("code").is_some_and(|c| c == "die") =>
+                {
+                    return
+                }
                 (Channel::Shell, "inspect_request") => {
                     let reply = inspect(&msg.content);
                     self.reply(channel, &msg, "inspect_reply", &reply).await;
@@ -748,7 +752,8 @@ const HOST_TARGET: &str = "ganymede.host.v1";
 
 /// The `inspect_reply`: `echo` and `écho` are known, with ANSI colours
 /// and the `cursor_pos` asked with; `long` is known, with a long text;
-/// `bad` fails.
+/// `bad` fails; `aborted` is answered as a kernel answers what it
+/// dropped.
 fn inspect(request: &serde_json::Value) -> serde_json::Value {
     let code = request["code"].as_str().unwrap_or_default();
     let text = match code {
@@ -762,6 +767,7 @@ fn inspect(request: &serde_json::Value) -> serde_json::Value {
                 "ename": "\u{1b}[31mTypeError\u{1b}[0m", "evalue": "cannot look up",
                 "traceback": []})
         }
+        "aborted" => return serde_json::json!({"status": "aborted"}),
         _ => return serde_json::json!({"status": "ok", "found": false, "data": {}, "metadata": {}}),
     };
     serde_json::json!({"status": "ok", "found": true,

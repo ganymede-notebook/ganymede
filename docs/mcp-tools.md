@@ -106,7 +106,7 @@ Interrupt, restart or shut down the notebook's kernel.
 
 ## `kernel_inspect`
 
-Look up what a name is and its documentation (signature, parameters, examples where the kernel has them) in the notebook's kernel, without running a cell or changing the notebook: e.g. `ganymede.table`, or a library's function once a cell has imported it. Starts the notebook's kernel when none is running; in a kernel's first seconds an answer can lack the documentation, so ask again.
+Look up what a name is and its documentation (signature, parameters, examples where the kernel has them) in the notebook's kernel, without running a cell or changing the notebook: e.g. `ganymede.table`, or a library's function once a cell has imported it. Starts the notebook's kernel when none is running. The first lookup, or the first after a while without any, can lack the documentation; if an answer has only a signature, ask again after a few seconds.
 
 | Parameter | Type | Description |
 | --- | --- | --- |

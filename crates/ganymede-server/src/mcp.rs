@@ -1549,7 +1549,7 @@ impl Notebooks {
     }
 
     #[tool(
-        description = "Look up what a name is and its documentation (signature, parameters, examples where the kernel has them) in the notebook's kernel, without running a cell or changing the notebook: e.g. `ganymede.table`, or a library's function once a cell has imported it. Starts the notebook's kernel when none is running; in a kernel's first seconds an answer can lack the documentation, so ask again."
+        description = "Look up what a name is and its documentation (signature, parameters, examples where the kernel has them) in the notebook's kernel, without running a cell or changing the notebook: e.g. `ganymede.table`, or a library's function once a cell has imported it. Starts the notebook's kernel when none is running. The first lookup, or the first after a while without any, can lack the documentation; if an answer has only a signature, ask again after a few seconds."
     )]
     async fn kernel_inspect(
         &self,
@@ -1563,7 +1563,18 @@ impl Notebooks {
             return Err(err("name is empty: pass what to look up"));
         }
         let path = self.path(a.path)?;
+        // A mistyped path must not start a kernel of its own.
+        if !self.state.sessions.list().iter().any(|s| s.path == path) {
+            self.notebook(&path).await?;
+        }
         let (kernel_id, _) = self.kernel_for(&path, None).await?;
+        // A restart waits for this call, and refuses one made meanwhile.
+        let _work = self
+            .state
+            .restart
+            .work
+            .begin(Some(&kernel_id))
+            .ok_or_else(|| err(crate::execute::RESTARTING))?;
         let kernels = &self.state.kernels;
         kernels
             .wait_started(&kernel_id)
@@ -1628,18 +1639,20 @@ impl Notebooks {
         if reply.get("found") != Some(&Value::Bool(true)) {
             return Err(err(format!(
                 "the kernel knows nothing by the name {name}. A library's names are known once \
-                 a cell has imported it."
+                 a cell has imported it; after a first lookup, ask again in a few seconds."
             )));
         }
         let (mime, body) = best_text(reply.get("data").unwrap_or(&Value::Null));
         let (body, file) = fit_inline(&self.opts, ganymede_nbformat::strip_ansi(&body));
-        let mut head = json!({"name": name});
+        let mut head = serde_json::Map::new();
+        head.insert("name".into(), json!(name));
         if let Some(m) = mime {
-            head["mime"] = json!(m);
+            head.insert("mime".into(), json!(m));
         }
         if let Some(p) = file {
-            head["path"] = json!(p);
+            head.insert("path".into(), json!(p));
         }
+        let head = Value::Object(head);
         text(format!(
             "@@inspect {head}\n{}\n",
             body.trim_end_matches('\n')
@@ -5152,8 +5165,8 @@ mod tests {
         assert_eq!(image(&blocks[1]), ("image/png".to_string(), png));
     }
 
-    /// Scratch runs and "run all" are refused while a restart holds runs,
-    /// "run all" before it restarts the kernel.
+    /// Scratch runs, inspections and "run all" are refused while a restart
+    /// holds runs, "run all" before it restarts the kernel.
     #[tokio::test]
     async fn runs_are_refused_while_a_restart_holds_them() {
         use crate::restart::testing;
@@ -5191,10 +5204,64 @@ mod tests {
                 .await
                 .unwrap_err(),
         );
+        let inspect = serde_json::json!({"name": "echo", "path": "nb.ipynb"});
+        let inspect = serde_json::from_value(inspect).unwrap();
+        refused(tools.kernel_inspect(Parameters(inspect)).await.unwrap_err());
         drop(hold);
         tools
             .scratch(&kernel, "echo".into(), timeout)
             .await
             .unwrap();
+    }
+
+    /// Left alone, the reply's time limit is 30 seconds, over `/mcp` and
+    /// stdio both. The clock is paused once the kernel is busy, so the
+    /// wait takes no real time.
+    #[tokio::test]
+    async fn an_inspection_waits_30_seconds_by_default() {
+        use crate::restart::testing;
+        let thirty = Duration::from_secs(30);
+        assert_eq!(McpState::new(McpOptions::default()).inspect_timeout, thirty);
+        let dir = tempfile::tempdir().unwrap();
+        let fake = testing::Fake::new(dir.path());
+        testing::notebook(dir.path(), "nb.ipynb", "echo");
+        let tools = Notebooks::new(
+            fake.state.clone(),
+            Arc::new(McpOptions::default()),
+            Default::default(),
+        );
+        let args = || {
+            let args = serde_json::json!({"name": "echo", "path": "nb.ipynb"});
+            Parameters(serde_json::from_value(args).unwrap())
+        };
+        // Starts the kernel; then a long run keeps its shell busy.
+        tools.kernel_inspect(args()).await.unwrap();
+        let id = fake.state.kernels.list()[0].id.clone();
+        let session = fake.state.kernels.get(&id).unwrap().session();
+        let run = session.message(
+            "execute_request",
+            &serde_json::json!({"code": "sleep 120000", "silent": false, "store_history": true,
+                "user_expressions": {}, "allow_stdin": false, "stop_on_error": true}),
+        );
+        let running = tokio::spawn(async move {
+            session
+                .request(Channel::Shell, run, false, Duration::from_secs(600))
+                .await
+        });
+        testing::until(|| fake.state.kernels.list()[0].execution_state == "busy").await;
+
+        tokio::time::pause();
+        let asked = tokio::time::Instant::now();
+        let failed = tools.kernel_inspect(args()).await.unwrap_err();
+        let waited = asked.elapsed();
+        assert!(
+            failed.message.contains("hasn't answered in 30 seconds"),
+            "{failed:?}"
+        );
+        assert!(
+            (thirty..thirty + Duration::from_secs(1)).contains(&waited),
+            "{waited:?}"
+        );
+        running.abort();
     }
 }

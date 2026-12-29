@@ -9426,11 +9426,65 @@ async fn mcp_kernel_inspect_fails_on_what_the_kernel_cannot_describe() {
         "{unknown}"
     );
     assert!(unknown.contains("imported"), "{unknown}");
+    assert!(unknown.contains("ask again in a few seconds"), "{unknown}");
+    let aborted = inspect("aborted").await;
+    assert!(aborted.contains("status \"aborted\""), "{aborted}");
+    assert!(aborted.contains("try again"), "{aborted}");
     let failed = inspect("bad").await;
     assert!(failed.contains("TypeError: cannot look up"), "{failed}");
     assert!(!failed.contains('\u{1b}'), "{failed:?}");
     let died = inspect("die").await;
     assert!(died.contains("kernel died"), "{died}");
+}
+
+/// A path with no notebook fails, naming it, and starts no kernel.
+#[tokio::test]
+async fn mcp_kernel_inspect_starts_no_kernel_for_a_missing_notebook() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = state(dir.path());
+    let app = mcp_app_on(st.clone(), dir.path());
+    let sid = mcp_connect(&app, "agent").await;
+    let v = mcp_tool(
+        &app,
+        &sid,
+        "kernel_inspect",
+        json!({"name": "echo", "path": "mistyped.ipynb"}),
+    )
+    .await;
+    assert!(mcp_error(&v).contains("mistyped.ipynb"), "{v}");
+    assert!(st.sessions.list().is_empty());
+    assert!(st.kernels.list().is_empty());
+}
+
+struct SlowStartTransports;
+#[async_trait]
+impl TransportFactory for SlowStartTransports {
+    async fn connect(&self, _: &LaunchedKernel) -> ganymede_kernel_host::Result<KernelTransport> {
+        let (host, side) = in_process_pair(256);
+        FakeKernel::spawn_slow_shell(side, ReplyOrder::IdleThenReply, Duration::from_secs(3));
+        Ok(host)
+    }
+}
+
+/// The reply's time limit starts once the kernel has: a kernel slower to
+/// start than the limit still answers.
+#[tokio::test]
+async fn mcp_kernel_inspect_waits_for_the_kernel_to_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = state_with(
+        dir.path(),
+        Arc::new(FakeProvisioner),
+        Arc::new(SlowStartTransports),
+    );
+    st.mcp = Some(Arc::new(
+        ganymede_server::mcp::McpState::new(Default::default())
+            .with_inspect_timeout(Duration::from_secs(1)),
+    ));
+    let app = build_router(st);
+    let sid = mcp_connect(&app, "agent").await;
+    mcp_text(&mcp_tool(&app, &sid, "notebook_open", json!({"path": "n.ipynb"})).await);
+    let out = mcp_text(&mcp_tool(&app, &sid, "kernel_inspect", json!({"name": "echo"})).await);
+    assert!(out.contains("Signature: echo(text)"), "{out}");
 }
 
 /// An empty name is refused before a kernel starts.
