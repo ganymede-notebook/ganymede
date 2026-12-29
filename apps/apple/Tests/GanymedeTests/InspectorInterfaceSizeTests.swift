@@ -52,18 +52,19 @@ final class InspectorInterfaceSizeTests: XCTestCase {
     /// none keeps a fixed font: by its accessibility label or text, with room
     /// for each on one line.
     func testEveryPartGrows() throws {
+        let menus = ["Sort variables", "Sort departures", "100/pg"]
         let tree = ["Expand all variables", "Collapse all variables"]
         let focusedParts = [
             "Restore Layout",
             // The breadcrumbs, the sort menu and the fallback banner.
-            "Globals", "flights", "departures", "Open departures in modal", "Value ↓",
+            "Globals", "flights", "departures", "Open departures in modal", "Sort departures",
             "Filtering/sorting current page only (50 of 5,000,000)",
             // The footer pager and its page-size menu.
             "51–100 of 5,000,000 (9,000,000 total)", "100/pg",
             "Previous page of departures", "1/50,000", "Next page of departures",
         ]
         let globalsParts = [
-            "Name A–Z", "Show functions", "Run",
+            "Sort variables", "Show functions", "Run",
             // The result drawer.
             "RESULT", "Open flights.size in modal", "Pin flights.size", "Dismiss result", "result",
             // The pinned watches: the header, one that failed, one loading.
@@ -85,13 +86,17 @@ final class InspectorInterfaceSizeTests: XCTestCase {
             (try focused(), focusedParts + tree), (try globals(), globalsParts + tree), (results, resultsParts),
         ]
         for (state, parts) in cases {
-            let standard = try partHeights(parts, state: state, size: nil)
-            let large = try partHeights(parts, state: state, size: CodeFont.maxSize)
+            let standard = try partSizes(parts, menus: menus, state: state, size: nil)
+            let large = try partSizes(parts, menus: menus, state: state, size: CodeFont.maxSize)
+            for (shown, size) in [(standard, "no"), (large, "the largest")] {
+                let missing = parts.filter { shown[$0] == nil }
+                XCTAssertEqual(missing, [], "missing at \(size) size, of \(shown.keys.sorted())")
+            }
             for part in parts {
-                let before = try XCTUnwrap(standard[part], "no \(part)")
-                let after = try XCTUnwrap(large[part], "no \(part) at the largest size")
+                guard let before = standard[part], let after = large[part] else { continue }
                 XCTAssertGreaterThan(before, 0, part)
-                XCTAssertGreaterThan(after, before * 1.5, "\(part) kept its size")
+                // A menu's width has its arrow too.
+                XCTAssertGreaterThan(after, before * (menus.contains(part) ? 1.3 : 1.5), "\(part) kept its size")
             }
         }
     }
@@ -465,15 +470,18 @@ final class InspectorInterfaceSizeTests: XCTestCase {
         )
     }
 
-    /// The drawn height of each of `parts` the wide inspector shows.
-    private func partHeights(_ parts: [String], state: PageState, size: Double?) throws -> [String: CGFloat] {
+    /// The drawn height of each of `parts` the wide inspector shows. A menu's
+    /// height is its control's, but its width follows its label.
+    private func partSizes(
+        _ parts: [String], menus: [String], state: PageState, size: Double?
+    ) throws -> [String: CGFloat] {
         setSizes(interface: size)
         let window = try open(.variables, state: state, fills: true)
         defer { window.close() }
-        // SwiftUI makes most accessibility elements only for a client, and
-        // then hides the text of a menu's label, so read before one too.
+        // SwiftUI makes most accessibility elements only for a client.
         let setValue = NSSelectorFromString("accessibilitySetValue:forAttribute:")
         defer { NSApplication.shared.perform(setValue, with: false, with: "AXEnhancedUserInterface") }
+        NSApplication.shared.perform(setValue, with: true, with: "AXEnhancedUserInterface")
         var frames: [String: CGRect] = [:]
         _ = pump(window) {
             // The list's cells are hosts of their own.
@@ -481,24 +489,33 @@ final class InspectorInterfaceSizeTests: XCTestCase {
             where String(describing: Swift.type(of: host)).contains("HostingView") {
                 addFrames(of: host, to: &frames)
             }
-            NSApplication.shared.perform(setValue, with: true, with: "AXEnhancedUserInterface")
             return parts.allSatisfy { frames[$0] != nil }
         }
         let minimums = ["Show functions", "Expand all variables", "Collapse all variables"]
-        return frames.reduce(into: [:]) { heights, part in
-            // These buttons have a least size, which grows without their font.
-            heights[part.key] = minimums.contains(part.key)
-                ? inkHeight(part.value, in: window) : part.value.height
+        return frames.reduce(into: [:]) { sizes, part in
+            if menus.contains(part.key) {
+                sizes[part.key] = part.value.width
+            } else if minimums.contains(part.key) {
+                // These buttons have a least size, which grows without their font.
+                sizes[part.key] = inkHeight(part.value, in: window)
+            } else {
+                sizes[part.key] = part.value.height
+            }
         }
     }
 
-    /// Adds the screen frames of `element` and what it holds, by label or text.
+    /// Adds the screen frames of `element` and what it holds, by label, text or title.
     private func addFrames(of element: NSObject, to frames: inout [String: CGRect]) {
         func value(_ key: String) -> Any? {
             element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil
         }
-        let label = value("accessibilityLabel") as? String ?? ""
-        let name = label.isEmpty ? value("accessibilityValue") as? String ?? "" : label
+        // A menu has only a title, an attributed one.
+        let title = value("accessibilityTitle")
+        let names = [
+            value("accessibilityLabel") as? String, value("accessibilityValue") as? String,
+            title as? String ?? (title as? NSAttributedString)?.string,
+        ]
+        let name = names.compactMap { $0 }.first { !$0.isEmpty } ?? ""
         if !name.isEmpty, let frame = value("accessibilityFrame") as? NSValue { frames[name] = frame.rectValue }
         for child in value("accessibilityChildren") as? [NSObject] ?? [] { addFrames(of: child, to: &frames) }
     }
