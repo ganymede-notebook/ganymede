@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import {
   MARKER,
   check,
+  checkRun,
   compareVersions,
   composeBody,
   publish,
@@ -68,6 +69,8 @@ function fakeGh(routes) {
     calls.push({ args, input })
     if (args[0] === '-X') return '{}'
     const path = args[0] === '--paginate' ? args[1] : args[0]
+    // Without --paginate, gh gives only a list's first page.
+    if (path.includes('per_page=') && args[0] !== '--paginate') throw new Error(`not paginated: ${path}`)
     const answer = routes[path]
     if (answer === undefined) throw new Error(`gh: Not Found (HTTP 404) ${path}`)
     if (answer instanceof Error) throw answer
@@ -173,6 +176,31 @@ test('code in a description hides neither a comment nor a heading', () => {
   assert.equal(whatChanges('## What changes <!-- say\nwhat -->\nyes'), 'yes')
 })
 
+test('a code block on a list or quote line is code', () => {
+  for (const block of [
+    '- ```sh\n  npm i\n  ```',
+    '1. ~~~\n   ## Title <!-- kept -->\n   ~~~',
+    '> ~~~\n> <!-- kept -->\n> ~~~',
+    '- > ```\n  > x\n  > ```',
+    '> - ```\n>   x\n>   ```',
+    // Left open, it ends with its list item or quote.
+    '- ```\n  x',
+    '> ```\n> x',
+  ]) {
+    const body = `## What changes\n\n${block}\n\n## Verification\n\n<!-- c -->\nchecked`
+    assert.equal(whatChanges(body), block, block)
+  }
+  // A quote goes on after its block closes.
+  assert.equal(whatChanges('## What changes\n\n> ~~~\n> x\n> ~~~\n> a <!-- c -->'), '> ~~~\n> x\n> ~~~\n> a')
+  assert.equal(whatChanges('1. ```sh\n   x\n   ```\n\n## What changes\n\nadds runs'), 'adds runs')
+})
+
+test('a code span ends with its paragraph, and an open fence with the text', () => {
+  assert.equal(whatChanges('## What changes\n\na ` b\n\n## Verification\n\nx ` y'), 'a ` b')
+  const open = '```\n## Verification\n<!-- kept -->'
+  assert.equal(whatChanges(`## What changes\n\n${open}`), open)
+})
+
 test('pull requests without a "What changes" section are listed', async () => {
   const said = []
   await input(repository(), (line) => said.push(line))
@@ -250,6 +278,8 @@ test('what is never published', () => {
     ['1. [docs]: /x', /link/],
     ['see GH-1', /link/],
     ['_GH-1_', /link/],
+    [`see ${'0a1b2c3d'.repeat(5)}.`, /commit SHA/],
+    ['0A1B2C3D'.repeat(5), /commit SHA/],
     ['&commat;octocat', /HTML entity/],
     ['&#64;octocat', /HTML entity/],
     ['&#x40;octocat', /HTML entity/],
@@ -262,6 +292,8 @@ test('what is never published', () => {
     ['<b>bold</b>', /HTML/],
     ['</p>', /HTML/],
     ['<!-- hidden -->', /HTML/],
+    ['<?\nhidden', /HTML/],
+    ['x <? y ?> z', /HTML/],
     ['<https://x.invalid>', /HTML|URL/],
     ['thanks @someone', /@mention/],
     ['(@org/team)', /@mention/],
@@ -307,6 +339,7 @@ test('code is not read as links, HTML or mentions', () => {
     '```\n    ```\n<a>\n```',
     '``` <a> ```',
     'a\n\n---\n\n* * *\n\n- a-b: c | d',
+    `\`${'0a1b2c3d'.repeat(5)}\` and 0a1b2c3d`,
     'AT&T, R & D; and `&amp; a@b.c GH-1 [x]: y`',
   ]) {
     assert.deepEqual(problems(text), [], text)
@@ -412,7 +445,7 @@ test('a missing or empty key names the secret', async () => {
 })
 
 test('a network error, 429 and 5xx are tried again, with a growing wait', async () => {
-  for (const failure of [[500, {}], [429, {}], 'drop', [200, { error: { code: 502, message: 'gone' } }], [200, 'cut off']]) {
+  for (const failure of [[500, {}], [429, {}], 'drop', [200, { error: { code: 502, message: 'gone' } }], [200, { error: { code: 'server_error' } }], [200, 'cut off']]) {
     const { run, requests, waits } = await model(failure, failure, ok)
     assert.equal(await run(), `${NOTES}\n`)
     assert.equal(requests.length, 3)
@@ -421,6 +454,12 @@ test('a network error, 429 and 5xx are tried again, with a growing wait', async 
   const { run, requests } = await model([503, { error: { message: 'busy' } }], [503, {}], [503, { error: { message: 'busy' } }], ok)
   await assert.rejects(run(), /HTTP 503: busy/)
   assert.equal(requests.length, 3)
+})
+
+test('an answer with choices is used, whatever error is beside them', async () => {
+  const { run, requests } = await model([200, { ...completion(NOTES), error: { code: 401, message: 'no' } }])
+  assert.equal(await run(), `${NOTES}\n`)
+  assert.equal(requests.length, 1)
 })
 
 test('a request that takes too long is given up and tried again', async () => {
@@ -479,6 +518,8 @@ test('problems go back to the model once, with the first answer', async () => {
   assert.match(user.content, /- #99 is not a pull request in this release\n- `h\.gone` is not in the source/)
   assert.match(user.content, /whole corrected notes/)
   assert.equal(said.filter((line) => line.startsWith('Model ')).length, 2)
+  // The corrected answer's findings are reported, not the first's.
+  assert.ok(!said.some((line) => line.startsWith('Warning:')), said.join('\n'))
 })
 
 test('a blocking problem in the second answer fails', async () => {
@@ -539,6 +580,43 @@ test('write prints only the notes, and puts the rest in the summary too', async 
   }
 })
 
+// --- check-run ---
+
+const RUN = 'repos/o/r/actions/runs/42'
+const PREVIEW = { path: '.github/workflows/release-notes.yml', event: 'workflow_dispatch', conclusion: 'success' }
+const checked = (changed, id = '42') => {
+  const { gh, calls } = fakeGh({ [RUN]: { ...PREVIEW, ...changed } })
+  return { calls, done: checkRun(id, { gh, repository: 'o/r' }) }
+}
+
+test('a successful preview run is accepted, with or without a ref on its path', async () => {
+  for (const changed of [{}, { path: `${PREVIEW.path}@refs/heads/main` }]) {
+    const { calls, done } = checked(changed)
+    await done
+    assert.deepEqual(calls.map((c) => c.args), [[RUN]])
+  }
+})
+
+test('any other run is refused', async () => {
+  for (const changed of [
+    { path: '.github/workflows/ci.yml' },
+    { path: '.github/workflows/ci.yml@.github/workflows/release-notes.yml' },
+    { event: 'pull_request' },
+    { conclusion: 'failure' },
+    { conclusion: null },
+  ]) {
+    await assert.rejects(checked(changed).done, /run 42 is not a successful preview/, JSON.stringify(changed))
+  }
+})
+
+test('a run ID that is not digits is refused before any request', async () => {
+  for (const id of ['', 'abc', '42a', '-1', '42/../43', '42\n', undefined]) {
+    const { gh, calls } = fakeGh({})
+    await assert.rejects(checkRun(id, { gh, repository: 'o/r' }), /digits only/)
+    assert.equal(calls.length, 0)
+  }
+})
+
 // --- publish ---
 
 const published = async (body, notes = NOTES) => {
@@ -595,11 +673,11 @@ test('a body over 125,000 characters, or notes with a blocking problem, are not 
 })
 
 // The command line, with `gh` on PATH.
-test('source and publish run gh', { skip: process.platform === 'win32' }, () => {
+test('source, check-run and publish run gh', { skip: process.platform === 'win32' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'release-notes-gh-'))
   try {
     const [routes, sent] = [join(dir, 'routes.json'), join(dir, 'sent.json')]
-    writeFileSync(routes, JSON.stringify(repository()))
+    writeFileSync(routes, JSON.stringify(repository({ [RUN]: PREVIEW })))
     writeFileSync(
       join(dir, 'gh'),
       `#!/usr/bin/env node
@@ -607,7 +685,9 @@ const fs = require('node:fs')
 const [, ...args] = process.argv.slice(2)
 if (args[0] === '-X') fs.writeFileSync(${JSON.stringify(sent)}, fs.readFileSync(0))
 else {
-  const answer = JSON.parse(fs.readFileSync(${JSON.stringify(routes)}))[args[0] === '--paginate' ? args[1] : args[0]]
+  const path = args[0] === '--paginate' ? args[1] : args[0]
+  if (path.includes('per_page=') && args[0] !== '--paginate') { console.error('not paginated: ' + path); process.exit(1) }
+  const answer = JSON.parse(fs.readFileSync(${JSON.stringify(routes)}))[path]
   if (answer === undefined) { console.error('gh: Not Found (HTTP 404)'); process.exit(1) }
   process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer))
 }
@@ -618,7 +698,7 @@ else {
     const run = (...args) =>
       spawnSync(process.execPath, [script, ...args], {
         encoding: 'utf8',
-        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, GITHUB_STEP_SUMMARY: summary },
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, GITHUB_STEP_SUMMARY: summary, GITHUB_REPOSITORY: 'o/r' },
       })
     const made = run('source', 'v1.2.0')
     assert.equal(made.status, 0, made.stderr)
@@ -629,6 +709,9 @@ else {
     const done = run('publish', 'v1.2.0', join(dir, 'notes.md'), join(dir, 'source.md'))
     assert.equal(done.status, 0, done.stderr)
     assert.deepEqual(splitBody(JSON.parse(readFileSync(sent, 'utf8')).body).list, LIST)
+    const good = run('check-run', '42')
+    assert.equal(good.status, 0, good.stderr)
+    assert.equal(run('check-run', '43').status, 1)
     const missing = run('source', 'v9.9.9')
     assert.equal(missing.status, 1)
     assert.match(missing.stderr, /release-notes: gh api .*failed: gh: Not Found/)

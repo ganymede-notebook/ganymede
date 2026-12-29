@@ -5,9 +5,10 @@
 //
 //   node scripts/release-notes.mjs source TAG          the model's input
 //   node scripts/release-notes.mjs write SOURCE_FILE   the notes
+//   node scripts/release-notes.mjs check-run RUN_ID    was it a good preview?
 //   node scripts/release-notes.mjs publish TAG NOTES_FILE SOURCE_FILE
 //
-// source and publish call `gh api` (GH_TOKEN). write calls an
+// source, check-run and publish call `gh api` (GH_TOKEN). write calls an
 // OpenAI-compatible API: RELEASE_NOTES_API_KEY, RELEASE_NOTES_API_URL and
 // RELEASE_NOTES_MODEL.
 import { execFile } from 'node:child_process'
@@ -103,11 +104,30 @@ export function pullNumbers(body) {
   return [...new Set([...links].map((m) => Number(m[1])))]
 }
 
-// In order: an escaped character, a fenced block, a code span, a stray
-// backtick run, an HTML comment, the start of a section. Matching them in one
-// pass keeps the last two from being found inside code.
-const MARKDOWN =
-  /\\.|^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,}).*$[\s\S]*?(?:^[ \t]*\1[`~]*[ \t]*$|(?![\s\S]))|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*(?:\n|#|```|~~~))[\s\S])*?(?<!`)\2(?!`)|`+|<!--[\s\S]*?-->|^## /gm
+// In order: an escaped character, a fenced block (on a quote line, after a
+// list marker, or neither), a code span, a stray backtick run, an HTML
+// comment, the start of a section. Matching them in one pass keeps the last
+// two from being found inside code.
+// A list marker, and one with the space after it.
+const MARK = /(?:[-+*]|\d+[.)])/.source
+const ITEM = `${MARK}[ \\t]+`
+const fence = (name) => `(?<${name}>\`{3,}(?=[^\`\\n]*$)|~{3,})`
+const closing = (name) => `\\k<${name}>[\`~]*[ \\t]*$`
+const MARKDOWN = new RegExp(
+  [
+    /\\./.source,
+    // A quoted block also ends where the quote does.
+    `^[ \\t]*(?:${ITEM})*>(?:[> \\t]|${MARK}(?=[ \\t]))*${fence('quoted')}.*$[\\s\\S]*?(?:^[ \\t]*>[> \\t]*${closing('quoted')}|(?=\\n(?![ \\t]*>))|(?![\\s\\S]))`,
+    // A list item's block also ends at a line that isn't indented.
+    `^[ \\t]*(?:${ITEM})+${fence('listed')}.*$[\\s\\S]*?(?:^[ \\t]*${closing('listed')}|(?=\\n(?![ \\t\\n]))|(?![\\s\\S]))`,
+    `^[ \\t]*${fence('plain')}.*$[\\s\\S]*?(?:^[ \\t]*${closing('plain')}|(?![\\s\\S]))`,
+    /(?<!`)(?<span>`+)(?!`)(?:(?!\n[ \t]*(?:\n|#|```|~~~))[\s\S])*?(?<!`)\k<span>(?!`)/.source,
+    /`+/.source,
+    /<!--[\s\S]*?-->/.source,
+    /^## /.source,
+  ].join('|'),
+  'gm',
+)
 
 export function whatChanges(body) {
   const text = (body ?? '').replace(/\r\n?/g, '\n').replace(MARKDOWN, (token) => (token.startsWith('<!--') ? '' : token))
@@ -280,8 +300,9 @@ export function check(notes, source) {
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:/i.test(prose)) blocking.add('it has a URL')
   // `]:` is a link definition wherever it is; GitHub links GH-1 as #1.
   if (/\]\(|\]\[|\]:|(?<![A-Za-z0-9])GH-\d/i.test(prose) || /[\w.-]+\/[\w.-]+#\d/.test(prose)) blocking.add('it has a link')
-  if (/<[a-z/!]/i.test(prose)) blocking.add('it has HTML (write a placeholder such as <name> in code formatting)')
+  if (/<[a-z/!?]/i.test(prose)) blocking.add('it has HTML (write a placeholder such as <name> in code formatting)')
   if (/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i.test(prose)) blocking.add('it has an HTML entity (write the character itself)')
+  if (/\b[0-9a-f]{40}\b/i.test(prose)) blocking.add('it has a commit SHA (GitHub links it)')
   // A table's delimiter row: its cells would split code spans.
   if (/^(?=.*-)(?=.*[|:])[ \t>|:*+-]*$/m.test(prose)) blocking.add('it has a table (use a list)')
   if (/@[A-Za-z0-9]/.test(prose)) blocking.add('it has an @mention or email address (write a package name in code formatting)')
@@ -408,6 +429,20 @@ export async function write(input, options = {}) {
   return `${notes}\n`
 }
 
+// --- check-run ---
+
+// The notes come from this run's artifact, and any run can upload one of that
+// name, so it must be a successful run of this workflow, started by hand.
+export async function checkRun(id, { gh = runGh, repository = process.env.GITHUB_REPOSITORY } = {}) {
+  if (!/^\d+$/.test(id ?? '')) throw new Error(`preview must be a run ID, digits only: ${JSON.stringify(id ?? '')}`)
+  const run = await getJson(gh, `repos/${repository}/actions/runs/${id}`)
+  // .path can end in @ref.
+  const found = `${run.path?.split('@')[0]} ${run.event} ${run.conclusion}`
+  if (found !== '.github/workflows/release-notes.yml workflow_dispatch success') {
+    throw new Error(`run ${id} is not a successful preview of this workflow: ${found}`)
+  }
+}
+
 // --- publish ---
 
 export async function publish(tag, notes, input, { gh = runGh } = {}) {
@@ -431,12 +466,13 @@ function report(line) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n\n`)
 }
 
-const USAGE = 'usage: release-notes.mjs source TAG | write SOURCE_FILE | publish TAG NOTES_FILE SOURCE_FILE'
+const USAGE = 'usage: release-notes.mjs source TAG | write SOURCE_FILE | check-run RUN_ID | publish TAG NOTES_FILE SOURCE_FILE'
 
 async function main([command, ...args]) {
   const read = (path) => readFileSync(path, 'utf8')
   if (command === 'source' && args.length === 1) process.stdout.write(await source(args[0], { log: report }))
   else if (command === 'write' && args.length === 1) process.stdout.write(await write(read(args[0]), { log: report }))
+  else if (command === 'check-run' && args.length === 1) await checkRun(args[0])
   else if (command === 'publish' && args.length === 3) await publish(args[0], read(args[1]), read(args[2]))
   else throw new Error(USAGE)
 }

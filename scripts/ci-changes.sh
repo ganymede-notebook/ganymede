@@ -95,6 +95,8 @@ while IFS= read -r f; do
     # Compiled into ganymede-server (and so ganymede-ffi) as the skills
     # it serves over MCP, so before the `*.md` arm.
     plugins/ganymede-journal/skills/*) code=true ffi=true ;;
+    # Read by scripts/release-notes.test.mjs, so before the `*.md` arm.
+    scripts/release-notes-prompt.md | scripts/testdata/release-notes-sample.md) code=true ;;
     *.md | docs/* | site/* | LICENSE) ;;
     # Example notebooks and their data scripts, which the site renders.
     examples/*) ;;

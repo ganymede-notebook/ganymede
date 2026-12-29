@@ -582,9 +582,9 @@ key. Two repository variables are optional: `RELEASE_NOTES_MODEL` (default
 `https://openrouter.ai/api/v1`; any OpenAI-compatible API).
 
 Notes are never published if they cite a pull request outside the release;
-hold a link, an email address, an `@mention`, HTML, an HTML entity or a
-table; have no `##` heading; leave code formatting open; or open a code
-block on a list or quote line. A name in code formatting that isn't in the
+hold a link, a full commit SHA, an email address, an `@mention`, HTML, an
+HTML entity or a table; have no `##` heading; leave code formatting open; or
+open a code block on a list or quote line. A name in code formatting that isn't in the
 source goes back to the model once; if it stays, the run's summary warns
 about it. When that was the only problem and the second try fails, the
 first answer is kept, with a warning. The summary also warns about notes
