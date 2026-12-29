@@ -393,6 +393,11 @@ final class MenuBarServerRestart {
         else {
             return await fullAskingIfLost(read, found)
         }
+        // A server that doesn't list its kernels isn't asked to restart: the
+        // request could time out after 30 s, and the person be asked again.
+        if found.kernels == nil {
+            return await fullAskingIfLost(server, found, inPlaceOnceCounted: true)
+        }
         if found.kernels?.busy == true {
             return await fullAfterBusy(server, found)
         }
@@ -418,9 +423,11 @@ final class MenuBarServerRestart {
         return now?.process == server?.process
     }
 
-    private func fullAskingIfLost(_ server: RunningBackgroundServer?, _ found: Losses) async -> Step {
+    private func fullAskingIfLost(
+        _ server: RunningBackgroundServer?, _ found: Losses, inPlaceOnceCounted: Bool = false
+    ) async -> Step {
         if found.isNothing { return .done(await full()) }
-        return await fullAfterQuestion(server, found) {
+        return await fullAfterQuestion(server, found, inPlaceOnceCounted: inPlaceOnceCounted) {
             .stale(.restart(kernels: $0.kernels?.count, terminals: $0.terminals))
         }
     }
@@ -432,9 +439,10 @@ final class MenuBarServerRestart {
     }
 
     /// Asks, and again if by the yes more would be lost than the question
-    /// showed.
+    /// showed. `inPlaceOnceCounted`: starts over when the server lists its
+    /// kernels by then, so a restart in place can keep them.
     private func fullAfterQuestion(
-        _ server: RunningBackgroundServer?, _ found: Losses,
+        _ server: RunningBackgroundServer?, _ found: Losses, inPlaceOnceCounted: Bool = false,
         _ question: (Losses) -> MenuBarRestartQuestion
     ) async -> Step {
         var shown = found
@@ -443,6 +451,7 @@ final class MenuBarServerRestart {
             // The question may have stood for minutes.
             let now = await losses(of: server)
             guard await isSame(server) else { return .startOver }
+            if inPlaceOnceCounted, let kernels = now.kernels, kernels.count > 0 { return .startOver }
             if RestartConsent.covers(shown: shown.kernels?.count, now: now.kernels?.count),
                RestartConsent.covers(shown: shown.terminals, now: now.terminals) {
                 return .done(await full())

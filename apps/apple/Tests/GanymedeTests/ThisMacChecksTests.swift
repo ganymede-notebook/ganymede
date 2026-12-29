@@ -2731,6 +2731,116 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertEqual(log.posts, [false])
     }
 
+    /// Starts a check, holds it before it answers, runs `during`, then lets it
+    /// and the ones after it finish.
+    @MainActor
+    private func holdingACheck(
+        _ world: FakeWorld, _ checks: ThisMacChecks, start: () -> Void, during: () -> Void
+    ) async {
+        world.staleHeld = true
+        start()
+        await eventually("the check") { world.staleGates.count == 1 }
+        during()
+        world.staleHeld = false
+        for gate in world.staleGates { gate.resume() }
+        world.staleGates = []
+        await checks.waitForChecks()
+    }
+
+    /// `Later` answers for a change made before the question was put.
+    @MainActor
+    func testLaterAfterASecondChangeWhileTheCheckWasOutSettlesBoth() async {
+        let (world, log, checks) = settingsSetup()
+        log.terminals = 1
+        await holdingACheck(world, checks) {
+            checks.settingsChanged()
+        } during: {
+            checks.settingsChanged()
+        }
+        XCTAssertEqual(log.questions, [.endsTerminals(1)])
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+        XCTAssertFalse(checks.settingsRestart.isWanted)
+        XCTAssertTrue(log.posts.isEmpty)
+        XCTAssertEqual(log.restarts, 0)
+    }
+
+    /// After an update the follow-up check still finds the server out of date.
+    @MainActor
+    func testLaterIsNotAskedAgainWhenTheServerIsOutOfDateForAnotherReasonToo() async {
+        let (world, log, checks) = settingsSetup()
+        log.terminals = 1
+        world.stale = .stale(settingsServer(started: beforeTheWrite))
+        await holdingACheck(world, checks) {
+            checks.settingsChanged()
+        } during: {
+            checks.settingsChanged()
+        }
+        XCTAssertEqual(log.questions, [.endsTerminals(1)])
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
+    /// The restart leaves the same process, and the check that follows tries
+    /// it again for the later change.
+    @MainActor
+    func testARestartThatDidNotTakeIsTriedAgainForAChangeMadeWhileTheCheckWasOut() async {
+        let (world, log, checks) = settingsSetup()
+        world.settingsOld = .stale(settingsServer(started: beforeTheWrite, restartsInPlace: false))
+        log.kernels = 0
+        await holdingACheck(world, checks) {
+            checks.settingsChanged()
+        } during: {
+            checks.settingsChanged()
+        }
+        XCTAssertEqual(log.restarts, 2)
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
+    @MainActor
+    func testALostRestartIsNotLeftWaitingAfterAChangeMadeWhileTheCheckWasOut() async {
+        let (world, log, checks) = settingsSetup()
+        log.takes = false
+        world.start = .gone
+        await holdingACheck(world, checks) {
+            checks.settingsChanged()
+        } during: {
+            checks.settingsChanged()
+        }
+        XCTAssertEqual(log.outcomes, [.lost, .lost])
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
+    @MainActor
+    func testAChangeMadeWhileTheQuestionWasOpenIsAskedAbout() async {
+        let (_, log, checks) = settingsSetup()
+        log.terminals = 1
+        var questions = 0
+        checks.askToRestart = { _, _ in
+            questions += 1
+            if questions == 1 { checks.settingsChanged() }
+            return false
+        }
+        await change(checks)
+        XCTAssertEqual(questions, 2)
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
+    @MainActor
+    func testLaterSettlesAProviderRestartOwedWhileTheCheckWasOut() async {
+        let world = FakeWorld()
+        world.isBackgroundServerEnabled = true
+        world.stale = .stale(staleServer())
+        let log = StaleLog()
+        log.kernels = 2
+        let checks = staleChecks(world, log)
+        await holdingACheck(world, checks) {
+            checks.refresh()
+        } during: {
+            checks.providerRestart.owe()
+        }
+        XCTAssertEqual(log.prompts.count, 1)
+        XCTAssertFalse(checks.providerRestart.isOwed)
+    }
+
     /// A server out of date for another reason may have read the settings.
     @MainActor
     func testAStaleServerThatStartedSinceTheWriteHasReadTheSettings() async {
