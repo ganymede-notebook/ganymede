@@ -26,3 +26,7 @@ waits for processing with `--wait-for 120`, which ends inside that limit.
 real CLI and with hung `node` processes, on all five targets in those pull requests,
 because a break there would only warn at a release. In Git Bash the script
 also ends native process trees with `taskkill`.
+
+Also here, because this change runs the Mac builds anyway (#1498): a Mac
+test of a command sent as a notebook opens had 200 ms to open it, which a
+stalled runner can miss. It now has one second.
