@@ -15,7 +15,8 @@ name: Apple main build
 # release update feed (/releases/latest/download/appcast.xml) never offers
 # it. Installs with Settings › General › Updates set to Bleeding edge read
 # /releases/download/main-build/appcast.xml; other installs read the
-# release feed.
+# release feed. After a release, release.yml's bleeding-edge job puts the
+# release's feed there until the next build here (#1495).
 #
 # The prerelease is shared with release.yml's main-build job, which
 # uploads the CLI archives, the XCFramework and SHA256SUMS to it (#1191).

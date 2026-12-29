@@ -381,6 +381,15 @@ never offers it. Every install defaults to **Release channel: Releases**
 (even a manually downloaded `main-build`); opting into **Bleeding edge**
 switches the updater to `releases/download/main-build/appcast.xml`.
 
+After a release is published, `release.yml`'s `bleeding-edge` job copies
+the release's `appcast.xml` to `main-build`
+(`scripts/offer-release-on-main-build.sh`, #1495), so installs on
+**Bleeding edge** are offered the release without waiting for the night's
+build. It leaves the feed alone if a newer main build is there, and skips
+prereleases. Only the feed changes: `Ganymede-macOS.zip` stays the last main
+build. The next main build is numbered above the release and replaces the
+feed. If the job fails, the release is still out: re-run the job.
+
 Sparkle compares build numbers part by part, so a main build is numbered
 `<base>.<run number>` (for example `501.52`), where `<base>` is the
 `sparkle:version` of this repository's latest release's `appcast.xml`, a run
