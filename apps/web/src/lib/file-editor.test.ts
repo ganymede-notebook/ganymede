@@ -1,7 +1,7 @@
 // The text editor alone: what it keeps of a file, how it takes a new version,
 // its language, indentation and keys (#1488).
 import '../test/notebook-env';
-import { cursorDocEnd, indentMore, undo, redo } from '@codemirror/commands';
+import { cursorDocEnd, indentMore, toggleComment, undo, redo } from '@codemirror/commands';
 import { ensureSyntaxTree, foldedRanges, indentUnit, language } from '@codemirror/language';
 import { EditorSelection, Transaction } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -457,4 +457,73 @@ it('still joins a late change to its undo after a new version', () => {
   });
   undo(view);
   expect(view.state.doc.toString()).toBe('c\nd\n');
+});
+
+// HTML and CSS inside a file's code (#1517): the editor with Toggle Comment
+// and closing brackets, which the cells don't have.
+describe('HTML embedded in a file', () => {
+  /** The editor on `marked`, its language loaded, the cursor at the `|`. */
+  async function at(name: string, marked: string) {
+    const cursor = marked.indexOf('|');
+    const made = editor(marked.slice(0, cursor) + marked.slice(cursor + 1), name);
+    const { view } = made;
+    await vi.waitFor(() => expect(view.state.facet(language)).not.toBeNull());
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    view.dispatch({ selection: { anchor: cursor } });
+    return made;
+  }
+
+  /** Mod-/, the editor's own key. */
+  const comment = (view: EditorView) =>
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '/', code: 'Slash', ctrlKey: true, bubbles: true }),
+    );
+
+  const type = (view: EditorView, text: string) => {
+    const { from, to } = view.state.selection.main;
+    const insert = () => view.state.update(view.state.replaceSelection(text));
+    const handled = view.state
+      .facet(EditorView.inputHandler)
+      .some(handler => handler(view, from, to, text, insert));
+    if (!handled) view.dispatch(insert());
+  };
+
+  it.each([
+    ['a template', 'a.ts', 'const a = html`\n  <p>x|</p>\n`;'],
+    ['an f-string', 'a.py', 'a = HTML(f"""\n  <p>x|</p>\n""")'],
+    ['a %%html file', 'a.py', '%%html\n  <p>x|</p>\n'],
+  ])('comments a line of %s as HTML, and back', async (_, name, marked) => {
+    const { view, file } = await at(name, marked);
+    const before = file.text();
+    comment(view);
+    expect(file.text()).toBe(before.replace('<p>x</p>', '<!-- <p>x</p> -->'));
+    comment(view);
+    expect(file.text()).toBe(before);
+  });
+
+  it('comments a template’s style sheet as CSS', async () => {
+    const { view, file } = await at('a.ts', 'css`\n  p {|}\n`;');
+    toggleComment(view);
+    expect(file.text()).toBe('css`\n  /* p {} */\n`;');
+  });
+
+  // CodeMirror comments whole lines, so the line that ends the template takes
+  // its backtick in; the same key at once takes the comment out again.
+  it('comments the line that ends a template to the line’s end, and back', async () => {
+    const { view, file } = await at('a.ts', 'html`\n  <p>x|</p>`;');
+    comment(view);
+    expect(file.text()).toBe('html`\n  <!-- <p>x</p>`; -->');
+    comment(view);
+    expect(file.text()).toBe('html`\n  <p>x</p>`;');
+  });
+
+  it.each([
+    ['a template', 'a.ts', 'html`<div|`;', 'html`<div></div>`;'],
+    ['an f-string', 'a.py', 'HTML(f"<div|")', 'HTML(f"<div></div>")'],
+    ['a %%html file', 'a.py', '%%html\n<div|', '%%html\n<div></div>'],
+  ])('closes a tag typed in %s', async (_, name, marked, want) => {
+    const { view, file } = await at(name, marked);
+    type(view, '>');
+    expect(file.text()).toBe(want);
+  });
 });

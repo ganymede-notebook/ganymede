@@ -362,15 +362,19 @@ kernels may use a newer TypeScript.
 > the latest release.
 
 Some of what a cell holds is another language, and is highlighted as
-that language, in the cell editor, the expanded source view and code in
-the agent's replies. It needs no kernel and no language server.
+that language, in the cell editor, the file editor, the expanded source
+view, code fences in Markdown cells, code in the agent's replies and the
+reference pages. It needs no kernel and no language server.
 
 - **TypeScript and JavaScript:** a template tagged `html` or `css`
   (`` html`…` ``, `` ganymede.html`…` ``), with `${…}` left as
   TypeScript. [SQL templates](apps-duckdb.md) are
   highlighted too, and one cell can hold all three.
-- **Python:** a string passed first to a function named `HTML`, `html`
-  or `css` (`display.HTML("…")`): raw, byte and triple-quoted strings,
+- **Python:** a string passed first to a function named `HTML` or `html`
+  (`display.HTML("…")`), or to `css` by itself or as `display.css`,
+  `IPython.display.css` or `ganymede.css`. Another object's `css`, such
+  as `response.css("div.a")`, takes a selector and stays a string. Taken
+  are raw, byte and triple-quoted strings,
   adjacent strings, and f-strings, whose `{…}` stay Python. A keyword
   argument (`HTML(data="…")`), a string joined with `+` or `.format`,
   and a string kept in a variable first are left as strings, and so are
@@ -380,7 +384,11 @@ the agent's replies. It needs no kernel and no language server.
 
 Embedded HTML is highlighted as an HTML file is: `<style>` and `style`
 attributes as CSS, `<script>` as JavaScript. A tag you type inside
-closes itself. There is no completion for the embedded language.
+closes itself, and in the file editor Toggle Comment comments in the
+embedded language. It comments whole lines: on a line that also ends the
+string, `-->` lands after the closing quote, and Toggle Comment again
+takes it out. A string with thousands of holes or escapes stays a plain
+string. There is no completion for the embedded language.
 
 ## Live Markdown preview
 

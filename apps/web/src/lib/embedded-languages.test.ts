@@ -1,16 +1,19 @@
 import '../test/notebook-env';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { cssLanguage } from '@codemirror/lang-css';
 import { htmlLanguage } from '@codemirror/lang-html';
+import { markdown } from '@codemirror/lang-markdown';
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { ensureSyntaxTree, type LanguageSupport } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { EditorLanguageRegistry } from '@jupyterlab/codemirror';
+import { EditorLanguageRegistry, PythonBuiltin } from '@jupyterlab/codemirror';
 import { IterMode, NodeProp, TreeFragment, type Parser, type Tree } from '@lezer/common';
 import { classHighlighter, highlightCode } from '@lezer/highlight';
 import { highlightCodeRuns, notebookLanguageRegistry } from './code-highlight';
+import { MAX_EMBEDDED_RANGES } from './embedded-languages';
+import { builtinMarks } from './python-builtin';
 import { withEmbeddedLanguages } from './sql-languages';
 
 const registry = new EditorLanguageRegistry();
@@ -150,6 +153,21 @@ describe('TypeScript and JavaScript templates', () => {
     expect(texts(ts(), code, 'keyword')).toContain('const');
   });
 
+  it('leaves out the backslash of an escaped quote or line end', () => {
+    expect(found(ts(), "html`a\\'b`")).toEqual([['html', "a'b"]]);
+    expect(found(ts(), 'html`a\\\nb`')).toEqual([['html', 'a\nb']]);
+    expect(found(ts(), 'html`a\\\r\nb`')).toEqual([['html', 'a\r\nb']]);
+  });
+
+  it.each([
+    ['holes', ts, (n: number) => 'html`' + '<p>${x}</p>'.repeat(n - 1) + '`'],
+    ['escapes', py, (n: number) => 'HTML("' + 'a\\"'.repeat(n - 1) + 'a")'],
+  ])('leaves a string with too many %s as a string', (_, parser, make) => {
+    // `n - 1` holes or escapes make `n` ranges.
+    expect(found(parser(), make(MAX_EMBEDDED_RANGES))).toHaveLength(1);
+    expect(found(parser(), make(MAX_EMBEDDED_RANGES + 1))).toEqual([]);
+  });
+
   it.each([
     'html`<div',
     'html`<div class="',
@@ -189,7 +207,10 @@ describe('Python strings', () => {
     ['display.HTML', 'display.HTML("<p>x</p>")', 'html'],
     ['a deeper member', 'IPython.display.HTML("<p>x</p>")', 'html'],
     ['css', 'css("p { a: b }")', 'css'],
-    ['a member css', 'ui.css("p { a: b }")', 'css'],
+    ['display.css', 'display.css("p { a: b }")', 'css'],
+    ['IPython.display.css', 'IPython.display.css("p { a: b }")', 'css'],
+    ['ganymede.css', 'ganymede.css("p { a: b }")', 'css'],
+    ['html of any object', 'ui.html("<p>x</p>")', 'html'],
     ['more arguments', 'HTML("<p>x</p>", metadata=m)', 'html'],
     ['a comment first', 'HTML(  # c\n    "<p>x</p>"\n)', 'html'],
   ])('embeds the first argument of %s', (_, code, language) => {
@@ -202,6 +223,10 @@ describe('Python strings', () => {
     ['another case', 'Html("<p>x</p>")'],
     ['a longer name', 'to_html("<p>x</p>")'],
     ['an object key', 'constructor("<p>x</p>")'],
+    ['a selector', 'response.css("div.a")'],
+    ['a selector on a page', 'page.css("p > a")'],
+    ['a chained selector', 'response.css("div").css("p")'],
+    ['css of a deeper display', 'x.display.css("p { a: b }")'],
     ['a method of HTML', 'html.escape("<p>x</p>")'],
     ['a later argument', 'HTML(x, "<p>x</p>")'],
     ['a keyword argument', 'HTML(data="<p>x</p>")'],
@@ -273,6 +298,17 @@ describe('Python strings', () => {
     expect(tags(py(), code)).toEqual(['a', 'a']);
   });
 
+  it('reads a raw or format prefix in either case', () => {
+    expect(found(py(), 'HTML(R"<a b=\\"c\\">")')).toEqual([['html', '<a b=\\"c\\">']]);
+    expect(found(py(), 'css(F"p {{ }}")')).toEqual([['css', 'p { }']]);
+  });
+
+  it('leaves out the backslash of an escaped quote or line end in an f-string', () => {
+    expect(found(py(), `HTML(f"a\\'b")`)).toEqual([['html', "a'b"]]);
+    expect(found(py(), `HTML("a\\'b")`)).toEqual([['html', "a'b"]]);
+    expect(found(py(), 'HTML(f"a\\\nb")')).toEqual([['html', 'a\nb']]);
+  });
+
   it.each([
     'HTML("<div',
     'HTML("""<div class="',
@@ -314,7 +350,7 @@ describe('cell magics', () => {
     ['%%css', 'css'],
     ['%%sql', 'sql'],
   ])('parses the body after %j', (line, language) => {
-    expect(found(py(), `${line}\nbody`)).toEqual([[language, 'body']]);
+    expect(found(py(), `${line}\nbody`)).toEqual([[language, '\nbody']]);
   });
 
   it.each([
@@ -336,7 +372,7 @@ describe('cell magics', () => {
       '<style>p { color: red }</style>',
       '<script>const n = 1;</script>',
     ].join('\n');
-    expect(found(py(), code)).toEqual([['html', code.slice('%%html\n'.length)]]);
+    expect(found(py(), code)).toEqual([['html', code.slice('%%html'.length)]]);
     expect(tags(py(), code)).toEqual(expect.arrayContaining(['div', 'style', 'script']));
     expect(texts(py(), code, 'keyword')).toEqual(['const']);
     expect(texts(py(), code, 'propertyName')).toEqual(expect.arrayContaining(['id', 'color']));
@@ -347,9 +383,24 @@ describe('cell magics', () => {
     expect(texts(py(), '%%javascript\nconst a = 1;', 'keyword')).toEqual(['const']);
   });
 
+  // The range starts at the magic line's newline: what follows a newline in
+  // an indented or quoted fence isn't all the fence's code.
+  it.each([
+    ['below other text', 'Text first.\n\n```python\n%%html\n<p>x</p>\n```\n'],
+    ['in a list item', '- item\n\n  ```python\n  %%html\n  <p>x</p>\n  ```\n'],
+    ['in a block quote', '> ```python\n> %%html\n> <p>x</p>\n> ```\n'],
+    ['with %%css', '- item\n\n  ```python\n  %%css\n  p { margin: 0 }\n  ```\n'],
+  ])('colors a Markdown fence %s where it is', (_, code) => {
+    const parser = markdown({ codeLanguages: () => supports['Python']!.language }).language.parser;
+    if (code.includes('%%css')) {
+      expect(texts(parser, code, 'typeName')).toEqual(['p']);
+      expect(texts(parser, code, 'propertyName')).toEqual(['margin']);
+    } else expect(tags(parser, code)).toEqual(['p', 'p']);
+  });
+
   it('works for the ipython language too', () => {
     const parser = supports['ipython']!.language.parser;
-    expect(found(parser, '%%html\n<p>')).toEqual([['html', '<p>']]);
+    expect(found(parser, '%%html\n<p>')).toEqual([['html', '\n<p>']]);
   });
 });
 
@@ -418,6 +469,68 @@ describe('language data and closing tags', () => {
     ['TypeScript', 'const a = b <div|', '>', 'const a = b <div>'],
   ])('typing in %s %j gives %s', (language, marked, text, want) => {
     expect(type(language, marked, text)).toBe(want);
+  });
+});
+
+describe('Python builtins', () => {
+  const view = (doc: string) =>
+    new EditorView({
+      parent: document.body,
+      state: EditorState.create({ doc, extensions: [supports['Python']!] }),
+    });
+  const marked = (doc: string) => {
+    const editor = view(doc);
+    ensureSyntaxTree(editor.state, doc.length, 5000);
+    editor.dispatch({});
+    const out = [...editor.dom.querySelectorAll('.cm-builtin')].map(e => e.textContent);
+    editor.destroy();
+    return out;
+  };
+
+  it('are marked in code and f-string holes, not in embedded text', () => {
+    const doc = 'print(HTML(f"<p>id {len(x)} list</p>"))\nx = str(1)';
+    expect(marked(doc)).toEqual(['print', 'len', 'str']);
+    expect(marked('%%html\n<p>print</p>\nprint\n<script>id = 1</script>')).toEqual([]);
+    expect(marked('%%time\nprint(1)')).toEqual(['print']);
+  });
+
+  it('are marked as they are typed, but not as attribute names', () => {
+    const editor = view('x = a.print\nlex(x)');
+    expect(editor.dom.querySelectorAll('.cm-builtin')).toHaveLength(0);
+    // The same length, so nothing but the text changes.
+    const at = editor.state.doc.toString().indexOf('lex') + 2;
+    editor.dispatch({ changes: { from: at, to: at + 1, insert: 'n' } });
+    expect([...editor.dom.querySelectorAll('.cm-builtin')].map(e => e.textContent)).toEqual([
+      'len',
+    ]);
+    editor.destroy();
+  });
+
+  it('are marked by ours alone, not by JupyterLab’s plugin as well', () => {
+    const theirs = vi.spyOn(PythonBuiltin.prototype, 'buildDeco');
+    expect(marked('print(1)')).toEqual(['print']);
+    expect(theirs).not.toHaveBeenCalled();
+    theirs.mockRestore();
+  });
+
+  /** The nodes walked to mark the first two lines of `doc`. */
+  const walked = (doc: string) => {
+    const state = EditorState.create({ doc, extensions: [supports['Python']!] });
+    expect(ensureSyntaxTree(state, doc.length, 20000)).not.toBeNull();
+    let count = 0;
+    const to = state.doc.line(2).to;
+    builtinMarks(state, [{ from: 0, to }], supports['Python']!.language, () => count++);
+    return count;
+  };
+
+  it.each([
+    ['an HTML string', (body: string) => `x = 1\nHTML("""\n${body}""")`],
+    ['a %%html cell', (body: string) => `%%html\n<div>\n${body}</div>`],
+  ])('walk no more for more embedded text out of view, in %s', (_, make) => {
+    const body = (n: number) => '<p class="a"><b>print</b></p>\n'.repeat(n);
+    const small = walked(make(body(10)));
+    expect(walked(make(body(1000)))).toBe(small);
+    expect(small).toBeLessThan(20);
   });
 });
 

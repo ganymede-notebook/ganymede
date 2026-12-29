@@ -5,6 +5,7 @@ import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { EditorState, Prec } from '@codemirror/state';
 import { parseMixed } from '@lezer/common';
 import type { Parser, SyntaxNode, SyntaxNodeRef } from '@lezer/common';
+import { pythonBuiltins } from './python-builtin';
 import { duckdbSql } from './sql-highlight';
 
 // Code written in another language inside a cell or file: SQL (#708), HTML
@@ -62,8 +63,9 @@ function isClosed(node: SyntaxNode, quote: string, open: number, read: Read): bo
 /**
  * The text of a string's content, `from` to `to`, without the holes (children
  * named `hole`). Where a match of `skip` has a group, the match's first
- * character is left out too, so the embedded parser reads what the program
- * gets (`\"` is `"`, `{{` is `{`); a match with none is only stepped over.
+ * character is left out too, so for quotes, backslashes and braces the
+ * embedded parser reads what the program gets (`\"` is `"`, `{{` is `{`); a
+ * match with none is only stepped over.
  */
 function textRanges(
   node: SyntaxNode,
@@ -139,6 +141,12 @@ export const javascriptRule: EmbeddingRule = (ref, read) => {
 /** The functions whose first argument is HTML or CSS, as `HTML(…)` and `display.HTML(…)`. */
 const CALLS: Record<string, EmbeddedLanguage> = { HTML: 'html', html: 'html', css: 'css' };
 
+/**
+ * A `css` method is usually a selector's (`response.css("div.a")`), so only
+ * these objects' `css` takes a style sheet.
+ */
+const CSS_OBJECTS = new Set(['IPython.display', 'display', 'ganymede']);
+
 /** Cell magics whose body is another language. */
 const MAGICS: Record<string, EmbeddedLanguage> = {
   html: 'html',
@@ -179,13 +187,21 @@ export const pythonRule: EmbeddingRule = (ref, read) => {
     if (!match || !Object.hasOwn(MAGICS, match[1]!)) return null;
     return {
       language: MAGICS[match[1]!]!,
-      ranges: [{ from: ref.from + match[0].length, to: ref.to }],
+      // From the newline that ends the line: in an indented or quoted
+      // Markdown fence, what follows it isn't all the fence's code, and a
+      // range that starts there is parsed out of place.
+      ranges: [{ from: ref.from + match[0].length - 1, to: ref.to }],
     };
   }
   if (ref.name !== 'CallExpression') return null;
   const call = ref.node;
-  const name = lastName(call.firstChild, read);
+  const callee = call.firstChild;
+  const name = lastName(callee, read);
   if (!name || !Object.hasOwn(CALLS, name)) return null;
+  if (name === 'css' && callee?.name === 'MemberExpression') {
+    const object = callee.firstChild!;
+    if (!CSS_OBJECTS.has(read(object.from, object.to))) return null;
+  }
   const args = call.lastChild;
   if (args?.name !== 'ArgList') return null;
   let first = args.firstChild?.nextSibling ?? null;
@@ -200,6 +216,12 @@ export const pythonRule: EmbeddingRule = (ref, read) => {
     .flatMap(part => pythonText(part, read));
   return { language: CALLS[name]!, ranges };
 };
+
+/**
+ * Above this many ranges a text stays a string: a parse over an overlay takes
+ * time with the square of its ranges, one more for each hole or escape.
+ */
+export const MAX_EMBEDDED_RANGES = 2500;
 
 /**
  * `support` with what `rule` finds parsed as its own language. A language has
@@ -217,7 +239,8 @@ export function withEmbedded(support: LanguageSupport, rule: EmbeddingRule): Lan
     wrap: parseMixed((node, input) => {
       const found = rule(node, (from, to) => input.read(from, to));
       const overlay = found?.ranges.filter(r => r.to > r.from);
-      return found && overlay?.length ? { parser: parsers[found.language], overlay } : null;
+      if (!found || !overlay?.length || overlay.length > MAX_EMBEDDED_RANGES) return null;
+      return { parser: parsers[found.language], overlay };
     }),
   });
   // HTML and CSS name no brackets to close, so typing the quote that ends the
@@ -231,5 +254,8 @@ export function withEmbedded(support: LanguageSupport, rule: EmbeddingRule): Lan
     ),
   );
   // `autoCloseTags` closes tags typed in embedded HTML, and does nothing elsewhere.
-  return new LanguageSupport(language, [support.support, hostBrackets, autoCloseTags]);
+  // JupyterLab's Python support is its builtin marker alone, which walks the
+  // whole of each embedded tree on every change: ours replaces it.
+  const own = rule === pythonRule ? pythonBuiltins(language) : support.support;
+  return new LanguageSupport(language, [own, hostBrackets, autoCloseTags]);
 }
