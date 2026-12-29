@@ -586,7 +586,7 @@ struct AgentInspectorView: View {
                     .padding(.trailing, 10)
                 modeMenu(snapshot)
                     .fixedSize()
-                newButton
+                AgentNewButton { send(.reset) }
                 agentSettingsButton
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -595,7 +595,7 @@ struct AgentInspectorView: View {
                     // Not fixed: the mode's label truncates when it must.
                     modeMenu(snapshot)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    newButton
+                    AgentNewButton { send(.reset) }
                     agentSettingsButton
                 }
             }
@@ -610,24 +610,6 @@ struct AgentInspectorView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
-    }
-
-    private var newButton: some View {
-        Button {
-            send(.reset)
-        } label: {
-            // The size the system gives a mini button's label, which on iPad
-            // and iPhone is no smaller than the other buttons'.
-            #if os(macOS)
-            fonts.buttonLabel("New", .caption2)
-            #else
-            fonts.buttonLabel("New")
-            #endif
-        }
-        .buttonStyle(.bordered)
-        .controlSize(fonts.controlSize(.mini))
-        .fixedSize()
-        .help("Start a new agent conversation")
     }
 
     private var agentSettingsButton: some View {
@@ -937,10 +919,7 @@ struct AgentInspectorView: View {
                     .padding(6)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { editButtons(edit) }
-                VStack(alignment: .leading, spacing: 6) { editButtons(edit) }
-            }
+            AgentEditButtons { send(.edit(id: edit.id, decision: $0)) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -949,24 +928,6 @@ struct AgentInspectorView: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(appTheme.color(.accent, for: colorScheme).opacity(0.35), lineWidth: 1)
         )
-    }
-
-    @ViewBuilder
-    private func editButtons(_ edit: AgentPendingEdit) -> some View {
-        Button {
-            send(.edit(id: edit.id, decision: .accept))
-        } label: {
-            fonts.buttonLabel("Accept")
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(fonts.controlSize(.small))
-        Button {
-            send(.edit(id: edit.id, decision: .reject))
-        } label: {
-            fonts.buttonLabel("Reject")
-        }
-        .buttonStyle(.bordered)
-        .controlSize(fonts.controlSize(.small))
     }
 
     private func composer(isRunning: Bool) -> some View {
@@ -1032,6 +993,71 @@ struct AgentInspectorView: View {
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .padding()
+    }
+}
+
+/// The meta bar's button for a new conversation. A view of its own so that
+/// tests can host it.
+struct AgentNewButton: View {
+    var action: () -> Void
+    @Environment(\.agentFonts) private var fonts
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    var body: some View {
+        Button {
+            action()
+        } label: {
+            // The size the system gives a mini button's label, which on iPad
+            // and iPhone is no smaller than the other buttons'.
+            #if os(macOS)
+            fonts.buttonLabel("New", .caption2)
+            #else
+            fonts.buttonLabel("New")
+            #endif
+        }
+        .buttonStyle(.bordered)
+        .controlSize(fonts.controlSize(.mini))
+        .fixedSize()
+        .help("Start a new agent conversation")
+    }
+}
+
+/// An edit card's Accept and Reject: side by side where they fit, stacked
+/// where they don't. A view of its own so that tests can host it.
+struct AgentEditButtons: View {
+    var decide: (AgentEditDecision) -> Void
+    @Environment(\.agentFonts) private var fonts
+
+    init(decide: @escaping (AgentEditDecision) -> Void) {
+        self.decide = decide
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { buttons }
+            VStack(alignment: .leading, spacing: 6) { buttons }
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button {
+            decide(.accept)
+        } label: {
+            fonts.buttonLabel("Accept")
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(fonts.controlSize(.small))
+        Button {
+            decide(.reject)
+        } label: {
+            fonts.buttonLabel("Reject")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(fonts.controlSize(.small))
     }
 }
 
