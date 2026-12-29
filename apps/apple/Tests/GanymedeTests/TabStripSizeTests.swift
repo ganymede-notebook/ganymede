@@ -314,9 +314,6 @@ final class TabStripSizeTests: XCTestCase {
         let large = TabStripLayout.Metrics(scale: scale)
 
         for (metrics, factor) in [(plain, CGFloat(1)), (large, scale)] {
-            let indicator = NSHostingView(rootView: TabDropIndicator(color: .red, metrics: metrics))
-            XCTAssertEqual(indicator.fittingSize.height, 36 * factor, accuracy: 1, "drop indicator")
-
             func size(_ kind: WorkspaceTabKind, selected: Bool) -> CGSize {
                 let tab = WorkspaceTabDescriptor(id: UUID(), kind: kind, title: "", toolTip: "")
                 let view = chip(tab, isSelected: selected, width: nil, metrics)
@@ -355,6 +352,57 @@ final class TabStripSizeTests: XCTestCase {
         }
         XCTAssertEqual(ink.rect.midX - ink.chips[0].maxX, (4 + 15) * scale, accuracy: 2, "+ button's width")
         XCTAssertEqual(ink.stripHeight - ink.rect.midY, (6 + 15) * scale, accuracy: 2, "+ button and under it")
+    }
+
+    /// The strip's drop indicator follows the size. It is drawn while a tab
+    /// is dragged, so this drags one past the last tab, where nothing else is.
+    func testTheDropIndicatorFollowsTheSize() throws {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let tab = WorkspaceTabDescriptor(id: UUID(), kind: .notebook, title: "A", toolTip: "")
+        let coordinator = TabDragCoordinator.shared
+        for (before, size) in [(CodeFont.maxSize, nil), (nil, CodeFont.maxSize)] as [(Double?, Double?)] {
+            setSize(before)
+            let window = open(tabs: [tab], width: 900)
+            defer {
+                coordinator.cancelDrag()
+                coordinator.unregisterStrip(windowNumber: window.windowNumber)
+                window.close()
+            }
+            func metrics(_ size: Double?) -> TabStripLayout.Metrics {
+                TabStripLayout.Metrics(scale: CGFloat(InterfaceFonts(size: size).scale))
+            }
+            func isLaidOut(_ size: Double?) -> Bool {
+                abs((selected(in: window, [tab])?.height ?? 0) - metrics(size).activeTabHeight) < 1
+            }
+            XCTAssertTrue(pump(window) { isLaidOut(before) })
+            coordinator.beginDrag(
+                tabID: tab.id, descriptor: tab, in: window,
+                controller: WorkspaceTabController(target: .folder(root), root: root))
+            // The strip finds its window's drag when it is next drawn.
+            setSize(size)
+            XCTAssertTrue(pump(window) { isLaidOut(size) })
+            let target = try XCTUnwrap(strip(in: window))
+            let last = try XCTUnwrap(target.tabFrames.first).frame
+            coordinator.updateDrag(screenPoint: CGPoint(x: last.maxX + 20, y: target.stripFrame.midY))
+            XCTAssertEqual(coordinator.targetWindowID, window.windowNumber)
+            XCTAssertNotNil(coordinator.indicatorScreenX)
+
+            let view = try XCTUnwrap(window.contentView)
+            let expected = 36 * CGFloat(InterfaceFonts(size: size).scale)
+            var height: CGFloat = 0
+            _ = pump(window) {
+                guard let frame = strip(in: window)?.tabFrames.first?.frame else { return false }
+                let chip = view.convert(window.convertFromScreen(frame), from: nil)
+                // From the tab to short of the + button's symbol.
+                let from = chip.maxX + 0.5
+                let area = CGRect(x: from, y: 1, width: 5, height: metrics(size).stripHeight - 2)
+                height = inkHeight(in: view, area, white: false)
+                return abs(height - expected) < 1.5
+            }
+            XCTAssertEqual(height, expected, accuracy: 1.5, "drop indicator at \(size ?? 0)")
+        }
     }
 
     /// What a strip 900 points wide draws between two of its x positions.

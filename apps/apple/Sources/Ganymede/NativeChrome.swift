@@ -57,14 +57,12 @@ struct FolderSidebar: View {
 
     var body: some View {
         List(selection: $selection) {
-            if !reachable {
-                MachineOfflineLine(
-                    machineName: machineName,
-                    serverStopped: PlaceReachability.shared.isServerStopped(place))
-            }
-            if let notice {
-                StartFolderNoticeRow(message: notice, dismiss: onDismissNotice)
-            }
+            FolderSidebarLeadingRows(
+                reachable: reachable,
+                machineName: machineName,
+                serverStopped: PlaceReachability.shared.isServerStopped(place),
+                notice: notice,
+                onDismissNotice: onDismissNotice)
             Section {
                 FolderContents(
                     folder: folder, source: source, actions: actions, generation: generation,

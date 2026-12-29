@@ -16,6 +16,34 @@ extension FindLayout.Status {
     }
 }
 
+/// Find's results: the sections in order (#879) and what it says while it has
+/// no rows. One `status` feeds both the row and the overlay, so just one of
+/// them says it.
+struct FindResultsList<Notebook: View, Files: View>: View {
+    let sections: [FindLayout.Section]
+    let status: FindLayout.Status
+    let folderName: String
+    @ViewBuilder let notebook: Notebook
+    @ViewBuilder let files: Files
+
+    var body: some View {
+        List {
+            ForEach(sections, id: \.self) { section in
+                switch section {
+                case .notebook: notebook
+                case .files: FindFilesSection(title: "In \(folderName)", status: status) { files }
+                // Only alone, without this list: a list can't hold the outline's.
+                case .outline: EmptyView()
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .accessibilityIdentifier("find-results")
+        .overlay { FindStatusOverlay(status: status) }
+    }
+}
+
 /// Find's files section: the heading, its rows and, while a size is set, the
 /// status.
 struct FindFilesSection<Rows: View>: View {

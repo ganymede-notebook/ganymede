@@ -175,6 +175,25 @@ struct SidebarCaptionLine: View {
     }
 }
 
+/// The Files list's rows above the folder: that the machine doesn't answer,
+/// and that the start folder is missing (#827).
+struct FolderSidebarLeadingRows: View {
+    let reachable: Bool
+    let machineName: String?
+    let serverStopped: Bool
+    let notice: String?
+    let onDismissNotice: () -> Void
+
+    var body: some View {
+        if !reachable {
+            MachineOfflineLine(machineName: machineName, serverStopped: serverStopped)
+        }
+        if let notice {
+            StartFolderNoticeRow(message: notice, dismiss: onDismissNotice)
+        }
+    }
+}
+
 /// The sidebar's line for a machine that doesn't answer.
 struct MachineOfflineLine: View {
     let machineName: String?

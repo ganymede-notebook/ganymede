@@ -34,11 +34,14 @@ final class SidebarSizeTests: XCTestCase {
     /// A large size may leave a row no room for the kernel and its memory, so
     /// the row's tooltip has them.
     func testAKernelRowsTooltipSaysWhatTheRowMayNot() throws {
-        let help = KernelRow(session: session, onOpenNotebook: { _ in }).helpText
+        let row = KernelRow(session: session, onOpenNotebook: { _ in })
+        let help = row.helpText
         let memory = try XCTUnwrap(session.memoryLabel)
         for part in [session.path, "Deno", PageState.statusLabel("busy"), memory] {
             XCTAssertTrue(help.contains(part), "\(part) is not in \(help)")
         }
+        let shown = helps(of: row, at: CodeFont.maxSize) { $0.contains(help) }
+        XCTAssertTrue(shown.contains(help), "\(shown)")
     }
 
     func testThePlaceMenuDropsItsBadgeWithoutRoom() {
@@ -82,7 +85,9 @@ final class SidebarSizeTests: XCTestCase {
         let folder = try XCTUnwrap(FolderEntry.machineURL("m1", path: ""))
         let error = FolderContents(
             folder: folder, source: FailingSource(message: long), actions: actions, generation: 0)
-        let offline = MachineOfflineLine(machineName: long, serverStopped: false)
+        // The Files list's own leading rows, the offline line first.
+        let offline = FolderSidebarLeadingRows(
+            reachable: false, machineName: long, serverStopped: false, notice: nil, onDismissNotice: {})
         for size in [nil, CodeFont.maxSize] as [Double?] {
             let line = rowHeight(of: SidebarCaptionLine(text: "Offline"), at: size)
             XCTAssertGreaterThan(line, 0)
@@ -97,12 +102,11 @@ final class SidebarSizeTests: XCTestCase {
     /// the files' heading, so there it is a row under that heading.
     func testTheFindStatusIsARowUnderTheFilesHeading() throws {
         let status = FindLayout.Status.nothing(stoppedEarly: false)
-        let list = List {
+        let list = FindResultsList(sections: [.notebook, .files], status: status, folderName: "Analysis") {
             Section {} header: { Text("In this notebook").interfaceHeader() }
-            FindFilesSection(title: "In Analysis", status: status) { EmptyView() }
+        } files: {
+            EmptyView()
         }
-        .listStyle(.sidebar)
-        .overlay { FindStatusOverlay(status: status) }
 
         func rows(at size: Double?) -> Int {
             let window = open(list, at: size, width: Self.width, height: 420)
@@ -199,19 +203,49 @@ final class SidebarSizeTests: XCTestCase {
         of view: some View, at size: Double?, width: CGFloat = 180, height: CGFloat = 300,
         seconds: TimeInterval = 5, until done: ([String: CGRect]) -> Bool
     ) -> [String: CGRect] {
+        read(
+            view, at: size, width: width, height: height, seconds: seconds, from: [:],
+            add: { element, found in
+                let names = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"]
+                    .compactMap { string($0, of: element) }
+                if let name = names.first(where: { !$0.isEmpty }),
+                   let frame = value("accessibilityFrame", of: element) as? NSValue {
+                    found[name] = frame.rectValue
+                }
+            },
+            until: done)
+    }
+
+    /// The accessibility help of what `view` shows, which `.help` sets, once
+    /// `done` or after five seconds.
+    private func helps(of view: some View, at size: Double?, until done: (Set<String>) -> Bool) -> Set<String> {
+        read(
+            view, at: size, width: Self.width, height: 300, seconds: 5, from: [],
+            add: { element, found in
+                if let help = string("accessibilityHelp", of: element) { found.insert(help) }
+            },
+            until: done)
+    }
+
+    /// Gathers from each accessibility element of `view`, hosted, until `done`
+    /// or after `seconds`.
+    private func read<Found>(
+        _ view: some View, at size: Double?, width: CGFloat, height: CGFloat, seconds: TimeInterval,
+        from empty: Found, add: (NSObject, inout Found) -> Void, until done: (Found) -> Bool
+    ) -> Found {
         let window = open(view, at: size, width: width, height: height)
         defer { window.close() }
         // SwiftUI makes most accessibility elements only for a client.
         let setValue = NSSelectorFromString("accessibilitySetValue:forAttribute:")
         defer { NSApplication.shared.perform(setValue, with: false, with: "AXEnhancedUserInterface") }
         NSApplication.shared.perform(setValue, with: true, with: "AXEnhancedUserInterface")
-        var found: [String: CGRect] = [:]
+        var found = empty
         _ = pump(window, seconds: seconds) {
-            found = [:]
+            found = empty
             // A list's cells are hosts of their own.
             for host in descendants(NSView.self, of: window.contentView)
             where String(describing: Swift.type(of: host)).contains("HostingView") {
-                addFrames(of: host, to: &found)
+                visit(host) { add($0, &found) }
             }
             return done(found)
         }
@@ -226,16 +260,18 @@ final class SidebarSizeTests: XCTestCase {
         Array(frames(of: view, at: size, width: width, seconds: seconds) { $0.keys.contains(where: done) }.keys)
     }
 
-    private func addFrames(of element: NSObject, to frames: inout [String: CGRect]) {
-        func value(_ key: String) -> Any? {
-            element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil
-        }
-        let names = [value("accessibilityLabel"), value("accessibilityValue"), value("accessibilityTitle")]
-            .compactMap { $0 as? String ?? ($0 as? NSAttributedString)?.string }
-        if let name = names.first(where: { !$0.isEmpty }), let frame = value("accessibilityFrame") as? NSValue {
-            frames[name] = frame.rectValue
-        }
-        for child in value("accessibilityChildren") as? [NSObject] ?? [] { addFrames(of: child, to: &frames) }
+    private func visit(_ element: NSObject, _ body: (NSObject) -> Void) {
+        body(element)
+        for child in value("accessibilityChildren", of: element) as? [NSObject] ?? [] { visit(child, body) }
+    }
+
+    private func value(_ key: String, of element: NSObject) -> Any? {
+        element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil
+    }
+
+    private func string(_ key: String, of element: NSObject) -> String? {
+        let found = value(key, of: element)
+        return found as? String ?? (found as? NSAttributedString)?.string
     }
 
     /// Runs the run loop until `done`, for `seconds` at most.
