@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ganymede: Jupyter, distilled</title>
-<meta name="description" content="A Jupyter server and notebook runtime with one Rust core, a single binary on the command line, built into its own Mac, iPad and iPhone apps. Notebooks run as programs, agents keep journals in them, and JupyterLab and VS Code connect unchanged.">
+<meta name="description" content="A lightweight, portable Jupyter server with a Rust core, and the iPhone, iPad and Mac apps built on it. Libraries for TypeScript notebooks, connections to remote machines, and live notebooks a person and an agent share. JupyterLab and VS Code connect unchanged.">
 <link rel="canonical" href="https://ganymede-notebook.com/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Ganymede">
 <meta property="og:title" content="Ganymede: Jupyter, distilled">
-<meta property="og:description" content="A Jupyter server and notebook runtime with one Rust core, a single binary on the command line, built into its own Mac, iPad and iPhone apps. Notebooks run as programs, agents keep journals in them, and JupyterLab and VS Code connect unchanged.">
+<meta property="og:description" content="A lightweight, portable Jupyter server with a Rust core, and the iPhone, iPad and Mac apps built on it. Libraries for TypeScript notebooks, connections to remote machines, and live notebooks a person and an agent share. JupyterLab and VS Code connect unchanged.">
 <meta property="og:url" content="https://ganymede-notebook.com/">
 <meta property="og:image" content="https://ganymede-notebook.com/images/apps/mac-light.png">
 <meta property="og:image:alt" content="The Ganymede Mac app showing a TypeScript journal on Seattle's Fremont Bridge bike commutes.">
@@ -30,9 +30,9 @@
     <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">ganymede</a>
     <nav>
       <a href="#apps">Apps</a>
-      <a href="#programs">Programs</a>
-      <a href="#agents">Agents</a>
       <a href="#typescript">TypeScript</a>
+      <a href="#agents">Agents</a>
+      <a href="#machines">Machines</a>
       <a href="#jupyter">Jupyter</a>
       <a href="docs/">Docs</a>
       <a href="https://github.com/ganymede-notebook/ganymede">GitHub</a>
@@ -44,20 +44,23 @@
 <section class="hero">
   <div class="wrap hero-grid">
   <div class="hero-text">
-    <p class="eyebrow">Notebook runtime · Rust core · Mac, iPad, iPhone</p>
+    <p class="eyebrow">Jupyter server · Rust core · iPhone, iPad, Mac</p>
     <h1>Jupyter, distilled.</h1>
-    <p class="lede">Ganymede is a Jupyter server and notebook runtime with one Rust core: a single binary on the command line, built into its own Mac, iPad and iPhone apps. A notebook takes parameters and returns named results, so the command line, agents, Shortcuts and other notebooks can call it like a program.</p>
+    <p class="lede">Ganymede is a lightweight, portable Jupyter server with a Rust core, and the iPhone, iPad and Mac apps built on it. It adds libraries for TypeScript notebooks, connects to remote machines, and lets a person and an agent work in the same live notebook.</p>
     <ul class="ways">
+      <li><strong>The server.</strong> One binary that needs no Python. JupyterLab, VS Code
+        and installed kernels work with it unchanged. <a href="#jupyter">Jupyter</a></li>
       <li><strong>The apps.</strong> The server runs inside the app. On the Mac it uses the
         kernels installed there; on the iPad and iPhone, TypeScript and Python run in the app.
         <a href="#apps">Apps</a></li>
-      <li><strong>Notebooks as programs.</strong> Run one from the command line, CI, HTTP, a
-        link, a Shortcut, or another notebook, with JSON in and JSON out.
-        <a href="docs/programs">Notebooks as programs</a></li>
-      <li><strong>Agent journals.</strong> An agent works in a notebook over MCP, and the
-        notebook it leaves reruns from the top. <a href="docs/agent-journals">Agents</a></li>
       <li><strong>TypeScript.</strong> <a href="https://cdp-kernel.org">cdp-kernel</a> runs
-        cells on Node, Deno, or in the app.</li>
+        cells on Node, Deno, or in the app, with tables, charts, SQL and widgets built in.
+        <a href="#typescript">TypeScript</a></li>
+      <li><strong>Journals and shared notebooks.</strong> An agent works over MCP in the same
+        live notebook you have open, and leaves a journal you can rerun from the top.
+        <a href="docs/agent-journals">Agents</a></li>
+      <li><strong>Other machines.</strong> Open the files, notebooks and kernels on another
+        computer from the app. <a href="#machines">Machines</a></li>
     </ul>
     <div class="cta">
       <a class="btn primary mac-download" href="https://github.com/ganymede-notebook/ganymede/releases/latest">Download for Mac</a>
@@ -80,7 +83,7 @@
 
 <section id="apps" class="alt">
   <div class="wrap">
-    <h2>Mac, iPad, and iPhone apps</h2>
+    <h2>iPhone, iPad, and Mac apps</h2>
     <p class="sub">The apps are the main way to use Ganymede. Each one runs the server
       inside the app, so there is nothing else to install or start, and each can also use
       kernels on another server or connect to another machine running Ganymede.</p>
@@ -133,32 +136,34 @@
   </div>
 </section>
 
-<section id="programs">
+<section id="typescript">
   <div class="wrap two">
     <div>
-      <h2>Notebooks as programs</h2>
-      <p>A notebook reads its parameters in its first cell, with defaults so it still runs on
-        its own, and publishes results by name. Every caller uses the same run: a fresh kernel
-        from the notebook's kernelspec, the parameters as JSON, the named results back as
-        JSON. Nothing is written into the notebook unless you ask.</p>
-      <p>The callers: <code>ganymede execute</code> in a script or CI,
-        <code>POST /api/notebooks/run</code> on a running server, a
-        <code>ganymede://</code> link or a Shortcut on the Mac, and another notebook through
-        the host API, if it has been granted that notebook.</p>
-      <p><a href="docs/programs">Notebooks as programs</a> ·
-        <a href="docs/host-api">The host API</a> ·
-        <a href="docs/examples">Examples</a></p>
+      <h2>TypeScript notebooks</h2>
+      <p><a href="https://cdp-kernel.org">cdp-kernel</a> is a TypeScript kernel built
+        alongside Ganymede. It runs cells on Node, Deno and other runtimes, in a web page,
+        or inside the iPad and iPhone apps. TypeScript, top-level <code>await</code> and
+        <code>npm:</code> imports work, and Markdown and HTML render as rich output.</p>
+      <p>Its libraries are there without an import: <code>ganymede.table</code>,
+        <code>ganymede.chart</code>, <code>ganymede.sql</code> over DuckDB, and widgets. In
+        the apps, <a href="docs/ganymede-ui/device">the <code>device</code> API</a> adds native
+        features such as the camera, location, files and notifications.
+        <a href="docs/ganymede-ui/probe"><code>probe</code></a>, a package you import, helps
+        explore and document an HTTP API.</p>
+      <p>The install script below sets it up when Node 22.18 or later is there.</p>
+      <p><a href="https://cdp-kernel.org">cdp-kernel.org</a> ·
+        <a href="docs/in-app-kernel">The kernel inside the apps</a></p>
     </div>
     <figure class="nb">
       <div class="nb-code"><span class="nb-lang">ts</span>
-      <pre><code><span class="k">const</span> { counter = <span class="s">"Fremont"</span>, days = 30 } = ganymede.params;
-<span class="c">// ... the analysis ...</span>
-ganymede.result(<span class="s">"weekday_drop"</span>, -0.19);</code></pre></div>
-      <div class="nb-code"><span class="nb-lang">sh</span>
-      <pre><code><span class="k">$</span> ganymede execute fremont.ipynb -p counter=<span class="s">"2nd Ave"</span> -p days=7 --results
-{"path":"fremont.ipynb","status":"ok","results":{"weekday_drop":-0.19}}</code></pre></div>
-      <figcaption>One notebook, run with parameters from the command line. A link, a
-        Shortcut, or another notebook gets the same JSON back.</figcaption>
+      <pre><code><span class="k">type</span> <span class="t">Moon</span> = { name: <span class="t">string</span>; radiusKm: <span class="t">number</span> };
+<span class="k">const</span> moons: <span class="t">Moon</span>[] = [
+  { name: <span class="s">"Io"</span>, radiusKm: 1822 },
+  { name: <span class="s">"Ganymede"</span>, radiusKm: 2634 },
+];
+moons.sort((a, b) =&gt; b.radiusKm - a.radiusKm)[0].name;</code></pre></div>
+      <figcaption>A cell on <code>cdp-node</code>. Its value, <code>'Ganymede'</code>,
+        is the cell's output.</figcaption>
     </figure>
   </div>
 </section>
@@ -189,30 +194,28 @@ ganymede.result(<span class="s">"weekday_drop"</span>, -0.19);</code></pre></div
   </div>
 </section>
 
-<section id="typescript">
-  <div class="wrap two">
-    <div>
-      <h2>TypeScript notebooks</h2>
-      <p><a href="https://cdp-kernel.org">cdp-kernel</a> is a TypeScript kernel built
-        alongside Ganymede. It runs cells on Node, Deno and other runtimes, in a web page,
-        or inside the iPad and iPhone apps. TypeScript, top-level <code>await</code> and
-        <code>npm:</code> imports work, and Markdown, HTML, charts and
-        widgets render as rich output.</p>
-      <p>The install script below sets it up when Node 22.18 or later is there.</p>
-      <p><a href="https://cdp-kernel.org">cdp-kernel.org</a> ·
-        <a href="docs/in-app-kernel">The kernel inside the apps</a></p>
+<section id="machines">
+  <div class="wrap">
+    <h2>Connect to other machines</h2>
+    <p class="sub">The apps also open what is on another computer: a Mac mini, a laptop, or a
+      cloud box where an agent keeps a journal.
+      <a href="docs/ganymede-ui/apps-machines">Connected machines</a></p>
+    <div class="grid">
+      <article>
+        <h3>A machine running Ganymede</h3>
+        <p>Its files, live notebooks and kernels open in the app next to this device's.</p>
+      </article>
+      <article>
+        <h3>Over SSH</h3>
+        <p>An SSH tunnel reaches a server that listens only on its own machine. The app finds
+          the port and token, and reconnects when the connection drops.</p>
+      </article>
+      <article>
+        <h3>A standard Jupyter server</h3>
+        <p>A machine can run <code>jupyter_server</code> instead, signed in to with a token or
+          a password.</p>
+      </article>
     </div>
-    <figure class="nb">
-      <div class="nb-code"><span class="nb-lang">ts</span>
-      <pre><code><span class="k">type</span> <span class="t">Moon</span> = { name: <span class="t">string</span>; radiusKm: <span class="t">number</span> };
-<span class="k">const</span> moons: <span class="t">Moon</span>[] = [
-  { name: <span class="s">"Io"</span>, radiusKm: 1822 },
-  { name: <span class="s">"Ganymede"</span>, radiusKm: 2634 },
-];
-moons.sort((a, b) =&gt; b.radiusKm - a.radiusKm)[0].name;</code></pre></div>
-      <figcaption>A cell on <code>cdp-node</code>. Its value, <code>'Ganymede'</code>,
-        is the cell's output.</figcaption>
-    </figure>
   </div>
 </section>
 
@@ -271,7 +274,19 @@ docker run --rm -p 8888:8888 ghcr.io/ganymede-notebook/ganymede</code></pre>
   </div>
 </section>
 
-<section>
+<section id="programs">
+  <div class="wrap">
+    <h2>Notebooks as programs</h2>
+    <p class="sub">A notebook can also take parameters and return named results as JSON, so a
+      script, CI, an HTTP request, a <code>ganymede://</code> link or a Shortcut on the Mac can
+      run it, and so can another notebook that has been granted access:
+      <code>ganymede execute fremont.ipynb -p days=7 --results</code>.
+      <a href="docs/programs">Notebooks as programs</a> ·
+      <a href="docs/host-api">The host API</a></p>
+  </div>
+</section>
+
+<section class="alt">
   <div class="wrap two">
     <div>
       <h2>Why</h2>

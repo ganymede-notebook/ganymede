@@ -111,15 +111,6 @@ export function groups(has: (name: string) => boolean = () => true, examples: Pa
       ],
     },
     {
-      text: "Notebooks as programs",
-      level: "guide",
-      items: [
-        { text: "Parameters, results and runs", link: "/programs" },
-        { text: "The Python client", link: "/python-client" },
-        ...ui("probe", has),
-      ],
-    },
-    {
       text: "Work with an agent",
       level: "guide",
       items: [
@@ -136,6 +127,15 @@ export function groups(has: (name: string) => boolean = () => true, examples: Pa
         { text: "JupyterLab and VS Code", link: "/frontends" },
         { text: "Other kernels", link: "/kernels" },
         { text: "Switching from jupyter_server", link: "/switching" },
+      ],
+    },
+    {
+      text: "Notebooks as programs",
+      level: "guide",
+      items: [
+        { text: "Parameters, results and runs", link: "/programs" },
+        { text: "The Python client", link: "/python-client" },
+        ...ui("probe", has),
       ],
     },
     {
