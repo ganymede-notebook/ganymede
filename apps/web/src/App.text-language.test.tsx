@@ -362,6 +362,57 @@ describe('references in a text file (#1541)', () => {
     await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
   });
 
+  /** Holds what is read of lib.ts until `release`. */
+  function holdLib(contents: Record<string, unknown>) {
+    const get = contents.get as (path: string, o?: Contents.IFetchOptions) => Promise<unknown>;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const asked = vi.fn();
+    contents.get = async (path: string, o?: Contents.IFetchOptions) => {
+      // Read as it is asked for: only the answer waits.
+      const model = await get(path, o);
+      if (path === 'lib.ts' && o?.content) {
+        asked();
+        await held;
+      }
+      return model;
+    };
+    return { asked, release };
+  }
+
+  it('keeps what is read for one list out of the next', async () => {
+    const { contents } = await open();
+    const socket = await server();
+    const { asked, release } = holdLib(contents);
+    await find(socket);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    act(() => editorView()!.focus());
+    const dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Find References/ }));
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(2));
+    await act(async () => socket.answer('textDocument/references', [at('lib.ts', 0, 6)]));
+    await screen.findByRole('region', { name: '1 reference to area in 1 file' });
+    await act(async () => release());
+    const first = FILES['lib.ts'].split('\n')[0]!;
+    await waitFor(() => expect(place(/Line 1/)).toHaveTextContent(first));
+    expect(panel()).not.toHaveTextContent('const area');
+  });
+
+  it('marks a place whose file is renamed while it opens', async () => {
+    const { contents, disk } = await open();
+    await find(await server());
+    await waitFor(() => expect(place(/const area/)).toBeDefined());
+    const { asked, release } = holdLib(contents);
+    await userEvent.click(place(/Line 2/));
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    disk.move('lib.ts', 'moved.ts');
+    await act(() =>
+      window.ganymede!.command('file-moved', JSON.stringify({ from: 'lib.ts', to: 'moved.ts' })),
+    );
+    await act(async () => release());
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+  });
+
   it('follows a file renamed or moved in the app', async () => {
     const { disk } = await open();
     await find(await server());
