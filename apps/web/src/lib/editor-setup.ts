@@ -14,10 +14,10 @@ import {
   type IEditorLanguage,
 } from '@jupyterlab/codemirror';
 import { IS_MAC } from './shortcuts';
-import { withDuckdbSql } from './sql-languages';
+import { withEmbeddedLanguages } from './sql-languages';
 
 export const editorLanguages = new EditorLanguageRegistry();
-for (const language of withDuckdbSql(EditorLanguageRegistry.getDefaultLanguages())) {
+for (const language of withEmbeddedLanguages(EditorLanguageRegistry.getDefaultLanguages())) {
   editorLanguages.addLanguage(language);
 }
 
