@@ -1811,6 +1811,126 @@ final class MenuBarHelperTests: XCTestCase {
         XCTAssertEqual(menu.fullRestarts, 0)
     }
 
+    @MainActor
+    func testTerminalsTheYesCoveredAreNotAskedAboutInPlace() async {
+        for shown in [2, nil] {
+            let menu = MenuRestart()
+            menu.kernels = nil
+            menu.terminals = shown
+            menu.answers = [true]
+            menu.onAsk = {
+                menu.kernels = 3
+                menu.terminals = 2
+            }
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, .restarted)
+            XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: shown))])
+            XCTAssertEqual(menu.posts, [false])
+            XCTAssertEqual(menu.fullRestarts, 0)
+        }
+    }
+
+    @MainActor
+    func testMoreTerminalsOrABusyKernelByTheYesAreAskedAbout() async {
+        let cases: [(terminals: Int, busy: Bool, question: MenuBarRestartQuestion)] = [
+            (3, false, .stale(.endsTerminals(3))),
+            (2, true, .busy(kernels: 3, terminals: 2)),
+        ]
+        for (terminals, busy, question) in cases {
+            let menu = MenuRestart()
+            menu.kernels = nil
+            menu.busy = busy
+            menu.terminals = 2
+            menu.answers = [true]
+            menu.onAsk = {
+                menu.kernels = 3
+                menu.terminals = terminals
+            }
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, .cancelled)
+            XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: 2)), question])
+            XCTAssertTrue(menu.posts.isEmpty)
+            XCTAssertEqual(menu.fullRestarts, 0)
+        }
+    }
+
+    @MainActor
+    func testAnotherServerByTheYesIsAskedAboutItsTerminals() async {
+        let menu = MenuRestart()
+        menu.kernels = nil
+        menu.terminals = 2
+        menu.answers = [true]
+        menu.onAsk = {
+            menu.kernels = 3
+            menu.server?.started = "s9"
+        }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(
+            menu.questions,
+            [.stale(.restart(kernels: nil, terminals: 2)), .stale(.endsTerminals(2))])
+        XCTAssertTrue(menu.posts.isEmpty)
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    /// The question said that restarting stops the kernels.
+    @MainActor
+    func testKernelsThatCannotBeKeptAreCoveredByAnUncountedYes() async {
+        let menu = MenuRestart()
+        menu.kernels = nil
+        menu.terminals = 2
+        menu.postAnswers = [.wouldEnd(2)]
+        menu.answers = [true]
+        menu.onAsk = { menu.kernels = 3 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: 2))])
+        XCTAssertEqual(menu.posts, [false, true])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testARefusalAfterAnUncountedYesIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.kernels = nil
+        menu.terminals = 2
+        menu.postAnswers = [.refused("no")]
+        menu.answers = [true]
+        menu.onAsk = { menu.kernels = 3 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(
+            menu.questions,
+            [.stale(.restart(kernels: nil, terminals: 2)), .stale(.restart(kernels: 3, terminals: 2))])
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    /// A yes that showed no kernel covers none that can't be kept.
+    @MainActor
+    func testAKernelStartedAfterAYesShowingNoneIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.kernels = nil
+        menu.terminals = 1
+        menu.postAnswers = [.wouldEnd(1)]
+        menu.answers = [true, true]
+        menu.onAsk = {
+            menu.kernels = menu.questions.count == 1 ? 0 : 1
+            menu.terminals = 2
+        }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(
+            menu.questions,
+            [
+                .stale(.restart(kernels: nil, terminals: 1)),
+                .stale(.restart(kernels: 0, terminals: 2)),
+                .stale(.endsKernels(1)),
+            ])
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
     /// None to keep: the yes stands.
     @MainActor
     func testNoKernelsCountedByTheYesIsAFullRestart() async {
@@ -1826,8 +1946,8 @@ final class MenuBarHelperTests: XCTestCase {
         XCTAssertEqual(menu.fullRestarts, 1)
     }
 
-    /// After a refused restart in place the yes is for a full one: starting
-    /// over would only be refused again.
+    /// After a refused restart in place the yes is for a full one: trying
+    /// in place would only be refused again.
     @MainActor
     func testAYesAfterARefusalIsAFullRestartEvenWhenCountedLate() async {
         let menu = MenuRestart()
