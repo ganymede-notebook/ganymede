@@ -1768,7 +1768,49 @@ final class MenuBarHelperTests: XCTestCase {
     }
 
     @MainActor
-    func testAServerThatDoesNotAnswerIsAskedAbout() async {
+    func testAServerThatDoesNotAnswerIsAskedAboutOnce() async {
+        for yes in [false, true] {
+            let menu = MenuRestart()
+            menu.kernels = nil
+            menu.terminals = nil
+            menu.transport = { _ in throw URLError(.timedOut) }
+            menu.answers = [yes]
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, yes ? .restarted : .cancelled)
+            XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: nil))])
+            XCTAssertTrue(menu.posts.isEmpty)
+            XCTAssertEqual(menu.fullRestarts, yes ? 1 : 0)
+        }
+    }
+
+    @MainActor
+    func testUncountedKernelsAreAskedAboutWhateverTheTerminals() async {
+        for terminals in [0, 2] {
+            let menu = MenuRestart()
+            menu.kernels = nil
+            menu.terminals = terminals
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, .cancelled)
+            XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: terminals))])
+            XCTAssertTrue(menu.posts.isEmpty)
+            XCTAssertEqual(menu.fullRestarts, 0)
+        }
+    }
+
+    @MainActor
+    func testCountedKernelsAreKeptWithUncountedTerminals() async {
+        let menu = MenuRestart()
+        menu.terminals = nil
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.endsTerminals(nil))])
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testARestartRequestThatTimesOutIsAskedAbout() async {
         let menu = MenuRestart()
         menu.transport = { _ in throw URLError(.timedOut) }
         let outcome = await menu.restart.run()

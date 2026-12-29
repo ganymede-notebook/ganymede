@@ -387,8 +387,10 @@ final class MenuBarServerRestart {
         let read = await readServer()
         let found = await losses(of: read)
         // With nothing to lose, a full restart also picks up a changed
-        // LaunchAgent plist.
-        guard let server = read, server.restartsInPlace, !found.isNothing,
+        // LaunchAgent plist. A server that doesn't list its kernels isn't
+        // asked to restart: the request would time out after 30 s, and the
+        // person be asked a second time.
+        guard let server = read, server.restartsInPlace, !found.isNothing, found.kernels != nil,
               !(server.pid == restartedInPlace && isUpdateReady())
         else {
             return await fullAskingIfLost(read, found)
