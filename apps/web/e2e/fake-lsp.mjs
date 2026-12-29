@@ -1,7 +1,7 @@
 // A language server for the e2e run (language-servers.spec.ts): JSON-RPC on
 // stdin and stdout, one error on every `lspbad` in an open document, and
 // hover, signature help, definition and rename by looking the name up in the
-// text (#1476).
+// text (#1476), and completion of two names of its own (#1486).
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 
@@ -60,8 +60,26 @@ function declaration(text, word) {
   }
 }
 
+/** `lspmax` needs an import at the top, as an automatic one does. */
+function completions({ line, character }, text) {
+  const typed = /\w*$/.exec((text.split('\n')[line] ?? '').slice(0, character))[0];
+  const top = { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
+  return [
+    {
+      label: 'lspmax',
+      kind: 3,
+      additionalTextEdits: [{ range: top, newText: 'from lsplib import lspmax\n' }],
+    },
+    { label: 'lspsum', kind: 3 },
+    // Its import comes only on resolve, and below the cursor, where it
+    // can't be made.
+    { label: 'lsqlate', kind: 3 },
+  ].filter(item => typed && item.label.startsWith(typed));
+}
+
 function language(method, uri, params) {
   const text = documents.get(uri) ?? '';
+  if (method === 'textDocument/completion') return completions(params.position, text);
   if (method === 'textDocument/signatureHelp') {
     const { line, character } = params.position;
     const before = (text.split('\n')[line] ?? '').slice(0, character);
@@ -109,6 +127,7 @@ function receive({ id, method, params }) {
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
       definitionProvider: true,
       renameProvider: true,
+      completionProvider: { resolveProvider: true },
     };
     send({ id, result: { capabilities } });
   } else if (method === 'textDocument/didOpen') {
@@ -117,6 +136,17 @@ function receive({ id, method, params }) {
   } else if (method === 'textDocument/didChange') {
     documents.set(params.textDocument.uri, params.contentChanges.at(-1).text);
     check(params.textDocument, params.contentChanges.at(-1).text);
+  } else if (method === 'completionItem/resolve') {
+    const end = { line: 999, character: 0 };
+    const late = { range: { start: end, end }, newText: 'import late\n' };
+    send({
+      id,
+      result: {
+        ...params,
+        documentation: `${params.label} of the fake server.`,
+        ...(params.label === 'lsqlate' ? { additionalTextEdits: [late] } : {}),
+      },
+    });
   } else if (id !== undefined && method) {
     const uri = params?.textDocument?.uri;
     send({ id, result: uri ? language(method, uri, params) : null });

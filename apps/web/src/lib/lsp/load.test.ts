@@ -54,4 +54,33 @@ describe('attachLanguageServers', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(handle.isDisposed).toBe(true);
   });
+
+  const notebookOf = (name?: string) =>
+    ({ model: { getMetadata: () => (name ? { name } : undefined) } }) as unknown as Notebook;
+  const settingsFor = (body: object) =>
+    fakeSettings({ fetch: () => Promise.resolve(new Response(JSON.stringify(body))) });
+
+  it('settles once it knows the servers and they have connected', async () => {
+    let connected!: () => void;
+    const connecting = new Promise<void>(resolve => (connected = resolve));
+    client.attach.mockReturnValue({ dispose: vi.fn(), backend: { connecting: () => connecting } });
+    const handle = attachLanguageServers(notebookOf('python'), settingsFor(BODY), () => 'a');
+    let settled = false;
+    const settling = handle.settling()!.then(() => (settled = true));
+    await settle();
+    expect(settled).toBe(false);
+    connected();
+    await settling;
+    handle.dispose();
+    expect(handle.settling()).toBeUndefined();
+  });
+
+  it.each([['typescript'], ['javascript'], [undefined]])(
+    'has nothing to wait for in a %s notebook',
+    name => {
+      const handle = attachLanguageServers(notebookOf(name), settingsFor(BODY), () => 'a');
+      expect(handle.settling()).toBeUndefined();
+      handle.dispose();
+    },
+  );
 });

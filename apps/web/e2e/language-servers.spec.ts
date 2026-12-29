@@ -1,12 +1,18 @@
-// Problems from language servers in cells (#1461), and hover, signature help,
-// go to definition and rename from them (#1476): the app, a real
+// Problems from language servers in cells (#1461), and completion (#1486),
+// hover, signature help, go to definition and rename (#1476) from them: the app, a real
 // `ganymede serve`, and the stand-in server global-setup configures for
 // Python (fake-lsp.mjs), which objects to `lspbad`.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ROOT_DIR } from './env';
-import { openNotebook, openWithToken, pythonNotebook, removeFromServer } from './helpers';
+import {
+  openNotebook,
+  openWithToken,
+  pythonNotebook,
+  removeFromServer,
+  statusLine,
+} from './helpers';
 
 const NOTEBOOK = 'language servers.ipynb';
 
@@ -219,6 +225,57 @@ test('a long hover scrolls in its box; a definition elsewhere is a plain notice'
     return found;
   });
   expect(border).not.toBe(red);
+});
+
+test('Tab completes from the server, with no kernel', async ({ page }) => {
+  writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['x = 1', 'y = lsp']));
+  await openWithToken(page);
+  await openNotebook(page, NOTEBOOK);
+  const cells = page.locator('.jp-CodeCell');
+  const lines = (i: number) => cells.nth(i).locator('.cm-line');
+  const noKernel = () => expect(statusLine(page).locator('.status-dot')).toHaveClass(/\bs-none\b/);
+  await noKernel();
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  const completer = page.locator('.jp-Completer:not(.lm-mod-hidden)');
+  const items = completer.locator('.jp-Completer-item');
+  // The server connects as the notebook opens.
+  await page.keyboard.press('Tab');
+  await expect(items.locator('.jp-Completer-match')).toHaveText(['lspmax', 'lspsum']);
+  await expect(completer.locator('.jp-Completer-docpanel')).toHaveText(
+    'lspmax of the fake server.',
+  );
+  await page.keyboard.press('ArrowDown');
+  await expect(completer.locator('.jp-Completer-docpanel')).toHaveText(
+    'lspsum of the fake server.',
+  );
+  await page.keyboard.press('Enter');
+  await expect(lines(1)).toHaveText(['y = lspsum']);
+  await noKernel();
+
+  // An item with an import: in the first cell, one change in each.
+  await page.keyboard.type(' + lspm');
+  await page.keyboard.press('Tab');
+  await expect(items).toHaveCount(1);
+  await items.click();
+  await expect(lines(1)).toHaveText(['y = lspsum + lspmax']);
+  await expect(lines(0)).toHaveText(['from lsplib import lspmax', 'x = 1']);
+  await noKernel();
+  await cells.nth(0).locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(lines(0)).toHaveText(['x = 1']);
+
+  // One whose import can't be made: the name alone, and the pane says so.
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' + lsq');
+  await page.keyboard.press('Tab');
+  await expect(completer.locator('.jp-Completer-docpanel')).toHaveText(
+    'lsqlate of the fake server.',
+  );
+  await page.keyboard.press('Enter');
+  await expect(lines(1)).toHaveText(['y = lspsum + lspmax + lsqlate']);
+  await expect(page.getByText('Inserted lsqlate without its import')).toBeVisible();
 });
 
 test('the switch hides the marks only', async ({ page }) => {

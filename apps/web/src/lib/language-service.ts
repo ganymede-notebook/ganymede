@@ -71,7 +71,41 @@ export type Hover = { markdown: boolean; text: string; from: number; to: number 
 /** Before a rename: the name it would change, why it can't, or nothing to say. */
 export type Prepared = { name: string } | { error: string } | 'unanswered' | null;
 
-export type Feature = 'hover' | 'signature' | 'definition' | 'rename';
+export type Feature = 'hover' | 'signature' | 'definition' | 'rename' | 'completion';
+
+/**
+ * What choosing a server's completion item does. Offsets are UTF-16 units
+ * of the query's cell as it read when it was asked.
+ */
+export type ServerCompletion = {
+  /** What the server said `text` replaces. */
+  from: number;
+  to: number;
+  text: string;
+  /** What typing narrows the list by. */
+  filterText: string;
+  /**
+   * The edits that go with it elsewhere (an automatic import), in the
+   * query's cells; null when they can't all be made.
+   */
+  edits(): CellEdit[] | null;
+  /** `completionItem/resolve`, when the server offers it. */
+  resolve?(): Promise<{ documentation: string } | null>;
+};
+
+/** A completion item as JupyterLab's completer takes it, with the server's part. */
+export type CompletionEntry = {
+  label: string;
+  /** The name, as it reads from `Completions.start`. */
+  insertText: string;
+  type?: string;
+  documentation?: string;
+  deprecated?: boolean;
+  server: ServerCompletion;
+};
+
+/** `start` is the UTF-16 offset in the cell where the word at the cursor starts. */
+export type Completions = { start: number; items: CompletionEntry[] };
 
 /** What answers the service's questions: the kernel, or the language servers. */
 export interface LanguageBackend {
@@ -84,6 +118,11 @@ export interface LanguageBackend {
   /** `'unanswered'` when nothing came back, null when it can't tell. */
   rename(query: Query & { newName: string }): Promise<RenameAnswer | 'unanswered'>;
   hover?(query: Query): Promise<Hover | null>;
+  /** Whether a server would be asked to complete at the query's cursor. */
+  completesAt?(query: Query): boolean;
+  completion?(query: Query): Promise<Completions | null>;
+  /** Settles once a server still on its first connection is; undefined when none is. */
+  connecting?(): Promise<void> | undefined;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
@@ -219,13 +258,22 @@ export function wordAt(code: string, offset: number): string {
   return /^\p{ID_Start}|^[$_]/u.test(word) ? word : '';
 }
 
+/** Whether the person may not edit the cell: `editable: false` in its metadata. */
+export const isLocked = (cell: Cell | undefined): boolean =>
+  cell?.model.getMetadata('editable') === false;
+
 /**
  * Apply `edits` to the cells of `notebook`, one change per cell, so an
  * undo in a cell takes back that cell's part of the rename. `cells` are
  * the code cells the edits' indexes name. Through the cell's editor when it
- * has one (its undo history), through the model otherwise.
+ * has one (its undo history), through the model otherwise. `cursor` is put
+ * at its place in the changed text.
  */
-export function applyEdits(cells: Cell[], edits: CellEdit[]): void {
+export function applyEdits(
+  cells: Cell[],
+  edits: CellEdit[],
+  { userEvent = 'input.rename', cursor }: { userEvent?: string; cursor?: Span } = {},
+): void {
   const byCell = new Map<number, CellEdit[]>();
   for (const edit of edits) byCell.set(edit.cell, [...(byCell.get(edit.cell) ?? []), edit]);
   for (const [index, list] of byCell) {
@@ -236,7 +284,8 @@ export function applyEdits(cells: Cell[], edits: CellEdit[]): void {
       // Positions of the text before any of the edits, as one change.
       view.dispatch({
         changes: list.map(e => ({ from: e.from, to: e.to, insert: e.text })),
-        userEvent: 'input.rename',
+        ...(cursor?.cell === index ? { selection: { anchor: cursor.from, head: cursor.to } } : {}),
+        userEvent,
       });
     } else {
       const shared = cell.model.sharedModel;
@@ -601,6 +650,10 @@ export function createLanguageService(
         return false;
       }
       if (!answer.edits.length) return false;
+      if (answer.edits.some(e => isLocked(snap.cells[e.cell]))) {
+        hooks.notify('Can’t rename: the name is in a locked cell.');
+        return false;
+      }
       applyEdits(snap.cells, answer.edits);
       return true;
     },
