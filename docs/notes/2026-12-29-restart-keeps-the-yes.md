@@ -8,6 +8,7 @@ place with what the yes covered: those terminals, and kernels that can't be
 kept, since the question said that restarting stops them. More terminals, a busy
 kernel or another server still ask, as do a refused restart and a new version
 that reports a problem starting. A yes to a question that showed no kernel
-covers none.
+covers none. If an update is found waiting after an earlier restart in place, the
+yes stands for the full restart, since one in place wouldn't take the update.
 
 Tested with the `MenuRestart` fake in `MenuBarHelperTests`, on Linux.

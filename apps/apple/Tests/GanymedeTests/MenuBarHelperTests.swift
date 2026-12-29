@@ -1931,6 +1931,28 @@ final class MenuBarHelperTests: XCTestCase {
         XCTAssertEqual(menu.fullRestarts, 0)
     }
 
+    /// Another restart in place wouldn't take the update, so the yes is for a
+    /// full one.
+    @MainActor
+    func testAnUpdateFoundByTheYesAfterARestartInPlaceIsTakenByAFullOne() async {
+        let menu = MenuRestart()
+        let first = await menu.restart.run()
+        XCTAssertEqual(first, .restarted)
+        XCTAssertEqual(menu.posts, [false])
+        menu.kernels = nil
+        menu.terminals = 2
+        menu.answers = [true]
+        menu.onAsk = {
+            menu.kernels = 1
+            menu.updateReady = true
+        }
+        let second = await menu.restart.run()
+        XCTAssertEqual(second, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: 2))])
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
     /// None to keep: the yes stands.
     @MainActor
     func testNoKernelsCountedByTheYesIsAFullRestart() async {
