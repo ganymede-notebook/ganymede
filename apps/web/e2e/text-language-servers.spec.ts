@@ -10,7 +10,7 @@ import { CONFIG_FILE, GANYMEDE_BIN, GANYMEDE_URL, KERNEL, LSP_LOG, ROOT_DIR, TOK
 import { openWithToken, removeFromServer, sidebarItem } from './helpers';
 import { startMountProxy } from './mount-proxy';
 
-const NAMES = ['lsp.tsx', 'lsp-other.tsx', 'lsp.py', 'lsp.html', 'lsp.txt'];
+const NAMES = ['lsp.tsx', 'lsp-other.tsx', 'lsp.py', 'lsp.html', 'lsp.txt', 'lsp-locked.tsx'];
 const OTHER = 'one\nconst lspother = 1\n';
 
 const at = (name: string) => join(ROOT_DIR, name);
@@ -213,6 +213,70 @@ test('a definition far down another file is scrolled to', async ({ page }) => {
   await page.keyboard.press('F12');
   await expect(editor(page, 'lsp-other.tsx')).toBeVisible();
   await expect(page.locator('.file-editor .cm-line', { hasText: /^line 500$/ })).toBeInViewport();
+});
+
+test('references in two files are listed, gone to one by one, and left with Escape', async ({
+  page,
+}) => {
+  await open(page, 'x = lspother\n');
+  await click(page, 0, 'lspother');
+  await page.keyboard.press('Shift+F12');
+  const panel = page.getByRole('region', { name: '2 references to lspother in 2 files' });
+  const places = panel.getByRole('list').getByRole('button');
+  await expect(places).toHaveText(['Line 1 x = lspother', 'Line 2 const lspother = 1']);
+  await expect(places.first()).toBeFocused();
+  // Under the editor, not over it.
+  const box = (await panel.boundingBox())!;
+  const above = (await page.locator('.file-editor').boundingBox())!;
+  expect(above.y + above.height).toBeLessThanOrEqual(box.y + 1);
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(editor(page, 'lsp-other.tsx')).toBeVisible();
+  await expect(places.nth(1)).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.type('at_');
+  await expect(lines(page).nth(1)).toHaveText('const at_lspother = 1');
+
+  // The list stays, and goes back, asking about that edit first.
+  await places.first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor(page)).toBeVisible();
+  await page.keyboard.type('back_');
+  await expect(lines(page).nth(0)).toHaveText('x = back_lspother');
+
+  await places.first().focus();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+});
+
+test('a read-only file lists references by its key, and Escape comes back to it', async ({
+  page,
+}) => {
+  writeFileSync(at('lsp-locked.tsx'), 'x = lspother\n');
+  chmodSync(at('lsp-locked.tsx'), 0o444);
+  await openWithToken(page);
+  await sidebarItem(page, 'lsp-locked.tsx').click();
+  await expect(page.locator('.text-pane')).toContainText('Read-only');
+  await expect.poll(() => methods('lsp-locked.tsx')).toContain('didOpen');
+  const content = page.locator('.file-editor .cm-content');
+  await click(page, 0, 'lspother');
+  await expect(content).toBeFocused();
+  await page.keyboard.type('typed');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await expect(lines(page).nth(0)).toHaveText('x = lspother');
+
+  await click(page, 0, 'lspother');
+  await page.keyboard.press('Shift+F12');
+  const panel = page.getByRole('region', { name: '2 references to lspother in 2 files' });
+  await expect(panel.getByRole('list').getByRole('button').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(content).toBeFocused();
+  // Tab leaves it, as it can't indent.
+  await page.keyboard.press('Tab');
+  await expect(content).not.toBeFocused();
 });
 
 test('a rename that would change another file changes nothing and says so', async ({ page }) => {

@@ -77,7 +77,7 @@ async function open() {
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: 'main.ts' }));
   await shows(FILES['main.ts']);
-  return { disk };
+  return { disk, contents };
 }
 
 const editorView = () => {
@@ -104,6 +104,7 @@ const CAPABILITIES = {
   definitionProvider: true,
   renameProvider: true,
   documentFormattingProvider: true,
+  referencesProvider: true,
 };
 
 const f12 = () =>
@@ -233,8 +234,253 @@ describe('the palette in a text file', () => {
     await server(1, { textDocumentSync: 1 });
     const dialog = await palette();
     expect(dialog.queryByRole('option', { name: /Format File/ })).toBeNull();
-    for (const name of [/Go to Definition/, /Rename Symbol/]) {
+    for (const name of [/Go to Definition/, /Find References/, /Rename Symbol/]) {
       expect(dialog.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
     }
+  });
+});
+
+describe('references in a text file (#1541)', () => {
+  const at = (name: string, line: number, character: number) => ({
+    uri: `file:///root/${name}`,
+    range: { start: { line, character }, end: { line, character: character + 4 } },
+  });
+  const panel = () => screen.queryByRole('region', { name: /to area/ });
+  const place = (line: RegExp) =>
+    within(panel()!)
+      .getAllByRole('button')
+      .find(b => line.test(b.textContent))!;
+
+  async function find(socket: FakeSocket) {
+    const view = editorView()!;
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf('area') } }));
+    const dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Find References/ }));
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(1));
+    await act(async () =>
+      socket.answer('textDocument/references', [at('main.ts', 0, 4), at('lib.ts', 1, 6)]),
+    );
+    await screen.findByRole('region', { name: '2 references to area in 2 files' });
+  }
+
+  it('lists them with their lines, and keeps the list in the files it opens', async () => {
+    await open();
+    await find(await server());
+    expect(place(/Line 1 use\(area\)/)).toHaveFocus();
+    await waitFor(() => expect(place(/Line 2 const area = 2/)).toBeDefined());
+
+    await userEvent.click(place(/Line 2/));
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(AT);
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+
+    // And back again.
+    await userEvent.click(place(/Line 1/));
+    await shows(FILES['main.ts']);
+    expect(cursorAt()).toBe(4);
+    await waitFor(() => expect(place(/Line 1/)).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('moves the cursor in the same file, and Escape gives the editor the focus', async () => {
+    await open();
+    await find(await server());
+    act(() => editorView()!.dispatch({ selection: { anchor: 0 } }));
+    await userEvent.keyboard('{Enter}');
+    expect(cursorAt()).toBe(4);
+    expect(editorView()!.hasFocus).toBe(true);
+    act(() => place(/Line 1/).focus());
+    await userEvent.keyboard('{Escape}');
+    expect(panel()).toBeNull();
+    expect(editorView()!.hasFocus).toBe(true);
+  });
+
+  it('stays as it was when the person won’t leave their edits', async () => {
+    await open();
+    await find(await server());
+    await userEvent.keyboard('{Enter}');
+    act(() => editorView()!.dispatch({ changes: { from: 0, insert: ' ' } }));
+    await userEvent.click(place(/Line 2/));
+    const ask = await screen.findByRole('dialog');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await shows(' use(area)\n');
+    expect(place(/Line 1/)).toHaveAttribute('aria-current', 'true');
+    expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
+    // Opened by other means later, it isn't marked as chosen.
+    await userEvent.click(screen.getByRole('button', { name: 'lib.ts' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Don’t Save' }),
+    );
+    await shows(FILES['lib.ts']);
+    expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
+  });
+
+  const shiftF12 = () =>
+    act(
+      () =>
+        void fireEvent.keyDown(editorView()!.contentDOM, {
+          key: 'F12',
+          keyCode: 123,
+          shiftKey: true,
+        }),
+    );
+
+  it('takes the list and the last notice away as a new search starts', async () => {
+    await open();
+    const socket = await server();
+    await find(socket);
+    shiftF12();
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(2));
+    expect(panel()).toBeNull();
+    await act(async () => socket.answer('textDocument/references', []));
+    await screen.findByText('No references found.');
+    expect(panel()).toBeNull();
+    shiftF12();
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(3));
+    expect(screen.queryByText('No references found.')).toBeNull();
+  });
+
+  it('keeps a place chosen while its file is still loading', async () => {
+    const { contents } = await open();
+    await find(await server());
+    const get = contents.get as (path: string, o?: Contents.IFetchOptions) => Promise<unknown>;
+    let load!: () => void;
+    const loading = new Promise<void>(resolve => (load = resolve));
+    const asked: string[] = [];
+    await waitFor(() => expect(place(/const area/)).toBeDefined());
+    contents.get = vi.fn(async (path: string, o?: Contents.IFetchOptions) => {
+      asked.push(path);
+      if (path === 'lib.ts') await loading;
+      return get(path, o);
+    });
+    await userEvent.click(place(/Line 2/));
+    await waitFor(() => expect(asked).toContain('lib.ts'));
+    await userEvent.click(place(/Line 2/));
+    expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
+    await act(async () => load());
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(AT);
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+  });
+
+  /** Holds what is read of lib.ts until `release`. */
+  function holdLib(contents: Record<string, unknown>) {
+    const get = contents.get as (path: string, o?: Contents.IFetchOptions) => Promise<unknown>;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const asked = vi.fn();
+    contents.get = async (path: string, o?: Contents.IFetchOptions) => {
+      // Read as it is asked for: only the answer waits.
+      const model = await get(path, o);
+      if (path === 'lib.ts' && o?.content) {
+        asked();
+        await held;
+      }
+      return model;
+    };
+    return { asked, release };
+  }
+
+  it('keeps what is read for one list out of the next', async () => {
+    const { contents } = await open();
+    const socket = await server();
+    const { asked, release } = holdLib(contents);
+    await find(socket);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    act(() => editorView()!.focus());
+    const dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Find References/ }));
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(2));
+    await act(async () => socket.answer('textDocument/references', [at('lib.ts', 0, 6)]));
+    await screen.findByRole('region', { name: '1 reference to area in 1 file' });
+    await act(async () => release());
+    const first = FILES['lib.ts'].split('\n')[0]!;
+    await waitFor(() => expect(place(/Line 1/)).toHaveTextContent(first));
+    expect(panel()).not.toHaveTextContent('const area');
+  });
+
+  it('marks a place whose file is renamed while it opens', async () => {
+    const { contents, disk } = await open();
+    await find(await server());
+    await waitFor(() => expect(place(/const area/)).toBeDefined());
+    const { asked, release } = holdLib(contents);
+    await userEvent.click(place(/Line 2/));
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    disk.move('lib.ts', 'moved.ts');
+    await act(() =>
+      window.ganymede!.command('file-moved', JSON.stringify({ from: 'lib.ts', to: 'moved.ts' })),
+    );
+    await act(async () => release());
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('follows a file renamed or moved in the app', async () => {
+    const { disk } = await open();
+    await find(await server());
+    await waitFor(() => expect(place(/const area/)).toBeDefined());
+    await userEvent.click(place(/Line 2/));
+    await shows(FILES['lib.ts']);
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+    disk.move('lib.ts', 'moved.ts');
+    disk.move('main.ts', 'start.ts');
+    const move = async (from: string, to: string) =>
+      act(() => window.ganymede!.command('file-moved', JSON.stringify({ from, to })));
+    await move('lib.ts', 'moved.ts');
+    await move('main.ts', 'start.ts');
+    const list = (name: string) => within(panel()!).queryByRole('list', { name });
+    expect(list('moved.ts')).not.toBeNull();
+    expect(list('start.ts')).not.toBeNull();
+    expect(list('lib.ts')).toBeNull();
+    // The lines read, and the place chosen, come along.
+    expect(place(/const area/)).toHaveAttribute('aria-current', 'true');
+    await userEvent.click(place(/Line 1/));
+    await shows(FILES['main.ts']);
+    expect(document.title).toBe('start.ts');
+    expect(cursorAt()).toBe(4);
+  });
+
+  it('hides it on another backend', async () => {
+    await open();
+    await find(await server());
+    const next = fakeServices({ '': [entry({ name: 'other.txt', type: 'file' })] });
+    Object.assign(next.contents, textFiles({ 'other.txt': 'there\n' }).contents, {
+      get: async (path: string, o?: Contents.IFetchOptions) =>
+        path === ''
+          ? entry({ name: '', path: '', type: 'directory', content: [] })
+          : textFiles({ 'main.ts': 'there\n' }).contents.get(path, o),
+    });
+    Object.assign(next.services, { dispose: vi.fn() });
+    mocks.connect.mockResolvedValue(fakeBackend(next.services, { kind: 'browser' }));
+    await act(() => window.ganymede!.command('connect'));
+    await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(mocks.connect).toHaveBeenLastCalledWith({ kind: 'browser' }));
+    await act(() => window.ganymede!.command('open', 'main.ts'));
+    await shows('there\n');
+    expect(panel()).toBeNull();
+  });
+
+  it('hides it with a notebook, and shows it again without taking the focus', async () => {
+    const { contents, disk } = await open();
+    await find(await server());
+    await act(() => window.ganymede!.command('open', 'note.ipynb'));
+    await screen.findByTestId('pane');
+    expect(panel()).toBeNull();
+    disk.write('lib.ts', 'changed since\n');
+    const read = vi.mocked(contents.get as () => Promise<unknown>);
+    read.mockClear();
+    // Opened with the focus on nothing, so the editor takes it and keeps it.
+    act(() => (document.activeElement as HTMLElement).blur());
+    const focused: Element[] = [];
+    const saw = (e: FocusEvent) => focused.push(e.target as Element);
+    document.addEventListener('focusin', saw);
+    await act(() => window.ganymede!.command('open', 'main.ts'));
+    await shows(FILES['main.ts']);
+    // The lines are the ones read for the list, not read again.
+    await waitFor(() => expect(place(/Line 2 const area = 2/)).toBeDefined());
+    expect((read.mock.calls as unknown[][]).filter(c => c[0] === 'lib.ts')).toEqual([]);
+    expect(editorView()!.hasFocus).toBe(true);
+    // Not even for a moment, on the way there.
+    expect(focused.filter(el => el.classList.contains('reference'))).toEqual([]);
+    document.removeEventListener('focusin', saw);
   });
 });

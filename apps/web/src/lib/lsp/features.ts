@@ -1,6 +1,6 @@
 /**
  * Completion (#1486), hover, signature help, go to definition and rename
- * (#1476) from the language servers: the `LanguageBackend` `language-service.ts` asks in
+ * (#1476), and a text file's references (#1541), from the language servers: the `LanguageBackend` `language-service.ts` asks in
  * notebooks whose kernel doesn't serve them. The requests go over the
  * connections `cell-problems.ts` holds, about its one document, and every
  * answer is read against the snapshot the question was made from.
@@ -27,7 +27,7 @@ import { LANGUAGE_TIMEOUT_MS, wordAt } from '../language-service';
 import type { LanguageServerConnection, Reply } from './connection';
 import type { DocumentCell, NotebookDocument, Position } from './notebook-document';
 import { cutSnippet, plainSnippet } from './snippet';
-import { sameUri } from './workspace';
+import { decodedUri, sameUri } from './workspace';
 
 /**
  * How long a server has to complete: under the completer's own second, past
@@ -73,6 +73,7 @@ const PROVIDERS = {
   definition: 'definitionProvider',
   rename: 'renameProvider',
   completion: 'completionProvider',
+  references: 'referencesProvider',
 } as const;
 
 /** The document as the servers now have it, and where it is. */
@@ -117,6 +118,51 @@ function within(
   const { cell } = at;
   if (from < cell.from || to > cell.from + cell.source.length) return undefined;
   return { cell, from: from - cell.from, to: to - cell.from };
+}
+
+/** A use of a name: the file, where the name starts and where it ends. */
+export interface Reference {
+  uri: string;
+  line: number;
+  character: number;
+  end: Position;
+}
+
+/** Where a name is used, or why that isn't known. */
+export type References =
+  { places: Reference[] } | { error: string } | 'unable' | 'unanswered' | 'none';
+
+const counted = (p: Position | undefined): p is Position => !!p && p.line >= 0 && p.character >= 0;
+
+/**
+ * `Location[]` as places, each once: those in `here` first and under that
+ * URI, then by file and position. Null when there are none.
+ */
+export function toReferences(here: string, raw: unknown): Reference[] | null {
+  const found = new Map<string, Reference & { file: string }>();
+  for (const entry of Array.isArray(raw) ? raw : []) {
+    if (!isObject(entry) || typeof entry.uri !== 'string' || !isObject(entry.range)) continue;
+    const start = position(entry.range.start);
+    const end = position(entry.range.end);
+    if (!counted(start) || !counted(end)) continue;
+    if (end.line < start.line || (end.line === start.line && end.character < start.character)) {
+      continue;
+    }
+    const mine = sameUri(entry.uri, here);
+    const uri = mine ? here : entry.uri;
+    // Empty sorts first.
+    const file = mine ? '' : decodedUri(uri);
+    found.set(JSON.stringify([file, start.line, start.character]), { uri, file, ...start, end });
+  }
+  const places = [...found.values()]
+    .sort(
+      (a, b) =>
+        (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+        a.line - b.line ||
+        a.character - b.character,
+    )
+    .map(({ uri, line, character, end }) => ({ uri, line, character, end }));
+  return places.length ? places : null;
 }
 
 const indexOf = (document: NotebookDocument, cell: DocumentCell) => document.cells.indexOf(cell);
@@ -628,12 +674,13 @@ export function createServerBackend(
   servers: Servers,
   timeout = LANGUAGE_TIMEOUT_MS,
   file?: FileAsks,
-): LanguageBackend {
+): LanguageBackend & { references(query: Query): Promise<References> } {
   /** The requests out which the next one of their kind overtakes. */
   const latest: {
     signature?: AbortController;
     hover?: AbortController;
     completion?: AbortController;
+    references?: AbortController;
   } = {};
 
   const able = (feature: keyof typeof PROVIDERS) =>
@@ -827,6 +874,24 @@ export function createServerBackend(
       const read = (result: unknown) => toDefinition(at.shown, result, !!file);
       const method = 'textDocument/definition';
       return (await first(asked, method, at.params, read, signal)).value ?? null;
+    },
+
+    async references(query) {
+      const signal = overtaking('references');
+      const asked = able('references');
+      if (!asked.length) return 'unable';
+      const at = place(query);
+      if (!at) return 'unanswered';
+      const params = () => ({ ...at.params(), context: { includeDeclaration: true } });
+      const read = (result: unknown) => toReferences(at.shown.uri, result);
+      const method = 'textDocument/references';
+      const outcome = await first(asked, method, params, read, signal);
+      if (outcome.value) return { places: outcome.value };
+      if (outcome.error !== undefined) return { error: outcome.error };
+      // One that didn't answer may have had places.
+      if (outcome.silent) return 'unanswered';
+      // Or every one said it has no such method.
+      return outcome.empty ? 'none' : 'unable';
     },
 
     async prepareRename(query): Promise<Prepared> {

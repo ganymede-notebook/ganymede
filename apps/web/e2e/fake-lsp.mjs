@@ -3,7 +3,8 @@
 // hover, signature help, definition and rename by looking the name up in the
 // text (#1476), and completion of two names of its own (#1486). For text
 // files (#1513) it formats by trimming line ends, sends `lspother` and
-// `lspfar` to lsp-other.tsx, and renames `lspshared` there as well. Run with `second`, it
+// `lspfar` to lsp-other.tsx, renames `lspshared` there as well, and
+// finds references in the document and in that file beside it (#1541). Run with `second`, it
 // only marks `lspbad` and completes `lspsecond`. The first also takes
 // workspace folders (#1538): a folder whose pyproject.toml says
 // `forbid = "<word>"` makes that word an error in the files under it. Given a
@@ -163,6 +164,19 @@ function language(method, uri, params) {
       range: range(at.line, at.start, at.word.length),
     };
   }
+  if (method === 'textDocument/references') {
+    const other = sibling(uri, 'lsp-other.tsx');
+    let beside = '';
+    try {
+      if (other !== uri) beside = readFileSync(new URL(other), 'utf8');
+    } catch {
+      // No file beside it.
+    }
+    return [
+      ...places(beside, at.word).map(r => ({ uri: other, range: r })),
+      ...places(text, at.word).map(r => ({ uri, range: r })),
+    ];
+  }
   if (method === 'textDocument/definition') {
     const found = declaration(text, at.word);
     return found ? { uri, range: range(found.line, 4, at.word.length) } : null;
@@ -191,6 +205,7 @@ function receive({ id, method, params }) {
       hoverProvider: true,
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
       definitionProvider: true,
+      referencesProvider: true,
       renameProvider: true,
       completionProvider: { resolveProvider: true },
       workspace: { workspaceFolders: { supported: true, changeNotifications: true } },

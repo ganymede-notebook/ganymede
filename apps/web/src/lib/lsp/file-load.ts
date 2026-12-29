@@ -8,6 +8,7 @@ import type { ServerConnection } from '@jupyterlab/services';
 import type { IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import { languageForFile } from '../file-editor';
 import type { Connect } from './file-servers';
+import type { Position } from './notebook-document';
 import type { ListFolder } from './project';
 import { fetchLanguageServers, serversFor, type LanguageServerStatus } from './status';
 
@@ -84,12 +85,30 @@ export function fileServers(status: LanguageServerStatus, path: string): string[
   return status.servers.map(s => s.name).filter(name => found.has(name));
 }
 
+/** A use of a name in a file, counted as a server does. */
+export type ReferencePlace = Position & { end: Position };
+
+/** Where a name is used (#1541), for the page to list. */
+export type FoundReferences = {
+  /** '' where the cursor was on no name. */
+  name: string;
+  /** The file asked about, and its text as the servers read it. */
+  path: string;
+  source: string;
+  /** By contents path, the file asked about first. */
+  files: { path: string; places: ReferencePlace[] }[];
+  /** Places outside the server's folder or in files that aren't opened from here. */
+  elsewhere: number;
+};
+
 /** What the page does for the editor. */
 export interface FileHost {
   /** A message for the person; with `info`, one that reports no failure. */
   notify(message: string, info?: boolean): void;
   /** Open the file at `path` under the server's root, and show the position. */
   open(path: string, position: { line: number; character: number }): void;
+  /** List where a name is used; with nothing, take an earlier list away. */
+  references(found: FoundReferences | undefined): void;
   /** What is in a folder where the file is, to find its project. */
   list: ListFolder;
   /** Renders a hover's Markdown; without it there is no hover. */
@@ -110,7 +129,7 @@ export const pageServers = (settings: ServerConnection.ISettings): ServerSource 
   connect: settings,
 });
 
-export type FileFeature = 'definition' | 'rename' | 'format';
+export type FileFeature = 'definition' | 'references' | 'rename' | 'format';
 
 /** A text file's language support, whether or not a server has turned up. */
 export interface FileLanguage {
@@ -120,6 +139,8 @@ export interface FileLanguage {
   saved(): void;
   can(feature: FileFeature): boolean;
   goToDefinition(): Promise<boolean>;
+  /** Find where the name at the cursor is used; false when there is no list. */
+  references(): Promise<boolean>;
   /** Asks for the new name unless it is given. */
   rename(newName?: string): Promise<boolean>;
   format(): Promise<boolean>;
@@ -171,6 +192,11 @@ export function attachFileLanguage(
     saved: () => attached?.saved(),
     can: feature => !!attached?.can(feature),
     goToDefinition: async () => (await attached?.goToDefinition()) ?? false,
+    references: async () => {
+      if (attached) return attached.references();
+      host.notify('No language server here can find references.');
+      return false;
+    },
     rename: async newName => (await attached?.rename(newName)) ?? false,
     format: async () => {
       if (attached) return attached.format();

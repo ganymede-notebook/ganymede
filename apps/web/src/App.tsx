@@ -42,8 +42,9 @@ import {
 import { NotebookPane, type NotebookController } from './components/NotebookPane';
 import { dataKind } from './lib/data-files';
 import type { TextDocument } from './lib/text-document';
-import type { FileLanguage } from './lib/lsp/file-load';
-import type { Position } from './components/TextPane';
+import type { FileLanguage, FoundReferences } from './lib/lsp/file-load';
+import type { Excerpt, ReadLines } from './components/ReferencesPanel';
+import type { Position, TextCursor } from './components/TextPane';
 import { ConnectSheet } from './components/ConnectSheet';
 import { UnsavedSheet } from './components/UnsavedSheet';
 import { EmptyState } from './components/EmptyState';
@@ -213,6 +214,10 @@ const LazyAgentPanel = lazy(() =>
   import('./components/AgentPanel').then(m => ({ default: m.AgentPanel })),
 );
 
+/** Where a name is used, listed under a text file's editor (#1541). */
+const LazyReferencesPanel = lazy(() =>
+  import('./components/ReferencesPanel').then(m => ({ default: m.ReferencesPanel })),
+);
 /** The text editor, with CodeMirror's find and history, loaded at the first text file (#1488). */
 const LazyTextPane = lazy(() =>
   import('./components/TextPane').then(m => ({ default: m.TextPane })),
@@ -223,6 +228,38 @@ type OpenDocument = Pick<
   NotebookController,
   'path' | 'name' | 'dirty' | 'saveUnconfirmed' | 'save' | 'discard' | 'download'
 >;
+
+/** A list of references (#1541), and the backend that was asked for it. */
+type ReferenceList = {
+  id: number;
+  backend: Backend;
+  found: FoundReferences;
+  lines: ReadLines;
+  /** The place last gone to. */
+  chosen?: string;
+};
+
+/** `list` after `from`, a file or folder, moved to `to`: its paths follow. */
+function movedReferences(list: ReferenceList, from: string, to: string): ReferenceList {
+  const moved = (path: string) => (within(path, from) ? to + path.slice(from.length) : path);
+  const { found, lines, chosen } = list;
+  return {
+    ...list,
+    found: {
+      ...found,
+      path: moved(found.path),
+      files: found.files.map(f => ({ ...f, path: moved(f.path) })),
+    },
+    lines: new Map([...lines].map(([path, read]) => [moved(path), read])),
+    chosen: chosen && movedKey(chosen, moved),
+  };
+}
+
+/** A place's key (`path:line:character`) under its file's new path. */
+function movedKey(key: string, moved: (path: string) => string): string {
+  const [, path, place] = /^(.*)(:\d+:\d+)$/s.exec(key)!;
+  return moved(path!) + place;
+}
 
 const noSubscription = () => () => {};
 const noTextState = () => undefined;
@@ -416,9 +453,27 @@ export function App() {
    * Every open sets it anew, so it is never an earlier one's.
    */
   const positionRef = useRef<Position>(undefined);
+  /**
+   * Where a name is used (#1541). Kept here, so the list outlives the pane it
+   * came from; it is for the backend that was asked.
+   */
+  const [references, setReferences] = useState<ReferenceList>();
+  const searchCount = useRef(0);
+  /** The search whose list still takes the focus. */
+  const unfocused = useRef(0);
+  /** A place chosen in another file, marked only if that file opens at it. */
+  const choosing = useRef<{ at: Position; id: number; key: string }>(undefined);
+  const textCursorRef = useRef<TextCursor>(undefined);
+  const onTextCursor = useCallback((cursor: TextCursor | undefined) => {
+    textCursorRef.current = cursor;
+  }, []);
   const takePosition = useCallback(() => {
     const at = positionRef.current;
     positionRef.current = undefined;
+    const chosen = choosing.current;
+    if (chosen && at === chosen.at) {
+      setReferences(r => (r?.id === chosen.id ? { ...r, chosen: chosen.key } : r));
+    }
     return at;
   }, []);
   /**
@@ -495,6 +550,15 @@ export function App() {
         const moved = to + open.slice(from.length);
         textDocRef.current.relocate(moved);
         setTextOf(dataKind(moved) ? moved : undefined);
+      }
+      // So does the list of references, whatever is open.
+      if (to !== null) {
+        setReferences(r => r && (r.backend === b ? movedReferences(r, from, to) : r));
+        const choice = choosing.current;
+        if (here && choice) {
+          const at = (path: string) => (within(path, from) ? to + path.slice(from.length) : path);
+          choice.key = movedKey(choice.key, at);
+        }
       }
       // The view chosen for a notebook goes with it.
       if (b) {
@@ -800,6 +864,41 @@ export function App() {
     },
     [openNotebook],
   );
+  const onTextReferences = useCallback((found: FoundReferences | undefined) => {
+    const asked = backendRef.current;
+    if (!found || !asked) return setReferences(undefined);
+    const id = ++searchCount.current;
+    unfocused.current = id;
+    setReferences({ id, backend: asked, found, lines: new Map() });
+  }, []);
+  /** A file's lines for the list `id`, kept with it: it is read once. */
+  const keepLines = (id: number, path: string, read: (Excerpt | undefined)[]) =>
+    setReferences(r =>
+      r?.id === id && !r.lines.has(path) ? { ...r, lines: new Map(r.lines).set(path, read) } : r,
+    );
+  /** A place in the list: in this file the cursor goes, another opens as a definition does. */
+  const chooseReference = (path: string, at: Position, key: string) => {
+    const { id } = references!;
+    if (path !== openPathRef.current) {
+      choosing.current = { at, id, key };
+      return openDefinition(path, at);
+    }
+    const cursor = textCursorRef.current;
+    if (!cursor) {
+      // Its text is still loading: it opens here instead, and is marked then.
+      positionRef.current = at;
+      choosing.current = { at, id, key };
+      return;
+    }
+    cursor.reveal(at);
+    setReferences(r => r && { ...r, chosen: key });
+  };
+  /** Whether the list is new, once: the focus moves to it then, and not as it shows again. */
+  const takeReferencesFocus = useCallback(() => {
+    const fresh = unfocused.current;
+    unfocused.current = 0;
+    return !!fresh;
+  }, []);
   /** A text file, or a data file asked for as text: the editor's (#1488). */
   const textShown =
     !!openPath && !isNotebookPath(openPath) && (!dataKind(openPath) || textOf === openPath);
@@ -1693,6 +1792,8 @@ export function App() {
       case 'go-to-definition':
         if (textShown) return (await textLanguageRef.current?.goToDefinition()) ?? false;
         return c ? c.goToDefinition() : false;
+      case 'find-references':
+        return (await textLanguageRef.current?.references()) ?? false;
       case 'rename-symbol':
         // With a new name when the palette asked for it, else the cursor's input.
         if (textShown) return (await textLanguageRef.current?.rename(arg)) ?? false;
@@ -2463,6 +2564,7 @@ export function App() {
       ? {
           readOnly: shownText.readOnly,
           definition: !!textLanguageRef.current?.can('definition'),
+          references: !!textLanguageRef.current?.can('references'),
           rename: !!textLanguageRef.current?.can('rename'),
           format: !!textLanguageRef.current?.can('format'),
         }
@@ -2752,23 +2854,45 @@ export function App() {
             {...drop.handlers}
           >
             {backend && openPath && textShown ? (
-              <Suspense fallback={<p className="pane-message subtle">Loading…</p>}>
-                <LazyTextPane
-                  key={`${backend.config.kind}:text:${textKey.current.n}`}
-                  backend={backend}
-                  path={openPath}
-                  onDocument={onTextDocument}
-                  onLanguage={onTextLanguage}
-                  onEmmet={onTextEmmet}
-                  onOpenAt={openDefinition}
-                  takePosition={takePosition}
-                  onShowData={
-                    dataKind(openPath)
-                      ? () => openNotebook(openPath).catch(console.error)
-                      : undefined
-                  }
-                />
-              </Suspense>
+              <div className="text-stack">
+                <Suspense fallback={<p className="pane-message subtle">Loading…</p>}>
+                  <LazyTextPane
+                    key={`${backend.config.kind}:text:${textKey.current.n}`}
+                    backend={backend}
+                    path={openPath}
+                    onDocument={onTextDocument}
+                    onLanguage={onTextLanguage}
+                    onEmmet={onTextEmmet}
+                    onCursor={onTextCursor}
+                    onReferences={onTextReferences}
+                    onOpenAt={openDefinition}
+                    takePosition={takePosition}
+                    onShowData={
+                      dataKind(openPath)
+                        ? () => openNotebook(openPath).catch(console.error)
+                        : undefined
+                    }
+                  />
+                </Suspense>
+                {references?.backend === backend && (
+                  <Suspense fallback={null}>
+                    <LazyReferencesPanel
+                      key={references.id}
+                      backend={backend}
+                      found={references.found}
+                      lines={references.lines}
+                      onRead={(path, read) => keepLines(references.id, path, read)}
+                      chosen={references.chosen}
+                      takeFocus={takeReferencesFocus}
+                      onChoose={chooseReference}
+                      onClose={() => {
+                        setReferences(undefined);
+                        textCursorRef.current?.focus();
+                      }}
+                    />
+                  </Suspense>
+                )}
+              </div>
             ) : backend && openPath && dataKind(openPath) ? (
               // CSV, TSV, JSON and Parquet files show their data (#671).
               <DataPane

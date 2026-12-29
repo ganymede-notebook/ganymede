@@ -133,9 +133,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'rename-symbol', label: 'Rename Symbol…', group: 'Edit mode', keys: [['F2']] },
 
   { id: 'save', label: 'Save', group: 'App', keys: [['Accel S']] },
-  // A text file in the editor, by its language server (#1513); bound in
-  // `lsp/file-servers.ts`.
+  // A text file in the editor, by its language servers (#1513, #1541); bound
+  // in `lsp/file-servers.ts`.
   { id: 'format-file', label: 'Format File', group: 'App', keys: [['Alt Shift F']] },
+  { id: 'find-references', label: 'Find References', group: 'App', keys: [['Shift F12']] },
   {
     id: 'command-palette',
     label: 'Command palette',
@@ -419,11 +420,12 @@ export function keysFor(id: string): Keys {
   const keys = lookup(id)?.keys ?? [];
   if (!keys.length) return keys;
   // A default key that came after the person's own bindings (#1170): a
-  // palette command's, Format File's, and the notebook's `?`. One they gave another command
+  // palette command's, a text file's, and the notebook's `?`. One they gave another command
   // keeps it, and this one goes without.
   const late = (k: Keys[number]) =>
     id.startsWith('palette:') ||
     id === 'format-file' ||
+    id === 'find-references' ||
     (id === 'show-shortcuts' && sameKeys([k], [['Shift /']]));
   if (!keys.some(late)) return keys;
   const taken = Object.entries(overrides).flatMap(([other, ks]) => (other === id ? [] : ks));

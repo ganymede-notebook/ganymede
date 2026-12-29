@@ -324,7 +324,25 @@ languages = ["css", "scss"]
   outside the folder, and neither a notebook nor anything hidden (a `.venv`,
   say) is opened this way.
 - **A rename changes this file only.** When it would change others too,
-  nothing changes and a message says how many.
+  nothing changes and a message says how many. It waits for the search for
+  the file's project first, as Find References does.
+- **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
+  where the name at the cursor is used, its declaration included, under the
+  editor: by file, this one first, each place with its line. The first server
+  by name that has an answer is used, and finding them in files that aren't
+  open takes the file's project (above). Choosing a place goes there, in this
+  file or another, which opens as a definition does. The list stays as files
+  change, with the lines and places as they were when it was made, until
+  `Esc`, its Close button or another search; a notebook hides it, and it
+  follows a file or folder renamed or moved here. The arrow keys, `Home` and
+  `End` move in it and `Enter` chooses; from the editor, `Esc` then `Tab`
+  reaches its Close button, and `Tab` again the list. A new list takes the
+  focus unless you have gone elsewhere meanwhile. A server still starting is
+  waited for, as is the search for the file's project (two seconds at most).
+  When a server didn't answer and no other found anything, the message says
+  so rather than that there are no references. Places outside the server's folder, in
+  hidden folders or in notebooks are counted, not listed. Lines are shown for
+  this file and the first 50 others.
 - **Format File**, in the Command Palette and on its
   [key](shortcuts.md), formats the selection, or else the whole file, with
   the file's indentation, as one step of undo, leaving the cursor with its
@@ -332,12 +350,12 @@ languages = ["css", "scss"]
   its line and column instead. The first server by name that can does it.
 
 The servers read what is in the editor, saved or not, and are told of saves,
-renames and closing. A file that is read-only gets problems, hover and go to
-definition only. A connected machine's file uses that machine's servers.
+renames and closing. A file that is read-only gets problems, hover, go to
+definition and find references only. A connected machine's file uses that machine's servers.
 Nothing connects, and nothing changes, for a file no server matches, on the
 in-browser backend, in multi-root mode, or on an older Ganymede or a stock
 Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
-language servers. References and renames across files aren't available.
+language servers. Renames across files aren't available.
 
 ## TypeScript in the in-app kernel
 

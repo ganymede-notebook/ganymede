@@ -1,6 +1,7 @@
 /**
  * A text file's editor on its language servers (#1513): marks, completion,
- * hover, signature help, go to definition, rename and formatting, over the
+ * hover, signature help, go to definition, find references, rename and
+ * formatting, over the
  * same connections (`connection.ts`) and requests (`features.ts`) as a
  * notebook's cells. The file is a document of one part whose text is the
  * editor's, under its own URI, so positions are the editor's.
@@ -49,13 +50,20 @@ import { TYPE_ERRORS_DELAY_MS, onTypeErrorsSwitch, typeErrorsEnabled } from '../
 import { cellDiagnostics, moved, type Marks } from './cell-problems';
 import { LanguageServerConnection } from './connection';
 import { createServerBackend, type Shown } from './features';
-import { fileServers, languageId, type FileHost, type FileLanguage } from './file-load';
+import {
+  fileServers,
+  languageId,
+  type FileHost,
+  type FileLanguage,
+  type ReferencePlace,
+} from './file-load';
 import { fileUri, pathUnder } from './file-uri';
 import { keepReturns, minimalChanges, sameLineAndColumn } from './minimal-edits';
 import { NotebookDocument, type Position } from './notebook-document';
 import { findProject, hasProjects } from './project';
 import { codeMirrorSnippet } from './snippet';
 import type { LanguageServerStatus } from './status';
+import { sameUri } from './workspace';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
@@ -98,6 +106,10 @@ const sent = (doc: Text) => doc.toString().replace(/\r(?!\n)/g, ' ');
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The contents API serves nothing hidden (a `.venv`, the virtual documents). */
+const unopened = (path: string) =>
+  path.split('/').some(part => part.startsWith('.')) || /\.ipynb$/i.test(path);
 
 const isPosition = (v: unknown): v is Position =>
   isObject(v) && Number.isInteger(v.line) && Number.isInteger(v.character);
@@ -167,6 +179,12 @@ export function attachFileServers(
   let search: AbortController | undefined;
   /** While the document waits for that search. */
   let held: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Settles once that search answers, or has had `PROJECT_WAIT_MS`: for the
+   * questions whose answer the project changes, which don't end the wait.
+   */
+  let locating: Promise<void> | undefined;
+  let settleLocating: (() => void) | undefined;
   /** Changes made since each completion whose import is still awaited. */
   const trackers = new Set<{ changes: ChangeSet }>();
 
@@ -568,12 +586,96 @@ export function attachFileServers(
       host.notify(`Defined in ${answer.outside}, outside the server’s folder.`, true);
       return false;
     }
-    // The contents API serves nothing hidden (a `.venv`, the virtual documents).
-    if (to.split('/').some(part => part.startsWith('.')) || /\.ipynb$/i.test(to)) {
+    if (unopened(to)) {
       host.notify(`Defined in ${to}, which isn’t opened from here.`, true);
       return false;
     }
     host.open(to, { line: target.line, character: target.character });
+    return true;
+  };
+
+  /**
+   * Wait for the servers on their first connection until one offers
+   * `provider`, within the usual time limit; false when it ran out.
+   */
+  const started = async (provider: string): Promise<boolean> => {
+    const pending = [...connections.values()].flatMap(c => c.starting ?? []);
+    if (offering(provider).length || !pending.length) return true;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await new Promise<boolean>(resolve => {
+      limit = setTimeout(() => resolve(false), LANGUAGE_TIMEOUT_MS);
+      const each = pending.map(async one => {
+        await one;
+        if (offering(provider).length) resolve(true);
+      });
+      const done = () => resolve(true);
+      Promise.all(each).then(done, done);
+    });
+    clearTimeout(limit);
+    return inTime;
+  };
+
+  /** Searches asked for, so that only the last one answers. */
+  let searches = 0;
+
+  const references = async () => {
+    const search = ++searches;
+    const { doc, selection } = view.state;
+    const path = at;
+    const query = queryAt(selection.main.head);
+    const { source } = query.cells[0]!;
+    host.references(undefined);
+    /** Whether to say nothing, or that the file is no longer the one asked about. */
+    const stale = () => {
+      if (disposed || search !== searches) return true;
+      if (view.state.doc === doc && at === path) return false;
+      host.notify('The file changed while looking for references, so none are listed.');
+      return true;
+    };
+    const [inTime] = await Promise.all([started('referencesProvider'), locating]);
+    // Before asking: a server mustn't be shown the older text.
+    if (stale()) return false;
+    const answer = inTime ? await backend.references(query) : 'unanswered';
+    if (stale()) return false;
+    if (typeof answer === 'string' || 'error' in answer) {
+      if (answer === 'unable') host.notify('No language server here can find references.');
+      else if (answer === 'none') host.notify('No references found.', true);
+      else {
+        const why = answer === 'unanswered' ? 'the language server didn’t answer.' : answer.error;
+        host.notify(`Couldn’t find references: ${why}`);
+      }
+      return false;
+    }
+    const here = fileUri(status.rootUri, path);
+    const files = new Map<string, ReferencePlace[]>();
+    let elsewhere = 0;
+    for (const { uri, ...place } of answer.places) {
+      const to = sameUri(uri, here) ? path : pathUnder(status.rootUri, uri);
+      // The file asked about is open, whatever it is named.
+      if (to === null || (to !== path && unopened(to))) elsewhere++;
+      else if (files.has(to)) files.get(to)!.push(place);
+      else files.set(to, [place]);
+    }
+    let name = wordAt(source, query.cursor);
+    const own = files.get(path)?.[0];
+    if (!name && own) {
+      const line = source.split('\n')[own.line] ?? '';
+      const to = own.end.line === own.line ? own.end.character : line.length;
+      name = line.slice(own.character, to);
+    }
+    if (!files.size) {
+      const what = `${elsewhere} ${elsewhere === 1 ? 'reference' : 'references'}`;
+      const where = elsewhere === 1 ? 'in a file that isn’t' : 'all in files that aren’t';
+      host.notify(`${what}${name && ` to ${name}`}, ${where} opened from here.`, true);
+      return false;
+    }
+    host.references({
+      name,
+      path,
+      source,
+      files: [...files].map(([to, places]) => ({ path: to, places })),
+      elsewhere,
+    });
     return true;
   };
 
@@ -584,6 +686,15 @@ export function attachFileServers(
     const unanswered = 'Nothing was renamed: the language service didn’t answer.';
     const changed = 'The file changed while renaming, so nothing was renamed.';
     let current = wordAt(query.cells[0]!.source, query.cursor);
+    if (locating) {
+      await locating;
+      if (disposed) return false;
+      // Before asking: a server mustn't be shown the older text.
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return false;
+      }
+    }
     const prepared = await backend.prepareRename!(query);
     if (disposed) return false;
     if (prepared === 'unanswered') {
@@ -764,14 +875,22 @@ export function attachFileServers(
       },
       host.rendermime,
     ),
-    // The shortcuts table's key, so a rebinding applies.
+    // The shortcuts table's keys, so a rebinding applies.
     Prec.highest(
       EditorView.domEventHandlers({
         keydown: event => {
-          if (!connections.size || !matches(event, 'format-file')) return false;
-          event.preventDefault();
-          format().catch((e: unknown) => console.warn(`Couldn’t format:`, e));
-          return true;
+          if (!connections.size) return false;
+          if (matches(event, 'format-file')) {
+            event.preventDefault();
+            format().catch((e: unknown) => console.warn(`Couldn’t format:`, e));
+            return true;
+          }
+          if (matches(event, 'find-references')) {
+            event.preventDefault();
+            references().catch((e: unknown) => console.warn(`Couldn’t find references:`, e));
+            return true;
+          }
+          return false;
         },
       }),
     ),
@@ -785,6 +904,7 @@ export function attachFileServers(
 
   const stopSearch = () => {
     search?.abort();
+    settleLocating?.();
     unhold();
   };
 
@@ -805,6 +925,16 @@ export function attachFileServers(
     }
     const abort = new AbortController();
     search = abort;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    locating = new Promise(resolve => {
+      settleLocating = () => {
+        clearTimeout(limit);
+        locating = undefined;
+        resolve();
+      };
+      // Its own timer: another question ends the document's wait, not this one.
+      limit = setTimeout(() => settleLocating!(), PROJECT_WAIT_MS);
+    });
     const release = () => {
       unhold();
       sync();
@@ -816,6 +946,7 @@ export function attachFileServers(
         const uri = folder === null ? null : fileUri(status.rootUri, folder);
         for (const connection of connections.values()) connection.setFolder(uri);
         release();
+        settleLocating!();
       })
       .catch((e: unknown) => console.warn('Couldn’t set the file’s project:', e));
   };
@@ -879,6 +1010,7 @@ export function attachFileServers(
     },
     can(feature) {
       if (feature === 'definition') return backend.offers!('definition');
+      if (feature === 'references') return !!offering('referencesProvider').length;
       if (view.state.readOnly) return false;
       if (feature === 'rename') return backend.offers!('rename');
       return (
@@ -887,6 +1019,7 @@ export function attachFileServers(
       );
     },
     goToDefinition,
+    references,
     rename,
     format,
     dispose() {
