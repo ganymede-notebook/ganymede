@@ -7,7 +7,7 @@ Write short notes that tell a user what they can do now that they could not do b
 What to include
 
 - Include a change only if a user of the apps, the command line tool, the server, the APIs or the Python client could notice it.
-- Leave out CI, tests, refactoring, linting, internal renames, dependency updates, build work, and changes to the documentation site. Do not mention that you left them out.
+- Leave out CI, tests, refactoring, linting, internal renames, dependency updates, build work, and how releases are built. Leave out everything about the documentation site too: its pages, examples, look and logo. Do not mention that you left them out.
 - When several pull requests build one feature, describe the feature once.
 - When a pull request fixes something that another one in this list added, it is part of that feature, not a fix.
 - A new package, command or API always gets a mention, with its name and what it is for.
@@ -28,8 +28,8 @@ Format
 
 Return only Markdown, 350 to 550 words in all.
 
-1. Start with one or two sentences, with no heading, on what this release is mostly about.
-2. Then three to six `##` sections, each named for a part of Ganymede or a theme of this release, such as "Run history", "Python", "Mac", "iPad and iPhone", "Editing" or "Server and command line". Most important first. In each, two to five bullets of one or two sentences. Put new things before fixes.
+1. Start with one or two sentences, with no heading, on what this release is mostly about for someone using it.
+2. Then three to six `##` sections, each named for a part of Ganymede or a theme of this release, such as "Run history", "Python", "Mac", "iPad and iPhone", "Editing" or "Server and command line". Put the sections in this order: the apps, then writing and running notebooks, then connecting to other machines, then the server and command line. In each, two to five bullets of one or two sentences. Put new things before fixes.
 3. End with `## Before you update` only if users must do something, or something they rely on was removed or behaves differently. One bullet per item. Anything the source marks as breaking belongs here. Leave out what the installers and updaters do by themselves.
 
 End each bullet with its pull request numbers in parentheses, like (#123) or (#123, #124). Use only pull request numbers from the list. For a change that comes from cdp-kernel's notes, write (cdp-kernel) instead. Issue numbers that appear inside descriptions are not pull request numbers: do not cite them.
