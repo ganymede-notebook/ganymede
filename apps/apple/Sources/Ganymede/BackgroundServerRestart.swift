@@ -256,9 +256,9 @@ enum MenuBarRestartQuestion: Equatable, Sendable {
         let parts: [String]
         switch self {
         case .busy(let kernels, let terminals):
-            parts = ["A cell is running on it."]
+            parts = ["A kernel on it is busy."]
                 + ServerRestartText.losses(kernels: kernels, terminals: terminals)
-                + ["To keep the kernels, cancel and restart after the cell has finished.", ServerRestartText.saved]
+                + ["To keep the kernels, cancel and restart when none is busy.", ServerRestartText.saved]
         case .stale(.restart(let kernels, let terminals)):
             parts = ServerRestartText.losses(kernels: kernels, terminals: terminals) + [ServerRestartText.saved]
         case .stale(.restartMayNotStart(let kernels, let terminals, let problem)):

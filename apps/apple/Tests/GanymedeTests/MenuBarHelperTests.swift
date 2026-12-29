@@ -1677,9 +1677,9 @@ final class MenuBarHelperTests: XCTestCase {
         }
         XCTAssertEqual(
             MenuBarRestartQuestion.busy(kernels: 2, terminals: 1).message,
-            "A cell is running on it. 2 kernels are running on it; restarting stops them and clears "
+            "A kernel on it is busy. 2 kernels are running on it; restarting stops them and clears "
                 + "their variables. 1 terminal is open on it; restarting ends it. To keep the kernels, "
-                + "cancel and restart after the cell has finished. Saved notebooks are not affected.")
+                + "cancel and restart when none is busy. Saved notebooks are not affected.")
     }
 
     @MainActor

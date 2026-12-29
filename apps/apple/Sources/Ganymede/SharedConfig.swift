@@ -546,7 +546,7 @@ final class MCPSettingsRestart {
     static let waitingNote = "The background server still uses the earlier MCP settings. "
         + "Ganymede restarts it when no cell is running. Restart Server in the menu bar restarts it now."
     static let attemptedNote = "The background server uses the earlier MCP settings until it restarts. "
-        + "Choose Restart Server in the menu bar."
+        + "Choose Restart Server in the menu bar, or turn the background server off and on."
 
     /// When the settings were last written, while the server may not have
     /// read them.
