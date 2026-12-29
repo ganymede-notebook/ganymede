@@ -1330,22 +1330,48 @@ fn standalone_svg(svg: &str) -> Cow<'_, str> {
     let Some(start) = svg.find("<svg") else {
         return Cow::Borrowed(svg);
     };
-    let Some(end) = svg[start..].find('>').map(|e| start + e) else {
+    let at = start + "<svg".len();
+    let Some(names) = attribute_names(&svg[at..]) else {
         return Cow::Borrowed(svg);
     };
-    let tag = &svg[start..end];
     let mut add = String::new();
-    if !tag.contains("xmlns=") {
+    if !names.contains(&"xmlns") {
         add.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
     }
-    if !tag.contains("xmlns:xlink=") && svg.contains("xlink:") {
+    if !names.contains(&"xmlns:xlink") && svg.contains("xlink:") {
         add.push_str(" xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
     }
     if add.is_empty() {
         return Cow::Borrowed(svg);
     }
-    let at = start + "<svg".len();
     Cow::Owned(format!("{}{add}{}", &svg[..at], &svg[at..]))
+}
+
+/// The attribute names of a start tag, read from just after its name; a `>`
+/// in a quoted value doesn't end the tag. `None` if the tag never ends.
+fn attribute_names(mut rest: &str) -> Option<Vec<&str>> {
+    let ends_name = |c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>' | '=');
+    let ends_value = |c: char| c.is_ascii_whitespace() || c == '>';
+    let mut names = Vec::new();
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        if rest.starts_with('>') {
+            return Some(names);
+        }
+        let (name, after) = rest.split_at_checked(rest.find(ends_name)?)?;
+        names.push(name);
+        rest = after.trim_ascii_start();
+        if let Some(value) = rest.strip_prefix('=') {
+            let value = value.trim_ascii_start();
+            rest = if let Some(quoted) = value.strip_prefix('"') {
+                quoted.split_once('"')?.1
+            } else if let Some(quoted) = value.strip_prefix('\'') {
+                quoted.split_once('\'')?.1
+            } else {
+                value.split_at_checked(value.find(ends_value)?)?.1
+            };
+        }
+    }
 }
 
 /// Bytes decoded from the notebook and encoded again, so nothing but
@@ -2112,6 +2138,63 @@ mod tests {
         );
         let full = "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
         assert_eq!(standalone_svg(full), full);
+    }
+
+    #[test]
+    fn svg_root_tag_ends_outside_quotes() {
+        const NS: &str = " xmlns=\"http://www.w3.org/2000/svg\"";
+        const XLINK: &str = " xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
+        // Already declared, after a `>` or spelled another way.
+        for full in [
+            format!("<svg aria-label=\"a > b\"{NS}></svg>"),
+            format!("<svg aria-label='a > b'{NS}></svg>"),
+            format!("<svg aria-label='\"> é →'{NS}></svg>"),
+            format!("<svg aria-label = \"a > b\"{NS}></svg>"),
+            format!("<svg width=1{NS}></svg>"),
+            "<svg xmlns = \"http://www.w3.org/2000/svg\"></svg>".into(),
+            "<svg\nxmlns='http://www.w3.org/2000/svg'/>".into(),
+            format!("<svg aria-label=\">\"{NS}{XLINK}><use xlink:href=\"#a\"/></svg>"),
+        ] {
+            assert!(
+                matches!(standalone_svg(&full), Cow::Borrowed(s) if s == full),
+                "{full}"
+            );
+        }
+        // Not declared: added once, right after `<svg`.
+        for rest in [
+            " aria-label=\"a > b\"></svg>",
+            " aria-label='a > b'></svg>",
+            " aria-label=\"set xmlns=x\"></svg>",
+            " aria-label=\"é > 日本\" width=1></svg>",
+            " data-xmlns=\"x\"></svg>",
+            " hidden><g xmlns='x'/></svg>",
+            "></svg>",
+            "/>",
+            " width=\"1\" />",
+        ] {
+            assert_eq!(
+                standalone_svg(&format!("<svg{rest}")),
+                format!("<svg{NS}{rest}")
+            );
+        }
+        let rest = " aria-label=\"a > xmlns:xlink=b\"><use xlink:href=\"#a\"/></svg>";
+        assert_eq!(
+            standalone_svg(&format!("<svg{rest}")),
+            format!("<svg{NS}{XLINK}{rest}")
+        );
+        // A tag that never ends is left alone.
+        for open in [
+            "<svg",
+            "<svg width=\"1\"",
+            "<svg a=\"> </svg>",
+            "<svg a='>",
+            "<svg a=",
+        ] {
+            assert!(
+                matches!(standalone_svg(open), Cow::Borrowed(s) if s == open),
+                "{open}"
+            );
+        }
     }
 
     #[test]
