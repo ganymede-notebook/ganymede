@@ -284,7 +284,7 @@ export const notebookDirFor = parentOf;
 
 /**
  * The notebook "New Notebook from File" writes: a cell that loads the file
- * into DuckDB with `jupyter.sql.load` (CSV, TSV, JSON and Parquet all),
+ * into DuckDB with `ganymede.sql.load` (CSV, TSV, JSON and Parquet all),
  * by its name, which a kernel started in the notebook's folder finds, and
  * one that shows the first rows. `kernelspec` is the one the caller picked.
  */
@@ -298,9 +298,9 @@ export function notebookFor(
     { cell_type: 'markdown', source: `# ${file}\n\nLoaded into DuckDB as \`${table}\`.` },
     {
       cell_type: 'code',
-      source: `await jupyter.sql.load(${JSON.stringify(table)}, ${JSON.stringify(file)});`,
+      source: `await ganymede.sql.load(${JSON.stringify(table)}, ${JSON.stringify(file)});`,
     },
-    { cell_type: 'code', source: `await jupyter.sql\`select * from ${table} limit 100\`;` },
+    { cell_type: 'code', source: `await ganymede.sql\`select * from ${table} limit 100\`;` },
   ] satisfies Cell[];
   return notebookOf(kernelspec, cells, 'data');
 }

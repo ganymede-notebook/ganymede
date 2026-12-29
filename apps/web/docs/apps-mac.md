@@ -520,7 +520,7 @@ replacement characters where its text doesn't fit.
 
 **Open as Text** opens the file in the editor above (the apps; a browser has
 no editor), and **New Notebook from File** writes a notebook beside the
-file, named for it, with a cell that loads it with `jupyter.sql.load` and
+file, named for it, with a cell that loads it with `ganymede.sql.load` and
 one that shows its first rows, then opens it. **New Notebook from File** and
 SQL cells' queries on files relative to the notebook's folder work on the
 in-app and browser kernels too (up to the data view's memory caps: 8 MB for

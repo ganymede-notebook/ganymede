@@ -119,9 +119,9 @@ kernel, it writes a real file there).
 
 **Export to Notebook** writes `duckdb-console.ipynb` in the folder (a number
 after the name when it is taken) and opens it, which closes the console. It
-has a `jupyter.sql.load` cell for each file the console read, loading it as a
+has a `ganymede.sql.load` cell for each file the console read, loading it as a
 table named for the file with `_file` after it (and `_2`, `_3` for files of
-one name in different folders), then one `jupyter.sql` cell
+one name in different folders), then one `ganymede.sql` cell
 for each statement that ran without an error, in order. The statements read
 files by the paths you typed, relative to the notebook's folder, so a
 TypeScript kernel that runs in the folder reruns the session. Exported

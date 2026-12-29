@@ -462,7 +462,7 @@ describe('templateText and the exported notebook', () => {
     expect(read).toEqual([sql, 0]);
   });
 
-  it('has a load cell per file read, then a jupyter.sql cell per statement that ran', () => {
+  it('has a load cell per file read, then a ganymede.sql cell per statement that ran', () => {
     const nb = consoleNotebook(
       {
         files: ['work/data/moons.csv', 'work/Big Set.parquet'],
@@ -475,10 +475,10 @@ describe('templateText and the exported notebook', () => {
     const sources = nb.cells.map(c => c.source);
     expect(nb.cells.map(c => c.cell_type)).toEqual(['markdown', 'code', 'code', 'code', 'code']);
     expect(sources.slice(1)).toEqual([
-      'await jupyter.sql.load("moons_file", "data/moons.csv");',
-      'await jupyter.sql.load("big_set_file", "Big Set.parquet");',
-      "await jupyter.sql`create table m as select * from 'data/moons.csv'`;",
-      'await jupyter.sql`select count(*) from m`;',
+      'await ganymede.sql.load("moons_file", "data/moons.csv");',
+      'await ganymede.sql.load("big_set_file", "Big Set.parquet");',
+      "await ganymede.sql`create table m as select * from 'data/moons.csv'`;",
+      'await ganymede.sql`select count(*) from m`;',
     ]);
   });
 
@@ -489,8 +489,8 @@ describe('templateText and the exported notebook', () => {
       kernel,
     );
     expect(nb.cells.slice(1).map(c => c.source)).toEqual([
-      'await jupyter.sql.load("a_file", "a.csv");',
-      'await jupyter.sql.load("a_file_2", "b/a.csv");',
+      'await ganymede.sql.load("a_file", "a.csv");',
+      'await ganymede.sql.load("a_file_2", "b/a.csv");',
     ]);
   });
 
