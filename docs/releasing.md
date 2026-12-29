@@ -148,7 +148,7 @@ Debug files (the `build`, `macos` and `ios` jobs) and source maps (the
 `web`, `macos` and `ios` jobs) go to Sentry. An error there, or an attempt
 that takes too long, is tried once more, then leaves a warning on the run
 and doesn't stop the release (`scripts/sentry-upload.sh`); crash reports
-from that build then lack function names or lines. A missing binary or
+from that build may then lack function names or lines. A missing binary or
 missing debug info for the CLI (`scripts/cli-debug-files.sh`), or an app
 archive without the app's dSYM, fails the job.
 

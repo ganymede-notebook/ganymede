@@ -90,4 +90,4 @@ if upload "$@"; then exit 0; fi
 echo "The upload to Sentry failed; trying once more." >&2
 sleep "${SENTRY_RETRY_DELAY:-15}"
 if upload "$@"; then exit 0; fi
-echo "::warning title=Sentry upload failed::$what: the upload to Sentry failed twice, so crash reports from this build may show no functions or lines."
+echo "::warning title=Sentry upload failed::$what: the upload to Sentry failed, or Sentry didn't confirm it in time, twice. Crash reports from this build may show no functions or lines."
