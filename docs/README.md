@@ -1,12 +1,15 @@
 # Ganymede
 
-Ganymede is a Jupyter server written in Rust, for TypeScript notebooks on
-[cdp-kernel](https://cdp-kernel.org), agent journals over
-[MCP](mcp.md), and its own Mac, iPad and iPhone [apps](app.md). It finds
-and launches kernels from installed kernelspecs, speaks the Jupyter
-messaging protocol to them, reads and writes notebooks, and serves the
-same REST and websocket API as `jupyter_server`, so JupyterLab and VS Code
-connect to it as they would to Jupyter.
+Ganymede is a lightweight, portable Jupyter server with a Rust core, and
+the iPhone, iPad and Mac [apps](app.md) built on it. It adds libraries for
+TypeScript notebooks on [cdp-kernel](https://cdp-kernel.org), connects to
+[remote machines](ganymede-ui/apps-machines.md), and lets a person and an
+agent work in the same live notebook ([Agents](agent-journals.md)).
+
+The server finds and launches kernels from installed kernelspecs, speaks
+the Jupyter messaging protocol to them, reads and writes notebooks, and
+serves the same REST and websocket API as `jupyter_server`, so JupyterLab
+and VS Code connect to it as they would to Jupyter.
 
 Other kernels work too: a Python kernel is one more installed kernelspec,
 not something the server needs ([Other kernels](kernels.md)).
@@ -18,8 +21,6 @@ not something the server needs ([Other kernels](kernels.md)).
   Jupyter; also the binary by hand or from source.
 - [Getting started](getting-started.md): run code, execute notebooks, and
   serve the API.
-- [Notebooks as programs](programs.md): parameters in, named results
-  out, from the CLI, CI, HTTP, links, Shortcuts and other notebooks.
 - [JupyterLab and VS Code](frontends.md): point an existing frontend at
   Ganymede.
 - [Ganymede's app](app.md): its own notebook app, in a browser and on the
@@ -29,6 +30,8 @@ not something the server needs ([Other kernels](kernels.md)).
 - [Agents over MCP](mcp.md): a coding agent journaling an analysis into
   a notebook, with `ganymede mcp` and the ganymede-journal plugin for
   Claude Code; [nb-cli](agents.md) for agents without MCP.
+- [Notebooks as programs](programs.md): parameters in, named results
+  out, from the CLI, CI, HTTP, links, Shortcuts and other notebooks.
 - [Examples](examples.md): the apps' example notebooks, with the
   outputs they saved.
 - [CLI and configuration](reference.md): every command, flag, config key

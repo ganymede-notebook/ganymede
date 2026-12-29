@@ -6,23 +6,28 @@
 
 **Jupyter, distilled.**
 
-A notebook runtime with a Rust core, and the Mac, iPad and iPhone
-[apps](docs/app.md) built on it. The apps run the server inside the app;
-the same core is a command-line server and a library to embed.
+A lightweight, portable Jupyter server with a Rust core, and the iPhone,
+iPad and Mac [apps](docs/app.md) built on it. It adds libraries for
+TypeScript notebooks, connects to remote machines, and lets a person and
+an agent work in the same live notebook.
 
-- **Notebooks as programs.** A notebook takes parameters and returns
-  named results, so it runs from the command line, CI, HTTP, a
-  `ganymede://` link or Shortcut on the Mac, or another notebook
-  ([Notebooks as programs](docs/programs.md)).
-- **An agent and a person in one notebook.** `ganymede mcp` lets Claude
-  Code or another MCP client work in a notebook as it goes, so the
-  notebook it leaves reruns from the top ([Agents](docs/agent-journals.md)).
+- **A Jupyter server in one binary.** Ganymede serves the same REST and
+  websocket API as `jupyter_server` and launches kernels from installed
+  kernelspecs, so JupyterLab, VS Code and ipykernel work with it
+  unchanged. It needs no Python, and the same core is a library to embed.
+- **iPhone, iPad and Mac apps** that run the server inside the app, so
+  there is nothing else to install or start ([the apps](docs/app.md)).
 - **TypeScript notebooks** on [cdp-kernel](https://cdp-kernel.org), on
-  Node, Deno, or inside the iPad and iPhone apps.
-- **Works with Jupyter.** Ganymede serves the same REST and websocket API
-  as `jupyter_server` and launches kernels from installed kernelspecs, so
-  JupyterLab, VS Code and ipykernel work with it unchanged. The server
-  itself needs no Python.
+  Node, Deno, or inside the apps, with libraries for tables, charts, SQL
+  and widgets, and for native features of the device
+  ([Device API](apps/web/docs/device.md)).
+- **Journals, and notebooks shared with an agent.** `ganymede mcp` lets
+  Claude Code or another MCP client work in the live notebook you have
+  open, and the journal it leaves reruns from the top
+  ([Agents](docs/agent-journals.md)).
+- **Connected machines.** The apps open the files, live notebooks and
+  kernels on another computer, over SSH or by its URL
+  ([Connected machines](apps/web/docs/apps-machines.md)).
 
 Named for Jupiter's largest moon, whose bright grooved terrain the mark
 draws as a page of cells, and for the cupbearer who served the gods on
@@ -48,9 +53,6 @@ notebooks are in [Examples](docs/examples.md), and
   and iPhone chrome ([apps](docs/app.md)); the Mac app is
   [released](https://github.com/ganymede-notebook/ganymede/releases/latest),
   the iPad and iPhone apps are on TestFlight.
-- Parameters and named results: `ganymede execute -p NAME=VALUE
-  --results`, `POST /api/notebooks/run`, and a host API through which a
-  notebook runs others it has been granted ([Host API](docs/host-api.md)).
 - `ganymede mcp` for agents, with `ganymede nb publish` to turn a
   notebook into a page ([Agents over MCP](docs/mcp.md)).
 - The `jupyter_server` REST and websocket API, so JupyterLab and VS Code
@@ -60,6 +62,10 @@ notebooks are in [Examples](docs/examples.md), and
 - Output matching `jupyter execute`, and notebook saves that match
   Python's `nbformat` byte for byte, with atomic writes and checkpoints
   outside the notebook folder.
+- Notebooks as programs: parameters and named results through `ganymede
+  execute -p NAME=VALUE --results`, `POST /api/notebooks/run`, and a host
+  API through which a notebook runs others it has been granted
+  ([Notebooks as programs](docs/programs.md), [Host API](docs/host-api.md)).
 - One binary with a random token, loopback-only by default; see
   [Security](docs/security.md).
 - Local-first: no telemetry, notebooks stay on your machine unless you
