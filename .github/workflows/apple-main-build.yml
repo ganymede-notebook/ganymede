@@ -21,7 +21,8 @@ name: Apple main build
 # The prerelease is shared with release.yml's main-build job, which
 # uploads the CLI archives, the XCFramework and SHA256SUMS to it (#1191).
 # Each workflow uploads only its own assets with --clobber and deletes
-# only its own stale ones, so neither replaces the other's. This workflow
+# only its own stale ones, so neither replaces the other's; the exception
+# is appcast.xml, as above. This workflow
 # uploads Ganymede-macOS.zip, Ganymede-macOS-<build>.zip, SHA256SUMS-macOS
 # and appcast.xml. The notes are the CLI job's: they describe the Mac zip
 # too, so this workflow only writes notes when it creates the release

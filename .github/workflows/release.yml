@@ -699,13 +699,13 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
       # This job and apple-main-build.yml share the prerelease (#1191):
-      # each uploads only its own assets and never deletes the other's.
+      # each uploads only its own assets and never deletes the other's,
+      # except appcast.xml after a release (the bleeding-edge job above).
       # This one (the CLI archives, the XCFramework, SHA256SUMS) owns the
       # notes and the tag, so the notes cover the Mac zip too, in one
       # paragraph that doesn't depend on which build ran last. The Mac
       # workflow uploads Ganymede-macOS*.zip, SHA256SUMS-macOS and
-      # appcast.xml (the bleeding-edge job above replaces that one after a
-      # release), none of which this job's `dist/` has. Either may
+      # appcast.xml, none of which this job's `dist/` has. Either may
       # create the release first; scripts/ensure-main-build.sh handles the
       # race.
       - name: Update the main-build prerelease
@@ -717,7 +717,7 @@ jobs:
           curl -fsSL https://ganymede-notebook.com/install.sh | sh -s -- --main
           \`\`\`
 
-          \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, on nights when the app has changed, so it can be older than the files above (its update feed, \`appcast.xml\`, names its commit). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
+          \`Ganymede-macOS.zip\` is the Mac app built from \`main\`, signed with the Developer ID and notarized. It is built and replaced separately, on nights when the app has changed, so it can be older than the files above (\`appcast.xml\`, the update feed, names the commit it was built from, or, for the time after a release until the next Mac build, that release). It is the same app as the release (same settings and data). By default it waits for the next release; switch **Release channel** to **Bleeding edge** in Settings › General › Updates to track newer main builds automatically.
           EOF
           scripts/ensure-main-build.sh --move-tag "$RUNNER_TEMP/notes.md"
           # Archives before checksums: a download in between fails its
