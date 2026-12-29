@@ -382,6 +382,7 @@ export class LanguageServerConnection<T> {
             textDocument: {
               publishDiagnostics: { versionSupport: true },
               definition: { linkSupport: true },
+              references: {},
               rename: { prepareSupport: true },
               rangeFormatting: {},
               synchronization: { didSave: true },

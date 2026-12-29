@@ -6542,6 +6542,123 @@ button {
   padding: 0 16px;
 }
 
+/* The pane with a list under it (#1541). */
+.text-stack {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.text-stack > .text-pane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.references {
+  display: flex;
+  flex-direction: column;
+  max-height: 40%;
+  border-top: 1px solid var(--separator);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.references-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 6px 16px;
+}
+
+.references-head h2 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.references-head .text-state {
+  white-space: normal;
+}
+
+.references-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+
+.references-list h3 {
+  margin: 6px 8px 2px;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.references-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reference {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.touch-ui .reference {
+  min-height: 40px;
+  align-items: center;
+}
+
+.reference:hover {
+  background: var(--hover);
+}
+
+.reference[aria-current] {
+  background: var(--selected);
+}
+
+.reference:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.reference-line {
+  flex: none;
+  min-width: 3ch;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: right;
+}
+
+.reference code {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--code-font, var(--font-mono));
+  font-size: var(--code-font-size, 12.5px);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.reference mark {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: inherit;
+  font-weight: 600;
+}
+
 /* A conflict or a problem, above the text and not over it. */
 .text-notice {
   display: flex;

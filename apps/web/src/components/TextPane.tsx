@@ -4,7 +4,12 @@ import type { Backend } from '../lib/backends';
 import { expandAbbreviationIn, wrapWithAbbreviationIn } from '../lib/emmet/tab';
 import { createFileEditor, type FileEditor } from '../lib/file-editor';
 import { createRendermime } from '../lib/jupyterlab';
-import { attachFileLanguage, pageServers, type FileLanguage } from '../lib/lsp/file-load';
+import {
+  attachFileLanguage,
+  pageServers,
+  type FileLanguage,
+  type FoundReferences,
+} from '../lib/lsp/file-load';
 import { guardReload } from '../lib/reload';
 import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import { matches } from '../lib/shortcuts';
@@ -22,10 +27,21 @@ type Props = {
   onLanguage?(language: FileLanguage | undefined): void;
   /** Told Emmet's commands for the open file (#1526); undefined once closed. */
   onEmmet?(emmet: TextEmmet | undefined): void;
+  /** Told the editor's cursor, for the references panel; undefined once closed. */
+  onCursor?(cursor: TextCursor | undefined): void;
+  /** Where a name is used, to list; undefined takes an earlier list away. */
+  onReferences?(found: FoundReferences | undefined): void;
   /** Open another file at a position: a definition that is in it. */
   onOpenAt?(path: string, position: Position): void;
   /** The position to show in the file, asked for once as it opens. */
   takePosition?(): Position | undefined;
+};
+
+/** The cursor of the open file's editor. */
+export type TextCursor = {
+  /** Put it at `position`, in the middle of the view, and focus the editor. */
+  reveal(position: Position): void;
+  focus(): void;
 };
 
 /** Emmet's commands (#1526) on the open file. */
@@ -37,6 +53,16 @@ export type TextEmmet = {
 
 /** A place in a file, as a language server counts it: from zero. */
 export type Position = { line: number; character: number };
+
+function moveTo(view: EditorView, at: Position) {
+  const { doc } = view.state;
+  const line = doc.line(Math.min(doc.lines, at.line + 1));
+  const anchor = Math.min(line.to, line.from + at.character);
+  view.dispatch({
+    selection: { anchor },
+    effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+  });
+}
 
 /**
  * A text file in the notebook's place (ganymede#1488): its name, whether it has
@@ -50,6 +76,8 @@ export function TextPane({
   onShowData,
   onLanguage,
   onEmmet,
+  onCursor,
+  onReferences,
   onOpenAt,
   takePosition,
 }: Props) {
@@ -64,8 +92,8 @@ export function TextPane({
   /** A language server's answer for the person: a refusal, or where a definition is. */
   const [notice, setNotice] = useState<{ message: string; info?: boolean }>();
   // As the page is now, for the editor made once.
-  const page = useRef({ onLanguage, onEmmet, onOpenAt, takePosition });
-  page.current = { onLanguage, onEmmet, onOpenAt, takePosition };
+  const page = useRef({ onLanguage, onEmmet, onCursor, onReferences, onOpenAt, takePosition });
+  page.current = { onLanguage, onEmmet, onCursor, onReferences, onOpenAt, takePosition };
   const { loaded, dirty, readOnly, conflict, problem, saving } = state;
 
   useEffect(() => {
@@ -99,6 +127,13 @@ export function TextPane({
       expand: () => expandAbbreviationIn(made.view, failed),
       wrap: abbreviation => wrapWithAbbreviationIn(made.view, failed, { given: abbreviation }),
     });
+    page.current.onCursor?.({
+      reveal: at => {
+        moveTo(made.view, at);
+        made.focus();
+      },
+      focus: () => made.focus(),
+    });
     doc.onReplace = text => made.setText(text);
     // Language servers are the server's: the in-browser kind has none (#1513).
     const { services } = backend;
@@ -111,6 +146,7 @@ export function TextPane({
             {
               notify: (message, info) => setNotice({ message, info }),
               open: (to, position) => page.current.onOpenAt?.(to, position),
+              references: found => page.current.onReferences?.(found),
               list: async folder => {
                 const { content } = await services.contents.get(folder, { content: true });
                 return content as { name: string; type: string }[];
@@ -123,15 +159,7 @@ export function TextPane({
     page.current.onLanguage?.(servers);
     doc.onSaved = () => servers?.saved();
     const at = page.current.takePosition?.();
-    if (at) {
-      const { doc: text } = made.view.state;
-      const line = text.line(Math.min(text.lines, at.line + 1));
-      const anchor = Math.min(line.to, line.from + at.character);
-      made.view.dispatch({
-        selection: { anchor },
-        effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
-      });
-    }
+    if (at) moveTo(made.view, at);
     // Ready to type, unless a keyboard would come up over the file, or the
     // person is typing somewhere else.
     const focused = document.activeElement;
@@ -148,6 +176,7 @@ export function TextPane({
       language.current = undefined;
       page.current.onLanguage?.(undefined);
       page.current.onEmmet?.(undefined);
+      page.current.onCursor?.(undefined);
       servers?.dispose();
       editor.current = undefined;
       made.dispose();

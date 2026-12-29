@@ -215,6 +215,41 @@ test('a definition far down another file is scrolled to', async ({ page }) => {
   await expect(page.locator('.file-editor .cm-line', { hasText: /^line 500$/ })).toBeInViewport();
 });
 
+test('references in two files are listed, gone to one by one, and left with Escape', async ({
+  page,
+}) => {
+  await open(page, 'x = lspother\n');
+  await click(page, 0, 'lspother');
+  await page.keyboard.press('Shift+F12');
+  const panel = page.getByRole('region', { name: '2 references to lspother in 2 files' });
+  const places = panel.getByRole('list').getByRole('button');
+  await expect(places).toHaveText(['Line 1 x = lspother', 'Line 2 const lspother = 1']);
+  await expect(places.first()).toBeFocused();
+  // Under the editor, not over it.
+  const box = (await panel.boundingBox())!;
+  const above = (await page.locator('.file-editor').boundingBox())!;
+  expect(above.y + above.height).toBeLessThanOrEqual(box.y + 1);
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(editor(page, 'lsp-other.tsx')).toBeVisible();
+  await expect(places.nth(1)).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.type('at_');
+  await expect(lines(page).nth(1)).toHaveText('const at_lspother = 1');
+
+  // The list stays, and goes back, asking about that edit first.
+  await places.first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor(page)).toBeVisible();
+  await page.keyboard.type('back_');
+  await expect(lines(page).nth(0)).toHaveText('x = back_lspother');
+
+  await places.first().focus();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+});
+
 test('a rename that would change another file changes nothing and says so', async ({ page }) => {
   await open(page, 'lspshared = 1\n');
   await click(page, 0, 'lspshared');

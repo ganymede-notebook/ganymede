@@ -104,6 +104,7 @@ const CAPABILITIES = {
   definitionProvider: true,
   renameProvider: true,
   documentFormattingProvider: true,
+  referencesProvider: true,
 };
 
 const f12 = () =>
@@ -233,8 +234,95 @@ describe('the palette in a text file', () => {
     await server(1, { textDocumentSync: 1 });
     const dialog = await palette();
     expect(dialog.queryByRole('option', { name: /Format File/ })).toBeNull();
-    for (const name of [/Go to Definition/, /Rename Symbol/]) {
+    for (const name of [/Go to Definition/, /Find References/, /Rename Symbol/]) {
       expect(dialog.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
     }
+  });
+});
+
+describe('references in a text file (#1541)', () => {
+  const at = (name: string, line: number, character: number) => ({
+    uri: `file:///root/${name}`,
+    range: { start: { line, character }, end: { line, character: character + 4 } },
+  });
+  const panel = () => screen.queryByRole('region', { name: /to area/ });
+  const place = (line: RegExp) =>
+    within(panel()!)
+      .getAllByRole('button')
+      .find(b => line.test(b.textContent))!;
+
+  async function find(socket: FakeSocket) {
+    const view = editorView()!;
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf('area') } }));
+    const dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Find References/ }));
+    await waitFor(() => expect(socket.asked('textDocument/references')).toHaveLength(1));
+    await act(async () =>
+      socket.answer('textDocument/references', [at('main.ts', 0, 4), at('lib.ts', 1, 6)]),
+    );
+    await screen.findByRole('region', { name: '2 references to area in 2 files' });
+  }
+
+  it('lists them with their lines, and keeps the list in the files it opens', async () => {
+    await open();
+    await find(await server());
+    expect(place(/Line 1 use\(area\)/)).toHaveFocus();
+    await waitFor(() => expect(place(/Line 2 const area = 2/)).toBeDefined());
+
+    await userEvent.click(place(/Line 2/));
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(AT);
+    await waitFor(() => expect(place(/Line 2/)).toHaveAttribute('aria-current', 'true'));
+
+    // And back again.
+    await userEvent.click(place(/Line 1/));
+    await shows(FILES['main.ts']);
+    expect(cursorAt()).toBe(4);
+    await waitFor(() => expect(place(/Line 1/)).toHaveAttribute('aria-current', 'true'));
+  });
+
+  it('moves the cursor in the same file, and Escape gives the editor the focus', async () => {
+    await open();
+    await find(await server());
+    act(() => editorView()!.dispatch({ selection: { anchor: 0 } }));
+    await userEvent.keyboard('{Enter}');
+    expect(cursorAt()).toBe(4);
+    expect(editorView()!.hasFocus).toBe(true);
+    act(() => place(/Line 1/).focus());
+    await userEvent.keyboard('{Escape}');
+    expect(panel()).toBeNull();
+    expect(editorView()!.hasFocus).toBe(true);
+  });
+
+  it('stays as it was when the person won’t leave their edits', async () => {
+    await open();
+    await find(await server());
+    await userEvent.keyboard('{Enter}');
+    act(() => editorView()!.dispatch({ changes: { from: 0, insert: ' ' } }));
+    await userEvent.click(place(/Line 2/));
+    const ask = await screen.findByRole('dialog');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await shows(' use(area)\n');
+    expect(place(/Line 1/)).toHaveAttribute('aria-current', 'true');
+    expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
+    // Opened by other means later, it isn't marked as chosen.
+    await userEvent.click(screen.getByRole('button', { name: 'lib.ts' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Don’t Save' }),
+    );
+    await shows(FILES['lib.ts']);
+    expect(place(/Line 2/)).not.toHaveAttribute('aria-current');
+  });
+
+  it('hides it with a notebook, and shows it again without taking the focus', async () => {
+    await open();
+    await find(await server());
+    await act(() => window.ganymede!.command('open', 'note.ipynb'));
+    await screen.findByTestId('pane');
+    expect(panel()).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'lib.ts' }));
+    await shows(FILES['lib.ts']);
+    expect(panel()).not.toBeNull();
+    expect(place(/Line 1/)).not.toHaveFocus();
   });
 });
