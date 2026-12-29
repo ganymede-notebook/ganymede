@@ -147,7 +147,7 @@ test('follows the theme, the code font and Wrap', async ({ page }) => {
     ganymedeCodeFont: { font: 'jetbrains-mono', size: 20 },
     ganymedeWrapCode: true,
   });
-  await set(page, { text: `${'long '.repeat(400)}\n`, name: 'notes.txt' });
+  await set(page, { text: `${'long '.repeat(400)}\n`, name: 'notes.log' });
   const content = page.locator('.cm-content');
   await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
   await expect(content).toHaveCSS('font-size', '20px');

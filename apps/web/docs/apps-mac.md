@@ -501,7 +501,8 @@ with line numbers, folding, find and replace (⌘F or Ctrl+F, next and
 previous with ⌘G and ⇧⌘G), undo, several cursors, paired brackets and quotes,
 and indentation read from the file. Tab indents, or expands an
 [Emmet abbreviation](apps-code.md#emmet-abbreviations) in HTML, CSS and JSX;
-Escape then Tab leaves the editor. Long lines wrap when the cells' **Wrap Code** switch is on.
+Escape then Tab leaves the editor. Markdown and
+plain text always wrap; code follows the cells' **Wrap Code** switch.
 **Save** (or ⌘S, Ctrl+S) writes the file with the line endings and byte order
 mark it had. A file that changes on disk reloads, or, with unsaved edits,
 asks which version to keep.
@@ -517,7 +518,6 @@ The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file
 and switching server ask first: **Save**, **Don't Save** or **Cancel**. A
 save that fails keeps the file open and says why. Closing the page asks too.
-Markdown and plain text always wrap; code follows Wrap Code.
 With language servers on the Ganymede server, the editor also shows problems,
 completes, explains and formats
 ([language servers in text files](apps-code.md#language-servers-in-text-files)).
