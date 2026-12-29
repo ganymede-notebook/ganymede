@@ -1,0 +1,209 @@
+// The shell's wiring of language servers in text files (#1513): a definition
+// in another file opens as a sidebar click does, and the palette lists what
+// the servers can do. The pane, the editor and the client are real; the
+// server's files and sockets are stand-ins.
+import './test/notebook-env';
+import { EditorView } from '@codemirror/view';
+import type { Contents } from '@jupyterlab/services';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Backend, BackendConfig } from './lib/backends';
+import { FakeSocket, statusSettings } from './test/fake-language-server';
+import { entry, fakeBackend, fakeServices } from './test/fakes';
+import { textFiles } from './test/text-files';
+
+const mocks = vi.hoisted(() => ({
+  connect: vi.fn<(c: BackendConfig) => Promise<Backend>>(),
+  signedInHere: vi.fn<() => Promise<boolean>>(),
+}));
+vi.mock('./lib/backends', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  connect: mocks.connect,
+  signedInHere: mocks.signedInHere,
+}));
+vi.mock('./components/NotebookPane', () => ({
+  NotebookPane: ({ path }: { path: string }) => <div data-testid="pane">{path}</div>,
+}));
+
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
+const { App } = await import('./App');
+
+beforeEach(() => {
+  FakeSocket.all = [];
+  mocks.signedInHere.mockReset().mockResolvedValue(false);
+  localStorage.clear();
+  sessionStorage.clear();
+  localStorage.setItem('ganymede-ui:backend', JSON.stringify({ kind: 'ganymede', url: '' }));
+  history.replaceState(null, '', '/');
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const FILES = {
+  'main.ts': 'use(area)\n',
+  'lib.ts': 'const x = 1\nconst area = 2\n',
+  'data.csv': 'a,b\nc,area\n',
+};
+
+async function open() {
+  const disk = textFiles(FILES);
+  const fake = fakeServices({ '': [] });
+  const contents = fake.contents as unknown as Record<string, unknown>;
+  contents.get = vi.fn(async (path: string, options?: Contents.IFetchOptions) =>
+    path === ''
+      ? entry({
+          name: '',
+          path: '',
+          type: 'directory',
+          content: Object.keys(FILES).map(name => entry({ name, type: 'file' })),
+        })
+      : disk.contents.get(path, options),
+  );
+  contents.save = disk.contents.save;
+  const serverSettings = statusSettings([{ name: 'ts', languages: ['typescript'] }]);
+  contents.serverSettings = serverSettings;
+  Object.assign(fake.services, { dispose: vi.fn(), serverSettings });
+  mocks.connect.mockResolvedValue(fakeBackend(fake.services));
+  render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: 'main.ts' }));
+  await shows(FILES['main.ts']);
+  return { disk };
+}
+
+const editorView = () => {
+  const el = document.querySelector<HTMLElement>('.text-pane .cm-editor');
+  return el ? EditorView.findFromDOM(el)! : undefined;
+};
+// The first test to show a file waits for the pane's chunk to load, which
+// takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+const shows = (text: string) =>
+  waitFor(() => expect(editorView()?.state.doc.toString()).toBe(text), { timeout: 10_000 });
+
+/** The newest socket, its server answering `initialize`. */
+async function server(sockets = 1, capabilities: object = CAPABILITIES) {
+  await waitFor(() => expect(FakeSocket.all).toHaveLength(sockets));
+  const socket = FakeSocket.of('ts');
+  act(() => socket.start({ result: { capabilities } }));
+  await waitFor(() => expect(socket.methods()).toContain('textDocument/didOpen'));
+  return socket;
+}
+
+const CAPABILITIES = {
+  textDocumentSync: 1,
+  definitionProvider: true,
+  renameProvider: true,
+  documentFormattingProvider: true,
+};
+
+const f12 = () =>
+  act(() => void fireEvent.keyDown(editorView()!.contentDOM, { key: 'F12', keyCode: 123 }));
+
+const AREA = {
+  uri: 'file:///root/lib.ts',
+  range: { start: { line: 1, character: 6 }, end: { line: 1, character: 10 } },
+};
+
+/** F12 in main.ts, answered with lib.ts. */
+async function goToLib(socket: FakeSocket) {
+  f12();
+  await waitFor(() => expect(socket.asked('textDocument/definition')).toHaveLength(1));
+  await act(async () => socket.answer('textDocument/definition', AREA));
+}
+
+const cursorAt = () => editorView()!.state.selection.main.head;
+const AT = FILES['lib.ts'].indexOf('area');
+
+describe('a definition in another file', () => {
+  it('opens that file at the place', async () => {
+    await open();
+    await goToLib(await server());
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(AT);
+    expect(document.title).toBe('lib.ts');
+  });
+
+  it('opens a data file as text, where the place is', async () => {
+    await open();
+    const socket = await server();
+    f12();
+    await waitFor(() => expect(socket.asked('textDocument/definition')).toHaveLength(1));
+    const uri = 'file:///root/data.csv';
+    const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 6 } };
+    await act(async () => socket.answer('textDocument/definition', { uri, range }));
+    await shows(FILES['data.csv']);
+    expect(cursorAt()).toBe(FILES['data.csv'].indexOf('area'));
+  });
+
+  it('asks about unsaved edits first, and goes after Save', async () => {
+    const { disk } = await open();
+    const socket = await server();
+    act(() => editorView()!.dispatch({ changes: { from: 0, insert: ' ' } }));
+    await goToLib(socket);
+    const ask = await screen.findByRole('dialog');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Save' }));
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(AT);
+    expect(disk.read('main.ts')).toBe(' use(area)\n');
+  });
+
+  it('doesn’t move a file opened later when the person said no', async () => {
+    await open();
+    const socket = await server();
+    act(() => editorView()!.dispatch({ changes: { from: 0, insert: ' ' } }));
+    await goToLib(socket);
+    const ask = await screen.findByRole('dialog');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await shows(' use(area)\n');
+    await userEvent.click(screen.getByRole('button', { name: 'lib.ts' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Don’t Save' }),
+    );
+    await shows(FILES['lib.ts']);
+    expect(cursorAt()).toBe(0);
+  });
+});
+
+const palette = async () => {
+  await act(() => window.ganymede!.command('command-palette'));
+  return within(await screen.findByRole('dialog'));
+};
+
+describe('the palette in a text file', () => {
+  it('runs Format File, Go to Definition and Rename Symbol', async () => {
+    await open();
+    const socket = await server();
+    let dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Format File/ }));
+    await waitFor(() => expect(socket.asked('textDocument/formatting')).toHaveLength(1));
+    await act(async () => socket.answer('textDocument/formatting', []));
+    dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Go to Definition/ }));
+    await waitFor(() => expect(socket.asked('textDocument/definition')).toHaveLength(1));
+    dialog = await palette();
+    await userEvent.click(dialog.getByRole('option', { name: /Rename Symbol/ }));
+    await userEvent.keyboard('bee{Enter}');
+    await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(1));
+    expect(socket.of('textDocument/rename')[0]).toMatchObject({ newName: 'bee' });
+  });
+
+  it('lists none of them where no server can', async () => {
+    await open();
+    await server(1, { textDocumentSync: 1 });
+    const dialog = await palette();
+    expect(dialog.queryByRole('option', { name: /Format File/ })).toBeNull();
+    for (const name of [/Go to Definition/, /Rename Symbol/]) {
+      expect(dialog.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
+    }
+  });
+});

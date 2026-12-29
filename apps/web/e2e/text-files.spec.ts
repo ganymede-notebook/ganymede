@@ -144,6 +144,9 @@ test('unsaved edits are asked about on the way out', async ({ page }) => {
 });
 
 test('the editor’s keys: brackets, indent, undo, cursors, folds and find', async ({ page }) => {
+  // The editor alone: where a language server finds definitions, ⌘-click goes
+  // to one instead of adding a cursor (text-language-servers.spec.ts).
+  await page.route('**/lsp/status*', route => route.fulfill({ status: 404 }));
   await open(page, 'europa.py', 'def f():\n    return 1\n\nio = io\n');
   const content = editor(page, 'europa.py');
   const lines = content.locator('.cm-line');

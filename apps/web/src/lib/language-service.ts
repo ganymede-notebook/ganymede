@@ -60,10 +60,22 @@ export type Query = {
   cells: { id: string; source: string }[];
   cell: number;
   cursor: number;
+  /**
+   * The character a completion was asked by, when typing it asked and not a
+   * word or a press: only the servers that list it are asked.
+   */
+  trigger?: string;
 };
 
-/** Where a name is defined: places in cells, and the file it is in elsewhere. */
-export type Definition = { spots: Span[]; outside?: string };
+/**
+ * Where a name is defined: places in cells, and the file it is in elsewhere.
+ * A text file's editor is also given the places in other files, to open.
+ */
+export type Definition = {
+  spots: Span[];
+  outside?: string;
+  elsewhere?: { uri: string; line: number; character: number }[];
+};
 
 /** What a server says about `from`..`to` of the cell asked about. */
 export type Hover = { markdown: boolean; text: string; from: number; to: number };
@@ -84,13 +96,22 @@ export type ServerCompletion = {
   text: string;
   /** What typing narrows the list by. */
   filterText: string;
+  /** The snippet `text` is the plain text of, for an editor that fills it in. */
+  snippet?: string;
+  /** Where in `text` the cursor goes, when not after it: a cell's cut snippet. */
+  caret?: number;
+  /** The server's `detail`: what tells two items of one name apart. */
+  detail?: string;
   /**
    * The edits that go with it elsewhere (an automatic import), in the
    * query's cells; null when they can't all be made.
    */
   edits(): CellEdit[] | null;
-  /** `completionItem/resolve`, when the server offers it. */
-  resolve?(): Promise<{ documentation: string } | null>;
+  /**
+   * `completionItem/resolve`, when the server offers it: null when nothing
+   * answered, with `error` when the answer was one.
+   */
+  resolve?(): Promise<{ documentation: string; error?: { code?: number } } | null>;
 };
 
 /** A completion item as JupyterLab's completer takes it, with the server's part. */
@@ -98,6 +119,11 @@ export type CompletionEntry = {
   label: string;
   /** The name, as it reads from `Completions.start`. */
   insertText: string;
+  /**
+   * The name alone, where `insertText` is a cut snippet's `name()`: what a
+   * cell's lists compare it by, with the kernel's and other servers'.
+   */
+  name?: string;
   type?: string;
   documentation?: string;
   deprecated?: boolean;

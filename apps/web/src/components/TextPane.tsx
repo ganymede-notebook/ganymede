@@ -1,6 +1,9 @@
+import { EditorView } from '@codemirror/view';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Backend } from '../lib/backends';
 import { createFileEditor, type FileEditor } from '../lib/file-editor';
+import { createRendermime } from '../lib/jupyterlab';
+import { attachFileLanguage, pageServers, type FileLanguage } from '../lib/lsp/file-load';
 import { guardReload } from '../lib/reload';
 import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import { matches } from '../lib/shortcuts';
@@ -14,14 +17,31 @@ type Props = {
   onDocument(document: TextDocument | undefined): void;
   /** For a data file opened as text: back to its data view. */
   onShowData?(): void;
+  /** Told the open file's language support, for the page's commands; undefined once closed. */
+  onLanguage?(language: FileLanguage | undefined): void;
+  /** Open another file at a position: a definition that is in it. */
+  onOpenAt?(path: string, position: Position): void;
+  /** The position to show in the file, asked for once as it opens. */
+  takePosition?(): Position | undefined;
 };
+
+/** A place in a file, as a language server counts it: from zero. */
+export type Position = { line: number; character: number };
 
 /**
  * A text file in the notebook's place (ganymede#1488): its name, whether it has
  * unsaved edits, Save, what went wrong, and the editor. The page's parent keeps
  * one pane for a file across a rename, so the edits stay.
  */
-export function TextPane({ backend, path, onDocument, onShowData }: Props) {
+export function TextPane({
+  backend,
+  path,
+  onDocument,
+  onShowData,
+  onLanguage,
+  onOpenAt,
+  takePosition,
+}: Props) {
   const [doc] = useState(() => new TextDocument(backend, path));
   const state = useSyncExternalStore(doc.subscribe, doc.snapshot);
   const name = state.path.split('/').pop() ?? state.path;
@@ -29,6 +49,12 @@ export function TextPane({ backend, path, onDocument, onShowData }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<FileEditor>(undefined);
   const started = useRef(false);
+  const language = useRef<FileLanguage>(undefined);
+  /** A language server's answer for the person: a refusal, or where a definition is. */
+  const [notice, setNotice] = useState<{ message: string; info?: boolean }>();
+  // As the page is now, for the editor made once.
+  const page = useRef({ onLanguage, onOpenAt, takePosition });
+  page.current = { onLanguage, onOpenAt, takePosition };
   const { loaded, dirty, readOnly, conflict, problem, saving } = state;
 
   useEffect(() => {
@@ -58,23 +84,57 @@ export function TextPane({ backend, path, onDocument, onShowData }: Props) {
     });
     editor.current = made;
     doc.onReplace = text => made.setText(text);
+    // Language servers are the server's: the in-browser kind has none (#1513).
+    const { services } = backend;
+    const servers =
+      backend.config.kind === 'ganymede'
+        ? attachFileLanguage(
+            made.view,
+            doc.path,
+            pageServers(services.contents.serverSettings ?? services.serverSettings),
+            {
+              notify: (message, info) => setNotice({ message, info }),
+              open: (to, position) => page.current.onOpenAt?.(to, position),
+              rendermime: createRendermime(doc.path, services.contents),
+            },
+          )
+        : undefined;
+    language.current = servers;
+    page.current.onLanguage?.(servers);
+    doc.onSaved = () => servers?.saved();
+    const at = page.current.takePosition?.();
+    if (at) {
+      const { doc: text } = made.view.state;
+      const line = text.line(Math.min(text.lines, at.line + 1));
+      const anchor = Math.min(line.to, line.from + at.character);
+      made.view.dispatch({
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+      });
+    }
     // Ready to type, unless a keyboard would come up over the file, or the
     // person is typing somewhere else.
     const focused = document.activeElement;
+    // A definition's place shows its cursor, on any screen.
     if (
-      !window.matchMedia(TOUCH_QUERY).matches &&
+      (at || !window.matchMedia(TOUCH_QUERY).matches) &&
       !(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
     ) {
       made.focus();
     }
     return () => {
       doc.onReplace = undefined;
+      doc.onSaved = undefined;
+      language.current = undefined;
+      page.current.onLanguage?.(undefined);
+      servers?.dispose();
       editor.current = undefined;
       made.dispose();
     };
-  }, [doc, loaded]);
+  }, [backend, doc, loaded]);
 
   useEffect(() => editor.current?.setName(name), [name]);
+  useEffect(() => language.current?.setPath(state.path), [state.path]);
   useEffect(() => editor.current?.setReadOnly(readOnly), [readOnly]);
 
   // A change on disk, asked while the page shows and as it comes back.
@@ -167,6 +227,17 @@ export function TextPane({ backend, path, onDocument, onShowData }: Props) {
           <span>{problem}</span>
           <button className="push-button" onClick={() => doc.retry().catch(console.error)}>
             Try Again
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div
+          className={`text-notice${notice.info ? ' info' : ''}`}
+          role={notice.info ? 'status' : 'alert'}
+        >
+          <span>{notice.message}</span>
+          <button className="push-button" onClick={() => setNotice(undefined)}>
+            Dismiss
           </button>
         </div>
       )}

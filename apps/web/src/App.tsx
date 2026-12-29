@@ -42,6 +42,8 @@ import {
 import { NotebookPane, type NotebookController } from './components/NotebookPane';
 import { dataKind } from './lib/data-files';
 import type { TextDocument } from './lib/text-document';
+import type { FileLanguage } from './lib/lsp/file-load';
+import type { Position } from './components/TextPane';
 import { ConnectSheet } from './components/ConnectSheet';
 import { UnsavedSheet } from './components/UnsavedSheet';
 import { EmptyState } from './components/EmptyState';
@@ -396,6 +398,21 @@ export function App() {
     textDocRef.current = doc;
     setTextDoc(doc);
   }, []);
+  /** The open text file's language servers, for the palette and the app's commands (#1513). */
+  const textLanguageRef = useRef<FileLanguage>(undefined);
+  const onTextLanguage = useCallback((language: FileLanguage | undefined) => {
+    textLanguageRef.current = language;
+  }, []);
+  /**
+   * Where to put the cursor in the file about to open: a definition's place.
+   * Every open sets it anew, so it is never an earlier one's.
+   */
+  const positionRef = useRef<Position>(undefined);
+  const takePosition = useCallback(() => {
+    const at = positionRef.current;
+    positionRef.current = undefined;
+    return at;
+  }, []);
   /**
    * The DuckDB console (#679) shows in the page where a notebook would, in
    * this folder. It has no path: the app's state says no notebook is open,
@@ -745,7 +762,7 @@ export function App() {
    * tab of its own from a console tab (#729).
    */
   const openNotebook = useCallback(
-    async (path: string, asText = false): Promise<boolean> => {
+    async (path: string, asText = false, at?: Position): Promise<boolean> => {
       if (consoleTab) {
         openTab({ path });
         return true;
@@ -758,12 +775,22 @@ export function App() {
       const currentBackend = backendRef.current;
       return guardClose(() => {
         if (backendRef.current !== currentBackend) return false;
+        // Only once it opens: not after a sheet the person cancelled.
+        positionRef.current = at;
         setTextOf(text ? path : undefined);
         setOpenPath(path);
         return true;
       });
     },
     [consoleTab, guardClose, setOpenPath],
+  );
+  /** A definition in another file opens as a click in the sidebar does (#1513). */
+  const openDefinition = useCallback(
+    (path: string, at: Position) => {
+      // A data file shows as text: that is where the position is.
+      openNotebook(path, !!dataKind(path), at).catch(console.error);
+    },
+    [openNotebook],
   );
   /** A text file, or a data file asked for as text: the editor's (#1488). */
   const textShown =
@@ -1656,10 +1683,14 @@ export function App() {
         setTypeErrorsEnabled(!typeErrorsEnabled());
         return true;
       case 'go-to-definition':
+        if (textShown) return (await textLanguageRef.current?.goToDefinition()) ?? false;
         return c ? c.goToDefinition() : false;
       case 'rename-symbol':
         // With a new name when the palette asked for it, else the cursor's input.
+        if (textShown) return (await textLanguageRef.current?.rename(arg)) ?? false;
         return c ? c.renameSymbol(arg) : false;
+      case 'format-file':
+        return (await textLanguageRef.current?.format()) ?? false;
       case 'toggle-live-markdown':
         setLiveMarkdownEnabled(!liveMarkdownEnabled());
         return true;
@@ -2411,7 +2442,14 @@ export function App() {
   // key handler below needs no more dependencies.
   const paletteContext = (): PaletteContext => ({
     path: shown?.path,
-    file: shownText?.loaded ? { readOnly: shownText.readOnly } : undefined,
+    file: shownText?.loaded
+      ? {
+          readOnly: shownText.readOnly,
+          definition: !!textLanguageRef.current?.can('definition'),
+          rename: !!textLanguageRef.current?.can('rename'),
+          format: !!textLanguageRef.current?.can('format'),
+        }
+      : undefined,
     folder: effectiveFolder,
     kernels: Object.values(specs?.kernelspecs ?? {}).flatMap(k =>
       k ? [{ name: k.name, displayName: k.display_name, device: offersDevice(k) }] : [],
@@ -2703,6 +2741,9 @@ export function App() {
                   backend={backend}
                   path={openPath}
                   onDocument={onTextDocument}
+                  onLanguage={onTextLanguage}
+                  onOpenAt={openDefinition}
+                  takePosition={takePosition}
                   onShowData={
                     dataKind(openPath)
                       ? () => openNotebook(openPath).catch(console.error)

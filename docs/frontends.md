@@ -311,7 +311,9 @@ for
 [completion](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#completion-from-language-servers)
 and
 [hover, signature help, go to definition and rename](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#with-a-language-server)
-there.
+there, and uses them in its editor of
+[text files](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#language-servers-in-text-files),
+which also asks them to format.
 
 > [!NOTE]
 > **Unreleased.** Initializing a shared server once, sending diagnostics

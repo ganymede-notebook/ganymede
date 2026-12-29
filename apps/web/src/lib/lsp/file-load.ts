@@ -1,0 +1,183 @@
+/**
+ * The part of a text file's language server support (#1513) that loads with
+ * the editor: ask the server what language servers it has, and only when one
+ * is for this file load the client (`file-servers.ts`).
+ */
+import type { EditorView } from '@codemirror/view';
+import type { ServerConnection } from '@jupyterlab/services';
+import type { IRenderMimeRegistry } from '@jupyterlab/rendermime';
+import { languageForFile } from '../file-editor';
+import type { Connect } from './file-servers';
+import { fetchLanguageServers, serversFor, type LanguageServerStatus } from './status';
+
+/** The protocol's language ids, by file extension. */
+const IDS: Record<string, string> = {
+  ts: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
+  tsx: 'typescriptreact',
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  jsx: 'javascriptreact',
+  py: 'python',
+  pyi: 'python',
+  html: 'html',
+  htm: 'html',
+  css: 'css',
+  scss: 'scss',
+  json: 'json',
+  geojson: 'json',
+  jsonc: 'jsonc',
+  yaml: 'yaml',
+  yml: 'yaml',
+  toml: 'toml',
+  rs: 'rust',
+  sh: 'shellscript',
+  bash: 'shellscript',
+  zsh: 'shellscript',
+  md: 'markdown',
+  markdown: 'markdown',
+  cpp: 'cpp',
+  'c++': 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  'h++': 'cpp',
+  hh: 'cpp',
+  hxx: 'cpp',
+  cs: 'csharp',
+  fs: 'fsharp',
+  mm: 'objective-cpp',
+};
+
+/**
+ * A file's name with its extension in lower case, and that extension: the
+ * editor's registry knows `Dockerfile` and `CMakeLists.txt` by their case.
+ */
+function named(path: string): { name: string; extension: string } {
+  const base = path.split('/').pop() ?? path;
+  const dot = base.lastIndexOf('.');
+  const extension = dot < 0 ? '' : base.slice(dot + 1).toLowerCase();
+  return { name: dot < 0 ? base : base.slice(0, dot + 1) + extension, extension };
+}
+
+/** A file's language id: by its name, else the editor language's name; '' for neither. */
+export function languageId(path: string): string {
+  const { name, extension } = named(path);
+  const known = IDS[extension];
+  if (known) return known;
+  const language = languageForFile(name)?.name.toLowerCase();
+  return language === 'shell' ? 'shellscript' : (language ?? '');
+}
+
+/** The servers for the file at `path`, in name order, matched as a notebook's are. */
+export function fileServers(status: LanguageServerStatus, path: string): string[] {
+  const id = languageId(path);
+  if (!id) return [];
+  // The editor's language may go by several MIME types.
+  const mimes = [languageForFile(named(path).name)?.mime ?? []].flat();
+  const found = new Set(
+    [undefined, ...mimes].flatMap(mime => serversFor(status, id, mime as string | undefined)),
+  );
+  return status.servers.map(s => s.name).filter(name => found.has(name));
+}
+
+/** What the page does for the editor. */
+export interface FileHost {
+  /** A message for the person; with `info`, one that reports no failure. */
+  notify(message: string, info?: boolean): void;
+  /** Open the file at `path` under the server's root, and show the position. */
+  open(path: string, position: { line: number; character: number }): void;
+  /** Renders a hover's Markdown; without it there is no hover. */
+  rendermime?: IRenderMimeRegistry;
+}
+
+/**
+ * Where the servers are: the page's own server's (`pageServers`), or another
+ * way to them, such as one the apps' editor page supplies.
+ */
+export interface ServerSource {
+  status(): Promise<LanguageServerStatus | null>;
+  connect: Connect | ServerConnection.ISettings;
+}
+
+export const pageServers = (settings: ServerConnection.ISettings): ServerSource => ({
+  status: () => fetchLanguageServers(settings),
+  connect: settings,
+});
+
+export type FileFeature = 'definition' | 'rename' | 'format';
+
+/** A text file's language support, whether or not a server has turned up. */
+export interface FileLanguage {
+  /** The file was renamed or moved. */
+  setPath(path: string): void;
+  /** The file was saved. */
+  saved(): void;
+  can(feature: FileFeature): boolean;
+  goToDefinition(): Promise<boolean>;
+  /** Asks for the new name unless it is given. */
+  rename(newName?: string): Promise<boolean>;
+  format(): Promise<boolean>;
+  dispose(): void;
+}
+
+export function attachFileLanguage(
+  view: EditorView,
+  path: string,
+  source: ServerSource,
+  host: FileHost,
+): FileLanguage {
+  let at = path;
+  let status: LanguageServerStatus | null = null;
+  let attached: FileLanguage | undefined;
+  let loading = false;
+  let disposed = false;
+
+  const update = async () => {
+    if (disposed || !status) return;
+    if (attached) return attached.setPath(at);
+    if (loading || !fileServers(status, at).length) return;
+    loading = true;
+    try {
+      const { attachFileServers } = await import('./file-servers');
+      // Disposed or renamed while the client loaded.
+      if (!(disposed as boolean)) {
+        attached = attachFileServers(view, at, status, source.connect, host);
+      }
+    } finally {
+      loading = false;
+    }
+  };
+  const failed = (e: unknown) => console.warn('Couldn’t start the language servers:', e);
+  source
+    .status()
+    .then(found => {
+      status = found;
+      return update();
+    })
+    .catch(failed);
+
+  return {
+    setPath(next) {
+      if (next === at) return;
+      at = next;
+      update().catch(failed);
+    },
+    saved: () => attached?.saved(),
+    can: feature => !!attached?.can(feature),
+    goToDefinition: async () => (await attached?.goToDefinition()) ?? false,
+    rename: async newName => (await attached?.rename(newName)) ?? false,
+    format: async () => {
+      if (attached) return attached.format();
+      host.notify('No language server here can format this file.');
+      return false;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      attached?.dispose();
+    },
+  };
+}

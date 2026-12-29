@@ -1,5 +1,5 @@
 /**
- * A notebook's connection to one language server, through `lsp/ws/{name}`.
+ * One document's connection to one language server, through `lsp/ws/{name}`.
  * It reconnects when the socket closes, with a new client each time. A
  * server's process is shared by every editor on it and ends when the last
  * socket closes, so neither `shutdown` nor `exit` is ever sent.
@@ -53,14 +53,16 @@ interface ClientCapabilities {
 }
 
 /**
- * What the completer does with completion items (`features.ts`). It shows
- * documentation as text, takes no snippets, and narrows its list itself.
- * Edits elsewhere are not asked for later: a server sends them with the item.
+ * What the completers do with completion items (`features.ts`). They show
+ * documentation as text and narrow their lists themselves. Edits elsewhere
+ * are not asked for later: a server sends them with the item. Snippets are
+ * taken: a file's editor fills them in, a cell inserts them cut at their
+ * first field, and the HTML and CSS servers offer no completion without them.
  */
 const COMPLETION = {
   contextSupport: true,
   completionItem: {
-    snippetSupport: false,
+    snippetSupport: true,
     documentationFormat: ['plaintext'],
     insertReplaceSupport: true,
     deprecatedSupport: true,
@@ -121,6 +123,46 @@ export class LanguageServerConnection<T> {
       this.options.onDiagnostics(document.snapshot, this.diagnostics);
     }
     this.send();
+  }
+
+  /**
+   * The document shown was saved: the server has its text first, then hears
+   * of the save, unless it says it has no use for one.
+   */
+  saved(): void {
+    const { session, shown } = this;
+    if (!session?.ready || !shown) return;
+    this.send();
+    const sync = (session.client!.serverCapabilities as { textDocumentSync?: unknown } | null)
+      ?.textDocumentSync;
+    // A number says nothing of saves, and clients send them then.
+    const save =
+      typeof sync === 'object' && sync !== null ? (sync as { save?: unknown }).save : true;
+    if (!save) return;
+    const text = (save as { includeText?: unknown }).includeText ? shown.text : undefined;
+    session.client!.notification('textDocument/didSave', {
+      textDocument: { uri: shown.uri },
+      ...(text === undefined ? {} : { text }),
+    });
+  }
+
+  /**
+   * Close the document, ahead of `dispose`. Sent at once: the client's own
+   * notifications wait a turn, and the socket is gone by then.
+   */
+  closeDocument(): void {
+    const session = this.session;
+    this.shown = undefined;
+    const uri = session?.workspace?.drop();
+    if (!session?.ready || uri === undefined) return;
+    if (session.socket.readyState !== session.socket.OPEN) return;
+    session.socket.send(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'textDocument/didClose',
+        params: { textDocument: { uri } },
+      }),
+    );
   }
 
   /** Settles once the first connection does; undefined after that. */
@@ -264,6 +306,8 @@ export class LanguageServerConnection<T> {
     };
     const client = new LSPClient({
       rootUri: this.options.rootUri,
+      // VS Code's HTML, CSS and JSON servers format only when asked this way.
+      initializationOptions: { provideFormatter: true },
       timeout: INITIALIZE_TIMEOUT_MS,
       workspace: c => (session.workspace = new NotebookWorkspace(c)),
       // The client's own handler logs these to the console; a server's
@@ -283,6 +327,8 @@ export class LanguageServerConnection<T> {
               publishDiagnostics: { versionSupport: true },
               definition: { linkSupport: true },
               rename: { prepareSupport: true },
+              rangeFormatting: {},
+              synchronization: { didSave: true },
             },
             workspace: { workspaceEdit: { documentChanges: true } },
           },

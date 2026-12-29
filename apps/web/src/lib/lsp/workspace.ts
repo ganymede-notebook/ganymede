@@ -1,6 +1,6 @@
 /**
- * The client's one open document: the notebook's cells joined
- * (`notebook-document.ts`). No editor holds it, so the workspace keeps its
+ * The client's one open document: the notebook's cells joined, or a text
+ * file's text (`notebook-document.ts`). The client holds no editor, so the workspace keeps its
  * text and versions, and nothing is sent until the connection says so.
  */
 import { type LSPClient, Workspace, type WorkspaceFile } from '@codemirror/lsp-client';
@@ -17,16 +17,18 @@ export function documentUri(virtualDocumentsUri: string, path: string): string {
  * way, and write a Windows drive letter in either case.
  */
 export function sameUri(a: string, b: string): boolean {
-  const decode = (uri: string) => {
-    let decoded = uri;
-    try {
-      decoded = decodeURIComponent(uri);
-    } catch {
-      // Not escaped as a URI is: compared as written.
-    }
-    return decoded.replace(/^file:\/\/\/[A-Za-z]:/, drive => drive.toLowerCase());
-  };
-  return decode(a) === decode(b);
+  return decodedUri(a) === decodedUri(b);
+}
+
+/** A URI as `sameUri` compares it. */
+export function decodedUri(uri: string): string {
+  let decoded = uri;
+  try {
+    decoded = decodeURIComponent(uri);
+  } catch {
+    // Not escaped as a URI is: compared as written.
+  }
+  return decoded.replace(/^file:\/\/\/[A-Za-z]:/, drive => drive.toLowerCase());
 }
 
 const highSurrogate = (text: string, at: number) => /[\uD800-\uDBFF]/.test(text.charAt(at));
@@ -70,6 +72,14 @@ export class NotebookWorkspace extends Workspace {
 
   constructor(client: LSPClient) {
     super(client);
+  }
+
+  /** Forget the document: what to tell the server it was, when it was open. */
+  drop(): string | undefined {
+    const uri = this.files[0]?.uri;
+    this.files = [];
+    this.pending = undefined;
+    return uri;
   }
 
   /** The version of the document the server was last sent. */

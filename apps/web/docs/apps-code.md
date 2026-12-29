@@ -3,7 +3,7 @@
 Help the apps give while you write: type errors, signatures, definitions
 and renames for TypeScript, the TypeScript the in-app kernel runs,
 problems, completion, hover and the rest from language servers for other
-languages, and the live Markdown preview.
+languages and in text files, and the live Markdown preview.
 
 ## Type errors
 
@@ -76,7 +76,8 @@ and the app connects again.
 What isn't available:
 
 - TypeScript and JavaScript cells use the kernel's language service only,
-  for these and for what follows.
+  for these and for what follows. [Text files](#language-servers-in-text-files)
+  in those languages use the servers.
 - The in-browser backend has no language servers, and neither does the
   server inside the iPad and iPhone app, which can't start processes. A
   notebook on a connected machine uses that machine's servers.
@@ -106,7 +107,9 @@ statement in `%time f(x)` does complete from a server.
 With a kernel, one list holds the kernel's names, then what only the
 servers have, then the words of the cell, each name once. The kernel's
 item stays where both have a name, and shows the server's documentation
-if it has none of its own. Every server is asked, and one that fails or
+if it has none of its own. A server's snippet `sqrt()` has the name `sqrt`
+here: beside the kernel's `sqrt` there is one row, and it inserts the
+kernel's name. Every server is asked, and one that fails or
 has not answered within 0.9 seconds is left out; a kernel that has not
 answered within a second is left out too.
 
@@ -138,7 +141,11 @@ imports.
 
 The list opens on Tab only, and typing narrows it without asking again, so
 a list a server calls incomplete stays as it was; close it and press Tab
-to ask anew. Snippet items are not offered.
+to ask anew. A snippet item is inserted up to its first field, with the
+brackets and quotes open there closed and the cursor between them: a
+method offered as `push(value)` goes in as `push()`, and signature help
+opens as when you type `(`. Only
+[text files](#language-servers-in-text-files) fill in fields.
 
 ## Signatures, definitions and renames
 
@@ -240,6 +247,86 @@ asked only for what it says it can do, so with `ruff` alone there is no
 definition or rename. An answer about text that has changed since is not
 used, and a server that doesn't answer within 10 seconds is treated as
 not answering.
+
+## Language servers in text files
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+A [text file](apps-mac.md#text-files) open in the page's editor gets help
+from the language servers its Ganymede server runs, the same ones and the
+same setup as [for notebooks](#problems-from-language-servers). Every server
+whose `languages` or `mime_types` matches the file is used. The file's
+language id goes by its name: `typescript` (`.ts`), `typescriptreact`
+(`.tsx`), `javascript` (`.js`), `javascriptreact` (`.jsx`), `python`, `html`,
+`css`, `scss`, `json`, `jsonc`, `yaml`, `toml`, `rust`, `shellscript`,
+`markdown`, `cpp` (`.cpp`, `.cc`, `.hpp` and the like), `csharp` (`.cs`),
+`fsharp` (`.fs`) and `objective-cpp` (`.mm`), or else the name of the editor's language, such as `go`. For
+TypeScript, HTML and CSS:
+
+```sh
+npm install -g typescript-language-server typescript@5 vscode-langservers-extracted
+```
+
+```toml
+[language_servers.typescript-language-server]
+argv = ["typescript-language-server", "--stdio"]
+languages = ["typescript", "typescriptreact", "javascript", "javascriptreact"]
+
+[language_servers.vscode-html]
+argv = ["vscode-html-language-server", "--stdio"]
+languages = ["html"]
+
+[language_servers.vscode-css]
+argv = ["vscode-css-language-server", "--stdio"]
+languages = ["css", "scss"]
+```
+
+- **Problems** are underlined as you type, from every server. **Show or Hide
+  Type Errors** hides them.
+- **Completion** lists as you type a name or a character a server asks on,
+  and on Tab after text; Enter or Tab takes the highlighted item, and Tab
+  still indents when no list is open and nothing is before the cursor on the
+  line. Typing a number asks nothing. While you type a name, the list opens
+  only when something in it starts with what you've typed (Tab also finds
+  names by letters further on), and Enter starts a new line where the
+  highlighted item is already typed out and brings no import. A character
+  asks only the servers that list it, and is named to them. Every server is
+  asked otherwise, and one that hasn't answered within 3 seconds is left
+  out. The documentation of the highlighted item shows beside the
+  list. A snippet's fields are filled in one by one with Tab. An item's
+  automatic import is made with it, in one step of undo. Where the server
+  sends the import only when asked about the item, the name goes in at once
+  and the import when the answer comes, as its own step of undo if you have
+  typed or moved since. A notice says when it can't be made, or when
+  asking the server for it fails. Two items of one
+  name from different places are both listed.
+- **Hover, signature help, go to definition and rename** work as
+  [in cells](#with-a-language-server), with the same keys and clicks: where a
+  server finds definitions, ⌘-click (Ctrl-click off the Mac) goes to one
+  instead of adding a cursor, and Alt-drag still makes a rectangular
+  selection. The first server by name that has an answer is used.
+- **A definition in another file** under the server's folder opens that file
+  at the place, asking about unsaved edits first. A message names a file
+  outside the folder, and neither a notebook nor anything hidden (a `.venv`,
+  say) is opened this way.
+- **A rename changes this file only.** When it would change others too,
+  nothing changes and a message says how many.
+- **Format File**, in the Command Palette and on its
+  [key](shortcuts.md), formats the selection, or else the whole file, with
+  the file's indentation, as one step of undo, leaving the cursor with its
+  text. Where nearly every line of a long file is rewritten, the cursor keeps
+  its line and column instead. The first server by name that can does it.
+
+The servers read what is in the editor, saved or not, and are told of saves,
+renames and closing. A file that is read-only gets problems, hover and go to
+definition only. A connected machine's file uses that machine's servers.
+Nothing connects, and nothing changes, for a file no server matches, on the
+in-browser backend, in multi-root mode, or on an older Ganymede or a stock
+Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
+language servers. References, renames across files and workspace folders
+aren't available.
 
 ## TypeScript in the in-app kernel
 

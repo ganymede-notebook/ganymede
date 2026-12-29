@@ -3,7 +3,8 @@
  * (languages, theme, code font, wrap setting) with what a file needs besides:
  * line numbers, folding, find and replace, undo and indentation read from the
  * text. No React and no backend: it holds text, so the page and, later, the
- * apps' own windows can use it.
+ * apps' own windows can use it. Language servers are not here: whoever has
+ * the editor adds them to its view (`lsp/file-load.ts`, #1513).
  *
  * It keeps what the file had that CodeMirror would lose: the line endings, a
  * missing last newline and a byte order mark. `text()` of an unedited editor is
@@ -28,6 +29,7 @@ import {
   searchKeymap,
 } from '@codemirror/search';
 import {
+  Annotation,
   Compartment,
   EditorSelection,
   EditorState,
@@ -66,6 +68,8 @@ export type FileEditorOptions = {
 };
 
 export type FileEditor = {
+  /** CodeMirror's own, to add to (language servers) and to move about in. */
+  readonly view: EditorView;
   /** The file as it would be saved. */
   text(): string;
   /**
@@ -80,6 +84,15 @@ export type FileEditor = {
   find(): void;
   dispose(): void;
 };
+
+/**
+ * Marks a change that undo takes back with the one before it, though the two
+ * aren't next to each other. Its `Transaction.time` must be that one's.
+ */
+export const joinUndo = Annotation.define<boolean>();
+
+const undoHistory = () =>
+  history({ joinToEvent: (tr, adjacent) => adjacent || !!tr.annotation(joinUndo) });
 
 /** Names and extensions the cells' registry doesn't know, and the language they are. */
 const BY_NAME: Record<string, string> = {
@@ -288,7 +301,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
-        past.of(history()),
+        past.of(undoHistory()),
         foldGutter(),
         drawSelection(),
         dropCursor(),
@@ -351,6 +364,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
     (format.bom ? '\uFEFF' : '') + view.state.doc.sliceString(0, view.state.doc.length, format.eol);
 
   return {
+    view,
     text,
     setText(next) {
       if (next === text()) return;
@@ -377,7 +391,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
           annotations: Transaction.addToHistory.of(false),
         });
         view.dispatch({
-          effects: [past.reconfigure(history()), indent.reconfigure(indented(next))],
+          effects: [past.reconfigure(undoHistory()), indent.reconfigure(indented(next))],
         });
       } finally {
         replacing = false;

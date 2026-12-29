@@ -146,6 +146,16 @@ function typedArgument(update: {
   return typed;
 }
 
+/** What an editor asks and does, about its own text: a cell's, or a text file's (#1513). */
+export interface EditorAsks {
+  signature(cursor: number): Promise<SignatureHelp | null>;
+  hover(cursor: number): Promise<Hover | null>;
+  can(feature: 'definition' | 'rename'): boolean;
+  goToDefinition(): Promise<unknown>;
+  rename(): Promise<unknown>;
+  readonly isDisposed: boolean;
+}
+
 /**
  * What a code cell's editor gets: `service` answers for `cell`.
  * Exported for the tests.
@@ -156,6 +166,23 @@ export function languageExtension(
   /** Renders a hover's Markdown; without it there is no hover. */
   rendermime?: IRenderMimeRegistry,
 ) {
+  return editorLanguageExtension(
+    {
+      signature: cursor => service.signature(cell, cursor),
+      hover: cursor => service.hover(cell, cursor),
+      can: feature => service.can(feature),
+      goToDefinition: () => service.goToDefinition(cell),
+      rename: () => service.rename(undefined, cell),
+      get isDisposed() {
+        return service.isDisposed;
+      },
+    },
+    rendermime,
+  );
+}
+
+/** Signature help, hover, go to definition and rename on an editor. */
+export function editorLanguageExtension(asks: EditorAsks, rendermime?: IRenderMimeRegistry) {
   let epoch = 0;
   /** A request is out and its answer not read yet. */
   let pendingRequest = false;
@@ -171,6 +198,8 @@ export function languageExtension(
     const wanted =
       open ||
       pendingRequest ||
+      // A completion that left the cursor in a call's parentheses.
+      update.transactions.some(t => t.isUserEvent('input.complete.call')) ||
       (update.docChanged &&
         update.transactions.some(t => t.isUserEvent('input.type')) &&
         typedArgument(update));
@@ -178,13 +207,13 @@ export function languageExtension(
     const mine = ++epoch;
     pendingRequest = true;
     const head = update.state.selection.main.head;
-    void service.signature(cell, head).then(sig => {
+    void asks.signature(head).then(sig => {
       // The cursor or text moved on since: the later request answers.
       if (mine !== epoch) return;
       pendingRequest = false;
       // The pane or the cell went while the kernel answered (a cell that
       // went has its editor, and so its DOM, gone with it).
-      if (service.isDisposed || !view.dom.isConnected) return;
+      if (asks.isDisposed || !view.dom.isConnected) return;
       view.dispatch({
         effects: setSignature.of(
           sig
@@ -214,7 +243,7 @@ export function languageExtension(
     hoverTooltip(
       async (_view, pos) => {
         if (!rendermime) return null;
-        const hover = await service.hover(cell, pos);
+        const hover = await asks.hover(pos);
         if (!hover) return null;
         return {
           pos: hover.from,
@@ -231,13 +260,13 @@ export function languageExtension(
         return false;
       },
       mousedown: (e, view) => {
-        if (e.button !== 0 || !(IS_MAC ? e.metaKey : e.ctrlKey) || !service.can('definition'))
+        if (e.button !== 0 || !(IS_MAC ? e.metaKey : e.ctrlKey) || !asks.can('definition'))
           return false;
         const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
         if (pos === null) return false;
         e.preventDefault();
         view.dispatch({ selection: { anchor: pos } });
-        void service.goToDefinition(cell);
+        void asks.goToDefinition();
         return true;
       },
     }),
@@ -245,15 +274,15 @@ export function languageExtension(
     Prec.highest(
       EditorView.domEventHandlers({
         keydown: e => {
-          if (matches(e, 'go-to-definition') && service.can('definition')) {
-            void service.goToDefinition(cell);
+          if (matches(e, 'go-to-definition') && asks.can('definition')) {
+            void asks.goToDefinition();
             return true;
           }
-          if (matches(e, 'rename-symbol') && service.can('rename')) {
+          if (matches(e, 'rename-symbol') && asks.can('rename')) {
             // After the key's event has bubbled: the notebook's own keydown
             // handler puts the focus back in the editor, which would take it
             // from the input.
-            setTimeout(() => void service.rename(undefined, cell), 0);
+            setTimeout(() => void asks.rename(), 0);
             return true;
           }
           return false;
