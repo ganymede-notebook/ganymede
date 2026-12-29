@@ -35,6 +35,44 @@ final class AgentInspectorTouchSizeTests: XCTestCase {
         XCTAssertEqual(buttons.height, stacked, accuracy: 1)
     }
 
+    /// The panel's own edit card stacks them too. Its other parts are the
+    /// same height either way, so the card is measured beside two built here,
+    /// one with the buttons stacked and one with a plain row.
+    func testTheEditCardStacksThemInTheNarrowestPanel() {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        var setting = CodeFont.setting
+        setting.agentSize = CodeFont.maxSize
+        CodeFont.setting = setting
+        let fonts = AgentFonts(setting: CodeFont.setting)
+        XCTAssertEqual(fonts.size, CodeFont.maxSize)
+
+        // Without a source, the card is its header and its buttons.
+        let edit = AgentPendingEdit(
+            id: "e1", op: "delete", index: 1, cellId: nil, cellType: "code",
+            originalSource: nil, proposedSource: nil
+        )
+        let without = transcriptHeight(edits: [])
+        XCTAssertGreaterThan(without, 0)
+        // Less the transcript's spacing between its rows.
+        let card = transcriptHeight(edits: [edit]) - without - 10
+
+        let stacked = cardHeight(edit, fonts: fonts) {
+            VStack(alignment: .leading, spacing: 6) {
+                self.accept(fonts)
+                self.reject(fonts)
+            }
+        }
+        let row = cardHeight(edit, fonts: fonts) {
+            HStack(spacing: 6) {
+                self.accept(fonts)
+                self.reject(fonts)
+            }
+        }
+        XCTAssertGreaterThan(abs(row - stacked), 8)
+        XCTAssertEqual(card, stacked, accuracy: 2)
+    }
+
     func testAcceptAndRejectShareARowWhereTheyFit() {
         for (fonts, width) in [(AgentFonts(size: CodeFont.maxSize), CGFloat(600)), (AgentFonts(), cardWidth)] {
             let accept = size(self.accept(fonts), width: width, fonts: fonts)
@@ -94,6 +132,70 @@ final class AgentInspectorTouchSizeTests: XCTestCase {
         }
         .buttonStyle(.bordered)
         .controlSize(fonts.controlSize(.small))
+    }
+
+    /// The height of an edit card with `buttons` in the narrowest panel, laid
+    /// out as `AgentInspectorView.editCard` does without a source.
+    private func cardHeight(
+        _ edit: AgentPendingEdit, fonts: AgentFonts, @ViewBuilder buttons: () -> some View
+    ) -> CGFloat {
+        let card = VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(edit.title)
+                    .font(fonts.font(.caption).weight(.semibold))
+                Spacer(minLength: 4)
+                Button("Jump") {}
+                    .buttonStyle(.borderless)
+                    .controlSize(fonts.controlSize(.small))
+                    .font(fonts.font(.caption))
+            }
+            buttons()
+        }
+        return size(card, width: cardWidth, fonts: fonts).height + 2 * 10
+    }
+
+    /// The content height of the panel's transcript in the narrowest
+    /// inspector, once it has stopped changing.
+    private func transcriptHeight(edits: [AgentPendingEdit]) -> CGFloat {
+        let page = PageModel()
+        var state = PageState()
+        state.path = "New.ipynb"
+        page.update(state)
+        page.updateAgent(
+            AgentSnapshot(
+                enabled: true,
+                messages: [
+                    // Taller than the window, whatever the card adds.
+                    AgentMessage(
+                        id: "m", role: "assistant",
+                        text: String(repeating: "Load the data and plot the totals. ", count: 40),
+                        streaming: false, toolCalls: nil, timestamp: 0
+                    )
+                ],
+                pendingApproval: nil, pendingEdits: edits, sessionScopes: [],
+                kernelLanguage: "typescript", modelLabel: "Test"
+            ))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: InspectorController.minWidth, height: 700))
+        window.rootViewController = UIHostingController(
+            rootView: AgentInspectorView(page: page, agent: page.agent).dynamicTypeSize(.large)
+        )
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        @MainActor func heights(_ view: UIView) -> [CGFloat] {
+            ((view as? UIScrollView).map { [$0.contentSize.height] } ?? []) + view.subviews.flatMap { heights($0) }
+        }
+        var last: CGFloat = 0
+        var same = 0
+        let limit = Date().addingTimeInterval(5)
+        while same < 10, Date() < limit {
+            window.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            let height = heights(window).max() ?? 0
+            same = height > 0 && height == last ? same + 1 : 0
+            last = height
+        }
+        return last
     }
 
     /// The size a view takes when offered `width`, at the standard text size.
