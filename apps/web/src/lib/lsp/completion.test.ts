@@ -186,6 +186,45 @@ describe('toCompletions', () => {
   });
 
   it.each([
+    ['a call', { label: 'sqrt', insertText: 'sqrt($1)' }, 'sqrt'],
+    ['a call with nothing to stop at inside', { label: 'now', insertText: 'now()$0' }, 'now'],
+    ['a label with its parameters', { label: 'f(x)', insertText: 'f(${1:x})' }, 'f'],
+    ['a filterText', { label: '•sqrt', filterText: 'sqrt', insertText: 'sqrt($1)' }, 'sqrt'],
+    ['a macro', { label: 'vec!', insertText: 'vec![$1]' }, 'vec!'],
+    ['another name’s call', { label: 'main', insertText: 'def($1)' }, undefined],
+    ['a longer name’s call', { label: 'printf', insertText: 'print($1)' }, undefined],
+    ['a subscript', { label: 'key', insertText: '["${1:key}"]' }, undefined],
+    ['no brackets', { label: 'sqrt', insertText: 'sqrt$0' }, undefined],
+  ])('names %s by what is before the brackets', (_, item, name) => {
+    expect(one({ ...item, insertTextFormat: 2 })!.name).toBe(name);
+  });
+
+  it('reads only the text near the cursor, however long the line', () => {
+    const work = (length: number) => {
+      const at = ask(`x = [${'ab,'.repeat(length)}sq|`);
+      const list = Array.from({ length: 20 }, (_, i) => ({ label: `sqrt${i}` }));
+      let read = 0;
+      const { slice } = String.prototype;
+      const spy = vi.spyOn(String.prototype, 'slice').mockImplementation(function (
+        this: string,
+        ...range
+      ) {
+        const out = slice.apply(this, range);
+        read += out.length;
+        return out;
+      });
+      const tried = vi.spyOn(String.prototype, 'startsWith');
+      const found = toCompletions(at, list);
+      const calls = tried.mock.calls.length;
+      spy.mockRestore();
+      tried.mockRestore();
+      expect(found).toHaveLength(20);
+      return { read, calls };
+    };
+    expect(work(100_000)).toEqual(work(100));
+  });
+
+  it.each([
     ['on another line', range(0, 5, 7)],
     ['ending before the cursor', range(2, 0, 4)],
     [
@@ -644,6 +683,51 @@ describe('with a kernel', () => {
     expect(text()).toBe('math.sqrt');
   });
 
+  it.each([
+    ['', {}],
+    [' with the text to replace', { range: range(2, 5, 7) }],
+  ])('lists a function once though a server sends it as a snippet%s', async (_, ranged) => {
+    const { tab, pyright, ruff, text, view } = await both({
+      ruff: COMPLETES,
+    });
+    await tab();
+    const snippet = 'sqrt(${1:x})$0';
+    pyright.answer(METHOD, [
+      {
+        label: 'sqrt',
+        documentation: 'the root',
+        insertTextFormat: 2,
+        ...('range' in ranged
+          ? { textEdit: { range: ranged.range, newText: snippet } }
+          : { insertText: snippet }),
+      },
+    ]);
+    ruff.answer(METHOD, [{ label: 'sqrt' }]);
+    await flush();
+    expect(names()).toEqual(['sq_live', 'sqrt']);
+    // The kernel's row, which shows the server's documentation.
+    await vi.advanceTimersByTimeAsync(0);
+    press('ArrowDown');
+    await flush();
+    pyright.answer('completionItem/resolve', { label: 'sqrt', documentation: 'the root' });
+    await flush();
+    expect(panel()).toBe('the root');
+    await choose('sqrt');
+    expect(text()).toBe('math.sqrt');
+    expect(view().state.selection.main.head).toBe(9);
+  });
+
+  it('lists one row for a snippet and a plain item of two servers', async () => {
+    const { tab, pyright, ruff, text } = await setup({ cells: ['sq'], ruff: COMPLETES });
+    await tab();
+    pyright.answer(METHOD, [{ label: 'sqrt', insertText: 'sqrt($1)', insertTextFormat: 2 }]);
+    ruff.answer(METHOD, [{ label: 'sqrt' }, { label: 'sqz' }]);
+    await flush();
+    expect(names()).toEqual(['sqrt', 'sqz']);
+    await choose('sqrt');
+    expect(text()).toBe('sqrt()');
+  });
+
   it('gives a kernel’s item without documentation the server’s', async () => {
     const kernel = kernelFor(['sq_live', 'sqrt'], 5, 7);
     const { tab, pyright } = await setup({ kernel });
@@ -780,7 +864,7 @@ describe('choosing a server’s item', () => {
     pyright.answer(METHOD, [PUSH]);
     await flush();
     const dispatched = vi.spyOn(view(), 'dispatch');
-    await choose('push()');
+    await choose('push');
     expect(text()).toBe('xs.push()');
     expect(view().state.selection.main.head).toBe(8);
     expect(dispatched).toHaveBeenCalledWith(
@@ -794,7 +878,7 @@ describe('choosing a server’s item', () => {
     await made.tab();
     made.pyright.answer(METHOD, [PUSH]);
     await flush();
-    pick('push()');
+    pick('push');
     await flush();
     expect(made.text()).toBe('xs.push()');
     expect(made.view().state.selection.main.head).toBe(8);
@@ -807,7 +891,7 @@ describe('choosing a server’s item', () => {
       { ...PUSH, additionalTextEdits: [{ range: range(0, 9), newText: '\nimport heapq' }] },
     ]);
     await flush();
-    await choose('push()');
+    await choose('push');
     expect([text(0), text(1)]).toEqual(['import os\nimport heapq', 'push()']);
     expect(view().state.selection.main.head).toBe(5);
   });
@@ -820,7 +904,7 @@ describe('choosing a server’s item', () => {
     ]);
     await flush();
     notebook.widgets[0]!.model.sharedModel.setSource('import io');
-    await choose('push()');
+    await choose('push');
     expect(text(1)).toBe('push()');
     expect(view().state.selection.main.head).toBe(5);
     expect(notify).toHaveBeenCalled();

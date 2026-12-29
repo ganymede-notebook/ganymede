@@ -366,9 +366,18 @@ export function toRenameEdits(
   return { kind: 'edits', edits };
 }
 
-/** The word a completion at `cursor` of `source` goes on from starts here. */
-const wordStart = (source: string, cursor: number) =>
-  cursor - /[\p{ID_Continue}]*$/u.exec(source.slice(0, cursor))![0].length;
+/**
+ * The word a completion at `cursor` of `source` goes on from starts here.
+ * Only the text near the cursor is read: a file's line may be very long.
+ */
+function wordStart(source: string, cursor: number): number {
+  for (let span = 64; ; span *= 4) {
+    const from = Math.max(0, cursor - span);
+    const word = /[\p{ID_Continue}]*$/u.exec(source.slice(from, cursor))![0].length;
+    // One short of the whole may be half a character at the start.
+    if (!from || word < cursor - from - 1) return cursor - word;
+  }
+}
 
 /** `text` as it reads from `start`, when it replaces from `from`. */
 function fromWord(source: string, start: number, from: number, text: string): string {
@@ -381,6 +390,8 @@ function fromWord(source: string, start: number, from: number, text: string): st
  * Where a text that came without a range starts replacing: before the word
  * at the cursor, when it begins with what is there (`data.frame` after
  * `data.fr`), at the longest such text on the line that the server read.
+ * No further back than the text is long: more couldn't begin it, and each
+ * item of a list comes here.
  */
 function repeated(
   { source, masked }: DocumentCell,
@@ -388,7 +399,8 @@ function repeated(
   start: number,
   text: string,
 ): number {
-  const line = source.lastIndexOf('\n', cursor - 1) + 1;
+  const near = Math.max(0, cursor - text.length);
+  const line = near + source.slice(near, cursor).lastIndexOf('\n') + 1;
   for (let from = line; from < start; from++) {
     if (text.startsWith(source.slice(from, cursor)) && !masked?.masks(from, cursor)) return from;
   }
@@ -398,6 +410,18 @@ function repeated(
 /** Whether `cursor` of the cell is in, or right after, text the server didn't read. */
 const unread = ({ masked }: DocumentCell, cursor: number) =>
   !!masked && (masked.masks(cursor, cursor) || (cursor > 0 && masked.masks(cursor - 1, cursor)));
+
+/**
+ * The name of a cut snippet such as `sqrt()`: what is before its brackets,
+ * when that is the item's `filterText` or starts its label as a whole word.
+ */
+function bareName(text: string, filterText: string, label: string): string | undefined {
+  const at = text.search(/[([{<]/);
+  if (at <= 0) return undefined;
+  const name = text.slice(0, at).trimEnd();
+  const starts = label.startsWith(name) && !/^[\p{ID_Continue}$]/u.test(label.slice(name.length));
+  return name && (name === filterText || starts) ? name : undefined;
+}
 
 /** What a completion was asked about. */
 export interface Asked {
@@ -532,10 +556,14 @@ export function toCompletions(
         ? { ...item, data: defaults.data }
         : item;
     let refused = false;
+    const insertText = fromWord(source, start, replaced.from, text);
+    const filterText = typeof item.filterText === 'string' ? item.filterText : label;
+    const name = isSnippet && !fills ? bareName(insertText, filterText, label) : undefined;
     return [
       {
         label: shownLabel,
-        insertText: fromWord(source, start, replaced.from, text),
+        insertText,
+        ...(name === undefined ? {} : { name }),
         ...(kind ? { type: kind } : {}),
         ...(docs ? { documentation: docs } : {}),
         ...(deprecated ? { deprecated } : {}),
@@ -545,7 +573,7 @@ export function toCompletions(
           ...(snippet === undefined ? {} : { snippet }),
           ...(caret === undefined ? {} : { caret }),
           ...(typeof item.detail === 'string' && item.detail ? { detail: item.detail } : {}),
-          filterText: typeof item.filterText === 'string' ? item.filterText : label,
+          filterText,
           edits: () => (refused ? null : edits),
           ...(resolve
             ? {
@@ -702,12 +730,20 @@ export function createServerBackend(
 
     async completion(query): Promise<Completions | null> {
       const signal = overtaking('completion');
-      const asked = able('completion');
+      const { trigger } = query;
+      // A character asks the servers that say it does, and no other.
+      const asked = able('completion').filter(c => {
+        if (trigger === undefined) return true;
+        const characters = c.capability(PROVIDERS.completion).triggerCharacters;
+        return Array.isArray(characters) && characters.includes(trigger);
+      });
       if (!asked.length) return null;
       const at = place(query);
       if (!at || unread(at.cell, query.cursor)) return null;
       const about: Asked = { shown: at.shown, cell: at.cell, cursor: query.cursor };
-      const params = () => ({ ...at.params(), context: { triggerKind: 1 } });
+      const context =
+        trigger === undefined ? { triggerKind: 1 } : { triggerKind: 2, triggerCharacter: trigger };
+      const params = () => ({ ...at.params(), context });
       const answers = await Promise.all(
         asked.map(async connection => {
           const reply = await connection.request(
@@ -742,7 +778,7 @@ export function createServerBackend(
         const { label, insertText, server } = item;
         const name = file
           ? JSON.stringify([label, server.detail, insertText, server.edits()])
-          : insertText.trim();
+          : (item.name ?? insertText).trim();
         if (names.has(name)) return false;
         names.add(name);
         return true;

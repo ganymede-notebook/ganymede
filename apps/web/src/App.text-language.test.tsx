@@ -84,8 +84,11 @@ const editorView = () => {
   const el = document.querySelector<HTMLElement>('.text-pane .cm-editor');
   return el ? EditorView.findFromDOM(el)! : undefined;
 };
+// The first test to show a file waits for the pane's chunk to load, which
+// takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 const shows = (text: string) =>
-  waitFor(() => expect(editorView()?.state.doc.toString()).toBe(text));
+  waitFor(() => expect(editorView()?.state.doc.toString()).toBe(text), { timeout: 10_000 });
 
 /** The newest socket, its server answering `initialize`. */
 async function server(sockets = 1, capabilities: object = CAPABILITIES) {

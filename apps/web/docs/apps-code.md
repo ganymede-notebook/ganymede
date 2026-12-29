@@ -107,7 +107,9 @@ statement in `%time f(x)` does complete from a server.
 With a kernel, one list holds the kernel's names, then what only the
 servers have, then the words of the cell, each name once. The kernel's
 item stays where both have a name, and shows the server's documentation
-if it has none of its own. Every server is asked, and one that fails or
+if it has none of its own. A server's snippet `sqrt()` has the name `sqrt`
+here: beside the kernel's `sqrt` there is one row, and it inserts the
+kernel's name. Every server is asked, and one that fails or
 has not answered within 0.9 seconds is left out; a kernel that has not
 answered within a second is left out too.
 
@@ -286,13 +288,18 @@ languages = ["css", "scss"]
 - **Completion** lists as you type a name or a character a server asks on,
   and on Tab after text; Enter or Tab takes the highlighted item, and Tab
   still indents when no list is open and nothing is before the cursor on the
-  line. Every server is asked, and one that hasn't answered within 3 seconds
-  is left out. The documentation of the highlighted item shows beside the
+  line. Typing a number asks nothing. While you type a name, the list opens
+  only when something in it starts with what you've typed (Tab also finds
+  names by letters further on), and Enter starts a new line where the
+  highlighted item is already typed out and brings no import. A character
+  asks only the servers that list it, and is named to them. Every server is
+  asked otherwise, and one that hasn't answered within 3 seconds is left
+  out. The documentation of the highlighted item shows beside the
   list. A snippet's fields are filled in one by one with Tab. An item's
   automatic import is made with it, in one step of undo. Where the server
   sends the import only when asked about the item, the name goes in at once
   and the import when the answer comes, as its own step of undo if you have
-  typed or moved since. A notice says when it can't be made, or when the
+  typed or moved since. A notice says when it can't be made, or when
   asking the server for it fails. Two items of one
   name from different places are both listed.
 - **Hover, signature help, go to definition and rename** work as

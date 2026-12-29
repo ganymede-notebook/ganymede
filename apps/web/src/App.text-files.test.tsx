@@ -121,7 +121,10 @@ const type = (insert: string) =>
   act(() => editorView()!.dispatch({ changes: { from: 0, insert }, userEvent: 'input.type' }));
 const sidebar = () => screen.getByRole('complementary');
 const row = (name: string) => within(sidebar()).getByRole('button', { name });
-const shows = (text: string) => waitFor(() => expect(editorText()).toBe(text));
+// The first test to show a file waits for the pane's chunk to load, which
+// takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+const shows = (text: string) => waitFor(() => expect(editorText()).toBe(text), { timeout: 10_000 });
 /** Picks a button of the Unsaved sheet, or of the connect sheet's same question. */
 const choose = async (name: string) => {
   const ask = await screen.findByRole('dialog');

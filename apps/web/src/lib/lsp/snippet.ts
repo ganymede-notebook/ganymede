@@ -167,7 +167,10 @@ export function cutSnippet(source: string): { text: string; caret: number } {
 
 /** The snippet as CodeMirror's `snippet` takes one. */
 export function codeMirrorSnippet(source: string): string {
-  const escaped = (text: string) => text.replace(/[{}]/g, '\\$&');
+  // CodeMirror reads `\{` and `\}` as braces and every other backslash as
+  // itself, so a backslash of the snippet's must not be escaped.
+  const braces: Record<string, string> = { '{': '\\{', '}': '\\}' };
+  const escaped = (text: string) => Array.from(text, c => braces[c] ?? c).join('');
   const parts = stops(source);
   const template = parts
     .map(p => {

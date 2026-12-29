@@ -12,9 +12,11 @@
 import {
   acceptCompletion,
   autocompletion,
+  closeCompletion,
   completionStatus,
   hasNextSnippetField,
   insertCompletionText,
+  selectedCompletion,
   snippet,
   startCompletion,
   type Completion,
@@ -56,6 +58,9 @@ import type { LanguageServerStatus } from './status';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
+
+/** How far back from the cursor the word being typed is read. */
+const WORD_LOOKBACK = 250;
 
 /** A completion item's `resolve`. */
 type Resolving = NonNullable<CompletionEntry['server']['resolve']>;
@@ -212,6 +217,9 @@ export function attachFileServers(
 
   // Completion.
 
+  /** For each item listed: whether taking it would leave the text as it is. */
+  const idle = new WeakMap<Completion, (state: EditorState) => boolean>();
+
   const triggers = () =>
     [...connections.values()].flatMap(c => {
       const characters = c.capability('completionProvider').triggerCharacters;
@@ -359,14 +367,22 @@ export function attachFileServers(
   const source = async (context: CompletionContext): Promise<CompletionResult | null> => {
     const { state, pos } = context;
     if (state.readOnly || !backend.offers!('completion')) return null;
+    const before = state.sliceDoc(Math.max(state.doc.lineAt(pos).from, pos - WORD_LOOKBACK), pos);
+    const word = /[\p{ID_Continue}]*$/u.exec(before)![0];
+    let trigger: string | undefined;
     if (!context.explicit) {
-      const before = state.sliceDoc(state.doc.lineAt(pos).from, pos);
-      const wanted =
-        /\p{ID_Continue}$/u.test(before) || triggers().some(t => t === before.slice(-1));
-      if (!wanted) return null;
+      // A number isn't a name, nor is the `.` after one a member's.
+      const number = word
+        ? /^\p{Nd}/u.test(word)
+        : /(?<![\p{ID_Continue}])\p{Nd}[\p{ID_Continue}]*\.$/u.test(before);
+      if (number) return null;
+      if (!word) {
+        trigger = before.slice(-1);
+        if (!triggers().includes(trigger)) return null;
+      }
     }
     const doc = state.doc;
-    const query = queryAt(pos);
+    const query = { ...queryAt(pos), ...(trigger === undefined ? {} : { trigger }) };
     const answer = await backend.completion!(query);
     // CodeMirror drops or asks again for an answer the text has moved past.
     if (!answer || context.aborted) return null;
@@ -377,7 +393,16 @@ export function attachFileServers(
       return typed && !match ? [] : [{ item, index, match, score: match?.score ?? 0 }];
     });
     if (!ranked.length) return null;
-    ranked.sort((a, b) => a.score - b.score || a.index - b.index);
+    // While a word is typed, Enter is for a new line unless the first of the
+    // list goes on from the word; letters found further on are for Tab.
+    const typing = !context.explicit && !!word;
+    const goesOn = ({ server }: CompletionEntry) => {
+      const typed = text.slice(server.from, pos);
+      return !!typed && server.filterText.startsWith(typed);
+    };
+    const after = (item: CompletionEntry) => (typing && !goesOn(item) ? 1 : 0);
+    ranked.sort((a, b) => after(a.item) - after(b.item) || a.score - b.score || a.index - b.index);
+    if (after(ranked[0]!.item)) return null;
     const matched = new Map<Completion, number[]>();
     const shared = new Set(
       ranked.map(r => r.item.label).filter((l, i, all) => all.indexOf(l) !== i),
@@ -407,6 +432,18 @@ export function attachFileServers(
           : () => panel(item.documentation),
         apply: (_view, completion) => insert(item, { doc, pos }, resolve, completion),
       };
+      const { server } = item;
+      idle.set(option, now => {
+        const { from, to, text: name, snippet: source } = server;
+        return (
+          now.doc === doc &&
+          now.selection.main.head === pos &&
+          (source === undefined || source === name) &&
+          // An import it brings is something to take.
+          server.edits()?.length === 0 &&
+          now.sliceDoc(from, to) === name
+        );
+      });
       if (match && item.label.startsWith(item.server.filterText)) {
         matched.set(
           option,
@@ -426,6 +463,20 @@ export function attachFileServers(
   };
 
   const completion = [
+    // Ahead of the list's own Enter: an item that would change nothing
+    // closes the list, and the key makes its line break.
+    Prec.highest(
+      keymap.of([
+        {
+          key: 'Enter',
+          run: target => {
+            const option = selectedCompletion(target.state);
+            if (option && idle.get(option)?.(target.state)) closeCompletion(target);
+            return false;
+          },
+        },
+      ]),
+    ),
     autocompletion({
       override: [source],
       icons: false,

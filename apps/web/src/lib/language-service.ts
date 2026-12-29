@@ -60,6 +60,11 @@ export type Query = {
   cells: { id: string; source: string }[];
   cell: number;
   cursor: number;
+  /**
+   * The character a completion was asked by, when typing it asked and not a
+   * word or a press: only the servers that list it are asked.
+   */
+  trigger?: string;
 };
 
 /**
@@ -114,6 +119,11 @@ export type CompletionEntry = {
   label: string;
   /** The name, as it reads from `Completions.start`. */
   insertText: string;
+  /**
+   * The name alone, where `insertText` is a cut snippet's `name()`: what a
+   * cell's lists compare it by, with the kernel's and other servers'.
+   */
+  name?: string;
   type?: string;
   documentation?: string;
   deprecated?: boolean;

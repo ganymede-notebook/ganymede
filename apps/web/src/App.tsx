@@ -403,11 +403,13 @@ export function App() {
   const onTextLanguage = useCallback((language: FileLanguage | undefined) => {
     textLanguageRef.current = language;
   }, []);
-  /** Where to put the cursor in the file about to open: a definition's place. */
-  const positionRef = useRef<Position & { path: string }>(undefined);
-  const takePosition = useCallback((path: string) => {
+  /**
+   * Where to put the cursor in the file about to open: a definition's place.
+   * Every open sets it anew, so it is never an earlier one's.
+   */
+  const positionRef = useRef<Position>(undefined);
+  const takePosition = useCallback(() => {
     const at = positionRef.current;
-    if (at?.path !== path) return undefined;
     positionRef.current = undefined;
     return at;
   }, []);
@@ -774,7 +776,7 @@ export function App() {
       return guardClose(() => {
         if (backendRef.current !== currentBackend) return false;
         // Only once it opens: not after a sheet the person cancelled.
-        positionRef.current = at && { path, ...at };
+        positionRef.current = at;
         setTextOf(text ? path : undefined);
         setOpenPath(path);
         return true;

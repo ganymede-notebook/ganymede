@@ -135,6 +135,10 @@ describe('which servers a file has', () => {
     ['a.md', 'markdown'],
     ['a.go', 'go'],
     ['notes.unknown', ''],
+    ['Dockerfile', 'dockerfile'],
+    ['CMakeLists.txt', 'cmake'],
+    ['Jenkinsfile', 'groovy'],
+    ['a.GO', 'go'],
   ])('%s is %s', (name, id) => expect(languageId(`dir/${name}`)).toBe(id));
 
   it('matches by language id or MIME type, in name order', () => {
@@ -142,6 +146,15 @@ describe('which servers a file has', () => {
     expect(fileServers(STATUS, 'a.tsx')).toEqual(['alpha']);
     expect(fileServers(STATUS, 'a.html')).toEqual(['html']);
     expect(fileServers(STATUS, 'a.txt')).toEqual([]);
+  });
+
+  it.each([
+    ['Dockerfile', 'dockerfile'],
+    ['CMakeLists.txt', 'cmake'],
+    ['Jenkinsfile', 'groovy'],
+  ])('gives %s the server for its language', (name, id) => {
+    const servers = [{ name: id, languages: [id], mimeTypes: [] }];
+    expect(fileServers({ ...STATUS, servers }, `a/${name}`)).toEqual([id]);
   });
 
   it('connects to nothing when no server matches, or there are none', async () => {
@@ -920,6 +933,14 @@ describe('what a server’s completion shows', () => {
     expect(view.state.selection.main.head).toBe(7);
   });
 
+  it('keeps a snippet’s backslash before a brace', async () => {
+    const { view } = await complete('se', [
+      { label: 'set', insertText: 'set\\\\{$1\\}', insertTextFormat: 2 },
+    ]);
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('set\\{}');
+  });
+
   it('counts a server’s line breaks as the editor’s own', async () => {
     const { view } = await complete('\nab', [
       { label: 'ab', insertText: 'ab\r\ncd', additionalTextEdits: top('x\r\ny\r\n') },
@@ -1573,4 +1594,196 @@ it('opens no connection when closed while its client loads', async () => {
   close = () => language.dispose();
   await later(50);
   expect(FakeSocket.all.filter(s => s.readyState !== s.CLOSED)).toEqual([]);
+});
+
+/** Type `text` as a person does, a character at a time. */
+const keys = (view: EditorView, text: string) => {
+  for (const c of text) type(view, c);
+};
+
+/** An editor whose two servers ask on their own trigger characters. */
+async function typing(text: string) {
+  const { view, host } = start(text);
+  await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThanOrEqual(2));
+  const sockets = (['alpha', 'beta'] as const).map((name, i) => {
+    const socket = FakeSocket.of(name);
+    const triggerCharacters = i ? ['.'] : ['.', '"', "'", '/'];
+    socket.start({
+      result: {
+        capabilities: { ...CAPABILITIES, completionProvider: { triggerCharacters } },
+      },
+    });
+    return socket;
+  });
+  await vi.waitFor(() => {
+    for (const socket of sockets) expect(socket.methods()).toContain('textDocument/didOpen');
+  });
+  cursor(view, text.length);
+  return { view, host, alpha: sockets[0]!, beta: sockets[1]! };
+}
+
+/** Answer each server asked, and give CodeMirror time to show and to take a key. */
+async function answered(view: EditorView, sockets: FakeSocket[], items: object[]) {
+  for (const socket of sockets) {
+    await asked(socket, 'textDocument/completion');
+    socket.answer('textDocument/completion', items);
+  }
+  // Past CodeMirror's delay before an open list takes Enter.
+  await later(150);
+  expect(completionStatus(view.state)).not.toBe('pending');
+}
+
+const NAMES = [{ label: 'Int16Array' }, { label: 'x1e5' }, { label: 'a10000px' }];
+
+describe('typing a number', () => {
+  it.each(['1', '0x1f', '1_000', '1e5', '3px', '1.5', '1.', '  42'])(
+    'asks nothing for %s, and Enter starts a line',
+    async number => {
+      const { view, alpha, beta } = await typing('x = ');
+      keys(view, number);
+      await later(250);
+      // Names holding the digits, for a server that was asked after all.
+      const asks = [alpha, beta].filter(s => s.asked('textDocument/completion').length);
+      for (const socket of asks) socket.answer('textDocument/completion', NAMES);
+      await later(150);
+      press(view, 'Enter');
+      expect(view.state.doc.toString()).toBe(`x = ${number}\n`);
+      expect(asks).toEqual([]);
+    },
+  );
+
+  it.each(['a1', 'x.y1', 'a1.'])('asks after %s', async name => {
+    const { view, alpha } = await typing('x = ');
+    keys(view, name);
+    await asked(alpha, 'textDocument/completion');
+  });
+
+  it('still asks on Tab', async () => {
+    const { view, alpha } = await typing('x = 1');
+    press(view, 'Tab');
+    await asked(alpha, 'textDocument/completion');
+  });
+});
+
+const contexts = (socket: FakeSocket) =>
+  socket.of('textDocument/completion').map(p => p.context as object);
+
+describe('what a server is told a completion was asked by', () => {
+  it.each(['.', '"', "'", '/'])(
+    'the trigger character %s, and only servers that list it are asked',
+    async character => {
+      const { view, alpha, beta } = await typing('x = a');
+      type(view, character);
+      await asked(alpha, 'textDocument/completion');
+      expect(contexts(alpha)).toEqual([{ triggerKind: 2, triggerCharacter: character }]);
+      await later(50);
+      expect(contexts(beta)).toEqual(
+        character === '.' ? [{ triggerKind: 2, triggerCharacter: '.' }] : [],
+      );
+    },
+  );
+
+  it('that it was invoked, while a word is typed', async () => {
+    const { view, alpha, beta } = await typing('x = "');
+    type(view, 'a');
+    await asked(alpha, 'textDocument/completion');
+    await asked(beta, 'textDocument/completion');
+    expect([...contexts(alpha), ...contexts(beta)]).toEqual([
+      { triggerKind: 1 },
+      { triggerKind: 1 },
+    ]);
+  });
+
+  it('that it was invoked, on Tab after a trigger character', async () => {
+    const { view, alpha, beta } = await typing('x = "');
+    press(view, 'Tab');
+    await asked(alpha, 'textDocument/completion');
+    await asked(beta, 'textDocument/completion');
+    expect([...contexts(alpha), ...contexts(beta)]).toEqual([
+      { triggerKind: 1 },
+      { triggerKind: 1 },
+    ]);
+  });
+
+  it('so Enter after a closing quote starts a line', async () => {
+    const { view, alpha } = await typing('const a = "abc');
+    type(view, '"');
+    await asked(alpha, 'textDocument/completion');
+    // As typescript-language-server answers: globals when invoked, nothing
+    // for a quote that closes a string.
+    const { triggerKind } = alpha.of('textDocument/completion').at(-1).context;
+    await answered(view, [alpha], triggerKind === 2 ? [] : [{ label: 'AbortController' }]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('const a = "abc"\n');
+  });
+});
+
+describe('Enter while typing', () => {
+  it.each([
+    ['nt1', 'Int16Array'],
+    ['true', 'structuredClone'],
+  ])('starts a line where nothing listed goes on from %s', async (word, name) => {
+    const { view, alpha, beta } = await typing('v = ');
+    keys(view, word);
+    await answered(view, [alpha, beta], [{ label: name }]);
+    expect(currentCompletions(view.state)).toEqual([]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe(`v = ${word}\n`);
+  });
+
+  it('lists by letters in order when asked for', async () => {
+    const { view, alpha, beta } = await typing('v = sC');
+    press(view, 'Tab');
+    await answered(view, [alpha, beta], [{ label: 'structuredClone' }]);
+    expect(currentCompletions(view.state).map(c => c.label)).toEqual(['structuredClone']);
+  });
+
+  it('takes the name that goes on from the word, listed before the others', async () => {
+    const { view, alpha, beta } = await typing('v = ');
+    keys(view, 'con');
+    await answered(view, [alpha, beta], [{ label: 'xcon', sortText: '0' }, { label: 'const' }]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('v = const');
+  });
+
+  it('puts it first though letters found elsewhere would score better', async () => {
+    const { view, alpha, beta } = await typing('');
+    keys(view, 'data.fr');
+    const frame = { range: range(0, 0, 0, 7), newText: 'data.frame' };
+    await answered(
+      view,
+      [alpha, beta],
+      [{ label: 'afr' }, { label: 'data.frame', textEdit: frame }],
+    );
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('data.frame');
+  });
+
+  it.each([
+    ['with more listed', [{ label: 'else' }, { label: 'elsewhere' }]],
+    ['alone', [{ label: 'else' }]],
+  ])('starts a line after a whole name, %s', async (_, items) => {
+    const { view, alpha, beta } = await typing('');
+    keys(view, 'else');
+    await answered(view, [alpha, beta], items);
+    expect(completionStatus(view.state)).toBe('active');
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('else\n');
+  });
+
+  it('takes a whole name that brings an import', async () => {
+    const { view, alpha, beta } = await typing('');
+    keys(view, 'sqrt');
+    await answered(view, [alpha, beta], [{ label: 'sqrt', additionalTextEdits: top('i\n') }]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('i\nsqrt');
+  });
+
+  it('takes the first member after a trigger character', async () => {
+    const { view, alpha, beta } = await typing('foo');
+    type(view, '.');
+    await answered(view, [alpha, beta], [{ label: 'bar' }]);
+    press(view, 'Enter');
+    expect(view.state.doc.toString()).toBe('foo.bar');
+  });
 });

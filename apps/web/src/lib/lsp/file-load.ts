@@ -51,11 +51,21 @@ const IDS: Record<string, string> = {
   mm: 'objective-cpp',
 };
 
+/**
+ * A file's name with its extension in lower case, and that extension: the
+ * editor's registry knows `Dockerfile` and `CMakeLists.txt` by their case.
+ */
+function named(path: string): { name: string; extension: string } {
+  const base = path.split('/').pop() ?? path;
+  const dot = base.lastIndexOf('.');
+  const extension = dot < 0 ? '' : base.slice(dot + 1).toLowerCase();
+  return { name: dot < 0 ? base : base.slice(0, dot + 1) + extension, extension };
+}
+
 /** A file's language id: by its name, else the editor language's name; '' for neither. */
 export function languageId(path: string): string {
-  const name = (path.split('/').pop() ?? path).toLowerCase();
-  const dot = name.lastIndexOf('.');
-  const known = dot >= 0 ? IDS[name.slice(dot + 1)] : undefined;
+  const { name, extension } = named(path);
+  const known = IDS[extension];
   if (known) return known;
   const language = languageForFile(name)?.name.toLowerCase();
   return language === 'shell' ? 'shellscript' : (language ?? '');
@@ -66,7 +76,7 @@ export function fileServers(status: LanguageServerStatus, path: string): string[
   const id = languageId(path);
   if (!id) return [];
   // The editor's language may go by several MIME types.
-  const mimes = [languageForFile(path)?.mime ?? []].flat();
+  const mimes = [languageForFile(named(path).name)?.mime ?? []].flat();
   const found = new Set(
     [undefined, ...mimes].flatMap(mime => serversFor(status, id, mime as string | undefined)),
   );

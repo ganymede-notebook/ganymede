@@ -21,8 +21,8 @@ type Props = {
   onLanguage?(language: FileLanguage | undefined): void;
   /** Open another file at a position: a definition that is in it. */
   onOpenAt?(path: string, position: Position): void;
-  /** The position to show in the file at `path`, asked for once as it opens. */
-  takePosition?(path: string): Position | undefined;
+  /** The position to show in the file, asked for once as it opens. */
+  takePosition?(): Position | undefined;
 };
 
 /** A place in a file, as a language server counts it: from zero. */
@@ -102,7 +102,7 @@ export function TextPane({
     language.current = servers;
     page.current.onLanguage?.(servers);
     doc.onSaved = () => servers?.saved();
-    const at = page.current.takePosition?.(doc.path);
+    const at = page.current.takePosition?.();
     if (at) {
       const { doc: text } = made.view.state;
       const line = text.line(Math.min(text.lines, at.line + 1));

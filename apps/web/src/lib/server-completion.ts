@@ -159,8 +159,11 @@ export class ServerCompleterProvider implements ICompletionProvider<ServerItem> 
     const query = queryAt(notebook, request.text, cursor);
     const found = query && (await backend.completion(query));
     if (!found) return none;
-    const items = found.items.map((item): ServerItem => ({
+    // The lists compare by `insertText`, so a cut `sqrt()` goes by its name:
+    // one row with the kernel's `sqrt`, which is what is then inserted.
+    const items = found.items.map(({ name, ...item }): ServerItem => ({
       ...item,
+      insertText: name ?? item.insertText,
       server: { ...item.server, ...query },
     }));
     return {

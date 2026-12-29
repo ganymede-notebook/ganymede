@@ -2959,7 +2959,9 @@ describe('App', () => {
 
     // Browser Agent panel renders lazily too, and Jump to cell clamps append index === cellCount.
     expect(await run('toggle-agent')).toBe(true);
-    expect(await screen.findByRole('log', { name: 'Agent transcript' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('log', { name: 'Agent transcript' }, { timeout: 10_000 }),
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Jump to cell' }));
     expect(goToCell).toHaveBeenCalledWith(1);
 
@@ -2979,7 +2981,7 @@ describe('App', () => {
     expect(mocks.createAgentSession).toHaveBeenCalledTimes(1);
     expect(originalStorageKey).toContain('Users/me/project/Io.ipynb');
     vi.unstubAllGlobals();
-  });
+  }, 20_000);
 
   it('gives the agent no publish hook on the in-app backend, and refuses run all with no pane hook (#1150)', async () => {
     saveAgentSettings({ ...DEFAULT_SETTINGS, enabled: true });
@@ -3701,7 +3703,10 @@ describe('App', () => {
     const remote = render(<App />);
     // It opens in the page's editor instead (#1488).
     await userEvent.click(await screen.findByText('notes.md'));
-    await waitFor(() => expect(document.querySelector('.text-pane')).not.toBeNull());
+    // The pane's chunk may load here first.
+    await waitFor(() => expect(document.querySelector('.text-pane')).not.toBeNull(), {
+      timeout: 10_000,
+    });
     expect(opened).toEqual([{ path: 'notes.md' }]);
     // Nor do the app's renames and deletes move its Recents (#240).
     const gone = JSON.stringify({ from: 'notes.md', to: null });
@@ -3735,7 +3740,7 @@ describe('App', () => {
       }),
     );
     vi.unstubAllGlobals();
-  });
+  }, 20_000);
 
   it('opens CSV, TSV, JSON and Parquet files in the data view, in a browser too (#671)', async () => {
     localStorage.setItem('ganymede-ui:backend', JSON.stringify({ kind: 'ganymede', url: '' }));

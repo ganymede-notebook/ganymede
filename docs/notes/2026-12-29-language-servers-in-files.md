@@ -26,6 +26,15 @@ completion, hover, signature help, definition, rename and formatting
   to take under 200 ms: past it lines are paired ignoring the space around
   them, and past that the file is replaced with the cursor at its line and
   column.
+- **Typing and Enter.** A list that opens by itself takes the next Enter, so
+  it opens only for a name that something in it starts, or for a trigger
+  character a server lists, which that server is told of. Letters found
+  further on, and numbers, are left to Tab. typescript-language-server
+  answers globals for a closing quote or a `/` when asked as invoked, and
+  nothing when told of the character.
+- **Long lines.** A file asks as it is typed in, so work for each item is
+  bounded by the item's text: with 1,000 items on a 500 KB line, reading an
+  answer went from about 3 s to 3 ms.
 - **Late imports.** An item goes in at once; an import that comes with its
   resolve follows, and undo takes both where nothing came between.
 - **Cost.** CodeMirror's completion is one module with the bracket closing

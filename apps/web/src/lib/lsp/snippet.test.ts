@@ -8,6 +8,8 @@ describe('snippets', () => {
     ['${1|one,two|};', 'one;', '${1:one};'],
     ['\\$a \\} b\\\\', '$a } b\\', '$a \\} b\\${9999}'],
     ['{ $1 }', '{  }', '\\{ ${1} \\}'],
+    // A backslash stays itself before a brace, which alone is escaped.
+    ['\\\\{x}', '\\{x}', '\\\\{x\\}${9999}'],
     ['${TM_FILENAME:x.ts} $TM_SELECTED_TEXT.', 'x.ts .', 'x.ts .${9999}'],
     ['${1:a ${2:b}}', 'a b', '${1:a b}'],
     ['cost: $ 5', 'cost: $ 5', 'cost: $ 5${9999}'],
