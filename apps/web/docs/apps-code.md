@@ -139,9 +139,11 @@ imports.
 
 The list opens on Tab only, and typing narrows it without asking again, so
 a list a server calls incomplete stays as it was; close it and press Tab
-to ask anew. A snippet item is inserted as its text, with what its fields
-start with; only [text files](#language-servers-in-text-files) fill in
-fields.
+to ask anew. A snippet item is inserted up to its first field, with the
+brackets and quotes open there closed and the cursor between them: a
+method offered as `push(value)` goes in as `push()`, and signature help
+opens as when you type `(`. Only
+[text files](#language-servers-in-text-files) fill in fields.
 
 ## Signatures, definitions and renames
 
@@ -285,8 +287,12 @@ languages = ["css", "scss"]
   still indents when no list is open and nothing is before the cursor on the
   line. Every server is asked, and one that hasn't answered within 3 seconds
   is left out. The documentation of the highlighted item shows beside the
-  list. A snippet's fields are filled in one by one with Tab, and an item's
-  automatic import is made with it, in one step of undo.
+  list. A snippet's fields are filled in one by one with Tab. An item's
+  automatic import is made with it, in one step of undo. Where the server
+  sends the import only when asked about the item, the name goes in at once
+  and the import when the answer comes, as its own step of undo if you have
+  typed or moved since. A notice says when it can't be made. Two items of one
+  name from different places are both listed.
 - **Hover, signature help, go to definition and rename** work as
   [in cells](#with-a-language-server), with the same keys and clicks: where a
   server finds definitions, ⌘-click (Ctrl-click off the Mac) goes to one
@@ -294,13 +300,15 @@ languages = ["css", "scss"]
   selection. The first server by name that has an answer is used.
 - **A definition in another file** under the server's folder opens that file
   at the place, asking about unsaved edits first. A message names a file
-  outside the folder, and a notebook isn't opened this way.
+  outside the folder, and neither a notebook nor anything hidden (a `.venv`,
+  say) is opened this way.
 - **A rename changes this file only.** When it would change others too,
   nothing changes and a message says how many.
 - **Format File**, in the Command Palette and on its
   [key](shortcuts.md), formats the selection, or else the whole file, with
   the file's indentation, as one step of undo, leaving the cursor with its
-  text. The first server by name that can does it.
+  text. Where nearly every line of a long file is rewritten, the cursor keeps
+  its line and column instead. The first server by name that can does it.
 
 The servers read what is in the editor, saved or not, and are told of saves,
 renames and closing. A file that is read-only gets problems, hover and go to

@@ -69,20 +69,80 @@ function parse(source: string, from = 0, nested = false): { parts: Part[]; end: 
 
 const plain = (parts: Part[]) => parts.map(p => (typeof p === 'string' ? p : p.value)).join('');
 
+/** The snippet's parts, a repeated stop holding its first value wherever it is. */
+function stops(source: string): Part[] {
+  const { parts } = parse(source);
+  const values = new Map<number, string>();
+  for (const p of parts) {
+    if (typeof p !== 'string' && p.value && !values.has(p.stop)) values.set(p.stop, p.value);
+  }
+  return parts.map(p =>
+    typeof p === 'string' ? p : { stop: p.stop, value: values.get(p.stop) ?? '' },
+  );
+}
+
 /** The text the snippet inserts with nothing filled in. */
-export const plainSnippet = (source: string): string => plain(parse(source).parts);
+export const plainSnippet = (source: string): string => plain(stops(source));
+
+const QUOTES = new Set(['"', "'", '`']);
+const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+
+/** What closes the brackets and quotes `text` leaves open, the innermost first. */
+function unclosed(text: string): string[] {
+  const open: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    const last = open.at(-1);
+    if (last && QUOTES.has(last)) {
+      if (c === '\\') i++;
+      else if (c === last) open.pop();
+    } else if (QUOTES.has(c)) open.push(c);
+    else if (CLOSERS[c]) open.push(CLOSERS[c]);
+    else if (c === last) open.pop();
+  }
+  return open.reverse();
+}
+
+/**
+ * The snippet for an editor with no fields to fill, a cell's: cut at its
+ * first stop, with what closes the brackets and quotes open there, and the
+ * cursor between. `push(${1:value})$0` is `push()`. A snippet that starts
+ * with its stop has nothing to cut to, and goes in as its plain text.
+ */
+export function cutSnippet(source: string): { text: string; caret: number } {
+  const parts = stops(source);
+  const at = parts.findIndex(p => typeof p !== 'string');
+  const before = at < 0 ? '' : plain(parts.slice(0, at));
+  if (!before) {
+    const text = plain(parts);
+    return { text, caret: text.length };
+  }
+  // Only those the snippet closes itself: a Rust lifetime opens no quote.
+  const rest = plain(parts.slice(at));
+  let found = 0;
+  const closing = unclosed(before).filter(closer => {
+    const next = rest.indexOf(closer, found);
+    if (next < 0) return false;
+    found = next + 1;
+    return true;
+  });
+  return { text: before + closing.join(''), caret: before.length };
+}
 
 /** The snippet as CodeMirror's `snippet` takes one. */
 export function codeMirrorSnippet(source: string): string {
   const escaped = (text: string) => text.replace(/[{}]/g, '\\$&');
-  return parse(source)
-    .parts.map(p => {
+  const parts = stops(source);
+  const template = parts
+    .map(p => {
       if (typeof p === 'string') return escaped(p);
       // CodeMirror goes through the fields by number, and `$0` is the last.
       const stop = p.stop === 0 ? 9999 : p.stop;
-      // A field's text can't hold a brace.
+      // A field's text can't hold a brace or a line break.
       if (!p.value) return `\${${stop}}`;
-      return /[{}]/.test(p.value) ? `\${${stop}}${escaped(p.value)}` : `\${${stop}:${p.value}}`;
+      return /[{}\r\n]/.test(p.value) ? `\${${stop}}${escaped(p.value)}` : `\${${stop}:${p.value}}`;
     })
     .join('');
+  // CodeMirror places the cursor only at a field: with none, after the text.
+  return parts.some(p => typeof p !== 'string') ? template : `${template}\${9999}`;
 }

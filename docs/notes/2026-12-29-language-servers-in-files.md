@@ -16,11 +16,18 @@ completion, hover, signature help, definition, rename and formatting
 - **Snippets.** A server is told snippets are taken, for cells too: it is
   initialized once, by whichever editor connects first, and VS Code's HTML
   and CSS servers offer no completion without it. Cells, which used to leave
-  snippet items out, now insert their text.
+  snippet items out, now insert them cut at the first field (`push()`, the
+  cursor between): a cell has no fields to fill, and placeholder text would
+  run as code.
 - **Formatting.** VS Code's HTML and CSS servers advertise it only when
   `initializationOptions.provideFormatter` is set. A server's edits are
   applied to the text and diffed, so one that replaces the whole file still
-  leaves the cursor with its text.
+  leaves the cursor with its text. The diff has one bound, for a 1 MB file
+  to take under 200 ms: past it lines are paired ignoring the space around
+  them, and past that the file is replaced with the cursor at its line and
+  column.
+- **Late imports.** An item goes in at once; an import that comes with its
+  resolve follows, and undo takes both where nothing came between.
 - **Cost.** CodeMirror's completion is one module with the bracket closing
   the editors already load, so its list is part of the app's first load
   (about 7 kB compressed). The client itself loads only for a file a server

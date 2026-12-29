@@ -29,6 +29,7 @@ import {
   searchKeymap,
 } from '@codemirror/search';
 import {
+  Annotation,
   Compartment,
   EditorSelection,
   EditorState,
@@ -83,6 +84,15 @@ export type FileEditor = {
   find(): void;
   dispose(): void;
 };
+
+/**
+ * Marks a change that undo takes back with the one before it, though the two
+ * aren't next to each other. Its `Transaction.time` must be that one's.
+ */
+export const joinUndo = Annotation.define<boolean>();
+
+const undoHistory = () =>
+  history({ joinToEvent: (tr, adjacent) => adjacent || !!tr.annotation(joinUndo) });
 
 /** Names and extensions the cells' registry doesn't know, and the language they are. */
 const BY_NAME: Record<string, string> = {
@@ -291,7 +301,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightSpecialChars(),
-        past.of(history()),
+        past.of(undoHistory()),
         foldGutter(),
         drawSelection(),
         dropCursor(),
@@ -381,7 +391,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
           annotations: Transaction.addToHistory.of(false),
         });
         view.dispatch({
-          effects: [past.reconfigure(history()), indent.reconfigure(indented(next))],
+          effects: [past.reconfigure(undoHistory()), indent.reconfigure(indented(next))],
         });
       } finally {
         replacing = false;

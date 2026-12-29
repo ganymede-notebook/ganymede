@@ -91,8 +91,12 @@ export type ServerCompletion = {
   text: string;
   /** What typing narrows the list by. */
   filterText: string;
-  /** The snippet `text` is the plain text of, when it is one. */
+  /** The snippet `text` is the plain text of, for an editor that fills it in. */
   snippet?: string;
+  /** Where in `text` the cursor goes, when not after it: a cell's cut snippet. */
+  caret?: number;
+  /** The server's `detail`: what tells two items of one name apart. */
+  detail?: string;
   /**
    * The edits that go with it elsewhere (an automatic import), in the
    * query's cells; null when they can't all be made.

@@ -215,6 +215,12 @@ function insert(
   const typed = now.length - before.length;
   const patch = { start: server.from, end: server.to + typed, value: server.text };
   const edits = server.edits();
+  const { caret } = server;
+  // The cursor inside a call: signature help is asked, as after a typed `(`.
+  const userEvent =
+    caret !== undefined && server.text[caret - 1] === '('
+      ? 'input.complete.call'
+      : 'input.complete';
   const own =
     typed >= 0 &&
     now.slice(0, server.cursor) === before.slice(0, server.cursor) &&
@@ -223,7 +229,14 @@ function insert(
     notify(`Nothing was inserted: the cell changed while the list was open.`);
     return undefined;
   }
-  if (edits && !edits.length && !waited) return patch;
+  if (edits && !edits.length && !waited) {
+    // The completer leaves the cursor after the text: elsewhere it is made here.
+    if (caret === undefined) return patch;
+    const change = { cell: at, from: patch.start, to: patch.end, text: patch.value };
+    const to = patch.start + caret;
+    applyEdits(cells, [change], { userEvent, cursor: { cell: at, from: to, to } });
+    return undefined;
+  }
   const main: CellEdit = { cell: at, from: patch.start, to: patch.end, text: patch.value };
   const unchanged =
     cells.length === server.cells.length &&
@@ -251,16 +264,19 @@ function insert(
             ? 'it goes in a locked cell.'
             : 'the notebook changed while the list was open.'),
     );
-    if (!waited) return patch;
+    if (!waited && caret === undefined) return patch;
   }
   const cursor = others
     .filter(e => e.cell === at && e.to <= server.from)
-    .reduce((to, e) => to + e.text.length - (e.to - e.from), server.from + server.text.length);
+    .reduce(
+      (to, e) => to + e.text.length - (e.to - e.from),
+      server.from + (caret ?? server.text.length),
+    );
   applyEdits(
     cells,
     [...others, main].sort((a, b) => a.cell - b.cell || a.from - b.from || a.to - b.to),
     {
-      userEvent: 'input.complete',
+      userEvent,
       ...(keep ? {} : { cursor: { cell: at, from: cursor, to: cursor } }),
     },
   );

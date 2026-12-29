@@ -38,6 +38,17 @@ const IDS: Record<string, string> = {
   zsh: 'shellscript',
   md: 'markdown',
   markdown: 'markdown',
+  cpp: 'cpp',
+  'c++': 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  'h++': 'cpp',
+  hh: 'cpp',
+  hxx: 'cpp',
+  cs: 'csharp',
+  fs: 'fsharp',
+  mm: 'objective-cpp',
 };
 
 /** A file's language id: by its name, else the editor language's name; '' for neither. */
@@ -53,7 +64,13 @@ export function languageId(path: string): string {
 /** The servers for the file at `path`, in name order, matched as a notebook's are. */
 export function fileServers(status: LanguageServerStatus, path: string): string[] {
   const id = languageId(path);
-  return id ? serversFor(status, id, languageForFile(path)?.mime?.toString()) : [];
+  if (!id) return [];
+  // The editor's language may go by several MIME types.
+  const mimes = [languageForFile(path)?.mime ?? []].flat();
+  const found = new Set(
+    [undefined, ...mimes].flatMap(mime => serversFor(status, id, mime as string | undefined)),
+  );
+  return status.servers.map(s => s.name).filter(name => found.has(name));
 }
 
 /** What the page does for the editor. */

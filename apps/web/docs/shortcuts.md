@@ -50,6 +50,10 @@ for a private window, so there use the menu item or rebind the
 palette in the Shortcuts sheet. In the Mac app the menu's `⇧⌘P` stays as
 it is when you rebind it.
 
+> [!NOTE]
+> **Unreleased.** Format File is available only from a build of `main`
+> (HEAD), not in the latest release.
+
 The palette also lists commands the menus and buttons already run: Close
 Notebook and Clear Recent Notebooks (when you have recents), Restart Kernel
 and Run All Cells, Shut Down Kernel, Shut Down Other Kernels, Refresh Kernel
@@ -289,6 +293,10 @@ origin across launches, so changes there last.
 | Toggle Inspector | `⌃⌥0` | `Ctrl+Alt+0`   |
 
 <!-- shortcuts:end -->
+
+> [!NOTE]
+> **Unreleased.** Format File is available only from a build of `main`
+> (HEAD), not in the latest release.
 
 Show keyboard shortcuts in command mode is `H` or `⇧/` (`?`); `⇧/` steps
 aside when you already gave it to another command. On the iPad these don't

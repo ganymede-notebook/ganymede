@@ -27,15 +27,18 @@ import { setDiagnostics } from '@codemirror/lint';
 import {
   ChangeSet,
   EditorState,
+  MapMode,
   Prec,
   StateEffect,
+  Transaction,
   type ChangeSpec,
   type Text,
-  type Transaction,
+  type TransactionSpec,
 } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import type { ServerConnection } from '@jupyterlab/services';
 import { StringExt } from '@lumino/algorithm';
+import { joinUndo } from '../file-editor';
 import { askNameNear, editorLanguageExtension } from '../language-editor';
 import { LANGUAGE_TIMEOUT_MS, wordAt, type CompletionEntry, type Query } from '../language-service';
 import { matches } from '../shortcuts';
@@ -45,15 +48,13 @@ import { LanguageServerConnection } from './connection';
 import { createServerBackend, type Shown } from './features';
 import { fileServers, languageId, type FileHost, type FileLanguage } from './file-load';
 import { fileUri, pathUnder } from './file-uri';
-import { minimalChanges } from './minimal-edits';
+import { keepReturns, minimalChanges, sameLineAndColumn } from './minimal-edits';
 import { NotebookDocument, type Position } from './notebook-document';
 import { codeMirrorSnippet } from './snippet';
 import type { LanguageServerStatus } from './status';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
-/** How long choosing an item waits for its resolve, which may add an import. */
-export const RESOLVE_WAIT_MS = 300;
 
 /** The one part of the document. */
 const PART = 'file';
@@ -146,7 +147,7 @@ export function attachFileServers(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let prompt: { cancel(): void } | undefined;
   let disposed = false;
-  /** Changes made since each waiting completion was chosen. */
+  /** Changes made since each completion whose import is still awaited. */
   const trackers = new Set<{ changes: ChangeSet }>();
 
   const render = () => {
@@ -202,10 +203,6 @@ export function attachFileServers(
     cursor,
   });
 
-  /** A server's text as the editor takes it: its own line breaks, unless the file mixes them. */
-  const breaks = (text: string) =>
-    view.state.facet(EditorState.lineSeparator) ? text : text.replace(/\r\n?/g, '\n');
-
   // Completion.
 
   const triggers = () =>
@@ -214,14 +211,74 @@ export function attachFileServers(
       return Array.isArray(characters) ? (characters as unknown[]) : [];
     });
 
-  const insert = async (
+  /** A server's edits elsewhere, as changes, mapped past `since`. */
+  const changesFor = (
+    edits: readonly { from: number; to: number; text: string }[],
+    since: ChangeSet,
+  ) =>
+    edits.map(e => {
+      const from = since.mapPos(e.from, -1);
+      return { from, to: Math.max(from, since.mapPos(e.to, -1)), insert: e.text };
+    });
+
+  /**
+   * The import of an item already in, which comes with its resolve: made
+   * where the item is still there and the text it changes is as it was,
+   * undone with the item where nothing came between.
+   */
+  const importLate = async (
+    server: CompletionEntry['server'],
+    resolve: () => Promise<unknown>,
+    from: number,
+    time: number,
+  ) => {
+    const since = { changes: ChangeSet.empty(view.state.doc.length) };
+    trackers.add(since);
+    const reply = await resolve().finally(() => trackers.delete(since));
+    if (disposed) return;
+    const without = (why: string) =>
+      host.notify(`Inserted ${server.text} without its import${why}`);
+    const edits = server.edits();
+    if (!edits) return without(': the edit it needs can’t be made.');
+    if (!reply) return without(': the language server didn’t answer.');
+    if (!edits.length) return;
+    const at = since.changes.mapPos(from, 1);
+    const stem = /^[^\s([{<"'`]*/.exec(server.text)![0];
+    const { state } = view;
+    if (
+      state.readOnly ||
+      state.sliceDoc(at, at + stem.length) !== stem ||
+      // Typing beside an insertion leaves it its place; a change to what it
+      // replaces, or around its place, doesn't.
+      edits.some(e =>
+        e.from === e.to
+          ? since.changes.mapPos(e.from, -1, MapMode.TrackDel) === null
+          : since.changes.touchesRange(e.from, e.to),
+      )
+    ) {
+      return without(': the file changed meanwhile.');
+    }
+    view.dispatch({
+      changes: changesFor(edits, since.changes),
+      ...(since.changes.empty
+        ? { annotations: [Transaction.time.of(time), joinUndo.of(true)] }
+        : { userEvent: 'input.complete' }),
+    });
+  };
+
+  const insert = (
     item: CompletionEntry,
     asked: { doc: Text; pos: number },
     resolve: (() => Promise<unknown>) | undefined,
     completion: Completion,
   ) => {
     const { server } = item;
-    const doc = view.state.doc;
+    const { state } = view;
+    const { doc } = state;
+    if (state.readOnly) {
+      host.notify('Nothing was inserted: the file is read-only now.');
+      return;
+    }
     // What was typed since it was asked, at the cursor.
     const typed = doc.length - asked.doc.length;
     const own =
@@ -232,59 +289,37 @@ export function attachFileServers(
       host.notify('Nothing was inserted: the file changed while the list was open.');
       return;
     }
-    let from = server.from;
-    let to = server.to + typed;
-    let edits = server.edits();
-    const since = { changes: ChangeSet.empty(doc.length) };
-    let waited = false;
-    // Its import may come only on resolve.
-    if (edits && !edits.length && resolve) {
-      waited = true;
-      trackers.add(since);
-      let wait: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([resolve(), new Promise(r => (wait = setTimeout(r, RESOLVE_WAIT_MS)))]);
-      clearTimeout(wait);
-      trackers.delete(since);
-      if (disposed) return;
-      edits = server.edits();
-    }
-    const moved = !since.changes.empty;
-    from = since.changes.mapPos(from, -1);
-    to = since.changes.mapPos(to, -1);
+    const { from } = server;
+    const to = server.to + typed;
+    const edits = server.edits();
     if (!edits) {
       host.notify(`Inserted ${server.text} without its import: the edit it needs can’t be made.`);
     }
     const others = (edits ?? []).map(e => {
       const shift = e.from >= server.to ? typed : 0;
-      // An insertion goes before what was typed at its place meanwhile.
-      const start = since.changes.mapPos(e.from + shift, e.from === e.to ? -1 : 1);
-      const end = since.changes.mapPos(e.to + shift, -1);
-      return { from: start, to: Math.max(start, end), insert: breaks(e.text) };
+      return { from: e.from + shift, to: e.to + shift, insert: e.text };
     });
-    const state = view.state;
-    // After the wait the cursor may be elsewhere: it is left where it is.
-    if (waited && moved) {
-      const text = breaks(server.text);
-      view.dispatch({
-        changes: [...others, { from, to, insert: text }],
-        userEvent: 'input.complete',
-      });
-      return;
-    }
-    let main: Transaction | ReturnType<typeof insertCompletionText>;
+    let main = undefined as TransactionSpec | undefined;
     if (server.snippet === undefined) {
-      main = insertCompletionText(state, breaks(server.text), from, to);
+      main = insertCompletionText(state, server.text, from, to);
     } else {
-      let made: Transaction | undefined;
-      snippet(codeMirrorSnippet(breaks(server.snippet)))(
-        { state, dispatch: tr => (made = tr) },
+      snippet(codeMirrorSnippet(server.snippet))(
+        { state, dispatch: tr => (main = tr) },
         completion,
         from,
         to,
       );
-      main = made!;
     }
-    view.dispatch(others.length ? state.update(main, { changes: others }) : main);
+    // The dispatch closes the list, so a second accept finds none.
+    const tr = others.length ? state.update(main!, { changes: others }) : state.update(main!);
+    view.dispatch(tr);
+    // Its import may come only on resolve: the name doesn't wait for it.
+    if (edits && !edits.length && resolve) {
+      const at = tr.changes.mapPos(from, -1);
+      importLate(server, resolve, at, tr.annotation(Transaction.time)!).catch((e: unknown) =>
+        console.warn(`Couldn’t insert the import of ${server.text}:`, e),
+      );
+    }
   };
 
   const source = async (context: CompletionContext): Promise<CompletionResult | null> => {
@@ -309,6 +344,9 @@ export function attachFileServers(
     if (!ranked.length) return null;
     ranked.sort((a, b) => a.score - b.score || a.index - b.index);
     const matched = new Map<Completion, number[]>();
+    const shared = new Set(
+      ranked.map(r => r.item.label).filter((l, i, all) => all.indexOf(l) !== i),
+    );
     const options = ranked.map(({ item, match }): Completion => {
       let resolving: Promise<{ documentation: string } | null> | undefined;
       const resolve = item.server.resolve
@@ -325,14 +363,14 @@ export function attachFileServers(
         label: item.label,
         ...(item.type ? { type: item.type } : {}),
         ...(item.deprecated ? { deprecated: true } : {}),
+        // Two of one name are told apart by where they come from.
+        ...(shared.has(item.label)
+          ? { detail: item.server.detail ?? item.server.edits()?.[0]?.text.trim() }
+          : {}),
         info: resolve
           ? async () => panel((await resolve())?.documentation || item.documentation)
           : () => panel(item.documentation),
-        apply: (_view, completion) => {
-          insert(item, { doc, pos }, resolve, completion).catch((e: unknown) =>
-            console.warn(`Couldn’t insert ${item.server.text}:`, e),
-          );
-        },
+        apply: (_view, completion) => insert(item, { doc, pos }, resolve, completion),
       };
       if (match && item.label.startsWith(item.server.filterText)) {
         matched.set(
@@ -423,7 +461,8 @@ export function attachFileServers(
       host.notify(`Defined in ${answer.outside}, outside the server’s folder.`, true);
       return false;
     }
-    if (to.startsWith('.virtual_documents/') || /\.ipynb$/i.test(to)) {
+    // The contents API serves nothing hidden (a `.venv`, the virtual documents).
+    if (to.split('/').some(part => part.startsWith('.')) || /\.ipynb$/i.test(to)) {
       host.notify(`Defined in ${to}, which isn’t opened from here.`, true);
       return false;
     }
@@ -474,12 +513,9 @@ export function attachFileServers(
       host.notify(unanswered);
       return false;
     }
-    if (!answer) {
-      host.notify('Rename isn’t available yet: the language service can’t tell.');
-      return false;
-    }
-    if (answer.kind === 'error') {
-      host.notify(`Can’t rename: ${answer.message}`);
+    // A language server's backend always says something.
+    if (answer?.kind !== 'edits') {
+      host.notify(`Can’t rename: ${answer?.message}`);
       return false;
     }
     if (view.state.doc !== doc) {
@@ -487,8 +523,12 @@ export function attachFileServers(
       return false;
     }
     if (!answer.edits.length) return false;
+    if (view.state.readOnly) {
+      host.notify('Nothing was renamed: the file is read-only now.');
+      return false;
+    }
     view.dispatch({
-      changes: answer.edits.map(e => ({ from: e.from, to: e.to, insert: breaks(e.text) })),
+      changes: answer.edits.map(e => ({ from: e.from, to: e.to, insert: e.text })),
       annotations: isolateHistory.of('full'),
       userEvent: 'input.rename',
     });
@@ -498,6 +538,37 @@ export function attachFileServers(
   /** The ready servers that may offer `provider`, in name order. */
   const offering = (provider: string) =>
     [...connections.values()].filter(c => c.ready && c.provides(provider) !== false);
+
+  /**
+   * A server's text with the line breaks the editor makes of it (it keeps a
+   * mixed file's `\r`s), to compare with the editor's. Text that is only
+   * inserted needs none of this: CodeMirror splits it the same way.
+   */
+  const breaks = (text: string) =>
+    view.state.facet(EditorState.lineSeparator) ? text : text.replace(/\r\n?/g, '\n');
+
+  /** A formatter's text in place of `before`, the cursor with its text. */
+  const apply = (before: string, after: string) => {
+    const changes: ChangeSpec[] | null = minimalChanges(before, after);
+    if (changes && !changes.length) return;
+    const meta = { annotations: isolateHistory.of('full'), userEvent: 'format' };
+    if (changes) {
+      const set = view.state.changes(changes);
+      // The line at the top stays at the top.
+      view.dispatch({ changes: set, effects: view.scrollSnapshot().map(set), ...meta });
+      return;
+    }
+    // Too different to follow: the cursor keeps its line and column.
+    const next = keepReturns(before, after);
+    const { anchor, head } = view.state.selection.main;
+    const at = sameLineAndColumn(before, next, head);
+    view.dispatch({
+      changes: { from: 0, to: before.length, insert: next },
+      selection: { anchor: sameLineAndColumn(before, next, anchor), head: at },
+      effects: EditorView.scrollIntoView(at, { y: 'center' }),
+      ...meta,
+    });
+  };
 
   const format = async () => {
     if (view.state.readOnly) return false;
@@ -524,7 +595,10 @@ export function attachFileServers(
           }),
     };
     const method = empty ? 'textDocument/formatting' : 'textDocument/rangeFormatting';
-    let error = 'the language server didn’t answer.';
+    /** The first error by server name. */
+    let error: string | undefined;
+    /** A server said it has nothing to change. */
+    let nothing = false;
     for (const connection of asked) {
       const reply = await connection.request(method, { ...params }, LANGUAGE_TIMEOUT_MS);
       if (disposed) return false;
@@ -534,13 +608,17 @@ export function attachFileServers(
       }
       if (!reply) continue;
       if (reply.kind === 'error') {
-        error = reply.message;
+        error ??= reply.message;
         continue;
       }
       // Nothing to say: the next server may.
       if (reply.result === null) {
-        error = '';
+        nothing = true;
         continue;
+      }
+      if (view.state.readOnly) {
+        host.notify('Nothing was formatted: the file is read-only now.');
+        return false;
       }
       const before = doc.toString();
       const after = formatted(now.document, before, reply.result);
@@ -548,19 +626,10 @@ export function attachFileServers(
         host.notify('Couldn’t format: the language server’s edits don’t fit the file.');
         return false;
       }
-      const changes: ChangeSpec[] = minimalChanges(before, breaks(after));
-      if (changes.length) {
-        const set = view.state.changes(changes);
-        view.dispatch({
-          changes: set,
-          // The line at the top stays at the top.
-          effects: view.scrollSnapshot().map(set),
-          annotations: isolateHistory.of('full'),
-          userEvent: 'format',
-        });
-      }
+      apply(before, breaks(after));
       return true;
     }
+    error ??= nothing ? undefined : 'the language server didn’t answer.';
     if (error) host.notify(`Couldn’t format: ${error}`);
     return false;
   };
@@ -575,18 +644,10 @@ export function attachFileServers(
     completion,
     editorLanguageExtension(
       {
-        async signature(cursor) {
-          const { doc, readOnly } = view.state;
-          if (readOnly) return null;
-          const answer = await backend.signature(queryAt(cursor));
-          return view.state.doc === doc ? answer : null;
-        },
-        async hover(cursor) {
-          const { doc } = view.state;
-          const answer = await backend.hover!(queryAt(cursor));
-          return !disposed && view.state.doc === doc ? answer : null;
-        },
-        can: feature => backend.offers!(feature) && !(feature === 'rename' && view.state.readOnly),
+        signature: async cursor =>
+          view.state.readOnly ? null : backend.signature(queryAt(cursor)),
+        hover: cursor => backend.hover!(queryAt(cursor)),
+        can: feature => backend.offers!(feature),
         goToDefinition,
         rename: () => rename(),
         get isDisposed() {
@@ -599,9 +660,7 @@ export function attachFileServers(
     Prec.highest(
       EditorView.domEventHandlers({
         keydown: event => {
-          if (!connections.size || !matches(event, 'format-file') || view.state.readOnly) {
-            return false;
-          }
+          if (!connections.size || !matches(event, 'format-file')) return false;
           event.preventDefault();
           format().catch((e: unknown) => console.warn(`Couldn’t format:`, e));
           return true;

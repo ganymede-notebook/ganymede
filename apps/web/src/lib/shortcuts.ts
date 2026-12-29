@@ -419,10 +419,12 @@ export function keysFor(id: string): Keys {
   const keys = lookup(id)?.keys ?? [];
   if (!keys.length) return keys;
   // A default key that came after the person's own bindings (#1170): a
-  // palette command's, and the notebook's `?`. One they gave another command
+  // palette command's, Format File's, and the notebook's `?`. One they gave another command
   // keeps it, and this one goes without.
   const late = (k: Keys[number]) =>
-    id.startsWith('palette:') || (id === 'show-shortcuts' && sameKeys([k], [['Shift /']]));
+    id.startsWith('palette:') ||
+    id === 'format-file' ||
+    (id === 'show-shortcuts' && sameKeys([k], [['Shift /']]));
   if (!keys.some(late)) return keys;
   const taken = Object.entries(overrides).flatMap(([other, ks]) => (other === id ? [] : ks));
   return keys.filter(k => !late(k) || !taken.some(t => sameKeys([t], [k])));

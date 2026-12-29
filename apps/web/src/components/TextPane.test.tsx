@@ -227,7 +227,10 @@ describe('TextPane', () => {
 });
 
 /** A pane on a server with a language server for TypeScript. */
-async function withServer(kind: 'ganymede' | 'browser' = 'ganymede') {
+async function withServer(
+  kind: 'ganymede' | 'browser' = 'ganymede',
+  { position = { line: 0, character: 4 }, inPageKernels = false } = {},
+) {
   FakeSocket.all = [];
   const disk = textFiles();
   disk.write('a.ts', 'let a\n', true);
@@ -235,10 +238,13 @@ async function withServer(kind: 'ganymede' | 'browser' = 'ganymede') {
   const fetched = vi.spyOn(serverSettings, 'fetch');
   const contents = Object.assign(disk.contents, { serverSettings });
   const backend = fakeBackend(
-    { contents, serverSettings } as unknown as ServiceManager.IManager,
+    {
+      contents,
+      // With kernels in the page, the services' own server is the page's.
+      serverSettings: inPageKernels ? statusSettings([]) : serverSettings,
+    } as unknown as ServiceManager.IManager,
     kind === 'browser' ? { kind } : undefined,
   );
-  const position = { line: 0, character: 4 };
   let taken = false;
   const takePosition = () => (taken ? undefined : ((taken = true), position));
   const pane = (path: string) => (
@@ -298,5 +304,46 @@ describe('TextPane and language servers (#1513)', () => {
     await new Promise(r => setTimeout(r, 30));
     expect(fetched).not.toHaveBeenCalled();
     expect(FakeSocket.all).toEqual([]);
+  });
+
+  it('asks the server the files are on, with kernels in the page', async () => {
+    await withServer('ganymede', { inPageKernels: true });
+    await started();
+  });
+
+  it.each([
+    [{ line: 9, character: 0 }, 6],
+    [{ line: 0, character: 99 }, 5],
+  ])('opens at the nearest place to %j', async (position, head) => {
+    const { editor } = await withServer('ganymede', { position });
+    expect(editor().state.selection.main.head).toBe(head);
+  });
+
+  it('takes the focus for a definition’s place on a touch screen', async () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as MediaQueryList);
+    await withServer();
+    expect(screen.getByRole('textbox', { name: 'a.ts' })).toHaveFocus();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['never starts', false],
+    ['never answers', true],
+  ])('lets a file be typed in and saved while its server %s', async (_, starts) => {
+    const { disk, editor } = await withServer();
+    await waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    if (starts) await started();
+    const type = (insert: string) =>
+      act(() => editor().dispatch({ changes: { from: 0, insert }, userEvent: 'input.type' }));
+    type('x.');
+    type('(');
+    await userEvent.click(save());
+    await waitFor(() => expect(disk.read('a.ts')).toBe('(x.let a\n'));
+    type('y');
+    expect(editor().state.doc.toString()).toBe('y(x.let a\n');
   });
 });

@@ -164,15 +164,20 @@ describe('toCompletions', () => {
     expect(one({ label: 'a=', filterText: 'a', documentation: 'd' })!.server.filterText).toBe('a');
   });
 
-  it('takes a snippet as its plain text, whether the item or the list says it is one', () => {
+  it('cuts a snippet for a cell, whether the item or the list says it is one', () => {
     const text = 'sqrt(${1:x})$0';
     for (const found of [
       one({ label: 'sqrt', insertText: text, insertTextFormat: 2 }),
       one({ label: 'sqrt', insertText: text }, about(), { insertTextFormat: 2 }),
     ]) {
-      expect(found!.insertText).toBe('sqrt(x)');
-      expect(found!.server).toMatchObject({ text: 'sqrt(x)', snippet: text });
+      expect(found!.insertText).toBe('sqrt()');
+      expect(found!.server).toMatchObject({ text: 'sqrt()', caret: 5 });
+      expect(found!.server.snippet).toBeUndefined();
     }
+    const item = { label: 'sqrt', insertText: text, insertTextFormat: 2 };
+    const filled = toCompletions(about(), [item], undefined, true)![0]!;
+    expect(filled.server).toMatchObject({ text: 'sqrt(x)', snippet: text });
+    expect(filled.server.caret).toBeUndefined();
     const plain = one({ label: 'a', insertText: 'a$1', insertTextFormat: 1 }, about(), {
       insertTextFormat: 2,
     });
@@ -765,6 +770,60 @@ describe('choosing a server’s item', () => {
     await choose('key"]');
     expect(text()).toBe('d["key"]');
     expect(view().state.selection.main.head).toBe(8);
+  });
+
+  const PUSH = { label: 'push', insertText: 'push(${1:value})$0', insertTextFormat: 2 };
+
+  it('cuts a snippet at its first stop, the cursor there, as one that opens a call', async () => {
+    const { tab, pyright, text, view } = await setup({ cells: ['xs.pu'] });
+    await tab();
+    pyright.answer(METHOD, [PUSH]);
+    await flush();
+    const dispatched = vi.spyOn(view(), 'dispatch');
+    await choose('push()');
+    expect(text()).toBe('xs.push()');
+    expect(view().state.selection.main.head).toBe(8);
+    expect(dispatched).toHaveBeenCalledWith(
+      expect.objectContaining({ userEvent: 'input.complete.call' }),
+    );
+  });
+
+  it('cuts one the same where its server resolves nothing', async () => {
+    const pyright = { textDocumentSync: 1, completionProvider: {} };
+    const made = await setup({ cells: ['xs.pu'], pyright });
+    await made.tab();
+    made.pyright.answer(METHOD, [PUSH]);
+    await flush();
+    pick('push()');
+    await flush();
+    expect(made.text()).toBe('xs.push()');
+    expect(made.view().state.selection.main.head).toBe(8);
+  });
+
+  it('keeps the cursor in the call where an import goes with it', async () => {
+    const { tab, pyright, text, view } = await setup({ cells: ['import os', 'pu'] });
+    await tab();
+    pyright.answer(METHOD, [
+      { ...PUSH, additionalTextEdits: [{ range: range(0, 9), newText: '\nimport heapq' }] },
+    ]);
+    await flush();
+    await choose('push()');
+    expect([text(0), text(1)]).toEqual(['import os\nimport heapq', 'push()']);
+    expect(view().state.selection.main.head).toBe(5);
+  });
+
+  it('keeps the cursor in the call where the import can’t be made', async () => {
+    const { tab, pyright, text, view, notify } = await setup({ cells: ['import os', 'pu'] });
+    await tab();
+    pyright.answer(METHOD, [
+      { ...PUSH, additionalTextEdits: [{ range: range(0, 9), newText: '\nimport heapq' }] },
+    ]);
+    await flush();
+    notebook.widgets[0]!.model.sharedModel.setSource('import io');
+    await choose('push()');
+    expect(text(1)).toBe('push()');
+    expect(view().state.selection.main.head).toBe(5);
+    expect(notify).toHaveBeenCalled();
   });
 
   /** `deque` with an import for the first cell, after `import os`. */

@@ -7,10 +7,10 @@ import {
   currentCompletions,
   startCompletion,
 } from '@codemirror/autocomplete';
-import { undo } from '@codemirror/commands';
+import { redo, undo } from '@codemirror/commands';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { EditorSelection } from '@codemirror/state';
-import { runScopeHandlers, type EditorView } from '@codemirror/view';
+import { activateHover, runScopeHandlers, type EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSocket, diagnostic, fakeSettings } from '../../test/fake-language-server';
 import { createFileEditor, type FileEditor } from '../file-editor';
@@ -54,7 +54,7 @@ function start(
   const parent = document.createElement('div');
   document.body.append(parent);
   const file = createFileEditor(parent, { text, name: path.split('/').pop()!, readOnly });
-  const host = { notify: vi.fn(), open: vi.fn() };
+  const host = { notify: vi.fn(), open: vi.fn(), rendermime: {} as never };
   const language = attachFileLanguage(
     file.view,
     path,
@@ -351,11 +351,15 @@ describe('completion', () => {
     await asked(alpha, 'completionItem/resolve');
     acceptCompletion(view);
     type(view, ';');
+    expect(view.state.doc.toString()).toBe('\nsqrt;');
     alpha.answer('completionItem/resolve', {
       label: 'sqrt',
       additionalTextEdits: top('import sqrt;\n'),
     });
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe('import sqrt;\n\nsqrt;'));
+    // Typed between the two: the import undoes on its own.
+    undo(view);
+    expect(view.state.doc.toString()).toBe('\nsqrt;');
   });
 
   it('fills in a snippet, and Tab goes to its next field', async () => {
@@ -744,4 +748,517 @@ describe('text selections', () => {
     expect(view.state.doc.toString()).not.toBe('ab\ncd');
     expect(alpha!.asked('textDocument/completion')).toEqual([]);
   });
+});
+
+/** Accept an item whose import is asked with its resolve, not yet answered. */
+async function accepted(text = '\nsq') {
+  const made = await complete(text, [{ label: 'sqrt' }]);
+  await asked(made.alpha, 'completionItem/resolve');
+  acceptCompletion(made.view);
+  const answer = (edits: object[] = top('import sqrt;\n')) =>
+    made.alpha.answer('completionItem/resolve', { label: 'sqrt', additionalTextEdits: edits });
+  return { ...made, answer };
+}
+
+const later = (ms = 30) => new Promise(r => setTimeout(r, ms));
+
+describe('an import that comes with the resolve', () => {
+  it('is made when it comes, however late, in one step of undo with the name', async () => {
+    const { view, answer } = await accepted();
+    expect(view.state.doc.toString()).toBe('\nsqrt');
+    await later(700);
+    answer();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe('import sqrt;\n\nsqrt'));
+    undo(view);
+    expect(view.state.doc.toString()).toBe('\nsq');
+    redo(view);
+    expect(view.state.doc.toString()).toBe('import sqrt;\n\nsqrt');
+  });
+
+  it('is made once though the item is accepted twice', async () => {
+    const { view, alpha, answer } = await accepted();
+    expect(acceptCompletion(view)).toBe(false);
+    expect(alpha.asked('completionItem/resolve')).toHaveLength(1);
+    answer();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe('import sqrt;\n\nsqrt'));
+    await later();
+    expect(view.state.doc.toString()).toBe('import sqrt;\n\nsqrt');
+  });
+
+  it('is missed out loud when it can’t be made', async () => {
+    const { view, answer, host } = await accepted();
+    answer([{ range: range(9, 0, 9, 0), newText: 'import sqrt;\n' }]);
+    await vi.waitFor(() =>
+      expect(host.notify).toHaveBeenCalledWith(
+        'Inserted sqrt without its import: the edit it needs can’t be made.',
+      ),
+    );
+    expect(view.state.doc.toString()).toBe('\nsqrt');
+  });
+
+  it('is missed out loud when the server doesn’t answer', async () => {
+    const { view, alpha, host } = await accepted();
+    alpha.answer('completionItem/resolve', null);
+    await vi.waitFor(() =>
+      expect(host.notify).toHaveBeenCalledWith(
+        'Inserted sqrt without its import: the language server didn’t answer.',
+      ),
+    );
+    expect(view.state.doc.toString()).toBe('\nsqrt');
+  });
+
+  it.each([
+    ['the completion was undone', (view: EditorView) => void undo(view)],
+    [
+      'the text around its place was replaced',
+      (view: EditorView) => view.dispatch({ changes: { from: 0, to: 3, insert: 'x\nz' } }),
+    ],
+    ['the file turned read-only', undefined],
+  ])('is not made when %s', async (_, change) => {
+    const { file, view, answer, host } = await accepted('a\n\nsq');
+    if (change) change(view);
+    else file.setReadOnly(true);
+    const before = view.state.doc.toString();
+    answer([{ range: range(1, 0, 1, 0), newText: 'import sqrt;\n' }]);
+    await vi.waitFor(() =>
+      expect(host.notify).toHaveBeenCalledWith(
+        'Inserted sqrt without its import: the file changed meanwhile.',
+      ),
+    );
+    expect(view.state.doc.toString()).toBe(before);
+  });
+
+  it('is not made over text it would replace that has changed', async () => {
+    const { view, answer, host } = await accepted('from m\nsq');
+    view.dispatch({ changes: { from: 5, insert: 'y' } });
+    answer([{ range: range(0, 0, 0, 6), newText: 'from m, sqrt' }]);
+    await vi.waitFor(() => expect(host.notify).toHaveBeenCalled());
+    expect(view.state.doc.toString()).toBe('from ym\nsqrt');
+  });
+});
+
+describe('what a server’s completion shows', () => {
+  it('keeps the server’s order among equal matches, marks the match and badges the type', async () => {
+    await complete('co', [
+      { label: 'xco', sortText: '0' },
+      { label: 'const', sortText: '2', kind: 14 },
+      { label: 'concat', sortText: '1', kind: 3, deprecated: true },
+    ]);
+    const rows = () => [...document.querySelectorAll('.cm-tooltip-autocomplete li')];
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    expect(rows().map(r => r.querySelector('.cm-completionLabel')!.textContent)).toEqual([
+      'concat',
+      'const',
+      'xco',
+    ]);
+    const matched = rows()[0]!.querySelectorAll('.cm-completionMatchedText');
+    expect([...matched].map(m => m.textContent).join('')).toBe('co');
+    const badge = rows()[0]!.querySelector<HTMLElement>('.cm-completion-type')!;
+    expect([badge.textContent, badge.title, badge.dataset.colorIndex]).toEqual([
+      'F',
+      'function',
+      '1',
+    ]);
+    expect(rows()[0]!.classList).toContain('cm-completion-deprecated');
+    expect(rows()[1]!.classList).not.toContain('cm-completion-deprecated');
+  });
+
+  it('offers each of two imports of one name, told apart', async () => {
+    const path = (from: string) => ({
+      label: 'Path',
+      detail: from,
+      additionalTextEdits: top(`from ${from} import Path\n`),
+    });
+    const { view } = await complete('Pa', [path('fastapi'), path('pathlib'), path('pathlib')]);
+    expect(currentCompletions(view.state).map(c => c.detail)).toEqual(['fastapi', 'pathlib']);
+  });
+
+  it('waits past a cell’s limit for a slow server', async () => {
+    const { view } = start('co');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 2);
+    startCompletion(view);
+    await asked(alpha!, 'textDocument/completion');
+    await asked(beta!, 'textDocument/completion');
+    beta!.answer('textDocument/completion', []);
+    await later(1200);
+    alpha!.answer('textDocument/completion', [{ label: 'const' }]);
+    await vi.waitFor(() => expect(currentCompletions(view.state)).toHaveLength(1));
+  });
+
+  it('puts the cursor after a snippet with no field', async () => {
+    const { view } = await complete('a: tr', [
+      { label: 'true', insertText: 'true', insertTextFormat: 2 },
+    ]);
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('a: true');
+    expect(view.state.selection.main.head).toBe(7);
+  });
+
+  it('counts a server’s line breaks as the editor’s own', async () => {
+    const { view } = await complete('\nab', [
+      { label: 'ab', insertText: 'ab\r\ncd', additionalTextEdits: top('x\r\ny\r\n') },
+    ]);
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('x\ny\n\nab\ncd');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+  });
+
+  it('breaks a snippet’s lines the same way', async () => {
+    const { view } = await complete('if', [
+      { label: 'if', insertText: 'if {\r\n\t$0\r\n}', insertTextFormat: 2 },
+    ]);
+    acceptCompletion(view);
+    expect(view.state.doc.toString()).toBe('if {\n  \n}');
+  });
+
+  it('takes in what was typed since the list was asked', async () => {
+    const { view } = start('co\nend');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 2);
+    startCompletion(view);
+    await asked(alpha!, 'textDocument/completion');
+    await asked(beta!, 'textDocument/completion');
+    alpha!.answer('textDocument/completion', [
+      { label: 'const', additionalTextEdits: [{ range: range(1, 3, 1, 3), newText: ';' }] },
+    ]);
+    beta!.answer('textDocument/completion', []);
+    await vi.waitFor(() => expect(completionStatus(view.state)).toBe('active'));
+    const [option] = currentCompletions(view.state);
+    type(view, 'n');
+    (option!.apply as (v: EditorView, c: unknown, from: number, to: number) => void)(
+      view,
+      option,
+      0,
+      3,
+    );
+    expect(view.state.doc.toString()).toBe('const\nend;');
+  });
+
+  it('inserts nothing into a file that turned read-only', async () => {
+    const { file, view, host } = await complete('co', [{ label: 'const' }]);
+    file.setReadOnly(true);
+    const [option] = currentCompletions(view.state);
+    (option!.apply as (v: EditorView, c: unknown, from: number, to: number) => void)(
+      view,
+      option!,
+      0,
+      2,
+    );
+    expect(view.state.doc.toString()).toBe('co');
+    expect(host.notify).toHaveBeenCalledWith('Nothing was inserted: the file is read-only now.');
+  });
+});
+
+it('asks a server to format when it starts it', async () => {
+  start('a');
+  const [alpha] = await ready(['alpha', 'beta']);
+  expect(alpha!.of('initialize')[0].initializationOptions).toEqual({ provideFormatter: true });
+});
+
+describe('answers about older text', () => {
+  it('shows no signature help from one', async () => {
+    const { view } = start('f');
+    const [alpha] = await ready(['alpha', 'beta']);
+    cursor(view, 1);
+    type(view, '(');
+    await asked(alpha!, 'textDocument/signatureHelp');
+    const first = alpha!.asked('textDocument/signatureHelp')[0]!;
+    type(view, 'a');
+    await asked(alpha!, 'textDocument/signatureHelp', 2);
+    alpha!.receive({ id: first.id, result: { signatures: [{ label: 'old' }] } });
+    await later();
+    expect(document.querySelector('.cm-signature-help')).toBeNull();
+  });
+
+  it('shows no hover from one', async () => {
+    const { view } = start('abc');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    activateHover(view, 1, 1);
+    await asked(alpha!, 'textDocument/hover');
+    const first = alpha!.asked('textDocument/hover')[0]!;
+    view.dispatch({ changes: { from: 0, insert: 'x' } });
+    beta!.answer('textDocument/hover', null);
+    alpha!.receive({ id: first.id, result: { contents: 'old' } });
+    await later();
+    expect(document.querySelector('.cm-hover-help')).toBeNull();
+  });
+});
+
+/** Ask to rename the `a` of `let a = 1;`, on servers that are asked to prepare. */
+async function preparing(newName?: string) {
+  const made = start('let a = 1;');
+  const [alpha, beta] = await ready(['alpha', 'beta'], {
+    ...CAPABILITIES,
+    renameProvider: { prepareProvider: true },
+  });
+  cursor(made.view, 4);
+  const done = made.language.rename(newName);
+  await asked(alpha!, 'textDocument/prepareRename');
+  await asked(beta!, 'textDocument/prepareRename');
+  const prepare = (result: unknown) => {
+    alpha!.answer('textDocument/prepareRename', result);
+    beta!.answer('textDocument/prepareRename', null);
+  };
+  return { ...made, alpha: alpha!, beta: beta!, done, prepare };
+}
+
+const CHANGED = 'The file changed while renaming, so nothing was renamed.';
+const UNANSWERED = 'Nothing was renamed: the language service didn’t answer.';
+const prompted = () => document.querySelector<HTMLInputElement>('.rename-prompt input');
+
+describe('a rename that isn’t made', () => {
+  it('says so when preparing isn’t answered', async () => {
+    const { alpha, beta, done, host } = await preparing('b');
+    alpha.close();
+    beta.close();
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(UNANSWERED);
+  });
+
+  it('passes on why the server can’t', async () => {
+    const { alpha, beta, done, host } = await preparing('b');
+    alpha.fail('textDocument/prepareRename', 'a keyword');
+    beta.answer('textDocument/prepareRename', null);
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith('Can’t rename: a keyword');
+  });
+
+  it('notices a change made while preparing, and asks no name', async () => {
+    const { view, done, prepare, host } = await preparing();
+    view.dispatch({ changes: { from: 0, insert: ' ' } });
+    prepare({ range: range(0, 4, 0, 5), placeholder: 'a' });
+    expect(await done).toBe(false);
+    expect(prompted()).toBeNull();
+    expect(host.notify).toHaveBeenCalledWith(CHANGED);
+  });
+
+  it('asks with the server’s name, and notices a change made while asking', async () => {
+    const { view, alpha, done, prepare, host } = await preparing();
+    prepare({ range: range(0, 4, 0, 5), placeholder: 'r#a' });
+    await vi.waitFor(() => expect(prompted()?.value).toBe('r#a'));
+    view.dispatch({ changes: { from: 0, insert: ' ' } });
+    prompted()!.value = 'b';
+    prompted()!.form!.requestSubmit();
+    expect(await done).toBe(false);
+    expect(alpha.asked('textDocument/rename')).toEqual([]);
+    expect(host.notify).toHaveBeenCalledWith(CHANGED);
+  });
+
+  it.each([
+    ['isn’t answered', (a: FakeSocket, b: FakeSocket) => (a.close(), b.close()), UNANSWERED],
+    [
+      'is refused',
+      (a: FakeSocket, b: FakeSocket) => {
+        a.fail('textDocument/rename', 'taken');
+        b.answer('textDocument/rename', null);
+      },
+      'Can’t rename: taken',
+    ],
+  ])('says so when the rename %s', async (_, answer, message) => {
+    const { alpha, beta, done, prepare, host } = await preparing('b');
+    prepare({ range: range(0, 4, 0, 5) });
+    await asked(alpha, 'textDocument/rename');
+    await asked(beta, 'textDocument/rename');
+    answer(alpha, beta);
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(message);
+  });
+
+  it('leaves a file that turned read-only', async () => {
+    const { file, view, language, host } = start('let a = a;');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 4);
+    const done = language.rename('bee');
+    await asked(alpha!, 'textDocument/rename');
+    file.setReadOnly(true);
+    alpha!.answer('textDocument/rename', { changes: { 'file:///root/src/a.ts': uses } });
+    beta!.answer('textDocument/rename', null);
+    expect(await done).toBe(false);
+    expect(view.state.doc.toString()).toBe('let a = a;');
+    expect(host.notify).toHaveBeenCalledWith('Nothing was renamed: the file is read-only now.');
+  });
+
+  it('puts a server’s line breaks in as the editor’s', async () => {
+    const { view, did } = await renamed({
+      changes: {
+        'file:///root/src/a.ts': [{ range: range(0, 4, 0, 5), newText: 'b\r\nc' }],
+      },
+    });
+    expect(did).toBe(true);
+    expect(view.state.doc.toString()).toBe('let b\nc = a;');
+  });
+});
+
+/** Format `a `, both servers able, and hand over how alpha ends. */
+async function formatting() {
+  const made = start('a ');
+  const [alpha, beta] = await ready(['alpha', 'beta']);
+  const done = made.language.format();
+  await asked(alpha!, 'textDocument/formatting');
+  const next = async (result: unknown) => {
+    await asked(beta!, 'textDocument/formatting');
+    beta!.answer('textDocument/formatting', result);
+  };
+  return { ...made, alpha: alpha!, done, next };
+}
+
+const TRIM = [{ range: range(0, 1, 0, 2), newText: '' }];
+
+describe('a format the first server can’t do', () => {
+  it.each([
+    ['fails', (a: FakeSocket) => a.fail('textDocument/formatting', 'broke')],
+    ['goes unanswered', (a: FakeSocket) => a.close()],
+  ])('goes to the next when it %s', async (_, end) => {
+    const { alpha, done, next, view, host } = await formatting();
+    end(alpha);
+    await next(TRIM);
+    expect(await done).toBe(true);
+    expect(view.state.doc.toString()).toBe('a');
+    expect(host.notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the first error of two',
+      (a: FakeSocket) => a.fail('textDocument/formatting', 'broke'),
+      'Couldn’t format: broke',
+      'fail',
+    ],
+    [
+      'the first error, the next having nothing',
+      (a: FakeSocket) => a.fail('textDocument/formatting', 'broke'),
+      'Couldn’t format: broke',
+    ],
+    [
+      'nothing, neither having anything to change',
+      (a: FakeSocket) => a.answer('textDocument/formatting', null),
+      null,
+    ],
+  ])('says %s', async (_, end, message, second?: string) => {
+    const { alpha, done, next, host } = await formatting();
+    end(alpha);
+    if (second) {
+      const beta = FakeSocket.of('beta');
+      await asked(beta, 'textDocument/formatting');
+      beta.fail('textDocument/formatting', 'other');
+    } else await next(null);
+    expect(await done).toBe(false);
+    if (message) expect(host.notify).toHaveBeenCalledWith(message);
+    else expect(host.notify).not.toHaveBeenCalled();
+  });
+
+  it('leaves a file that turned read-only while it waited', async () => {
+    const { file, alpha, done, view, host } = await formatting();
+    file.setReadOnly(true);
+    alpha.answer('textDocument/formatting', TRIM);
+    expect(await done).toBe(false);
+    expect(view.state.doc.toString()).toBe('a ');
+    expect(host.notify).toHaveBeenCalledWith('Nothing was formatted: the file is read-only now.');
+  });
+});
+
+describe('what formatting keeps', () => {
+  const lines = (count: number, line: (i: number) => string) =>
+    Array.from({ length: count }, (_, i) => line(i)).join('');
+  const all = (newText: string) => [{ range: range(0, 0, 9999, 0), newText }];
+
+  it('the cursor with its text in 1200 lines indented anew', async () => {
+    const before = lines(1200, i => `  a${i};\n`);
+    const after = lines(1200, i => `    a${i};\n`);
+    const { view, did } = await format(before, all(after), before.indexOf('a1100'));
+    expect(did).toBe(true);
+    expect(view.state.doc.toString()).toBe(after);
+    expect(view.state.selection.main.head).toBe(after.indexOf('a1100'));
+  });
+
+  it('the cursor’s line and column in 3000 lines all rewritten', async () => {
+    const before = lines(3000, i => `a${i};\n`);
+    const after = lines(3000, i => `b${i};\n`);
+    const { view, did } = await format(before, all(after), before.indexOf('a2100') + 2);
+    expect(did).toBe(true);
+    expect(view.state.doc.toString()).toBe(after);
+    expect(view.state.selection.main.head).toBe(after.indexOf('b2100') + 2);
+  });
+
+  it('a lone \\r where the file is replaced whole', async () => {
+    const before = `x\r\ny\rz\n${lines(3000, i => `a${i};\n`)}`;
+    const after = `x\r\ny z\n${lines(3000, i => `b${i};\n`)}`;
+    const { file, did } = await format(before, all(after));
+    expect(did).toBe(true);
+    expect(file.text()).toBe(after.replace('y z', 'y\rz'));
+  });
+
+  it('a lone \\r, sent to the server as a space', async () => {
+    const before = 'a =1\r\nb\rc\nd';
+    const { file, did } = await format(before, all('a = 1\r\nb c\nd'));
+    expect(did).toBe(true);
+    expect(file.text()).toBe('a = 1\r\nb\rc\nd');
+  });
+
+  it('the line at the top, at the top', async () => {
+    const { view, language } = start('a  b');
+    const [alpha] = await ready(['alpha', 'beta']);
+    const dispatched = vi.spyOn(view, 'dispatch');
+    const done = language.format();
+    await asked(alpha!, 'textDocument/formatting');
+    alpha!.answer('textDocument/formatting', [{ range: range(0, 1, 0, 3), newText: ' ' }]);
+    expect(await done).toBe(true);
+    const effects = dispatched.mock.calls.flatMap(([spec]) =>
+      [(spec as { effects?: unknown }).effects ?? []].flat(),
+    );
+    expect(effects.some(e => (e as { value?: { isSnapshot?: boolean } }).value?.isSnapshot)).toBe(
+      true,
+    );
+  });
+});
+
+describe('a definition the contents API won’t serve', () => {
+  it.each(['.venv/lib/api.py', 'src/.hidden/a.ts', '.eslintrc.js'])('names %s', async path => {
+    const { host, went } = await define('x', {
+      uri: `file:///root/${path}`,
+      range: range(0, 0, 0, 1),
+    });
+    expect(went).toBe(false);
+    expect(host.open).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(
+      `Defined in ${path}, which isn’t opened from here.`,
+      true,
+    );
+  });
+});
+
+describe('servers for a file', () => {
+  const by = (name: string, more: Partial<LanguageServerStatus['servers'][number]>) => ({
+    ...STATUS,
+    servers: [{ name, languages: [], mimeTypes: [], ...more }],
+  });
+
+  it.each([
+    ['a.js', 'text/javascript'],
+    ['a.js', 'application/javascript'],
+    ['a.json', 'application/json'],
+    ['a.sql', 'application/sql'],
+  ])('matches %s by %s, one of its MIME types', (path, mime) => {
+    expect(fileServers(by('s', { mimeTypes: [mime] }), path)).toEqual(['s']);
+  });
+
+  it.each([
+    ['a.cpp', 'cpp'],
+    ['a.cc', 'cpp'],
+    ['a.hpp', 'cpp'],
+    ['a.c', 'c'],
+    ['a.cs', 'csharp'],
+    ['a.fs', 'fsharp'],
+    ['a.mm', 'objective-cpp'],
+  ])('%s is %s to the protocol', (path, id) => {
+    expect(fileServers(by('s', { languages: [id] }), path)).toEqual(['s']);
+  });
+});
+
+it('takes a formatter’s edits in any order', async () => {
+  const at = (from: number, newText: string) => ({ range: range(0, from, 0, from), newText });
+  const { view, did } = await format('ab', [at(2, '2'), at(0, '0'), at(1, '1')]);
+  expect(did).toBe(true);
+  expect(view.state.doc.toString()).toBe('0a1b2');
 });

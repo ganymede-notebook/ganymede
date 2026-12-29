@@ -49,7 +49,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const FILES = { 'main.ts': 'use(area)\n', 'lib.ts': 'const x = 1\nconst area = 2\n' };
+const FILES = {
+  'main.ts': 'use(area)\n',
+  'lib.ts': 'const x = 1\nconst area = 2\n',
+  'data.csv': 'a,b\nc,area\n',
+};
 
 async function open() {
   const disk = textFiles(FILES);
@@ -124,6 +128,18 @@ describe('a definition in another file', () => {
     await shows(FILES['lib.ts']);
     expect(cursorAt()).toBe(AT);
     expect(document.title).toBe('lib.ts');
+  });
+
+  it('opens a data file as text, where the place is', async () => {
+    await open();
+    const socket = await server();
+    f12();
+    await waitFor(() => expect(socket.asked('textDocument/definition')).toHaveLength(1));
+    const uri = 'file:///root/data.csv';
+    const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 6 } };
+    await act(async () => socket.answer('textDocument/definition', { uri, range }));
+    await shows(FILES['data.csv']);
+    expect(cursorAt()).toBe(FILES['data.csv'].indexOf('area'));
   });
 
   it('asks about unsaved edits first, and goes after Save', async () => {

@@ -26,7 +26,7 @@ import type {
 import { LANGUAGE_TIMEOUT_MS, wordAt } from '../language-service';
 import type { LanguageServerConnection, Reply } from './connection';
 import type { DocumentCell, NotebookDocument, Position } from './notebook-document';
-import { plainSnippet } from './snippet';
+import { cutSnippet, plainSnippet } from './snippet';
 import { sameUri } from './workspace';
 
 /**
@@ -438,13 +438,15 @@ function additional(
  * `CompletionItem[]`), in its `sortText` order. An item is left out when it
  * can't be used as it says: a range that isn't around the cursor on its own
  * line or that touches IPython syntax, or edits elsewhere that can't all be
- * made. A snippet goes in as its plain text, and keeps its source for an
- * editor that fills it in. Null when nothing is left.
+ * made. A snippet is cut at its first stop for a cell; with `fills`, for an
+ * editor that fills one in, it goes in as its plain text and keeps its
+ * source. Null when nothing is left.
  */
 export function toCompletions(
   asked: Asked,
   raw: unknown,
   resolve?: Resolve,
+  fills = false,
 ): CompletionEntry[] | null {
   const list = Array.isArray(raw) ? raw : isObject(raw) ? raw.items : undefined;
   if (!Array.isArray(list)) return null;
@@ -496,8 +498,16 @@ export function toCompletions(
     } else {
       replaced.from = repeated(cell, cursor, start, isSnippet ? plainSnippet(text) : text);
     }
-    const snippet = isSnippet ? text : undefined;
-    if (isSnippet) text = plainSnippet(text);
+    const snippet = isSnippet && fills ? text : undefined;
+    let caret: number | undefined;
+    if (isSnippet) {
+      if (fills) text = plainSnippet(text);
+      else {
+        const cut = cutSnippet(text);
+        text = cut.text;
+        if (cut.caret < text.length) caret = cut.caret;
+      }
+    }
     const main = { from: replaced.from, to: replaced.to };
     let edits = additional(asked, item.additionalTextEdits, main);
     if (!edits) return [];
@@ -528,6 +538,8 @@ export function toCompletions(
           ...main,
           text,
           ...(snippet === undefined ? {} : { snippet }),
+          ...(caret === undefined ? {} : { caret }),
+          ...(typeof item.detail === 'string' && item.detail ? { detail: item.detail } : {}),
           filterText: typeof item.filterText === 'string' ? item.filterText : label,
           edits: () => (refused ? null : edits),
           ...(resolve
@@ -710,13 +722,18 @@ export function createServerBackend(
                 return resolved?.kind === 'result' ? resolved.result : null;
               }
             : undefined;
-          return toCompletions(about, reply.result, resolve) ?? [];
+          return toCompletions(about, reply.result, resolve, !!file) ?? [];
         }),
       );
-      // Each name once: the first by server name, then by its own order.
+      // Each once, the first by server name, then by its own order. A cell's
+      // by name; a file's by what it shows and does, so that each of two
+      // imports of one name can be chosen.
       const names = new Set<string>();
       const items = answers.flat().filter(item => {
-        const name = item.insertText.trim();
+        const { label, insertText, server } = item;
+        const name = file
+          ? JSON.stringify([label, server.detail, insertText, server.edits()])
+          : insertText.trim();
         if (names.has(name)) return false;
         names.add(name);
         return true;

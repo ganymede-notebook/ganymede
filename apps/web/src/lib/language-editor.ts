@@ -198,6 +198,8 @@ export function editorLanguageExtension(asks: EditorAsks, rendermime?: IRenderMi
     const wanted =
       open ||
       pendingRequest ||
+      // A completion that left the cursor in a call's parentheses.
+      update.transactions.some(t => t.isUserEvent('input.complete.call')) ||
       (update.docChanged &&
         update.transactions.some(t => t.isUserEvent('input.type')) &&
         typedArgument(update));

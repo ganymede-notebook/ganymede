@@ -177,6 +177,23 @@ describe('signature help in a cell', () => {
     expect(tooltip()?.querySelector('.cm-signature-active')?.textContent).toBe('a: number');
   });
 
+  it('opens after a completion that left the cursor in a call', async () => {
+    await start({ answer: () => ({ signature: SIG }) });
+    const v = view(2);
+    const put = (userEvent: string) =>
+      v.dispatch({
+        changes: { from: v.state.doc.length, insert: '()' },
+        selection: { anchor: v.state.doc.length + 1 },
+        userEvent,
+      });
+    put('input.complete');
+    await settle();
+    expect(tooltip()).toBeNull();
+    put('input.complete.call');
+    await settle();
+    expect(tooltip()?.querySelector('.cm-signature-label')?.textContent).toBe(SIG.label);
+  });
+
   it('opens on a comma, and does not open for other typing', async () => {
     const k = (await start({ answer: () => ({ signature: SIG }) }))!;
     type(2, 'x');
