@@ -51,6 +51,7 @@ use ganymede_documents::schema::{self, Roots};
 use ganymede_documents::yrs::{Array, Map, MapRef, Out, ReadTxn, TransactionMut};
 use ganymede_documents::{Effects, Room};
 use ganymede_nbformat::{Cell, Notebook, Output};
+use ganymede_protocol::{content, Channel};
 use rmcp::handler::server::router::prompt::PromptRouter;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -74,6 +75,9 @@ const INLINE_LIMIT: usize = 4000;
 const TRACEBACK_FRAMES: usize = 5;
 /// How long `cell_run` waits by default.
 const DEFAULT_TIMEOUT_SECS: u64 = 600;
+/// How long `kernel_inspect` waits for the kernel's reply. Kernels answer
+/// shell requests in order, so a running cell holds it up.
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How `ganymede mcp` and `/mcp` behave.
 #[derive(Debug, Clone, Default)]
@@ -102,6 +106,8 @@ pub struct McpState {
     reaper: AtomicBool,
     /// `mcp_token`: accepted here and by no other route.
     token: Option<Arc<str>>,
+    /// [`INSPECT_TIMEOUT`], shorter in tests.
+    inspect_timeout: Duration,
 }
 
 impl McpState {
@@ -112,7 +118,15 @@ impl McpState {
             clients: Arc::new(Mutex::new(Clients::new(CLIENTS_LIMIT, SESSION_IDLE))),
             reaper: AtomicBool::new(false),
             token: None,
+            inspect_timeout: INSPECT_TIMEOUT,
         }
+    }
+
+    /// Override how long `kernel_inspect` waits for a reply; for tests.
+    #[doc(hidden)]
+    pub fn with_inspect_timeout(mut self, timeout: Duration) -> Self {
+        self.inspect_timeout = timeout;
+        self
     }
 
     /// Accept `token` on `/mcp` beside the server's, and nowhere else
@@ -175,15 +189,18 @@ pub fn router(state: AppState, mcp: &McpState) -> axum::Router {
     // the limit stays, for clients that never end theirs.
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = Some(SESSION_IDLE);
+    let inspect_timeout = mcp.inspect_timeout;
     let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
     let service: StreamableHttpService<Notebooks, LocalSessionManager> = StreamableHttpService::new(
         move || {
-            Ok(Notebooks::with_clients(
+            let mut notebooks = Notebooks::with_clients(
                 app_state.clone(),
                 opts.clone(),
                 marks.clone(),
                 clients.clone(),
-            ))
+            );
+            notebooks.inspect_timeout = inspect_timeout;
+            Ok(notebooks)
         },
         Arc::new(sessions),
         config,
@@ -483,6 +500,8 @@ pub struct Notebooks {
     marks: Arc<Mutex<marks::Marks>>,
     /// True once `initialize` has run on this handler (legacy session).
     session: Arc<AtomicBool>,
+    /// How long `kernel_inspect` waits for the kernel.
+    inspect_timeout: Duration,
     tool_router: ToolRouter<Self>,
     prompt_router: PromptRouter<Self>,
 }
@@ -756,6 +775,16 @@ pub struct KernelArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectArgs {
+    /// The name to look up, as code would write it but without arguments,
+    /// such as `ganymede.table`.
+    pub name: String,
+    /// Notebook path, whose kernel is asked; the one last opened when left
+    /// out.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RunAllArgs {
     /// Restart the kernel first (default true).
     pub restart: Option<bool>,
@@ -862,6 +891,7 @@ impl Notebooks {
             clients,
             marks,
             session: Arc::new(AtomicBool::new(false)),
+            inspect_timeout: INSPECT_TIMEOUT,
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
         }
@@ -1519,6 +1549,117 @@ impl Notebooks {
     }
 
     #[tool(
+        description = "Look up what a name is and its documentation (signature, parameters, examples where the kernel has them) in the notebook's kernel, without running a cell or changing the notebook: e.g. `ganymede.table`, or a library's function once a cell has imported it. Starts the notebook's kernel when none is running. The first lookup, or the first after a while without any, can lack the documentation; if an answer has only a signature, ask again after a few seconds."
+    )]
+    async fn kernel_inspect(
+        &self,
+        Parameters(a): Parameters<InspectArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // It may start a kernel, and a kernel may run code to evaluate a
+        // dotted name (a Python property).
+        self.can_execute()?;
+        let name = a.name.trim();
+        if name.is_empty() {
+            return Err(err("name is empty: pass what to look up"));
+        }
+        let path = self.path(a.path)?;
+        // A mistyped path must not start a kernel of its own.
+        if !self.state.sessions.list().iter().any(|s| s.path == path) {
+            self.notebook(&path).await?;
+        }
+        let (kernel_id, _) = self.kernel_for(&path, None).await?;
+        // A restart waits for this call, and refuses one made meanwhile.
+        let _work = self
+            .state
+            .restart
+            .work
+            .begin(Some(&kernel_id))
+            .ok_or_else(|| err(crate::execute::RESTARTING))?;
+        let kernels = &self.state.kernels;
+        kernels
+            .wait_started(&kernel_id)
+            .await
+            .map_err(|e| err(e.message))?;
+        let kernel = kernels.get(&kernel_id).map_err(|e| err(e.message))?;
+        kernel.touch();
+        let session = kernel.session();
+        let request = session.message(
+            "inspect_request",
+            &content::InspectRequest {
+                code: name.to_string(),
+                // In code points, as the protocol counts.
+                cursor_pos: name.chars().count(),
+                detail_level: 0,
+                extra: Default::default(),
+            },
+        );
+        // No interrupt on a timeout: the kernel is busy with a run that
+        // isn't this one.
+        let reply = session
+            .request(Channel::Shell, request, false, self.inspect_timeout)
+            .await;
+        kernel.touch();
+        let reply = match reply {
+            Ok(r) => r.reply.content,
+            Err(
+                ganymede_kernel_host::Error::Timeout(_) | ganymede_kernel_host::Error::SendTimeout,
+            ) => {
+                return Err(err(format!(
+                    "the kernel hasn't answered in {} seconds; a running cell may be holding it \
+                     up. Try again when it finishes.",
+                    self.inspect_timeout.as_secs()
+                )))
+            }
+            Err(e) => return Err(err(format!("the kernel didn't answer: {e}"))),
+        };
+        self.render_inspection(name, &reply)
+    }
+
+    /// The text for an `inspect_reply`'s content.
+    fn render_inspection(&self, name: &str, reply: &Value) -> Result<CallToolResult, McpError> {
+        let field = |k: &str| {
+            ganymede_nbformat::strip_ansi(reply.get(k).and_then(Value::as_str).unwrap_or_default())
+        };
+        match reply.get("status").and_then(Value::as_str) {
+            Some("ok") => {}
+            Some("error") => {
+                return Err(err(format!(
+                    "the kernel failed to look up {name}: {}: {}",
+                    field("ename"),
+                    field("evalue")
+                )))
+            }
+            _ => {
+                return Err(err(format!(
+                    "the kernel didn't look up {name} (status {}); try again",
+                    reply.get("status").unwrap_or(&Value::Null)
+                )))
+            }
+        }
+        if reply.get("found") != Some(&Value::Bool(true)) {
+            return Err(err(format!(
+                "the kernel knows nothing by the name {name}. A library's names are known once \
+                 a cell has imported it; after a first lookup, ask again in a few seconds."
+            )));
+        }
+        let (mime, body) = best_text(reply.get("data").unwrap_or(&Value::Null));
+        let (body, file) = fit_inline(&self.opts, ganymede_nbformat::strip_ansi(&body));
+        let mut head = serde_json::Map::new();
+        head.insert("name".into(), json!(name));
+        if let Some(m) = mime {
+            head.insert("mime".into(), json!(m));
+        }
+        if let Some(p) = file {
+            head.insert("path".into(), json!(p));
+        }
+        let head = Value::Object(head);
+        text(format!(
+            "@@inspect {head}\n{}\n",
+            body.trim_end_matches('\n')
+        ))
+    }
+
+    #[tool(
         description = "Run every code cell in order, after restarting the kernel unless `restart: false`, and return the notebook. A run that restarted, finished and ran every cell with no error stamps the notebook `metadata.ganymede.clean_run` (when, by whom, on which kernel, and a fingerprint of the cells' types and sources); any other run removes the stamp, and so does a later edit of a cell or a run that changes a cell's execution_count (a run in JupyterLab or the apps does, as they blank the count when a cell starts; only re-running the cells from the top after a restart through the server's execute endpoint or these tools gives the same counts and leaves it)."
     )]
     async fn notebook_run_all(
@@ -1979,6 +2120,7 @@ Keep a notebook as the record of this analysis while you work, not as a write-up
 - Before each step, add a short Markdown note with `cell_add` saying what you are about to find out and why.
 - Run the code that produces results with `cell_run`, so the notebook keeps both the code and its output. The outputs are the record of the run: keep them.
 - When an output is too large or too private to keep, pass `keep_outputs: false` (or call `cell_clear_outputs`): the code stays, the outputs stay out of the notebook. Don't print credentials at all.
+- Unsure what an API takes? `kernel_inspect` returns its signature and documentation from the kernel.
 - Use `cell_run` with `record: false` for checks that don't belong in the record (peeking at a value, trying a call).
 - When a step happens outside the kernel (a shell command, a file you wrote), add it with `cell_add` and `mode: recorded`. Put its commands in a ```sh block and its output in a ```text block, never bare: a bare `# comment` line is a Markdown heading.
 - After a result, add a Markdown note with what it shows. Fix a wrong cell with `cell_edit` rather than adding another.
@@ -3763,28 +3905,35 @@ fn render_outputs(opts: &McpOptions, outputs: &[Output]) -> String {
         };
         // Kernels colour more than tracebacks (cdp-kernel's results
         // are `util.inspect` with colours on); the agent gets none of it.
-        let body = ganymede_nbformat::strip_ansi(&body);
-        let body = if body.chars().count() > INLINE_LIMIT {
-            match spill(opts, &body) {
-                Ok(p) => {
-                    head["path"] = json!(p.to_string_lossy());
-                    let cut: String = body.chars().take(500).collect();
-                    format!(
-                        "{cut}\n[{} characters; the rest is in the file]",
-                        body.chars().count()
-                    )
-                }
-                Err(_) => body.chars().take(INLINE_LIMIT).collect(),
-            }
-        } else {
-            body
-        };
+        let (body, file) = fit_inline(opts, ganymede_nbformat::strip_ansi(&body));
+        if let Some(p) = file {
+            head["path"] = json!(p);
+        }
         s.push_str(&format!(
             "@@output {head}\n{}\n",
             body.trim_end_matches('\n')
         ));
     }
     s
+}
+
+/// `body` as a reply carries it: when longer than [`INLINE_LIMIT`], its
+/// start, with the path of the file holding all of it.
+fn fit_inline(opts: &McpOptions, body: String) -> (String, Option<String>) {
+    if body.chars().count() <= INLINE_LIMIT {
+        return (body, None);
+    }
+    match spill(opts, &body) {
+        Ok(p) => {
+            let cut: String = body.chars().take(500).collect();
+            let body = format!(
+                "{cut}\n[{} characters; the rest is in the file]",
+                body.chars().count()
+            );
+            (body, Some(p.to_string_lossy().into_owned()))
+        }
+        Err(_) => (body.chars().take(INLINE_LIMIT).collect(), None),
+    }
 }
 
 /// Write a long output to a file named by its sha256, in a directory
@@ -5016,8 +5165,8 @@ mod tests {
         assert_eq!(image(&blocks[1]), ("image/png".to_string(), png));
     }
 
-    /// Scratch runs and "run all" are refused while a restart holds runs,
-    /// "run all" before it restarts the kernel.
+    /// Scratch runs, inspections and "run all" are refused while a restart
+    /// holds runs, "run all" before it restarts the kernel.
     #[tokio::test]
     async fn runs_are_refused_while_a_restart_holds_them() {
         use crate::restart::testing;
@@ -5055,10 +5204,64 @@ mod tests {
                 .await
                 .unwrap_err(),
         );
+        let inspect = serde_json::json!({"name": "echo", "path": "nb.ipynb"});
+        let inspect = serde_json::from_value(inspect).unwrap();
+        refused(tools.kernel_inspect(Parameters(inspect)).await.unwrap_err());
         drop(hold);
         tools
             .scratch(&kernel, "echo".into(), timeout)
             .await
             .unwrap();
+    }
+
+    /// Left alone, the reply's time limit is 30 seconds, over `/mcp` and
+    /// stdio both. The clock is paused once the kernel is busy, so the
+    /// wait takes no real time.
+    #[tokio::test]
+    async fn an_inspection_waits_30_seconds_by_default() {
+        use crate::restart::testing;
+        let thirty = Duration::from_secs(30);
+        assert_eq!(McpState::new(McpOptions::default()).inspect_timeout, thirty);
+        let dir = tempfile::tempdir().unwrap();
+        let fake = testing::Fake::new(dir.path());
+        testing::notebook(dir.path(), "nb.ipynb", "echo");
+        let tools = Notebooks::new(
+            fake.state.clone(),
+            Arc::new(McpOptions::default()),
+            Default::default(),
+        );
+        let args = || {
+            let args = serde_json::json!({"name": "echo", "path": "nb.ipynb"});
+            Parameters(serde_json::from_value(args).unwrap())
+        };
+        // Starts the kernel; then a long run keeps its shell busy.
+        tools.kernel_inspect(args()).await.unwrap();
+        let id = fake.state.kernels.list()[0].id.clone();
+        let session = fake.state.kernels.get(&id).unwrap().session();
+        let run = session.message(
+            "execute_request",
+            &serde_json::json!({"code": "sleep 120000", "silent": false, "store_history": true,
+                "user_expressions": {}, "allow_stdin": false, "stop_on_error": true}),
+        );
+        let running = tokio::spawn(async move {
+            session
+                .request(Channel::Shell, run, false, Duration::from_secs(600))
+                .await
+        });
+        testing::until(|| fake.state.kernels.list()[0].execution_state == "busy").await;
+
+        tokio::time::pause();
+        let asked = tokio::time::Instant::now();
+        let failed = tools.kernel_inspect(args()).await.unwrap_err();
+        let waited = asked.elapsed();
+        assert!(
+            failed.message.contains("hasn't answered in 30 seconds"),
+            "{failed:?}"
+        );
+        assert!(
+            (thirty..thirty + Duration::from_secs(1)).contains(&waited),
+            "{waited:?}"
+        );
+        running.abort();
     }
 }
