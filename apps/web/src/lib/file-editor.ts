@@ -27,7 +27,14 @@ import {
   search,
   searchKeymap,
 } from '@codemirror/search';
-import { Compartment, EditorState, Text, Transaction, type Extension } from '@codemirror/state';
+import {
+  Compartment,
+  EditorSelection,
+  EditorState,
+  Text,
+  Transaction,
+  type Extension,
+} from '@codemirror/state';
 import {
   crosshairCursor,
   drawSelection,
@@ -144,12 +151,8 @@ function parse(text: string): Format {
   return { bom, eol, mixed, lines: body.split(mixed ? '\n' : /\r\n|\r|\n/) };
 }
 
-/**
- * The change from `before` to `after` as one replaced range, and where a cursor
- * that was inside it goes: the same column of the nearest line with the same
- * text, else the start of the change.
- */
-function replacement(before: string, after: string, cursor: number) {
+/** The change from `before` to `after` as one replaced range. */
+function replacement(before: string, after: string) {
   let from = 0;
   const shorter = Math.min(before.length, after.length);
   while (from < shorter && before[from] === after[from]) from++;
@@ -159,12 +162,18 @@ function replacement(before: string, after: string, cursor: number) {
     before[before.length - 1 - tail] === after[after.length - 1 - tail]
   )
     tail++;
-  const change = { from, to: before.length - tail, insert: after.slice(from, after.length - tail) };
-  if (cursor <= change.from || cursor >= change.to) return { change, cursor: undefined };
+  return { from, to: before.length - tail, insert: after.slice(from, after.length - tail) };
+}
+
+/**
+ * Where a position inside the replaced range goes: the same column of the
+ * nearest line with the same text. Undefined when no line has it.
+ */
+function samePlace(before: string, after: string, cursor: number): number | undefined {
   const start = before.lastIndexOf('\n', cursor - 1) + 1;
   const end = before.indexOf('\n', cursor);
   const line = before.slice(start, end < 0 ? before.length : end);
-  if (!line.trim()) return { change, cursor: undefined };
+  if (!line.trim()) return undefined;
   let best: number | undefined;
   for (let at = after.indexOf(line); at >= 0; at = after.indexOf(line, at + 1)) {
     const whole =
@@ -172,7 +181,7 @@ function replacement(before: string, after: string, cursor: number) {
       (at + line.length === after.length || after[at + line.length] === '\n');
     if (whole && (best === undefined || Math.abs(at - start) < Math.abs(best - start))) best = at;
   }
-  return { change, cursor: best === undefined ? undefined : best + (cursor - start) };
+  return best === undefined ? undefined : best + (cursor - start);
 }
 
 /** Find next or previous, on the shortcuts table's keys. */
@@ -311,8 +320,8 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
       const before = view.state.doc.toString();
       format = parse(next);
       const after = format.lines.join('\n');
-      const { anchor, head } = view.state.selection.main;
-      const { change, cursor } = replacement(before, after, head);
+      const { ranges, mainIndex } = view.state.selection;
+      const change = replacement(before, after);
       replacing = true;
       try {
         // The history goes first, so none of it maps onto the new text.
@@ -322,11 +331,19 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
           to: change.to,
           insert: Text.of(change.insert.split('\n')),
         });
+        // Each end of the selection goes with its own line, the start of the
+        // change when that line is gone.
+        const place = (at: number) =>
+          (at > change.from && at < change.to ? samePlace(before, after, at) : undefined) ??
+          changes.mapPos(at, -1);
         view.dispatch({
           changes,
           // The line at the top stays at the top, though lines came in above it.
           effects: view.scrollSnapshot().map(changes),
-          ...(cursor === undefined ? {} : { selection: { anchor: cursor + anchor - head } }),
+          selection: EditorSelection.create(
+            ranges.map(r => EditorSelection.range(place(r.anchor), place(r.head))),
+            mainIndex,
+          ),
           annotations: Transaction.addToHistory.of(false),
         });
         view.dispatch({

@@ -22,9 +22,11 @@ Things that are easy to get wrong:
   comes back to the text.
 - A text file is saved only when the person says: leaving asks (Save, Don't
   Save, Cancel), where a notebook is saved first.
-- A folder's rename answers with the folder's time, not the file's. A server
-  keeps the file's time; the in-browser backend stamps each file anew, so it
-  is read again, unless the file had already changed there.
+- A rename never takes the file's new time blindly, or the next save writes
+  over a change nobody has seen. A server keeps the time, so nothing is
+  taken; the in-browser backend stamps each file anew, so its time is read
+  again, unless the file had already changed there.
+- A new version's time counts as seen only once the editor shows its text.
 - JupyterLab's editor theme takes font and size from `--jp-code-font-*`, so
   a `font-size` on a box around the editor does nothing.
 - The highlight limit for files is a million characters. The 20,000 one is for

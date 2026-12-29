@@ -224,18 +224,15 @@ export class TextDocument {
    * Moves the file with `move`: saves wait for it and then go to `path`, so
    * none recreates the old file mid-move.
    */
-  move(path: string, move: () => Promise<{ last_modified?: string } | void>): Promise<void> {
+  move(path: string, move: () => Promise<unknown>): Promise<void> {
     return this.enqueue(async () => {
-      // `move` answers with the file as moved, or nothing when it moved a
-      // folder. A server keeps the file's time then; the in-browser backend
-      // stamps each file anew.
+      // A server keeps the file's time, so a change nobody has seen still
+      // shows. The in-browser backend stamps each file anew: its new time is
+      // taken only when the file had not changed before the move.
       const restamps = this.backend.config.kind === 'browser';
-      const before = restamps ? await this.modifiedAt(this.path) : undefined;
-      const moved = await move();
-      let at = moved ? moved.last_modified : undefined;
-      // Not over a change nobody has seen: that one is still a conflict.
-      if (!moved && restamps && before === this.lastModified) at = await this.modifiedAt(path);
-      this.lastModified = at ?? this.lastModified;
+      const seen = restamps && (await this.modifiedAt(this.path)) === this.lastModified;
+      await move();
+      if (seen) this.lastModified = (await this.modifiedAt(path)) ?? this.lastModified;
       this.relocate(path);
     });
   }
@@ -307,11 +304,13 @@ export class TextDocument {
       });
       return;
     }
+    // First: if the editor fails to show the text, its next save must still
+    // find the file changed, not write over it.
+    this.onReplace?.(file.text);
     this.lastModified = file.lastModified;
     this.changes++;
     this.unreadable = undefined;
     this.source = () => file.text;
-    this.onReplace?.(file.text);
     this.set({
       loaded: true,
       dirty: false,

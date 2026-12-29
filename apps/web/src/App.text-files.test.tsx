@@ -542,6 +542,13 @@ describe('text files in the page (#1488)', () => {
     expect(mocks.download.mock.calls[0]!.slice(0, 2)).toEqual(['notes.txt', 'xone\n']);
   });
 
+  it('closes it from the palette, asking about its edits', async () => {
+    await openText();
+    type('x');
+    await userEvent.click((await palette())(/^Close File/));
+    expect(await screen.findByRole('button', { name: 'Don’t Save' })).toBeInTheDocument();
+  });
+
   it('offers no Save in the palette for a read-only file', async () => {
     const { disk } = server({ 'notes.txt': 'one\n' });
     disk.write('notes.txt', 'one\n', false);

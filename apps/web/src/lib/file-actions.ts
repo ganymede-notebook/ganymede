@@ -104,13 +104,7 @@ export function fileActions({
         if (isNotebookPath(to) && editing.dirty && !(await editing.save())) {
           throw new Error('The open file couldn’t be saved first.');
         }
-        // A folder's time isn't the file's.
-        const held = item.path === openPath;
-        move = () =>
-          editing.move(to, async () => {
-            const model = await moveFile();
-            return held ? model : undefined;
-          });
+        move = () => editing.move(to, moveFile);
       }
       // The kernels of the notebooks that aren't open go along too, so
       // Running doesn't point at a missing file (#224).

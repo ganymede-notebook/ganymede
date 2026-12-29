@@ -29,6 +29,9 @@ describe('paletteEntries', () => {
     const ctx: PaletteContext = { ...CONTEXT, path: undefined, file: { readOnly: false } };
     expect(find('Save', ctx)?.disabled).toBe(false);
     expect(find('Download File', ctx)?.disabled).toBe(false);
+    expect(find('Close File', ctx)).toMatchObject({ id: 'close-notebook' });
+    expect(find('Close File', ctx)?.disabled).toBeFalsy();
+    expect(find('Close Notebook', ctx)).toBeUndefined();
     expect(find('Run All Cells', ctx)?.disabled).toBe(true);
     expect(find('Save', { ...ctx, file: { readOnly: true } })?.disabled).toBe(true);
     expect(find('Save', { ...ctx, file: undefined })?.disabled).toBe(true);

@@ -613,48 +613,65 @@ describe('after what failed', () => {
   });
 });
 
-describe('a folder renamed around the file', () => {
+describe('a rename of the file, or of a folder around it', () => {
   const NEXT = 'moons/notes.txt';
+  const BROWSER = { kind: 'browser' } as const;
   /** A server keeps the file's time; the in-browser backend stamps it anew. */
-  async function moved(config: BackendConfig | undefined, before?: string) {
-    const made = await loaded('one\n', config);
-    const { disk, doc } = made;
-    if (before !== undefined) disk.write(PATH, before);
-    await doc.move(NEXT, async () => {
-      disk.move(PATH, NEXT);
-      if (config) disk.write(NEXT, disk.read(NEXT));
-    });
-    doc.edited(() => 'mine');
-    return made;
-  }
-
-  it.each([
+  const rename = (disk: ReturnType<typeof textFiles>, config: BackendConfig | undefined) => () => {
+    disk.move(PATH, NEXT);
+    if (config) disk.write(NEXT, disk.read(NEXT));
+    // A file's rename answers with the file, a folder's with the folder.
+    return disk.contents.get(NEXT, { content: false });
+  };
+  const backends: [string, BackendConfig | undefined][] = [
     ['a server', undefined],
-    ['the in-browser backend', { kind: 'browser' } as const],
-  ])('saves without a false conflict on %s', async (_, config) => {
-    const { disk, doc, state } = await moved(config);
+    ['the in-browser backend', BROWSER],
+  ];
+
+  it.each(backends)('saves without a false conflict on %s', async (_, config) => {
+    const { disk, doc, state } = await loaded('one\n', config);
+    await doc.move(NEXT, rename(disk, config));
+    doc.edited(() => 'mine');
     expect(await doc.save()).toBe(true);
     expect(disk.read(NEXT)).toBe('mine');
     expect(state().conflict).toBeUndefined();
   });
 
-  it('still asks about a change made in the browser before the rename', async () => {
-    const { disk, doc, state } = await moved({ kind: 'browser' }, 'theirs');
+  it.each(backends)('still asks about a change nobody has seen, on %s', async (_, config) => {
+    const { disk, doc, state } = await loaded('one\n', config);
+    disk.write(PATH, 'theirs');
+    await doc.move(NEXT, rename(disk, config));
+    doc.edited(() => 'mine');
     expect(await doc.save()).toBe(false);
     expect(state().conflict).toBe('changed');
     expect(disk.read(NEXT)).toBe('theirs');
   });
 
-  it('takes the time a moved file answers with', async () => {
-    const { disk, doc, state } = await loaded();
-    await doc.move(NEXT, async () => {
-      disk.write(NEXT, disk.read(PATH));
-      disk.remove(PATH);
-      return disk.contents.get(NEXT, { content: false });
-    });
+  it.each(backends)('keeps a conflict that is showing, on %s', async (_, config) => {
+    const { disk, doc, state } = await loaded('one\n', config);
     doc.edited(() => 'mine');
-    expect(await doc.save()).toBe(true);
-    expect(state().conflict).toBeUndefined();
+    disk.write(PATH, 'theirs');
+    await doc.checkForChanges();
+    expect(state().conflict).toBe('changed');
+    await doc.move(NEXT, rename(disk, config));
+    expect(state().conflict).toBe('changed');
+    expect(await doc.save()).toBe(false);
+    expect(disk.read(NEXT)).toBe('theirs');
+  });
+});
+
+describe('an editor that fails to show the new version', () => {
+  it('doesn’t save over that version', async () => {
+    const { disk, doc, state } = await loaded();
+    disk.write(PATH, 'theirs');
+    doc.onReplace = () => {
+      throw new RangeError('Selection points outside of document');
+    };
+    await expect(doc.checkForChanges()).rejects.toThrow(RangeError);
+    doc.edited(() => 'mine');
+    expect(await doc.save()).toBe(false);
+    expect(state().conflict).toBe('changed');
+    expect(disk.read(PATH)).toBe('theirs');
   });
 });
 

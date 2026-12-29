@@ -88,6 +88,36 @@ describe('a new version from disk', () => {
     expect(file.text()).toBe('new\nzero\none\ntwo\nnew\n');
   });
 
+  it.each([
+    ['forward', 0, 11],
+    ['backward', 11, 0],
+  ])('keeps a %s selection inside a shorter text', (_, anchor, head) => {
+    const { file, view } = editor('aaaaa\nbbb\nccc\nddd\n');
+    view.dispatch({ selection: { anchor, head } }); // to c|cc
+    file.setText('ccc\nxxx\n');
+    expect(file.text()).toBe('ccc\nxxx\n');
+    const { main } = view.state.selection;
+    expect(view.state.sliceDoc(main.from, main.to)).toBe('c');
+    expect(main.anchor < main.head).toBe(anchor < head);
+  });
+
+  it('moves each end of a selection with its line', () => {
+    const { file, view } = editor('one\ntwo\nthree\nfour\n');
+    view.dispatch({ selection: { anchor: 5, head: 11 } }); // t|wo to thr|ee
+    file.setText('new\none\ntwo\nmore\nthree\nend\n');
+    const { main } = view.state.selection;
+    expect(view.state.sliceDoc(main.from, main.to)).toBe('wo\nmore\nthr');
+  });
+
+  it('keeps several cursors', () => {
+    const { file, view } = editor('one\ntwo\nthree\n');
+    const at = (n: number) => EditorSelection.cursor(n);
+    view.dispatch({ selection: EditorSelection.create([at(1), at(6)], 1) });
+    file.setText('zero\none\ntwo\nthree\n');
+    expect(view.state.selection.ranges.map(r => r.head)).toEqual([6, 11]);
+    expect(view.state.selection.mainIndex).toBe(1);
+  });
+
   it('leaves nothing to undo on lines the new version didn’t change', () => {
     const { file, view, type } = editor('one\ntwo\n');
     type('mine ', 0);
@@ -151,6 +181,13 @@ describe('language and indentation', () => {
     file.setName('a.unknown');
     expect(name()).toBeUndefined();
     expect(view.contentDOM.getAttribute('aria-label')).toBe('a.unknown');
+  });
+
+  it('takes the indentation of the new name', () => {
+    const { file, view } = editor('', 'a.ts');
+    expect(view.state.facet(indentUnit)).toBe('  ');
+    file.setName('a.py');
+    expect(view.state.facet(indentUnit)).toBe('    ');
   });
 
   it('leaves a very large file plain', async () => {
