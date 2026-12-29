@@ -1548,9 +1548,9 @@ final class AppModel {
     /// Sets what agents may do through `/mcp`, writes the change to
     /// `ganymede.toml` via `ganymede_config_set` (never writing `mcp_token`),
     /// and restarts the server with it: turning MCP off ends agents' sessions,
-    /// and the embedded server's kernels restart as when they move to a remote. It writes also when
-    /// no choice is recorded yet, so picking the shown default records it
-    /// (`SharedConfig.shouldWriteMCP`).
+    /// and the embedded server's kernels restart as when they move to a
+    /// remote. It writes also when no choice is recorded yet, so picking the
+    /// shown default records it (`SharedConfig.shouldWriteMCP`).
     func setMCP(_ mode: MCPMode, images: Bool) {
         do {
             guard try mcpSettings.record(
@@ -1583,7 +1583,8 @@ final class AppModel {
         start()
         // The background server reads the settings only when it starts. This
         // Mac's checks restart it as they do one from before an update, so its
-        // kernels are kept (ganymede#1343).
+        // kernels are kept (ganymede#1343), or fully when they can't check
+        // that server.
         if thisMacChecks.canCheckBackgroundServer, backgroundServerService.status == .enabled {
             thisMacChecks.settingsChanged()
             return

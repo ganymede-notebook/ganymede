@@ -2543,6 +2543,228 @@ final class ThisMacChecksTests: XCTestCase {
                 + "restarting ends it. Kernels that can be kept keep running.")
     }
 
+    // MARK: A server the app can't check
+
+    /// A job that runs from another path is never stale, whatever its
+    /// `started` says, so it is restarted fully at once.
+    @MainActor
+    func testAServerFromAnotherPathIsRestartedFullyForAChange() async {
+        for started in [beforeTheWrite, nil] {
+            let (world, log, checks) = settingsSetup()
+            world.settingsOld = nil
+            world.stale = .notStale(jobPID: 5151, started: started)
+            await change(checks)
+            await check(checks, times: 3)
+            XCTAssertEqual(log.restarts, 1, "started: \(String(describing: started))")
+            XCTAssertTrue(log.prompts.isEmpty)
+            XCTAssertTrue(log.posts.isEmpty)
+            XCTAssertNil(checks.settingsRestart.since)
+            XCTAssertNil(checks.settingsRestart.note)
+        }
+    }
+
+    @MainActor
+    func testAServerStillUncheckedAfterTheRetryIsRestartedFully() async {
+        let (world, log, checks) = settingsSetup()
+        checks.retryDelay = .milliseconds(20)
+        world.settingsOld = .unknown
+        await change(checks)
+        XCTAssertEqual(log.restarts, 0)
+
+        await eventually("the full restart") { log.restarts == 1 }
+        await checks.waitForChecks()
+        XCTAssertNil(checks.settingsRestart.since)
+        XCTAssertNil(checks.settingsRestart.note)
+        await check(checks, times: 2)
+        XCTAssertEqual(log.restarts, 1)
+        XCTAssertTrue(log.prompts.isEmpty)
+        XCTAssertTrue(log.posts.isEmpty)
+    }
+
+    /// Only the retry's delay counts, not a check that comes before it ends.
+    @MainActor
+    func testASecondCheckBeforeTheRetryDoesNotRestartAnUncheckedServer() async {
+        let (world, log, checks) = settingsSetup()
+        world.settingsOld = .unknown
+        await change(checks)
+        await check(checks, times: 3)
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertNotNil(checks.settingsRestart.since)
+        checks.endRetry()
+    }
+
+    @MainActor
+    func testAServerReadableByTheRetryIsNotRestartedFully() async {
+        let (world, log, checks) = settingsSetup()
+        checks.retryDelay = .milliseconds(20)
+        world.settingsOld = .unknown
+        await change(checks)
+
+        log.busy = true
+        world.settingsOld = .stale(settingsServer(started: beforeTheWrite))
+        await eventually("the retried check") { log.kernelAsks.count == 1 }
+        await checks.waitForChecks()
+        checks.endRetry()
+        // Unreadable again: a first time, as far as the retry goes.
+        world.settingsOld = .unknown
+        await check(checks)
+        XCTAssertEqual(log.restarts, 0)
+        checks.endRetry()
+    }
+
+    /// The retry that passed was for the change before.
+    @MainActor
+    func testAnotherChangeGetsItsOwnRetryBeforeAFullRestart() async {
+        let (world, log, checks) = settingsSetup()
+        checks.retryDelay = .milliseconds(20)
+        world.settingsOld = .unknown
+        await change(checks)
+        world.staleHeld = true
+        await eventually("the retried check") { world.staleGates.count == 1 }
+        checks.retryDelay = .seconds(60)
+        // A change while it is out: its answer is about the old one.
+        checks.settingsChanged()
+        world.staleHeld = false
+        for gate in world.staleGates { gate.resume() }
+        world.staleGates = []
+        await checks.waitForChecks()
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertNotNil(checks.settingsRestart.since)
+        checks.endRetry()
+    }
+
+    /// A process seen busy is retried as before: it was verified.
+    @MainActor
+    func testAWaitingProcessThatCannotBeCheckedIsNotRestartedFully() async {
+        let (world, log, checks) = settingsSetup()
+        checks.retryDelay = .milliseconds(20)
+        log.busy = true
+        await change(checks)
+        world.settingsOld = .unknown
+        await eventually("some retries") { checks.retriesStarted >= 3 }
+        await checks.waitForChecks()
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertNotNil(checks.settingsRestart.since)
+        checks.endRetry()
+    }
+
+    // MARK: When the server read the settings
+
+    private func stamp(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
+    /// The server reads the file a moment before it stamps `ganymede_started`.
+    @MainActor
+    func testAStartTimeJustAfterTheWriteDoesNotSayTheSettingsWereRead() {
+        let settings = MCPSettingsRestart()
+        let written = Date(timeIntervalSince1970: 1_800_000_000)
+        settings.owe(now: written)
+        XCTAssertEqual(settings.readAfter, written.addingTimeInterval(5))
+        settings.seen(started: stamp(written.addingTimeInterval(4)))
+        XCTAssertEqual(settings.since, written)
+        settings.seen(started: stamp(written.addingTimeInterval(6)))
+        XCTAssertNil(settings.since)
+
+        // A restart made for the write read it, however soon it started.
+        settings.owe(now: written)
+        settings.markAttempted(ifWrites: settings.writes)
+        settings.seen(started: stamp(written.addingTimeInterval(-1)))
+        XCTAssertNotNil(settings.since)
+        settings.seen(started: stamp(written.addingTimeInterval(1)))
+        XCTAssertNil(settings.since)
+    }
+
+    @MainActor
+    func testAServerStartedInsideTheMarginIsRestartedOnceAndSettled() async throws {
+        let (world, log, checks) = settingsSetup()
+        world.settingsOld = .stale(settingsServer(started: stamp(Date().addingTimeInterval(2))))
+        log.busy = true
+        await change(checks)
+        checks.endRetry()
+        XCTAssertNotNil(checks.settingsRestart.since)
+        let asked = try XCTUnwrap(world.settingsAsked.compactMap { $0 }.first)
+        XCTAssertEqual(asked.timeIntervalSinceNow, 5, accuracy: 1)
+
+        log.busy = false
+        await check(checks, times: 3)
+        XCTAssertEqual(log.posts, [false])
+        XCTAssertNil(checks.settingsRestart.since)
+    }
+
+    // MARK: A server back late, or restarted by someone else
+
+    @MainActor
+    func testAChangeWhileTheServerIsNotBackSaysWhatToDo() async {
+        let (world, log, checks) = settingsSetup()
+        world.start = .running(started: beforeTheWrite)
+        checks.restartLimit = .milliseconds(30)
+        log.takes = false
+        await change(checks)
+        await change(checks)
+        XCTAssertEqual(log.posts.count, 1)
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
+    @MainActor
+    func testANewChangeTriesAServerThatCameBackLateAgain() async {
+        let (world, log, checks) = inPlace()
+        world.start = .running(started: "s1")
+        checks.restartLimit = .milliseconds(30)
+        log.takes = false
+        await check(checks)
+
+        var late = inPlaceServer()
+        late.started = "s2"
+        world.stale = .stale(late)
+        await check(checks)
+        XCTAssertEqual(log.posts.count, 1)
+
+        await change(checks)
+        XCTAssertEqual(log.posts.count, 2)
+    }
+
+    @MainActor
+    func testARestartInPlaceMadeBySomeoneElseIsAnnouncedOnce() async {
+        let (world, log, checks) = settingsSetup()
+        world.stale = .notStale(jobPID: 5151, started: "s1")
+        await check(checks)
+        XCTAssertTrue(log.restartedPIDs.isEmpty)
+        world.stale = .notStale(jobPID: 5151, started: "s2")
+        await check(checks, times: 2)
+        XCTAssertEqual(log.restartedPIDs, [5151])
+        // Also one found out of date.
+        var stale = inPlaceServer()
+        stale.started = "s3"
+        world.stale = .stale(stale)
+        log.busy = true
+        await check(checks, times: 2)
+        XCTAssertEqual(log.restartedPIDs, [5151, 5151])
+        // Another process is no restart in place.
+        world.stale = .notStale(jobPID: 6262, started: "s4")
+        await check(checks)
+        XCTAssertEqual(log.restartedPIDs, [5151, 5151])
+        checks.endRetry()
+    }
+
+    @MainActor
+    func testTheAppsOwnRestartInPlaceIsAnnouncedOnce() async {
+        let (world, log, checks) = inPlace()
+        let post = checks.postRestart
+        checks.postRestart = { stale, endKernels in
+            let answer = await post(stale, endKernels)
+            world.stale = .notStale(jobPID: 5151, started: "s2")
+            return answer
+        }
+        var old = inPlaceServer()
+        old.started = "s1"
+        world.stale = .stale(old)
+        await check(checks, times: 3)
+        XCTAssertEqual(log.restartedPIDs, [5151])
+    }
+
     /// `AppModel` and Settings aren't in the test target: their wiring is read
     /// from the source. A build that can't check the server keeps the full
     /// restart.
@@ -2570,6 +2792,51 @@ final class ThisMacChecksTests: XCTestCase {
             "backgroundServerStatus == .enabled ? thisMacChecks.settingsRestart.note : nil"))
         let settings = try code("SettingsWindow.swift")
         XCTAssertEqual(settings.filter { $0 == "if let note = model.mcpRestartNote {" }.count, 2)
+    }
+
+    /// The menu bar helper isn't in the test target either.
+    func testTheMenuBarWiresItsRestart() throws {
+        let code = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent() // GanymedeTests
+                .deletingLastPathComponent() // Tests
+                .deletingLastPathComponent() // apple
+                .appendingPathComponent("Sources/MenuBar/MenuBarApp.swift"),
+            encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("//") }
+        func has(_ block: [String]) -> Bool {
+            code.indices.contains { code[$0...].starts(with: block) }
+        }
+        XCTAssertTrue(has(["case .restartBackgroundServer:", "await restartBackgroundServer()"]))
+        XCTAssertTrue(has(["let outcome = await serverRestart.run()"]))
+        XCTAssertTrue(has(["if case .failed(let message) = outcome { serviceError = message }"]))
+        XCTAssertTrue(has([
+            "controller.refreshBackgroundStatus()",
+            "ServiceControlCLI.postStatusChangedNotification()",
+        ]))
+        XCTAssertTrue(has([
+            "let response = try await self.serviceControl.run(.restartServer)",
+            "self.applyServiceControlResponse(response)",
+        ]))
+        XCTAssertTrue(has([
+            "if question.defaultsToCancel {",
+            "restart.keyEquivalent = \"\"",
+            "cancel.keyEquivalent = \"\\r\"",
+            "}",
+        ]))
+        XCTAssertTrue(has([
+            "if serviceError == ServerRestartText.notBack, serverRestart.lateServerIsBack() {",
+            "serviceError = nil",
+            "}",
+        ]))
+        XCTAssertTrue(has([
+            "isUpdateReady: { [weak self] in self?.lastDiscovery.primaryBackground?.stale != nil },",
+        ]))
+        XCTAssertTrue(has([
+            "await Task.detached(priority: .userInitiated) { discovery.isJobRunning() }.value",
+        ]))
     }
 }
 #endif

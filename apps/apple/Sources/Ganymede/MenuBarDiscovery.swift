@@ -317,6 +317,12 @@ struct MenuBarServerDiscovery: Sendable {
             started: candidate.started)
     }
 
+    /// Whether the background server's job runs; true when launchd couldn't
+    /// say. Blocks, as it runs `launchctl`.
+    func isJobRunning() -> Bool {
+        jobProbe.jobState() != .notRunning
+    }
+
     /// Whether this build can name its background server's process at all.
     var canCheckStaleness: Bool { staleHelperPath != nil }
 

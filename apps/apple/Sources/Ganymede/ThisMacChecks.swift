@@ -296,6 +296,13 @@ final class ThisMacChecks {
     /// The one pending retry, and the process it is for.
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var waiting: BackgroundServerProcess?
+    /// Whether a retry's delay has passed with no process to wait for and no
+    /// definite answer since: a check made now that still can't tell won't
+    /// later either.
+    @ObservationIgnored private var unknownRetried = false
+    /// The server a completed check saw last, so a restart in place made by
+    /// someone else is noticed.
+    @ObservationIgnored private var lastSeen: BackgroundServerProcess?
     /// How many retry timers were started (tests).
     @ObservationIgnored private(set) var retriesStarted = 0
     /// Processes restarted in place. One found out of date again didn't take
@@ -357,6 +364,9 @@ final class ThisMacChecks {
     func settingsChanged() {
         settingsRestart.owe()
         handledStale.removeAll()
+        // A retry for an earlier write doesn't count for this one.
+        unknownRetried = false
+        if waiting == nil { endRetry() }
         // One that came back late is tried again for the new settings.
         if !notBackUnseen { notBack = nil }
         checkStaleBackgroundServer()
@@ -475,15 +485,16 @@ final class ThisMacChecks {
         guard staleCheck == nil else { return }
         let owed = OwedRestarts(
             wantsKernelProviders: providerRestart.isOwed,
-            settingsWritten: settingsRestart.isWanted ? settingsRestart.since : nil,
+            settingsWritten: settingsRestart.isWanted ? settingsRestart.readAfter : nil,
             providerWrites: providerRestart.writes,
             settingsWrites: settingsRestart.writes)
+        let afterRetry = unknownRetried
         staleCheck = Task { [weak self, world] in
             let check = await world.staleBackgroundServer(
                 wantsKernelProviders: owed.wantsKernelProviders,
                 settingsWritten: owed.settingsWritten)
             guard let self else { return }
-            await self.handle(check, owed: owed)
+            await self.handle(check, owed: owed, afterRetry: afterRetry)
             self.staleCheck = nil
             // Owed since this check was asked: it asked without it.
             if owed.providerWrites != self.providerRestart.writes
@@ -509,30 +520,48 @@ final class ThisMacChecks {
     /// restart's turn comes: the person may have taken minutes to answer, and
     /// a restart may be ahead of it.
     /// `owed` is what was owed when the check began: a restart owed since then
-    /// isn't settled by this one.
+    /// isn't settled by this one. `afterRetry`: the check was made after a
+    /// retry's delay with no process to wait for.
     private func handle(
-        _ check: StaleBackgroundServerCheck, owed: OwedRestarts
+        _ check: StaleBackgroundServerCheck, owed: OwedRestarts, afterRetry: Bool
     ) async {
         let stale: StaleBackgroundServer
         switch check {
         case .unknown:
             // With MCP settings still to be read, try again even with no
-            // process known, or the old ones would stay.
-            if waiting != nil || settingsRestart.isWanted { scheduleRetry(for: waiting) }
+            // process known, or the old ones would stay. Once: a server that
+            // still can't be checked is restarted as an unsigned build does.
+            if afterRetry, waiting == nil, isStillWanted(owed) {
+                await restartUnchecked(owed: owed)
+            } else if waiting != nil || settingsRestart.isWanted {
+                scheduleRetry(for: waiting)
+            }
             return
         case .notStale(let jobPID, let hasKernelProvidersSocket, let started):
-            if let jobPID { found(pid: jobPID, started: started, current: true) }
+            unknownRetried = false
+            if let jobPID {
+                found(pid: jobPID, started: started, current: true)
+                saw(pid: jobPID, started: started)
+            }
             handledStale = handledStale.filter { $0.pid == jobPID && $0.started == started }
             restartedInPlace.removeAll()
             forgetAnswers()
             endRetry()
             if hasKernelProvidersSocket { providerRestart.settle(ifWrites: owed.providerWrites) }
             settingsRestart.seen(started: started)
+            // Not stale and started before the write: it runs from another
+            // path, so no check will call it out of date.
+            if jobPID != nil, isStillWanted(owed), let written = owed.settingsWritten,
+               !BackgroundServerStaleness.hasRead(written, started: started) {
+                await restartUnchecked(owed: owed)
+            }
             return
         case .stale(let server):
             stale = server
+            unknownRetried = false
             settingsRestart.seen(started: server.started)
             found(pid: server.pid, started: server.started, current: false)
+            saw(pid: server.pid, started: server.started)
             handledStale = handledStale.filter { $0 == server.process }
             restartedInPlace.formIntersection([server.pid])
             if consent?.process != server.process { consent = nil }
@@ -540,7 +569,11 @@ final class ThisMacChecks {
             if waiting != server.process { endRetry() }
         }
         // Back late and still out of date: no further restart of it by itself.
-        if notBack?.pid == stale.pid { return }
+        if notBack?.pid == stale.pid {
+            // Settings then says what the person can do.
+            settingsRestart.markAttempted(ifWrites: owed.settingsWrites)
+            return
+        }
         guard world.isBackgroundServerEnabled,
               handledStale.insert(stale.process).inserted
         else { return }
@@ -564,7 +597,44 @@ final class ThisMacChecks {
         guard notBackUnseen else { return }
         notBackUnseen = false
         onLateServerFound?()
-        if pid == late.pid { onServerRestartedInPlace?(pid) }
+        if pid == late.pid { announceRestartedInPlace(pid) }
+    }
+
+    /// The menu bar, or `ganymede restart`, restarts a server in place too:
+    /// the same pid with another `started`.
+    private func saw(pid: Int32, started: String?) {
+        guard let started else { return }
+        if let lastSeen, lastSeen.pid == pid, lastSeen.started != started {
+            onServerRestartedInPlace?(pid)
+        }
+        lastSeen = BackgroundServerProcess(pid: pid, started: started)
+    }
+
+    /// For a restart the app knows of: the next check doesn't announce it
+    /// again.
+    private func announceRestartedInPlace(_ pid: Int32) {
+        lastSeen = nil
+        onServerRestartedInPlace?(pid)
+    }
+
+    /// Whether the MCP settings `owed` saw are still to be read.
+    private func isStillWanted(_ owed: OwedRestarts) -> Bool {
+        settingsRestart.isWanted && settingsRestart.writes == owed.settingsWrites
+    }
+
+    /// The full restart for MCP settings on a server the checks can't speak
+    /// for, unasked, as an unsigned build makes it. No later check could
+    /// confirm it, and a failure shows its own error.
+    private func restartUnchecked(owed: OwedRestarts) async {
+        unknownRetried = false
+        guard world.isBackgroundServerEnabled, let restartBackgroundServer else { return }
+        _ = await restartBackgroundServer { [world, settingsRestart] in
+            world.isBackgroundServerEnabled && settingsRestart.isWanted
+                && settingsRestart.writes == owed.settingsWrites
+        }
+        settingsRestart.settle(ifWrites: owed.settingsWrites)
+        endRetry()
+        refresh()
     }
 
     private func act(
@@ -792,7 +862,7 @@ final class ThisMacChecks {
             restartedInPlace.insert(server.pid)
             forgetAnswers()
             settled(owed)
-            onServerRestartedInPlace?(server.pid)
+            announceRestartedInPlace(server.pid)
             refresh()
         case .lost:
             handledStale.remove(server.process)
@@ -898,7 +968,11 @@ final class ThisMacChecks {
             try? await Task.sleep(for: retryDelay)
             guard !Task.isCancelled, let self else { return }
             self.retry = nil
-            if let waiting = self.waiting { self.handledStale.remove(waiting) }
+            if let waiting = self.waiting {
+                self.handledStale.remove(waiting)
+            } else {
+                self.unknownRetried = true
+            }
             self.refresh()
         }
     }

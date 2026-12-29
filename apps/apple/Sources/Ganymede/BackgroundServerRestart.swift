@@ -314,9 +314,22 @@ final class MenuBarServerRestart {
     private let serverStart: @MainActor (Int32) -> BackgroundServerStart
     private let ask: @MainActor (MenuBarRestartQuestion) -> Bool
     private let restartFully: @MainActor () async throws -> Void
+    /// Whether the last scan lists the server as out of date after an update,
+    /// as the menu item's title reads it.
+    private let isUpdateReady: @MainActor () -> Bool
+    /// Whether the background server's job runs, or may.
+    private let isJobRunning: @MainActor () async -> Bool
     var restartPoll: Duration = .milliseconds(200)
     var restartLimit: Duration = .seconds(60)
+    /// How long a restart someone else asked for is waited for before the
+    /// request is made again: it may yet be refused.
+    var underWayWait: Duration = .seconds(15)
     private(set) var isRunning = false
+    /// The server the last run gave up waiting for.
+    private(set) var notBack: BackgroundServerProcess?
+    /// The process restarted in place. If it still has an update waiting,
+    /// another restart in place wouldn't take it.
+    private var restartedInPlace: Int32?
 
     init(
         readServer: @escaping @MainActor () async -> RunningBackgroundServer?,
@@ -327,7 +340,9 @@ final class MenuBarServerRestart {
         post: @escaping @MainActor (ServerEndpoint, _ endKernels: Bool) async -> RestartInPlaceAnswer,
         serverStart: @escaping @MainActor (Int32) -> BackgroundServerStart,
         ask: @escaping @MainActor (MenuBarRestartQuestion) -> Bool,
-        restartFully: @escaping @MainActor () async throws -> Void
+        restartFully: @escaping @MainActor () async throws -> Void,
+        isUpdateReady: @escaping @MainActor () -> Bool,
+        isJobRunning: @escaping @MainActor () async -> Bool
     ) {
         self.readServer = readServer
         self.primaryEndpoint = primaryEndpoint
@@ -338,6 +353,8 @@ final class MenuBarServerRestart {
         self.serverStart = serverStart
         self.ask = ask
         self.restartFully = restartFully
+        self.isUpdateReady = isUpdateReady
+        self.isJobRunning = isJobRunning
     }
 
     /// `.cancelled` without doing anything while another run is under way.
@@ -345,9 +362,25 @@ final class MenuBarServerRestart {
         guard !isRunning else { return .cancelled }
         isRunning = true
         defer { isRunning = false }
+        notBack = nil
         while true {
             if case .done(let outcome) = await attempt() { return outcome }
         }
+    }
+
+    /// Whether the server the last run gave up on is gone or has restarted
+    /// since; true once.
+    func lateServerIsBack() -> Bool {
+        guard let late = notBack else { return false }
+        switch serverStart(late.pid) {
+        case .gone:
+            break
+        case .running(let started):
+            guard let started, started != late.started else { return false }
+            restartedInPlace = late.pid
+        }
+        notBack = nil
+        return true
     }
 
     private func attempt() async -> Step {
@@ -355,7 +388,9 @@ final class MenuBarServerRestart {
         let found = await losses(of: read)
         // With nothing to lose, a full restart also picks up a changed
         // LaunchAgent plist.
-        guard let server = read, server.restartsInPlace, !found.isNothing else {
+        guard let server = read, server.restartsInPlace, !found.isNothing,
+              !(server.pid == restartedInPlace && isUpdateReady())
+        else {
             return await fullAskingIfLost(read, found)
         }
         if found.kernels?.busy == true {
@@ -366,10 +401,12 @@ final class MenuBarServerRestart {
 
     private func losses(of server: RunningBackgroundServer?) async -> Losses {
         guard let endpoint = server?.endpoint ?? primaryEndpoint() else {
-            // No server to ask: unknown only if the menu lists kernels.
-            return listedKernels() == 0
-                ? Losses(kernels: StaleServerKernels(count: 0, busy: false), terminals: 0)
-                : Losses(kernels: nil, terminals: nil)
+            // No server to ask: unknown if the menu lists kernels, or the
+            // job may run one that couldn't be read.
+            if listedKernels() == 0, !(await isJobRunning()) {
+                return Losses(kernels: StaleServerKernels(count: 0, busy: false), terminals: 0)
+            }
+            return Losses(kernels: nil, terminals: nil)
         }
         let kernels = await kernelList(endpoint)
         let terminals = await terminalCount(endpoint)
@@ -418,6 +455,7 @@ final class MenuBarServerRestart {
         var consent = RestartConsent(process: server.process)
         var terminals = first
         var endKernels = false
+        var underWay = 0
         while true {
             if !endKernels {
                 while !consent.covers(terminals: terminals) {
@@ -428,8 +466,20 @@ final class MenuBarServerRestart {
                 }
             }
             switch await post(server.endpoint, endKernels) {
-            case .accepted, .restarting:
+            case .accepted:
                 return .done(await wait(for: server))
+            case .restarting:
+                // Someone else's request, which may yet be refused.
+                underWay += 1
+                switch await outcome(of: server, within: underWayWait) {
+                case .restarted: return .done(finished(server, .restarted))
+                case .lost: return .done(finished(server, .lost))
+                default: break
+                }
+                if underWay == 4 { return .done(finished(server, .notBack)) }
+                terminals = await terminalCount(server.endpoint)
+                guard await isSame(server) else { return .startOver }
+                endKernels = false
             case .busy:
                 let found = await losses(of: server)
                 return await fullAfterBusy(server, found)
@@ -458,15 +508,32 @@ final class MenuBarServerRestart {
     }
 
     private func wait(for server: RunningBackgroundServer) async -> Outcome {
-        let outcome = await BackgroundServerRestartWait.outcome(
+        finished(server, await outcome(of: server, within: restartLimit))
+    }
+
+    private func outcome(
+        of server: RunningBackgroundServer, within limit: Duration
+    ) async -> RestartInPlaceOutcome {
+        await BackgroundServerRestartWait.outcome(
             after: server.started,
             serverStart: { serverStart(server.pid) },
             poll: restartPoll,
-            limit: restartLimit)
+            limit: limit)
+    }
+
+    /// What a wait for `server` that ended in `outcome` comes to.
+    private func finished(
+        _ server: RunningBackgroundServer, _ outcome: RestartInPlaceOutcome
+    ) -> Outcome {
         switch outcome {
-        case .restarted: return .restarted
-        case .lost: return .failed(ServerRestartText.lost)
-        default: return .failed(ServerRestartText.notBack)
+        case .restarted:
+            restartedInPlace = server.pid
+            return .restarted
+        case .lost:
+            return .failed(ServerRestartText.lost)
+        default:
+            notBack = server.process
+            return .failed(ServerRestartText.notBack)
         }
     }
 

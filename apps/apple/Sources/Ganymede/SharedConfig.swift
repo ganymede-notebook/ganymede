@@ -551,6 +551,13 @@ final class MCPSettingsRestart {
     /// When the settings were last written, while the server may not have
     /// read them.
     private(set) var since: Date?
+    /// The server reads its config a moment before it stamps
+    /// `ganymede_started`, so one stamped just after the write may have read
+    /// the old file.
+    static let readMargin: TimeInterval = 5
+    /// The `ganymede_started` from which a server is known to have read the
+    /// settings.
+    var readAfter: Date? { since?.addingTimeInterval(Self.readMargin) }
     /// Whether a restart for them was tried or declined, so none is made
     /// again by itself.
     private(set) var attempted: Bool
@@ -592,8 +599,12 @@ final class MCPSettingsRestart {
     }
 
     /// A server running since `started`: settled when that is after the write.
+    /// A restart made for the write read it however soon it started, so only
+    /// before one is the margin asked for.
     func seen(started: String?) {
-        guard let since, BackgroundServerStaleness.hasRead(since, started: started) else { return }
+        guard let written = attempted ? since : readAfter,
+              BackgroundServerStaleness.hasRead(written, started: started)
+        else { return }
         settle()
     }
 
@@ -740,12 +751,13 @@ final class MCPSettingsController {
     /// Restarts the background server, if it is enabled, since it reads the
     /// MCP settings in `ganymede.toml` only when it starts. Its kernels restart
     /// with it. `AppModel.setMCP` uses this only in a build that can't check
-    /// the server (ganymede#1343). Runs off the main thread, as unregistering waits for launchd.
-    /// `finished` runs on the main actor with whether a restart ran or failed
-    /// (so the status may have changed), before an error is set. A restart
-    /// already waiting covers a later change (`BackgroundServerRestartGate`).
-    /// Returns whether a restart was queued: when not (the server isn't
-    /// enabled, or one is already waiting), `finished` never runs.
+    /// the server (ganymede#1343). Runs off the main thread, as unregistering
+    /// waits for launchd. `finished` runs on the main actor with whether a
+    /// restart ran or failed (so the status may have changed), before an error
+    /// is set. A restart already waiting covers a later change
+    /// (`BackgroundServerRestartGate`). Returns whether a restart was queued:
+    /// when not (the server isn't enabled, or one is already waiting),
+    /// `finished` never runs.
     @discardableResult
     func restartBackgroundServer(finished: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
         queueRestart(stillNeeded: nil, finished: finished)

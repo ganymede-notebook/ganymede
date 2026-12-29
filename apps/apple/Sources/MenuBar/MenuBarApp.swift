@@ -347,6 +347,10 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 bundledVersion = version
             }
             updateProcessWatches(for: lastDiscovery)
+            // A restart that was given up on came through after all.
+            if serviceError == ServerRestartText.notBack, serverRestart.lateServerIsBack() {
+                serviceError = nil
+            }
         }
 
         // 3. Refresh live kernels + recent executions for discovered servers
@@ -583,6 +587,10 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 guard let self else { return }
                 let response = try await self.serviceControl.run(.restartServer)
                 self.applyServiceControlResponse(response)
+            },
+            isUpdateReady: { [weak self] in self?.lastDiscovery.primaryBackground?.stale != nil },
+            isJobRunning: {
+                await Task.detached(priority: .userInitiated) { discovery.isJobRunning() }.value
             })
     }
 

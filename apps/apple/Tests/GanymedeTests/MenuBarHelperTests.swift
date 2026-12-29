@@ -1802,6 +1802,112 @@ final class MenuBarHelperTests: XCTestCase {
         XCTAssertEqual(outcome, .restarted)
         XCTAssertEqual(menu.posts, [false])
         XCTAssertTrue(menu.questions.isEmpty)
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testARestartSomeoneElseAskedForAndWasRefusedIsAskedForAgain() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.restarting]
+        menu.start = .running(started: "s1")
+        menu.restart.underWayWait = .milliseconds(10)
+        menu.duringPost = { if menu.posts.count == 2 { menu.start = .running(started: "s2") } }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.posts, [false, false])
+        XCTAssertTrue(menu.questions.isEmpty)
+    }
+
+    @MainActor
+    func testARestartStillUnderWayAfterFourAnswersIsNotBack() async {
+        let menu = MenuRestart()
+        menu.postAnswers = Array(repeating: .restarting, count: 5)
+        menu.start = .running(started: "s1")
+        menu.restart.underWayWait = .milliseconds(10)
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .failed(ServerRestartText.notBack))
+        XCTAssertEqual(menu.posts, [false, false, false, false])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testALateServerIsToldOnce() async {
+        for late in [BackgroundServerStart.gone, .running(started: "s2")] {
+            let menu = MenuRestart()
+            XCTAssertFalse(menu.restart.lateServerIsBack())
+            menu.start = .running(started: "s1")
+            menu.restart.restartLimit = .milliseconds(10)
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, .failed(ServerRestartText.notBack))
+            XCTAssertFalse(menu.restart.lateServerIsBack())
+            menu.start = .running(started: nil)
+            XCTAssertFalse(menu.restart.lateServerIsBack())
+            menu.start = late
+            XCTAssertTrue(menu.restart.lateServerIsBack(), "\(late)")
+            XCTAssertFalse(menu.restart.lateServerIsBack())
+            XCTAssertNil(menu.restart.notBack)
+        }
+    }
+
+    @MainActor
+    func testANewRunForgetsTheServerNotBack() async {
+        let menu = MenuRestart()
+        menu.start = .running(started: "s1")
+        menu.restart.restartLimit = .milliseconds(10)
+        _ = await menu.restart.run()
+        XCTAssertNotNil(menu.restart.notBack)
+        menu.kernels = 0
+        _ = await menu.restart.run()
+        XCTAssertNil(menu.restart.notBack)
+    }
+
+    /// Restart to Update must not restart in place again without updating.
+    @MainActor
+    func testAnUpdateStillWaitingAfterARestartInPlaceIsTakenByAFullOne() async {
+        let menu = MenuRestart()
+        menu.updateReady = true
+        _ = await menu.restart.run()
+        XCTAssertEqual(menu.posts, [false])
+        menu.server?.started = "s2"
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: 1, terminals: 0))])
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
+    @MainActor
+    func testWithNoUpdateWaitingTheSecondRestartIsInPlaceToo() async {
+        let menu = MenuRestart()
+        _ = await menu.restart.run()
+        menu.server?.started = "s2"
+        menu.start = .running(started: "s3")
+        _ = await menu.restart.run()
+        XCTAssertEqual(menu.posts, [false, false])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    /// A job that runs but couldn't be read may hold kernels.
+    @MainActor
+    func testAJobThatRunsUnreadIsAskedAboutBeforeAFullRestart() async {
+        let menu = MenuRestart()
+        menu.server = nil
+        menu.jobRunning = true
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: nil, terminals: nil))])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testWithNoJobTheRestartIsUnasked() async {
+        let menu = MenuRestart()
+        menu.server = nil
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertTrue(menu.questions.isEmpty)
+        XCTAssertEqual(menu.fullRestarts, 1)
     }
 
     @MainActor
@@ -1900,6 +2006,8 @@ private final class MenuRestart {
     var start: BackgroundServerStart = .running(started: "s2")
     var fullRestarts = 0
     var fullError: Error?
+    var updateReady = false
+    var jobRunning = false
 
     lazy var restart: MenuBarServerRestart = MenuBarServerRestart(
         readServer: { self.server },
@@ -1925,6 +2033,8 @@ private final class MenuRestart {
         restartFully: {
             self.fullRestarts += 1
             if let error = self.fullError { throw error }
-        })
+        },
+        isUpdateReady: { self.updateReady },
+        isJobRunning: { self.jobRunning })
 }
 #endif

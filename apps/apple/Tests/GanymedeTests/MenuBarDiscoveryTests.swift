@@ -825,6 +825,15 @@ final class MenuBarDiscoveryTests: XCTestCase {
                 .runningBackgroundServer(in: directory))
     }
 
+    func testAJobThatRunsOrCantBeAskedAboutCountsAsRunning() {
+        func running(_ state: BackgroundServerJobState) -> Bool {
+            MenuBarServerDiscovery(jobProbe: FakeJobProbe(state: state)).isJobRunning()
+        }
+        XCTAssertTrue(running(.running(pid: 5001)))
+        XCTAssertTrue(running(.unknown))
+        XCTAssertFalse(running(.notRunning))
+    }
+
     /// The job's info file says whether it has a provider socket
     /// (ganymede#1302); an empty string is none, as `ThisMacVerifier` reads it.
     func testTheLookupReadsTheKernelProvidersSocket() throws {
