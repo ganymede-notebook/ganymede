@@ -534,11 +534,13 @@ final class ThisMacChecks {
             if afterRetry, waiting == nil, isStillWanted(owed) {
                 await restartUnchecked(owed: owed)
             } else if waiting != nil || settingsRestart.isWanted {
+                if waiting == nil { settingsRestart.isUnchecked = true }
                 scheduleRetry(for: waiting)
             }
             return
         case .notStale(let jobPID, let hasKernelProvidersSocket, let started):
             unknownRetried = false
+            settingsRestart.isUnchecked = false
             if let jobPID {
                 found(pid: jobPID, started: started, current: true)
                 saw(pid: jobPID, started: started)
@@ -559,6 +561,7 @@ final class ThisMacChecks {
         case .stale(let server):
             stale = server
             unknownRetried = false
+            settingsRestart.isUnchecked = false
             settingsRestart.seen(started: server.started)
             found(pid: server.pid, started: server.started, current: false)
             saw(pid: server.pid, started: server.started)
@@ -812,9 +815,8 @@ final class ThisMacChecks {
             // round without end.
             tryLater(stale.process)
             return
-        case .notStale(_, let hasKernelProvidersSocket, let started):
+        case .notStale(_, let hasKernelProvidersSocket, _):
             if hasKernelProvidersSocket { providerRestart.settle(ifWrites: owed.providerWrites) }
-            settingsRestart.seen(started: started)
         case .stale:
             // Another process or `started`, or the server was turned off:
             // the check that follows handles it.

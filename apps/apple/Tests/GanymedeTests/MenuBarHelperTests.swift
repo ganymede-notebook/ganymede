@@ -1959,6 +1959,130 @@ final class MenuBarHelperTests: XCTestCase {
         XCTAssertEqual(menu.fullRestarts, 0)
     }
 
+    /// A yes about one server doesn't restart the one that took its place.
+    @MainActor
+    func testAServerReplacedWhileTheBusyQuestionStandsIsAskedAboutItself() async {
+        let menu = MenuRestart()
+        menu.busy = true
+        menu.answers = [true, false]
+        menu.onAsk = { menu.server?.started = "s9" }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions.count, 2)
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testATerminalOpenedWhileTheBusyQuestionStandsIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.busy = true
+        menu.answers = [true, false]
+        menu.onAsk = { menu.terminals = 1 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.busy(kernels: 1, terminals: 0), .busy(kernels: 1, terminals: 1)])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testAServerReplacedWhileTheKernelsQuestionStandsStartsOver() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.wouldEnd(2), .wouldEnd(2)]
+        menu.answers = [true, false]
+        menu.onAsk = { menu.server?.started = "s9" }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.endsKernels(2)), .stale(.endsKernels(2))])
+        XCTAssertEqual(menu.posts, [false, false])
+    }
+
+    @MainActor
+    func testATerminalOpenedWhileTheKernelsQuestionStandsIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.wouldEnd(2)]
+        menu.answers = [true, false]
+        menu.onAsk = { menu.terminals = 1 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.endsKernels(2)), .stale(.endsTerminals(1))])
+        XCTAssertEqual(menu.posts, [false])
+    }
+
+    /// Another restart is under way, and its server can't restart in place.
+    @MainActor
+    func testAServerReplacedDuringAnotherRestartStartsOver() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.restarting]
+        menu.start = .running(started: "s1")
+        menu.restart.underWayWait = .milliseconds(10)
+        menu.restart.restartLimit = .milliseconds(10)
+        menu.duringPost = {
+            menu.server?.pid = 6262
+            menu.server?.restartsInPlace = false
+        }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: 1, terminals: 0))])
+        XCTAssertEqual(menu.posts, [false])
+    }
+
+    @MainActor
+    func testTerminalsOpenedDuringAnotherRestartAreAskedAbout() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.restarting]
+        menu.start = .running(started: "s1")
+        menu.restart.underWayWait = .milliseconds(10)
+        menu.restart.restartLimit = .milliseconds(10)
+        menu.duringPost = { menu.terminals = 1 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.endsTerminals(1))])
+        XCTAssertEqual(menu.posts, [false])
+    }
+
+    /// `end_kernels` is sent only straight after the answer it is for.
+    @MainActor
+    func testEndKernelsIsNotSentAgainAfterAnotherRestart() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.wouldEnd(1), .wouldEnd(1), .restarting]
+        menu.answers = [true]
+        menu.start = .running(started: "s1")
+        menu.restart.underWayWait = .milliseconds(10)
+        menu.duringPost = { if menu.posts.count == 4 { menu.start = .running(started: "s2") } }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.posts, [false, false, true, false])
+    }
+
+    @MainActor
+    func testAServerLostDuringAnotherRestartIsAFailure() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.restarting]
+        menu.start = .gone
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .failed(ServerRestartText.lost))
+        XCTAssertEqual(menu.posts, [false])
+    }
+
+    /// One that came back late was restarted in place too.
+    @MainActor
+    func testAnUpdateStillWaitingOnALateServerIsTakenByAFullRestart() async {
+        let menu = MenuRestart()
+        menu.start = .running(started: "s1")
+        menu.restart.restartLimit = .milliseconds(10)
+        _ = await menu.restart.run()
+        menu.start = .running(started: "s2")
+        XCTAssertTrue(menu.restart.lateServerIsBack())
+        menu.server?.started = "s2"
+        menu.updateReady = true
+        menu.start = .running(started: "s3")
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
     @MainActor
     func testASecondClickWhileOneRunsDoesNothing() async {
         let menu = MenuRestart()

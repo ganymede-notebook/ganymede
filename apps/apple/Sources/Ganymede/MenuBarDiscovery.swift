@@ -271,12 +271,12 @@ struct MenuBarServerDiscovery: Sendable {
     /// else. `.notStale` when the check completed: the job isn't running (or
     /// this build never acts), or its process isn't stale (with the job's pid
     /// when launchd named one). `.unknown` when it couldn't tell: `launchctl`
-    /// failed or timed out, or the job's file or live server didn't pass
-    /// (#1441).
+    /// failed or timed out, the job's file or live server didn't pass, or the
+    /// path it was launched from couldn't be read (#1441).
     func staleBackgroundServer(
         in directory: URL = AppMCP.runtimeDirectory(),
         wantsKernelProviders: Bool,
-        settingsWritten: Date? = nil
+        settingsWritten: Date?
     ) -> StaleBackgroundServerCheck {
         guard let helperPath = staleHelperPath else { return .notStale(jobPID: nil) }
         let jobPID: Int32
@@ -288,6 +288,8 @@ struct MenuBarServerDiscovery: Sendable {
             jobPID = pid
             candidate = found
         }
+        // With it unread, nothing says whose process this is.
+        guard jobProbe.launchedPath(of: jobPID) != nil else { return .unknown }
         if let stale = evaluateStale(
             jobPID: jobPID, helperPath: helperPath, candidates: [candidate],
             wantsKernelProviders: wantsKernelProviders, settingsWritten: settingsWritten
@@ -379,7 +381,7 @@ struct MenuBarServerDiscovery: Sendable {
     /// checked by the caller). Its paths are read only then.
     private func evaluateStale(
         jobPID: Int32, helperPath: String, candidates: [ParsedCandidate],
-        wantsKernelProviders: Bool, settingsWritten: Date? = nil
+        wantsKernelProviders: Bool, settingsWritten: Date?
     ) -> StaleBackgroundServer? {
         guard candidates.contains(where: { $0.pid == jobPID }) else { return nil }
         return BackgroundServerStaleness.evaluate(
@@ -464,7 +466,7 @@ struct MenuBarServerDiscovery: Sendable {
             // The menu bar offers a restart for an update only.
             staleServer = evaluateStale(
                 jobPID: jobPID, helperPath: helperPath, candidates: liveValidated,
-                wantsKernelProviders: false)
+                wantsKernelProviders: false, settingsWritten: nil)
             if let staleServer, let match = liveValidated.first(where: { $0.pid == staleServer.pid }) {
                 staleKey = ServerKey(pid: match.pid, url: match.url)
             }

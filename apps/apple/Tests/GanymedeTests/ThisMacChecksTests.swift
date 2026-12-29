@@ -2645,7 +2645,123 @@ final class ThisMacChecksTests: XCTestCase {
         await checks.waitForChecks()
         XCTAssertEqual(log.restarts, 0)
         XCTAssertNotNil(checks.settingsRestart.since)
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.waitingNote)
         checks.endRetry()
+    }
+
+    /// The note says a full restart is coming while the server can't be read,
+    /// until a check gets a definite answer.
+    @MainActor
+    func testTheNoteSaysWhenTheServerCannotBeRead() async {
+        let answers: [StaleBackgroundServerCheck] = [
+            .stale(settingsServer(started: beforeTheWrite)), .notStale(jobPID: nil),
+        ]
+        for definite in answers {
+            let (world, log, checks) = settingsSetup()
+            log.busy = true
+            world.settingsOld = .unknown
+            await change(checks)
+            XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.uncheckedNote)
+
+            world.settingsOld = definite
+            await check(checks)
+            XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.waitingNote, "\(definite)")
+            checks.endRetry()
+        }
+    }
+
+    @MainActor
+    func testANewWriteAndSettlingForgetThatTheServerWasUnread() {
+        let settings = MCPSettingsRestart()
+        settings.owe()
+        settings.isUnchecked = true
+        XCTAssertEqual(settings.note, MCPSettingsRestart.uncheckedNote)
+        settings.owe()
+        XCTAssertEqual(settings.note, MCPSettingsRestart.waitingNote)
+        settings.isUnchecked = true
+        settings.settle()
+        XCTAssertFalse(settings.isUnchecked)
+    }
+
+    /// The restart's turn may come after the change was dealt with, or after
+    /// another one.
+    @MainActor
+    func testAFullRestartForAnUncheckedServerIsDroppedWhenItsTurnComesLate() async {
+        for another in [false, true] {
+            let (world, _, checks) = settingsSetup()
+            world.settingsOld = nil
+            world.stale = .notStale(jobPID: 5151, started: beforeTheWrite)
+            var needed: [Bool] = []
+            checks.restartBackgroundServer = { stillNeeded in
+                guard needed.isEmpty else { return false }
+                if another {
+                    checks.settingsRestart.owe()
+                } else {
+                    checks.settingsRestart.settle()
+                }
+                needed.append(await stillNeeded())
+                return false
+            }
+            await change(checks)
+            XCTAssertEqual(needed, [false], "another: \(another)")
+        }
+    }
+
+    @MainActor
+    func testAnotherChangeStartsTheRetryAgain() async {
+        let (world, _, checks) = settingsSetup()
+        world.settingsOld = .unknown
+        await change(checks)
+        await change(checks)
+        XCTAssertEqual(checks.retriesStarted, 2)
+        checks.endRetry()
+    }
+
+    @MainActor
+    func testAChangeMadeWhileACheckIsOutIsCheckedAfterIt() async {
+        let (world, log, checks) = settingsSetup()
+        world.staleHeld = true
+        checks.refresh()
+        await eventually("the check") { world.staleGates.count == 1 }
+        checks.settingsChanged()
+        world.staleHeld = false
+        for gate in world.staleGates { gate.resume() }
+        world.staleGates = []
+        await checks.waitForChecks()
+        XCTAssertEqual(log.posts, [false])
+    }
+
+    /// A server out of date for another reason may have read the settings.
+    @MainActor
+    func testAStaleServerThatStartedSinceTheWriteHasReadTheSettings() async {
+        let (world, log, checks) = settingsSetup()
+        var updated = inPlaceServer()
+        updated.started = afterTheWrite
+        world.stale = .stale(updated)
+        world.settingsOld = .stale(updated)
+        log.terminals = 1
+        await change(checks)
+        XCTAssertEqual(log.questions, [.endsTerminals(1)])
+        XCTAssertNil(checks.settingsRestart.note)
+    }
+
+    @MainActor
+    func testLaterIsKeptAcrossAQuit() async throws {
+        let defaults = try restartDefaults()
+        let (world, log, checks) = settingsSetup(settings: MCPSettingsRestart(defaults: defaults))
+        log.terminals = 1
+        await change(checks)
+        XCTAssertEqual(log.questions, [.endsTerminals(1)])
+
+        let relaunched = StaleLog()
+        relaunched.kernels = 1
+        relaunched.terminals = 1
+        let again = staleChecks(world, relaunched, settings: MCPSettingsRestart(defaults: defaults))
+        await check(again)
+        XCTAssertTrue(relaunched.prompts.isEmpty)
+        XCTAssertTrue(relaunched.posts.isEmpty)
+        XCTAssertEqual(relaunched.restarts, 0)
+        XCTAssertEqual(again.settingsRestart.note, MCPSettingsRestart.attemptedNote)
     }
 
     // MARK: When the server read the settings

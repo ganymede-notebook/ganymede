@@ -220,8 +220,8 @@ enum StaleBackgroundServerCheck: Equatable, Sendable {
     /// file was read and names a provider socket (ganymede#1302).
     /// `started` is that file's `ganymede_started`.
     case notStale(jobPID: Int32?, hasKernelProvidersSocket: Bool = false, started: String? = nil)
-    /// Couldn't tell: `launchctl` failed or timed out, or the job's info
-    /// file or live server didn't pass.
+    /// Couldn't tell: `launchctl` failed or timed out, the job's info file
+    /// or live server didn't pass, or its launched path couldn't be read.
     case unknown
 
     var stale: StaleBackgroundServer? {
@@ -256,7 +256,7 @@ enum BackgroundServerStaleness {
         launchedPath: String?,
         livePath: String?,
         wantsKernelProviders: Bool,
-        settingsWritten: Date? = nil
+        settingsWritten: Date?
     ) -> StaleBackgroundServer? {
         guard hasTeam, let helperPath, !helperPath.isEmpty,
               let jobPID, let candidate = candidates.first(where: { $0.pid == jobPID }),

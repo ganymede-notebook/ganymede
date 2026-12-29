@@ -490,7 +490,6 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         case .stopBackgroundServer:
             if confirmIfNeeded(
-                action: .stop,
                 serverTitle: "Background Server",
                 kernels: controller.kernels
             ) {
@@ -517,7 +516,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             let instance = controller.otherServers.first { $0.server.id == server.id }
             let kernels = instance?.kernels ?? []
             let title = server.menuTitle(homeDirectory: homeDirectory)
-            if confirmIfNeeded(action: .stop, serverTitle: title, kernels: kernels) {
+            if confirmIfNeeded(serverTitle: title, kernels: kernels) {
                 await controller.stopServer(server, homeDirectory: homeDirectory)
                 scheduleRefresh(.postAction)
                 renderUI(forceMenuRebuild: true)
@@ -610,12 +609,10 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     private func confirmIfNeeded(
-        action: MenuBarServerAction,
         serverTitle: String,
         kernels: [MenuBarKernel]
     ) -> Bool {
         guard let prompt = MenuBarServerConfirmation.make(
-            action: action,
             serverTitle: serverTitle,
             kernels: kernels
         ) else {

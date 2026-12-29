@@ -102,7 +102,7 @@ final class BackgroundServerJobTests: XCTestCase {
         BackgroundServerStaleness.evaluate(
             jobPID: jobPID, candidates: candidates ?? [candidate()], bundledVersion: bundled,
             helperPath: helper, hasTeam: hasTeam, launchedPath: launched, livePath: live,
-            wantsKernelProviders: wants)
+            wantsKernelProviders: wants, settingsWritten: nil)
     }
 
     func testAJobLaunchedFromAnotherPathIsNeverStale() {

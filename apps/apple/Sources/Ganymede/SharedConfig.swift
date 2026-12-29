@@ -545,6 +545,9 @@ final class MCPSettingsRestart {
     static let attemptedKey = "mcpSettingsRestartAttempted"
     static let waitingNote = "The background server still uses the earlier MCP settings. "
         + "Ganymede restarts it when no cell is running. Restart Server in the menu bar restarts it now."
+    static let uncheckedNote = "The background server still uses the earlier MCP settings, "
+        + "and Ganymede can’t read its state. If that stays so, Ganymede restarts it within "
+        + "about a minute, which ends its kernels."
     static let attemptedNote = "The background server uses the earlier MCP settings until it restarts. "
         + "Choose Restart Server in the menu bar, or turn the background server off and on."
 
@@ -561,6 +564,9 @@ final class MCPSettingsRestart {
     /// Whether a restart for them was tried or declined, so none is made
     /// again by itself.
     private(set) var attempted: Bool
+    /// Whether the last check couldn't tell the server's state, with no
+    /// process to wait for: a full restart follows if the next can't either.
+    var isUnchecked = false
     /// How many times `owe` ran in this process: what was done for an earlier
     /// write doesn't settle a later one.
     @ObservationIgnored private(set) var writes = 0
@@ -578,7 +584,8 @@ final class MCPSettingsRestart {
     /// What Settings says while the server may still use earlier settings.
     var note: String? {
         guard since != nil else { return nil }
-        return attempted ? Self.attemptedNote : Self.waitingNote
+        if attempted { return Self.attemptedNote }
+        return isUnchecked ? Self.uncheckedNote : Self.waitingNote
     }
 
     func owe(now: Date = Date()) {
@@ -611,6 +618,7 @@ final class MCPSettingsRestart {
     private func set(since: Date?, attempted: Bool) {
         self.since = since
         self.attempted = attempted
+        isUnchecked = false
         if let since {
             defaults?.set(since, forKey: Self.sinceKey)
         } else {
