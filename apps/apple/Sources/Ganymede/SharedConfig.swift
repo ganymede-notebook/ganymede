@@ -534,6 +534,81 @@ final class KernelProviderRestart {
     }
 }
 
+/// Whether the background server is still owed a restart to read the MCP
+/// settings in `ganymede.toml` (ganymede#1343). `ThisMacChecks` owes it when
+/// they are written and settles it. Kept in `defaults`, so it survives a quit;
+/// in memory with none.
+@MainActor
+@Observable
+final class MCPSettingsRestart {
+    static let sinceKey = "mcpSettingsRestartSince"
+    static let attemptedKey = "mcpSettingsRestartAttempted"
+    static let waitingNote = "The background server still uses the earlier MCP settings. "
+        + "Ganymede restarts it when no cell is running. Restart Server in the menu bar restarts it now."
+    static let attemptedNote = "The background server uses the earlier MCP settings until it restarts. "
+        + "Choose Restart Server in the menu bar."
+
+    /// When the settings were last written, while the server may not have
+    /// read them.
+    private(set) var since: Date?
+    /// Whether a restart for them was tried or declined, so none is made
+    /// again by itself.
+    private(set) var attempted: Bool
+    /// How many times `owe` ran in this process: what was done for an earlier
+    /// write doesn't settle a later one.
+    @ObservationIgnored private(set) var writes = 0
+    @ObservationIgnored private let defaults: UserDefaults?
+
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        since = defaults?.object(forKey: Self.sinceKey) as? Date
+        attempted = defaults?.bool(forKey: Self.attemptedKey) ?? false
+    }
+
+    /// Whether a check counts an older server as out of date.
+    var isWanted: Bool { since != nil && !attempted }
+
+    /// What Settings says while the server may still use earlier settings.
+    var note: String? {
+        guard since != nil else { return nil }
+        return attempted ? Self.attemptedNote : Self.waitingNote
+    }
+
+    func owe(now: Date = Date()) {
+        set(since: now, attempted: false)
+        writes += 1
+    }
+
+    func markAttempted(ifWrites writes: Int) {
+        guard since != nil, writes == self.writes else { return }
+        set(since: since, attempted: true)
+    }
+
+    /// Nothing is owed any more. `writes` is the count when the caller began.
+    func settle(ifWrites writes: Int? = nil) {
+        if let writes, writes != self.writes { return }
+        guard since != nil else { return }
+        set(since: nil, attempted: false)
+    }
+
+    /// A server running since `started`: settled when that is after the write.
+    func seen(started: String?) {
+        guard let since, BackgroundServerStaleness.hasRead(since, started: started) else { return }
+        settle()
+    }
+
+    private func set(since: Date?, attempted: Bool) {
+        self.since = since
+        self.attempted = attempted
+        if let since {
+            defaults?.set(since, forKey: Self.sinceKey)
+        } else {
+            defaults?.removeObject(forKey: Self.sinceKey)
+        }
+        defaults?.set(attempted, forKey: Self.attemptedKey)
+    }
+}
+
 /// Turns `[kernel_providers]` on in `ganymede.toml` for the background
 /// server, which opens the socket the in-app kernels register over only with
 /// it (ganymede#1302). It writes only as the background server is turned on,
@@ -616,12 +691,10 @@ final class MCPSettingsController {
     @ObservationIgnored private var gate = BackgroundServerRestartGate()
     /// Restarts run one at a time, in the order asked for.
     @ObservationIgnored private var restartTask: Task<Void, Never>?
-    static let notBackError = "The background server didn’t come back within 60 seconds of restarting. "
-        + "See ~/Library/Logs/Ganymede/server.log."
+    static let notBackError = ServerRestartText.notBack
     /// Stays until the next restart or status change: launchd starts the
     /// server again at once, so a check would clear it before it is seen.
-    static let lostError = "The background server ended while restarting. Its kernels were lost. "
-        + "See ~/Library/Logs/Ganymede/server.log."
+    static let lostError = ServerRestartText.lost
 
     init(
         choiceRecorded: Bool,
@@ -666,7 +739,8 @@ final class MCPSettingsController {
 
     /// Restarts the background server, if it is enabled, since it reads the
     /// MCP settings in `ganymede.toml` only when it starts. Its kernels restart
-    /// with it. Runs off the main thread, as unregistering waits for launchd.
+    /// with it. `AppModel.setMCP` uses this only in a build that can't check
+    /// the server (ganymede#1343). Runs off the main thread, as unregistering waits for launchd.
     /// `finished` runs on the main actor with whether a restart ran or failed
     /// (so the status may have changed), before an error is set. A restart
     /// already waiting covers a later change (`BackgroundServerRestartGate`).

@@ -798,6 +798,33 @@ final class MenuBarDiscoveryTests: XCTestCase {
             .unknown)
     }
 
+    func testTheServerToRestartIsTheJobsAndLaunchedFromTheHelper() throws {
+        let (probe, job) = try staleSetup(jobPID: 5001)
+        try writeInfo(
+            pid: 5001, port: 62026, rootDir: "/Users/me", token: "old", version: "0.20.0",
+            extra: ["restart_in_place": true, "ganymede_started": "s1"])
+        let discovery = MenuBarServerDiscovery(probe: probe, jobProbe: job)
+        XCTAssertTrue(discovery.canCheckStaleness)
+        let found = try XCTUnwrap(discovery.runningBackgroundServer(in: directory))
+        XCTAssertEqual(found.pid, 5001)
+        XCTAssertEqual(found.endpoint.token, "old")
+        XCTAssertEqual(found.endpoint.base.absoluteString, "http://127.0.0.1:62026/")
+        XCTAssertTrue(found.restartsInPlace)
+        XCTAssertEqual(found.started, "s1")
+
+        let elsewhere = FakeJobProbe(state: .running(pid: 5001), launched: "/opt/homebrew/bin/ganymede")
+        XCTAssertNil(
+            MenuBarServerDiscovery(probe: probe, jobProbe: elsewhere).runningBackgroundServer(in: directory))
+        var unsigned = probe
+        unsigned.teamIdentifier = nil
+        let unchecked = MenuBarServerDiscovery(probe: unsigned, jobProbe: job)
+        XCTAssertFalse(unchecked.canCheckStaleness)
+        XCTAssertNil(unchecked.runningBackgroundServer(in: directory))
+        XCTAssertNil(
+            MenuBarServerDiscovery(probe: probe, jobProbe: FakeJobProbe(state: .notRunning))
+                .runningBackgroundServer(in: directory))
+    }
+
     /// The job's info file says whether it has a provider socket
     /// (ganymede#1302); an empty string is none, as `ThisMacVerifier` reads it.
     func testTheLookupReadsTheKernelProvidersSocket() throws {
@@ -833,9 +860,9 @@ final class MenuBarDiscoveryTests: XCTestCase {
         let world = SystemThisMacCheckWorld(
             directory: directory, service: DisabledBackgroundServerService(),
             discovery: MenuBarServerDiscovery(probe: probe, jobProbe: job))
-        let wanted = await world.staleBackgroundServer(wantsKernelProviders: true)
+        let wanted = await world.staleBackgroundServer(wantsKernelProviders: true, settingsWritten: nil)
         XCTAssertEqual(wanted.stale?.reason, .kernelProvidersOff)
-        let unwanted = await world.staleBackgroundServer(wantsKernelProviders: false)
+        let unwanted = await world.staleBackgroundServer(wantsKernelProviders: false, settingsWritten: nil)
         XCTAssertEqual(unwanted, .notStale(jobPID: 5001))
     }
 

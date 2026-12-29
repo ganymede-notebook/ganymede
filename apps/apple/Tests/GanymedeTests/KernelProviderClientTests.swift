@@ -1067,7 +1067,10 @@ final class KernelProviderClientTests: XCTestCase {
                 DummyWatch()
             }
             func infoFileDates() -> [String: Date] { [:] }
-            func staleBackgroundServer(wantsKernelProviders: Bool) async -> StaleBackgroundServerCheck {
+            var canCheckBackgroundServer: Bool { true }
+            func staleBackgroundServer(
+                wantsKernelProviders: Bool, settingsWritten: Date?
+            ) async -> StaleBackgroundServerCheck {
                 .notStale(jobPID: nil)
             }
         }

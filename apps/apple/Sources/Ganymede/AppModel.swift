@@ -91,7 +91,8 @@ final class AppModel {
     }
     #if os(macOS)
     @ObservationIgnored private let thisMacChecks = ThisMacChecks(
-        providerRestart: KernelProviderRestart(defaults: UITestHarness.defaults))
+        providerRestart: KernelProviderRestart(defaults: UITestHarness.defaults),
+        settingsRestart: MCPSettingsRestart(defaults: UITestHarness.defaults))
     @ObservationIgnored private let backgroundServerService: any BackgroundServerService =
         DisabledBackgroundServerService.defaultService()
     /// Controls the persistent `GanymedeMenuBar.app` LaunchAgent (#1092).
@@ -140,6 +141,11 @@ final class AppModel {
     /// Error restarting the background server, after an MCP change (#1297) or
     /// for a stale one, shown in Settings › MCP and under Background Server.
     var backgroundRestartError: String? { mcpSettings.restartError }
+    /// That the background server still uses earlier MCP settings
+    /// (ganymede#1343), shown in Settings › MCP and under Background Server.
+    var mcpRestartNote: String? {
+        backgroundServerStatus == .enabled ? thisMacChecks.settingsRestart.note : nil
+    }
     /// Decides whether an MCP change writes `ganymede.toml` and restarts the
     /// background server. Until a choice is recorded, Settings shows the
     /// default, and picking any mode writes it.
@@ -1542,7 +1548,7 @@ final class AppModel {
     /// Sets what agents may do through `/mcp`, writes the change to
     /// `ganymede.toml` via `ganymede_config_set` (never writing `mcp_token`),
     /// and restarts the server with it: turning MCP off ends agents' sessions,
-    /// and kernels restart as when they move to a remote. It writes also when
+    /// and the embedded server's kernels restart as when they move to a remote. It writes also when
     /// no choice is recorded yet, so picking the shown default records it
     /// (`SharedConfig.shouldWriteMCP`).
     func setMCP(_ mode: MCPMode, images: Bool) {
@@ -1575,9 +1581,16 @@ final class AppModel {
             mcpToken = storeMCPToken(AppMCP.newToken())
         }
         start()
-        // Its kernels restart with it. This Mac's checks follow the server's
-        // exit and its new info file, and the status notification refreshes the
-        // menu bar helper and Settings.
+        // The background server reads the settings only when it starts. This
+        // Mac's checks restart it as they do one from before an update, so its
+        // kernels are kept (ganymede#1343).
+        if thisMacChecks.canCheckBackgroundServer, backgroundServerService.status == .enabled {
+            thisMacChecks.settingsChanged()
+            return
+        }
+        // A build that can't check it restarts it fully, kernels included.
+        // This Mac's checks follow the server's exit and its new info file, and
+        // the status notification refreshes the menu bar helper and Settings.
         mcpSettings.restartBackgroundServer { [weak self] changed in
             guard changed else { return }
             if !UITestHarness.isActive { ServiceControlCLI.postStatusChangedNotification() }

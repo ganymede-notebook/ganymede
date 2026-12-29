@@ -376,6 +376,12 @@ private struct BackgroundServerSettings: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+                // Also under MCP.
+                if let note = model.mcpRestartNote {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 // Also under MCP. Not gated on the toggle: a failed restart can
                 // leave the server off.
                 if let error = model.backgroundRestartError {
@@ -558,6 +564,11 @@ private struct MCPSettings: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            if let note = model.mcpRestartNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let error = model.backgroundRestartError {
                 Text("Could not restart the background server: \(error)")
                     .font(.caption)
@@ -566,7 +577,7 @@ private struct MCPSettings: View {
         } header: {
             Text("MCP")
         } footer: {
-            Text("Lets Claude Code, Claude Desktop and other agents read, edit and run the notebooks open here, and you see each change arrive. Agents set up with `ganymede mcp` use Ganymede while it runs, and a server of their own when it doesn’t. The server listens on this Mac only and needs the token. The app’s own server gives agents a token that opens MCP and nothing else; agents that join the background server use its server token, which also opens its REST API. The mode limits what they do over MCP, and an agent that can run code can still reach the rest of the server. Changing this restarts the app’s server and the background server, with their kernels.")
+            Text("Lets Claude Code, Claude Desktop and other agents read, edit and run the notebooks open here, and you see each change arrive. Agents set up with `ganymede mcp` use Ganymede while it runs, and a server of their own when it doesn’t. The server listens on this Mac only and needs the token. The app’s own server gives agents a token that opens MCP and nothing else; agents that join the background server use its server token, which also opens its REST API. The mode limits what they do over MCP, and an agent that can run code can still reach the rest of the server. Changing this restarts the app’s server, with its kernels, and the background server, which keeps its kernels where it can.")
         }
     }
 }

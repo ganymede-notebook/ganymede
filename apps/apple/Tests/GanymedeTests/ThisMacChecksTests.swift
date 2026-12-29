@@ -53,6 +53,11 @@ final class ThisMacChecksTests: XCTestCase {
         /// (ganymede#1302), and what each check asked.
         var providersOff: StaleBackgroundServerCheck?
         var staleWants: [Bool] = []
+        /// The MCP settings' write each check asked about, and what one that
+        /// asks about a server older than it is answered (ganymede#1343).
+        var settingsAsked: [Date?] = []
+        var settingsOld: StaleBackgroundServerCheck?
+        var canCheckBackgroundServer = true
         var staleHeld = false
         var staleGates: [CheckedContinuation<Void, Never>] = []
         /// What each look at the server's process answers while a restart in
@@ -91,10 +96,14 @@ final class ThisMacChecksTests: XCTestCase {
             return scanResult ?? ThisMacScanResult(verified: now, mismatched: mismatched)
         }
 
-        func staleBackgroundServer(wantsKernelProviders: Bool) async -> StaleBackgroundServerCheck {
+        func staleBackgroundServer(
+            wantsKernelProviders: Bool, settingsWritten: Date?
+        ) async -> StaleBackgroundServerCheck {
             staleAsked += 1
             staleWants.append(wantsKernelProviders)
+            settingsAsked.append(settingsWritten)
             if staleHeld { await withCheckedContinuation { staleGates.append($0) } }
+            if settingsWritten != nil, let settingsOld { return settingsOld }
             if wantsKernelProviders, let providersOff { return providersOff }
             return stale
         }
@@ -508,9 +517,10 @@ final class ThisMacChecksTests: XCTestCase {
 
     @MainActor
     private func staleChecks(
-        _ world: FakeWorld, _ log: StaleLog, restart: KernelProviderRestart? = nil
+        _ world: FakeWorld, _ log: StaleLog, restart: KernelProviderRestart? = nil,
+        settings: MCPSettingsRestart? = nil
     ) -> ThisMacChecks {
-        let checks = ThisMacChecks(world: world, providerRestart: restart)
+        let checks = ThisMacChecks(world: world, providerRestart: restart, settingsRestart: settings)
         checks.kernelList = { stale in
             log.kernelAsks.append(stale.pid)
             return log.kernels.map { StaleServerKernels(count: $0, busy: log.busy) }
@@ -527,6 +537,7 @@ final class ThisMacChecksTests: XCTestCase {
             if answer == .accepted, log.takes {
                 world.stale = .notStale(jobPID: stale.pid)
                 world.providersOff = nil
+                world.settingsOld = nil
             }
             return answer
         }
@@ -1316,7 +1327,8 @@ final class ThisMacChecksTests: XCTestCase {
         ]))
         XCTAssertTrue(has(model, [
             "@ObservationIgnored private let thisMacChecks = ThisMacChecks(",
-            "providerRestart: KernelProviderRestart(defaults: UITestHarness.defaults))",
+            "providerRestart: KernelProviderRestart(defaults: UITestHarness.defaults),",
+            "settingsRestart: MCPSettingsRestart(defaults: UITestHarness.defaults))",
         ]))
 
         XCTAssertTrue(model.contains(
@@ -1385,7 +1397,7 @@ final class ThisMacChecksTests: XCTestCase {
 
     func testTheKernelListAndTerminalCountAskTheServerWithItsToken() async {
         let seen = Seen()
-        let kernels = await StaleBackgroundServerKernels.list(of: staleServer()) { request in
+        let kernels = await StaleBackgroundServerKernels.list(at: staleServer().endpoint) { request in
             seen.request = request
             return (Data("[{},{},{}]".utf8), 200)
         }
@@ -1394,7 +1406,7 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertEqual(seen.request?.value(forHTTPHeaderField: "Authorization"), "token old-token")
         XCTAssertEqual(seen.request?.timeoutInterval, 3)
 
-        let terminals = await StaleBackgroundServerTerminals.count(of: staleServer()) { request in
+        let terminals = await StaleBackgroundServerTerminals.count(at: staleServer().endpoint) { request in
             seen.request = request
             return (Data(#"[{"name":"1"}]"#.utf8), 200)
         }
@@ -1403,11 +1415,11 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertEqual(seen.request?.value(forHTTPHeaderField: "Authorization"), "token old-token")
 
         // 404: terminals are off. Anything else unreadable is unknown.
-        let off = await StaleBackgroundServerTerminals.count(of: staleServer()) { _ in (Data(), 404) }
+        let off = await StaleBackgroundServerTerminals.count(at: staleServer().endpoint) { _ in (Data(), 404) }
         XCTAssertEqual(off, 0)
-        let refused = await StaleBackgroundServerTerminals.count(of: staleServer()) { _ in (Data("[]".utf8), 403) }
+        let refused = await StaleBackgroundServerTerminals.count(at: staleServer().endpoint) { _ in (Data("[]".utf8), 403) }
         XCTAssertNil(refused)
-        let failed = await StaleBackgroundServerKernels.list(of: staleServer()) { _ in
+        let failed = await StaleBackgroundServerKernels.list(at: staleServer().endpoint) { _ in
             throw URLError(.timedOut)
         }
         XCTAssertNil(failed)
@@ -1420,7 +1432,7 @@ final class ThisMacChecksTests: XCTestCase {
             return (Data(), 202)
         }
         let answer = await StaleBackgroundServerRestart.post(
-            to: staleServer(), endKernels: false, transport: transport)
+            at: staleServer().endpoint, endKernels: false, transport: transport)
         XCTAssertEqual(answer, .accepted)
         XCTAssertEqual(seen.request?.url?.absoluteString, "http://127.0.0.1:62026/api/server/restart")
         XCTAssertEqual(seen.request?.httpMethod, "POST")
@@ -1429,12 +1441,12 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertEqual(seen.request?.httpBody, Data("{}".utf8))
         XCTAssertEqual(seen.request?.timeoutInterval, 30)
 
-        _ = await StaleBackgroundServerRestart.post(to: staleServer(), endKernels: true, transport: transport)
+        _ = await StaleBackgroundServerRestart.post(at: staleServer().endpoint, endKernels: true, transport: transport)
         XCTAssertEqual(seen.request?.httpBody, Data(#"{"end_kernels":true}"#.utf8))
 
         var open = staleServer()
         open.token = ""
-        _ = await StaleBackgroundServerRestart.post(to: open, endKernels: false, transport: transport)
+        _ = await StaleBackgroundServerRestart.post(at: open.endpoint, endKernels: false, transport: transport)
         let xsrf = seen.request?.value(forHTTPHeaderField: "X-XSRFToken")
         XCTAssertNotNil(xsrf)
         XCTAssertEqual(seen.request?.value(forHTTPHeaderField: "Cookie"), "_xsrf=\(xsrf ?? "")")
@@ -1445,8 +1457,8 @@ final class ThisMacChecksTests: XCTestCase {
             StaleBackgroundServerRestart.answer(from: Data(json.utf8), status: status, token: "old-token")
         }
         XCTAssertEqual(answer(202), .accepted)
-        XCTAssertEqual(answer(409, #"{"reason":"busy"}"#), .later)
-        XCTAssertEqual(answer(409, #"{"reason":"restarting"}"#), .later)
+        XCTAssertEqual(answer(409, #"{"reason":"busy"}"#), .busy)
+        XCTAssertEqual(answer(409, #"{"reason":"restarting"}"#), .restarting)
         XCTAssertEqual(answer(409, #"{"reason":"would_end","kernels":["a","b"]}"#), .wouldEnd(2))
         XCTAssertEqual(answer(409), .refused("status 409"))
         for status in [404, 500, 501] {
@@ -1456,7 +1468,7 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertEqual(answer(422), .unstartable(""))
         XCTAssertEqual(
             answer(500, #"{"message":"bad old-token config"}"#), .refused("status 500: bad *** config"))
-        let none = await StaleBackgroundServerRestart.post(to: staleServer(), endKernels: false) { _ in
+        let none = await StaleBackgroundServerRestart.post(at: staleServer().endpoint, endKernels: false) { _ in
             throw URLError(.timedOut)
         }
         guard case .refused = none else { return XCTFail("\(none)") }
@@ -1480,7 +1492,7 @@ final class ThisMacChecksTests: XCTestCase {
                 .deletingLastPathComponent() // GanymedeTests
                 .deletingLastPathComponent() // Tests
                 .deletingLastPathComponent() // apple
-                .appendingPathComponent("Sources/Ganymede/ThisMacChecks.swift"),
+                .appendingPathComponent("Sources/Ganymede/BackgroundServerRestart.swift"),
             encoding: .utf8)
         XCTAssertTrue(source.contains("URLSession.shared.data(for: request, delegate: RefuseRedirects())"))
     }
@@ -1755,7 +1767,7 @@ final class ThisMacChecksTests: XCTestCase {
     func testA409BusyIsTriedAgain() async {
         let (_, log, checks) = inPlace()
         checks.retryDelay = .milliseconds(30)
-        log.postAnswers = [.later]
+        log.postAnswers = [.busy]
 
         await check(checks)
         await eventually("the second request") { log.posts == [false, false] }
@@ -1849,7 +1861,7 @@ final class ThisMacChecksTests: XCTestCase {
         checks.retryDelay = .milliseconds(30)
         log.terminals = 1
         log.answers = [true]
-        log.postAnswers = [.later]
+        log.postAnswers = [.busy]
 
         await check(checks)
         await eventually("the second request") { log.posts == [false, false] }
@@ -1862,7 +1874,7 @@ final class ThisMacChecksTests: XCTestCase {
         let (_, log, checks) = inPlace()
         checks.retryDelay = .milliseconds(30)
         log.answers = [true]
-        log.postAnswers = [.wouldEnd(2), .wouldEnd(2), .later, .wouldEnd(2)]
+        log.postAnswers = [.wouldEnd(2), .wouldEnd(2), .busy, .wouldEnd(2)]
 
         await check(checks)
         // The later try asks the server first, without `end_kernels`.
@@ -1877,7 +1889,7 @@ final class ThisMacChecksTests: XCTestCase {
         checks.retryDelay = .milliseconds(30)
         log.terminals = 1
         log.answers = [true, false]
-        log.postAnswers = [.later]
+        log.postAnswers = [.busy]
         let post = checks.postRestart
         checks.postRestart = { stale, endKernels in
             log.terminals = 2
@@ -1896,7 +1908,7 @@ final class ThisMacChecksTests: XCTestCase {
         let (_, log, checks) = inPlace()
         checks.retryDelay = .milliseconds(30)
         log.answers = [true, false]
-        log.postAnswers = [.wouldEnd(2), .wouldEnd(2), .later, .wouldEnd(3)]
+        log.postAnswers = [.wouldEnd(2), .wouldEnd(2), .busy, .wouldEnd(3)]
 
         await check(checks)
         await eventually("the second question") { log.prompts.count == 2 }
@@ -1911,7 +1923,7 @@ final class ThisMacChecksTests: XCTestCase {
             let (world, log, checks) = inPlace()
             log.terminals = 1
             log.answers = [true]
-            log.postAnswers = [.later]
+            log.postAnswers = [.busy]
             await check(checks)
 
             if off {
@@ -2323,6 +2335,241 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertTrue(code.contains("self?.mcpSettings.clearNotBackError()"))
         XCTAssertTrue(code.contains("thisMacChecks.endRetry()"))
         XCTAssertTrue(code.contains { $0.contains("mcpSettings.restartInPlace(") })
+    }
+
+    // MARK: A change of the MCP settings (ganymede#1343)
+
+    private let beforeTheWrite = "2000-01-01T00:00:00.000000Z"
+    private let afterTheWrite = "2999-01-01T00:00:00.000000Z"
+
+    private func settingsServer(started: String?, restartsInPlace: Bool = true) -> StaleBackgroundServer {
+        var stale = staleServer()
+        stale.runningVersion = "0.21.0"
+        stale.reason = .settingsChanged
+        stale.restartsInPlace = restartsInPlace
+        stale.started = started
+        return stale
+    }
+
+    /// The job's server is current, started before any write made here, with
+    /// one idle kernel.
+    @MainActor
+    private func settingsSetup(
+        settings: MCPSettingsRestart? = nil
+    ) -> (FakeWorld, StaleLog, ThisMacChecks) {
+        let world = FakeWorld()
+        world.isBackgroundServerEnabled = true
+        world.stale = .notStale(jobPID: 5151, started: beforeTheWrite)
+        world.settingsOld = .stale(settingsServer(started: beforeTheWrite))
+        let log = StaleLog()
+        log.kernels = 1
+        let checks = staleChecks(world, log, settings: settings)
+        checks.restartPoll = .milliseconds(5)
+        return (world, log, checks)
+    }
+
+    @MainActor
+    private func change(_ checks: ThisMacChecks) async {
+        checks.settingsChanged()
+        await checks.waitForChecks()
+    }
+
+    @MainActor
+    func testAChangeOfTheSettingsRestartsInPlaceAndTheNoteGoes() async {
+        let (_, log, checks) = settingsSetup()
+        await change(checks)
+        XCTAssertEqual(log.posts, [false])
+        XCTAssertTrue(log.prompts.isEmpty)
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertNil(checks.settingsRestart.since)
+        XCTAssertNil(checks.settingsRestart.note)
+    }
+
+    @MainActor
+    func testABusyServerKeepsTheNoteAndIsTriedAgain() async {
+        let (_, log, checks) = settingsSetup()
+        checks.retryDelay = .milliseconds(30)
+        log.busy = true
+        await change(checks)
+        XCTAssertTrue(log.posts.isEmpty)
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.waitingNote)
+
+        log.busy = false
+        await eventually("the retry") { log.posts == [false] }
+        await checks.waitForChecks()
+        XCTAssertNil(checks.settingsRestart.note)
+    }
+
+    @MainActor
+    func testLaterHoldsForThatChangeAndTheNextOneAsksAgain() async {
+        let (_, log, checks) = settingsSetup()
+        log.terminals = 1
+        await change(checks)
+        await check(checks, times: 3)
+        XCTAssertEqual(log.questions, [.endsTerminals(1)])
+        XCTAssertTrue(log.posts.isEmpty)
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+
+        await change(checks)
+        XCTAssertEqual(log.questions, [.endsTerminals(1), .endsTerminals(1)])
+    }
+
+    @MainActor
+    func testAChangeMadeDuringARestartIsNotSettledByIt() async {
+        let (_, log, checks) = settingsSetup()
+        log.takes = false
+        let post = checks.postRestart
+        checks.postRestart = { stale, endKernels in
+            // The second restart takes; the first is overtaken by a change.
+            if log.posts.isEmpty {
+                checks.settingsChanged()
+            } else {
+                log.takes = true
+            }
+            return await post(stale, endKernels)
+        }
+        await change(checks)
+        XCTAssertEqual(log.posts, [false, false])
+        XCTAssertNil(checks.settingsRestart.since)
+    }
+
+    @MainActor
+    func testAnOwedSettingsRestartSurvivesAQuit() async throws {
+        let defaults = try restartDefaults()
+        let (world, log, checks) = settingsSetup(settings: MCPSettingsRestart(defaults: defaults))
+        log.busy = true
+        await change(checks)
+        checks.endRetry()
+
+        let relaunched = StaleLog()
+        relaunched.kernels = 1
+        let again = staleChecks(world, relaunched, settings: MCPSettingsRestart(defaults: defaults))
+        again.restartPoll = .milliseconds(5)
+        XCTAssertEqual(again.settingsRestart.note, MCPSettingsRestart.waitingNote)
+        await check(again)
+        XCTAssertEqual(relaunched.posts, [false])
+        XCTAssertNil(MCPSettingsRestart(defaults: defaults).since)
+    }
+
+    @MainActor
+    func testAServerRestartedBySomethingElseSettlesTheSettings() async {
+        for later in [false, true] {
+            let (world, log, checks) = settingsSetup()
+            log.busy = !later
+            log.terminals = later ? 1 : 0
+            await change(checks)
+            XCTAssertNotNil(checks.settingsRestart.note)
+
+            world.settingsOld = nil
+            world.stale = .notStale(jobPID: 6262, started: afterTheWrite)
+            await check(checks)
+            XCTAssertNil(checks.settingsRestart.note, "later: \(later)")
+            XCTAssertTrue(log.posts.isEmpty)
+            XCTAssertEqual(log.restarts, 0)
+        }
+    }
+
+    @MainActor
+    func testACheckThatCouldntTellIsRetriedForTheSettings() async {
+        let (world, log, checks) = settingsSetup()
+        checks.retryDelay = .milliseconds(100)
+        world.settingsOld = .unknown
+        await change(checks)
+        XCTAssertEqual(checks.retriesStarted, 1)
+
+        world.settingsOld = .stale(settingsServer(started: beforeTheWrite))
+        await eventually("the restart") { log.posts == [false] }
+        await checks.waitForChecks()
+    }
+
+    @MainActor
+    func testTheServerBeingOffSettlesTheSettings() async {
+        let (world, _, checks) = settingsSetup()
+        world.isBackgroundServerEnabled = false
+        await change(checks)
+        XCTAssertNil(checks.settingsRestart.since)
+        XCTAssertEqual(world.staleAsked, 0)
+    }
+
+    @MainActor
+    func testAServerWithNoStartTimeIsRestartedOnceForAChange() async {
+        for kernels in [0, 1] {
+            let (world, log, checks) = settingsSetup()
+            world.stale = .notStale(jobPID: 5151)
+            world.settingsOld = .stale(settingsServer(started: nil, restartsInPlace: false))
+            log.kernels = kernels
+            log.answer = true
+            await change(checks)
+            await check(checks, times: 3)
+            XCTAssertEqual(log.restarts, 1, "kernels: \(kernels)")
+            XCTAssertEqual(log.prompts.count, kernels)
+            XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+        }
+    }
+
+    @MainActor
+    func testAnUpdateAndAChangeOfTheSettingsMakeOneRestart() async {
+        let (world, log, checks) = settingsSetup()
+        var updated = inPlaceServer()
+        updated.started = beforeTheWrite
+        world.stale = .stale(updated)
+        world.settingsOld = .stale(updated)
+        await change(checks)
+        await check(checks, times: 2)
+        XCTAssertEqual(log.posts, [false])
+        XCTAssertEqual(log.restarts, 0)
+        XCTAssertNil(checks.settingsRestart.since)
+    }
+
+    @MainActor
+    func testALostServerIsNotRestartedAgainForTheSettings() async {
+        let (world, log, checks) = settingsSetup()
+        world.start = .gone
+        log.takes = false
+        await change(checks)
+        await check(checks, times: 2)
+        XCTAssertEqual(log.outcomes, [.lost])
+        XCTAssertEqual(checks.settingsRestart.note, MCPSettingsRestart.attemptedNote)
+    }
+
+    func testThePromptForTheSettings() {
+        let stale = settingsServer(started: nil)
+        XCTAssertEqual(
+            StaleServerPrompt.title(for: stale),
+            "Restart the background server to use the new MCP settings?")
+        XCTAssertEqual(
+            StaleServerPrompt.message(for: stale, .endsTerminals(1)),
+            "The background server still uses the earlier MCP settings. 1 terminal is open on it; "
+                + "restarting ends it. Kernels that can be kept keep running.")
+    }
+
+    /// `AppModel` and Settings aren't in the test target: their wiring is read
+    /// from the source. A build that can't check the server keeps the full
+    /// restart.
+    func testTheAppWiresTheSettingsRestartAndItsNote() throws {
+        func code(_ file: String) throws -> [String] {
+            try String(
+                contentsOf: URL(fileURLWithPath: #filePath)
+                    .deletingLastPathComponent() // GanymedeTests
+                    .deletingLastPathComponent() // Tests
+                    .deletingLastPathComponent() // apple
+                    .appendingPathComponent("Sources/Ganymede/\(file)"),
+                encoding: .utf8)
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.hasPrefix("//") }
+        }
+        let model = try code("AppModel.swift")
+        let condition = try XCTUnwrap(model.firstIndex(
+            of: "if thisMacChecks.canCheckBackgroundServer, backgroundServerService.status == .enabled {"))
+        XCTAssertEqual(
+            Array(model[(condition + 1)...(condition + 3)]),
+            ["thisMacChecks.settingsChanged()", "return", "}"])
+        XCTAssertTrue(model[condition...].contains("mcpSettings.restartBackgroundServer { [weak self] changed in"))
+        XCTAssertTrue(model.contains(
+            "backgroundServerStatus == .enabled ? thisMacChecks.settingsRestart.note : nil"))
+        let settings = try code("SettingsWindow.swift")
+        XCTAssertEqual(settings.filter { $0 == "if let note = model.mcpRestartNote {" }.count, 2)
     }
 }
 #endif

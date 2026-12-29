@@ -1637,5 +1637,294 @@ final class MenuBarHelperTests: XCTestCase {
             XCTAssertEqual($0.localizedDescription, "register failed")
         }
     }
+
+    // MARK: The menu bar's Restart Server (ganymede#1343)
+
+    @MainActor
+    func testIdleKernelsAreKeptByARestartInPlace() async {
+        let menu = MenuRestart()
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertTrue(menu.questions.isEmpty)
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testWithNothingRunningTheRestartIsFullAndUnasked() async {
+        let menu = MenuRestart()
+        menu.kernels = 0
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.fullRestarts, 1)
+        XCTAssertTrue(menu.questions.isEmpty)
+        XCTAssertTrue(menu.posts.isEmpty)
+    }
+
+    @MainActor
+    func testABusyKernelIsAskedAboutAndAYesRestartsFully() async {
+        for yes in [false, true] {
+            let menu = MenuRestart()
+            menu.kernels = 2
+            menu.terminals = 1
+            menu.busy = true
+            menu.answers = [yes]
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, yes ? .restarted : .cancelled)
+            XCTAssertEqual(menu.questions, [.busy(kernels: 2, terminals: 1)])
+            XCTAssertEqual(menu.fullRestarts, yes ? 1 : 0)
+            XCTAssertTrue(menu.posts.isEmpty)
+        }
+        XCTAssertEqual(
+            MenuBarRestartQuestion.busy(kernels: 2, terminals: 1).message,
+            "A cell is running on it. 2 kernels are running on it; restarting stops them and clears "
+                + "their variables. 1 terminal is open on it; restarting ends it. To keep the kernels, "
+                + "cancel and restart after the cell has finished. Saved notebooks are not affected.")
+    }
+
+    @MainActor
+    func testABusyAnswerFromTheServerIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.busy]
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.busy(kernels: 1, terminals: 0)])
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
+    @MainActor
+    func testTerminalsAreAskedAboutBeforeTheRestart() async {
+        for yes in [false, true] {
+            let menu = MenuRestart()
+            menu.terminals = 2
+            menu.answers = [yes]
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, yes ? .restarted : .cancelled)
+            XCTAssertEqual(menu.questions, [.stale(.endsTerminals(2))])
+            XCTAssertEqual(menu.posts, yes ? [false] : [])
+            XCTAssertEqual(menu.fullRestarts, 0)
+        }
+    }
+
+    @MainActor
+    func testKernelsThatCantBeKeptAreAskedAboutBeforeEndKernels() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.wouldEnd(2), .wouldEnd(2)]
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.endsKernels(2))])
+        XCTAssertEqual(menu.posts, [false, false, true])
+    }
+
+    @MainActor
+    func testMoreKernelsThanShownAreAskedAboutAgain() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.wouldEnd(2), .wouldEnd(3)]
+        menu.answers = [true, false]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.endsKernels(2)), .stale(.endsKernels(3))])
+        XCTAssertEqual(menu.posts, [false, false])
+    }
+
+    @MainActor
+    func testMoreLostByTheYesToAFullRestartIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.busy = true
+        menu.answers = [true, false]
+        menu.onAsk = { menu.kernels = 2 }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.busy(kernels: 1, terminals: 0), .busy(kernels: 2, terminals: 0)])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testAProblemStartingIsToldAndCancelIsTheDefault() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.unstartable("bad config")]
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        let question = MenuBarRestartQuestion.stale(
+            .restartMayNotStart(kernels: 1, terminals: 0, problem: "bad config"))
+        XCTAssertEqual(menu.questions, [question])
+        XCTAssertTrue(question.defaultsToCancel)
+        XCTAssertTrue(question.message.contains("“bad config”"))
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
+    @MainActor
+    func testARefusalAsksBeforeTheFullRestart() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.refused("status 500")]
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: 1, terminals: 0))])
+        XCTAssertEqual(menu.fullRestarts, 1)
+    }
+
+    @MainActor
+    func testAServerThatDoesNotAnswerIsAskedAbout() async {
+        let menu = MenuRestart()
+        menu.transport = { _ in throw URLError(.timedOut) }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: 1, terminals: 0))])
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testAServerNotBackOrLostIsAFailure() async {
+        let cases: [(BackgroundServerStart, String)] = [
+            (.running(started: "s1"), ServerRestartText.notBack),
+            (.gone, ServerRestartText.lost),
+        ]
+        for (start, message) in cases {
+            let menu = MenuRestart()
+            menu.start = start
+            menu.restart.restartPoll = .milliseconds(5)
+            menu.restart.restartLimit = .milliseconds(30)
+            let outcome = await menu.restart.run()
+            XCTAssertEqual(outcome, .failed(message))
+            XCTAssertEqual(menu.fullRestarts, 0)
+        }
+    }
+
+    @MainActor
+    func testAnotherRestartUnderWayIsWaitedForWithoutAQuestion() async {
+        let menu = MenuRestart()
+        menu.postAnswers = [.restarting]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertTrue(menu.questions.isEmpty)
+    }
+
+    @MainActor
+    func testAServerThatCantRestartInPlaceIsAskedAboutAndRestartedFully() async {
+        let menu = MenuRestart()
+        menu.server?.restartsInPlace = false
+        menu.answers = [true]
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(menu.questions, [.stale(.restart(kernels: 1, terminals: 0))])
+        XCTAssertEqual(menu.fullRestarts, 1)
+        XCTAssertTrue(menu.posts.isEmpty)
+    }
+
+    @MainActor
+    func testWithNoServerToReadOnlyListedKernelsAreAskedAbout() async {
+        let none = MenuRestart()
+        none.server = nil
+        let outcome = await none.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertTrue(none.questions.isEmpty)
+        XCTAssertEqual(none.fullRestarts, 1)
+
+        let listed = MenuRestart()
+        listed.server = nil
+        listed.listed = 1
+        _ = await listed.restart.run()
+        XCTAssertEqual(listed.questions, [.stale(.restart(kernels: nil, terminals: nil))])
+        XCTAssertEqual(listed.fullRestarts, 0)
+
+        let scanned = MenuRestart()
+        scanned.primary = scanned.server?.endpoint
+        scanned.server = nil
+        scanned.kernels = 3
+        _ = await scanned.restart.run()
+        XCTAssertEqual(scanned.questions, [.stale(.restart(kernels: 3, terminals: 0))])
+    }
+
+    @MainActor
+    func testAServerReplacedWhileTheQuestionWasOpenIsReadAgain() async {
+        let menu = MenuRestart()
+        menu.terminals = 1
+        menu.answers = [true, false]
+        menu.onAsk = { menu.server?.started = "s9" }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(menu.questions.count, 2)
+        XCTAssertTrue(menu.posts.isEmpty)
+        XCTAssertEqual(menu.fullRestarts, 0)
+    }
+
+    @MainActor
+    func testASecondClickWhileOneRunsDoesNothing() async {
+        let menu = MenuRestart()
+        var second: MenuBarServerRestart.Outcome?
+        menu.duringPost = { second = await menu.restart.run() }
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .restarted)
+        XCTAssertEqual(second, .cancelled)
+        XCTAssertEqual(menu.posts, [false])
+        XCTAssertFalse(menu.restart.isRunning)
+    }
+
+    @MainActor
+    func testAFailedFullRestartIsAFailure() async {
+        let menu = MenuRestart()
+        menu.kernels = 0
+        menu.fullError = FakeError(message: "register failed")
+        let outcome = await menu.restart.run()
+        XCTAssertEqual(outcome, .failed("register failed"))
+    }
+}
+
+/// The background server and the person, as `MenuBarServerRestart` sees them:
+/// by default a server that can restart in place, with one idle kernel.
+@MainActor
+private final class MenuRestart {
+    var server: RunningBackgroundServer? = RunningBackgroundServer(
+        pid: 5151, endpoint: ServerEndpoint(base: URL(string: "http://127.0.0.1:62026/")!, token: "tok"),
+        restartsInPlace: true, started: "s1")
+    var primary: ServerEndpoint?
+    var listed = 0
+    var kernels: Int? = 1
+    var busy = false
+    var terminals: Int? = 0
+    /// Answers to the questions in turn; then no.
+    var answers: [Bool] = []
+    var questions: [MenuBarRestartQuestion] = []
+    var onAsk: (() -> Void)?
+    /// `end_kernels` of each request.
+    var posts: [Bool] = []
+    var postAnswers: [RestartInPlaceAnswer] = []
+    var duringPost: (() async -> Void)?
+    /// Makes the requests real ones, over this.
+    var transport: StaleBackgroundServerKernels.Transport?
+    var start: BackgroundServerStart = .running(started: "s2")
+    var fullRestarts = 0
+    var fullError: Error?
+
+    lazy var restart: MenuBarServerRestart = MenuBarServerRestart(
+        readServer: { self.server },
+        primaryEndpoint: { self.primary },
+        listedKernels: { self.listed },
+        kernelList: { _ in self.kernels.map { StaleServerKernels(count: $0, busy: self.busy) } },
+        terminalCount: { _ in self.terminals },
+        post: { endpoint, endKernels in
+            self.posts.append(endKernels)
+            await self.duringPost?()
+            if let transport = self.transport {
+                return await StaleBackgroundServerRestart.post(
+                    at: endpoint, endKernels: endKernels, transport: transport)
+            }
+            return self.postAnswers.isEmpty ? .accepted : self.postAnswers.removeFirst()
+        },
+        serverStart: { _ in self.start },
+        ask: { question in
+            self.questions.append(question)
+            self.onAsk?()
+            return self.answers.isEmpty ? false : self.answers.removeFirst()
+        },
+        restartFully: {
+            self.fullRestarts += 1
+            if let error = self.fullError { throw error }
+        })
 }
 #endif
