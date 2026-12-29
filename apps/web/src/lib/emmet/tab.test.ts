@@ -11,6 +11,7 @@ import { marked } from '../../test/emmet';
 import { createFileEditor, type FileEditor } from '../file-editor';
 import { resetEmmetTabForTests, setEmmetTabEnabled } from './settings';
 import {
+  emmetTab,
   expandAbbreviationIn,
   loadEmmet,
   LOAD_WAIT_MS,
@@ -177,6 +178,16 @@ describe('Tab in a file', () => {
 });
 
 describe('the library', () => {
+  it('isn’t fetched with the switch off', async () => {
+    setEmmetTabEnabled(false);
+    const load = vi.fn(() => import('./expand'));
+    resetEmmetForTests(load);
+    const view = await open('a.html', '|');
+    type(view, 'ul');
+    press(view);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('is fetched once the cursor is somewhere to expand', async () => {
     const load = vi.fn(() => import('./expand'));
     resetEmmetForTests(load);
@@ -262,7 +273,55 @@ describe('the library', () => {
   });
 });
 
+describe('a document that can’t be edited any more after a wait', () => {
+  type Edit = (view: EditorView, notify: () => void, canEdit?: () => boolean) => unknown;
+  const edits: [string, string, Edit][] = [
+    ['Tab', 'ul|', (view, _, canEdit) => emmetTab(view, () => type(view, 'x'), canEdit)],
+    ['Expand', 'ul|', (view, notify, canEdit) => expandAbbreviationIn(view, notify, canEdit)],
+    [
+      'Wrap',
+      '<p>x|</p>',
+      (view, notify, canEdit) =>
+        wrapWithAbbreviationIn(
+          view,
+          notify,
+          canEdit ? { given: 'div', canEdit } : { given: 'div' },
+        ),
+    ],
+  ];
+
+  it.each(
+    edits.flatMap(([name, text, edit]) =>
+      ['read-only', 'refused by its owner'].map(why => [name, why, text, edit] as const),
+    ),
+  )('is left alone by %s: %s', async (_, why, text, edit) => {
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('./expand')));
+    const view = await open('a.html', text);
+    const before = view.state.doc.toString();
+    let canEdit = true;
+    const done = edit(view, vi.fn(), why === 'read-only' ? undefined : () => canEdit);
+    if (why === 'read-only') made[made.length - 1]!.setReadOnly(true);
+    else canEdit = false;
+    arrive();
+    await loadEmmet();
+    await done;
+    await new Promise(r => setTimeout(r, 0));
+    expect(view.state.doc.toString()).toBe(before);
+  });
+});
+
 describe('the commands', () => {
+  it('wraps whole lines selected, their indentation and last newline aside', async () => {
+    const view = await open('a.html', '<div>\n|  <p>a</p>\n  <p>b</p>\n</div>');
+    view.dispatch({ selection: { anchor: 6, head: view.state.doc.line(4).from } });
+    expect(await wrapWithAbbreviationIn(view, vi.fn(), { given: 'section' })).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      '<div>\n  <section>\n    <p>a</p>\n    <p>b</p>\n  </section>\n</div>',
+    );
+  });
+
   it('expands where JSX could be written, which Tab leaves alone', async () => {
     const view = await open('a.tsx', 'return (\n  div.a|\n)');
     const notify = vi.fn();
@@ -325,7 +384,7 @@ describe('the commands', () => {
     const view = await open('a.html', 'ul|');
     const notify = vi.fn();
     expect(await expandAbbreviationIn(view, notify)).toBe(false);
-    expect(await wrapWithAbbreviationIn(view, notify, 'div')).toBe(false);
+    expect(await wrapWithAbbreviationIn(view, notify, { given: 'div' })).toBe(false);
     expect(notify.mock.calls).toEqual([['Couldn’t load Emmet.'], ['Couldn’t load Emmet.']]);
     expect(view.state.doc.toString()).toBe('ul');
   });
@@ -333,7 +392,7 @@ describe('the commands', () => {
   it('says when Emmet can’t wrap with what was typed', async () => {
     const view = await open('a.html', '<p>x|</p>');
     const notify = vi.fn();
-    expect(await wrapWithAbbreviationIn(view, notify, 'li)')).toBe(false);
+    expect(await wrapWithAbbreviationIn(view, notify, { given: 'li)' })).toBe(false);
     expect(notify).toHaveBeenCalledWith('Emmet can’t wrap with “li)”.');
   });
 
@@ -341,7 +400,7 @@ describe('the commands', () => {
     const view = await open('a.html', '<div>|<p>a</p></div><p>b</p>|');
     view.dispatch({ selection: { anchor: 5, head: view.state.doc.length } });
     const notify = vi.fn();
-    expect(await wrapWithAbbreviationIn(view, notify, 'div')).toBe(false);
+    expect(await wrapWithAbbreviationIn(view, notify, { given: 'div' })).toBe(false);
     expect(notify).toHaveBeenCalledWith('Select whole elements, or text, in one element.');
   });
 
@@ -350,7 +409,7 @@ describe('the commands', () => {
     made[made.length - 1]!.setReadOnly(true);
     const notify = vi.fn();
     expect(await expandAbbreviationIn(view, notify)).toBe(false);
-    expect(await wrapWithAbbreviationIn(view, notify, 'div')).toBe(false);
+    expect(await wrapWithAbbreviationIn(view, notify, { given: 'div' })).toBe(false);
     expect(view.state.doc.toString()).toBe('ul');
   });
 
@@ -364,7 +423,7 @@ describe('the commands', () => {
   it('wraps nothing once the text has changed', async () => {
     const view = await open('a.html', '<p>x|</p>');
     const notify = vi.fn();
-    const done = wrapWithAbbreviationIn(view, notify, 'div');
+    const done = wrapWithAbbreviationIn(view, notify, { given: 'div' });
     type(view, 'y');
     expect(await done).toBe(false);
     expect(view.state.doc.toString()).toBe('<p>xy</p>');
@@ -374,7 +433,7 @@ describe('the commands', () => {
   it('wraps nothing in code', async () => {
     const view = await open('a.ts', 'const x| = 1;');
     const notify = vi.fn();
-    expect(await wrapWithAbbreviationIn(view, notify, 'div')).toBe(false);
+    expect(await wrapWithAbbreviationIn(view, notify, { given: 'div' })).toBe(false);
     expect(notify).toHaveBeenCalledWith('Only HTML and JSX can be wrapped.');
   });
 });

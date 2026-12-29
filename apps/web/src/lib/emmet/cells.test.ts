@@ -94,7 +94,7 @@ const cursor = () => view().state.selection.main.head;
 async function type(marked: string) {
   const at = marked.indexOf('|');
   view().dispatch({
-    changes: { from: 0, to: view().state.doc.length, insert: marked.replace('|', '') },
+    changes: { from: 0, to: view().state.doc.length, insert: marked.replaceAll('|', '') },
     selection: { anchor: at },
     userEvent: 'input.type',
   });
@@ -288,6 +288,19 @@ describe('Tab in a cell', () => {
     else canEdit = false;
     await type(`${HTML}ul|`);
     press();
+    expect(source()).toBe(`${HTML}ul`);
+  });
+
+  it('leaves a notebook that stopped being editable while the library loaded', async () => {
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('./expand')));
+    await type(`${HTML}ul|`);
+    press();
+    canEdit = false;
+    arrive();
+    await loadEmmet();
+    await new Promise(r => setTimeout(r, 0));
     expect(source()).toBe(`${HTML}ul`);
   });
 

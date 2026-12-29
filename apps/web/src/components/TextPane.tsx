@@ -97,7 +97,7 @@ export function TextPane({
     const failed = (message: string) => setNotice({ message });
     page.current.onEmmet?.({
       expand: () => expandAbbreviationIn(made.view, failed),
-      wrap: abbreviation => wrapWithAbbreviationIn(made.view, failed, abbreviation),
+      wrap: abbreviation => wrapWithAbbreviationIn(made.view, failed, { given: abbreviation }),
     });
     doc.onReplace = text => made.setText(text);
     // Language servers are the server's: the in-browser kind has none (#1513).

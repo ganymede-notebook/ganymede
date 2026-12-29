@@ -41,7 +41,7 @@ export function attachCellEmmet(notebook: Notebook, canEdit: () => boolean): IDi
     }
     if (run) run();
     else if (!tab || e.shiftKey || listed || !canEdit()) return;
-    else if (!emmetTab(view, () => pressTab(view))) return;
+    else if (!emmetTab(view, () => pressTab(view), canEdit)) return;
     e.preventDefault();
     // Nor the notebook's commands, nor the editor's own keys.
     e.stopImmediatePropagation();

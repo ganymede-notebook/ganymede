@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { useCallback, useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetEmmetForTests } from '../lib/emmet/tab';
 import { reloadPage } from '../lib/reload';
 import type * as nbformat from '@jupyterlab/nbformat';
 import type { NotebookModel } from '@jupyterlab/notebook';
@@ -450,11 +451,18 @@ function giveActiveCell(notebook: { activeCellIndex?: number; widgets: unknown[]
   });
 }
 
-/** The fake notebook's active cell, with an editor holding its source. */
 // jsdom lays nothing out; CodeMirror measures after scrolling to a cursor.
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 
+/** Its editors are in the page, as the app's are. */
+const editorHolder = document.createElement('div');
+afterEach(() => {
+  editorHolder.replaceChildren();
+  editorHolder.remove();
+});
+/** The fake notebook's active cell, with an editor holding its source. */
 function giveActiveEditor(extensions: Extension[] = []) {
+  document.body.append(editorHolder);
   const notebook = fakes.notebooks[0] as { widgets: { model: object }[] };
   const cells = Object.getOwnPropertyDescriptor(notebook, 'widgets')!.get!;
   const editors: Record<string, EditorView> = {};
@@ -466,6 +474,7 @@ function giveActiveEditor(extensions: Extension[] = []) {
             editor: (editors[cell.model.id] ??= new EditorView({
               doc: cell.model.sharedModel.getSource(),
               extensions,
+              parent: editorHolder,
             })),
           },
         }),
@@ -2697,6 +2706,30 @@ describe('NotebookPane', () => {
     });
     expect(view.state.doc.toString()).toBe('<div class="a"><p>x</p></div>');
     expect(notebook.mode).toBe('edit');
+  });
+
+  it('wraps nothing once the journal shows while Emmet loads (#1526)', async () => {
+    const nb = structuredClone(NOTEBOOK);
+    nb.cells = [{ ...nb.cells[0]!, source: '<p>x</p>' }];
+    const { latest } = setup(vi.fn(async () => ({ path: 'moons/Io.ipynb', content: nb })));
+    await waitFor(() => expect(latest()?.cellCount).toBe(1));
+    giveActiveEditor([html()]);
+    const { activeCell } = fakes.notebooks[0] as unknown as {
+      activeCell: { editor: { editor: EditorView } };
+    };
+    const view = activeCell.editor.editor;
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    let arrive!: () => void;
+    const arrived = new Promise<void>(r => (arrive = r));
+    resetEmmetForTests(() => arrived.then(() => import('../lib/emmet/expand')));
+    const done = latest()!.wrapWithAbbreviation('div');
+    act(() => latest()!.toggleJournal());
+    await act(async () => {
+      arrive();
+      expect(await done).toBe(false);
+    });
+    resetEmmetForTests();
+    expect(view.state.doc.toString()).toBe('<p>x</p>');
   });
 
   it('searches the cells for the app’s Find tab, and follows edits and a cleared field (#879)', async () => {

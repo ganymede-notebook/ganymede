@@ -2474,6 +2474,8 @@ export function NotebookPane({
     // or runs until editable again.
     const away = () => (!!open.room && !isRoomLive(open.room)) || readOnlyRef.current;
     const emmetFailed = (message: string) => setNotice({ kind: 'failed', message, actions: [] });
+    // Asked again once a command has waited for its library or its prompt.
+    const canUseEmmet = () => !journalRef.current && !away() && !notebook.isDisposed;
     /** `act` on the active code cell's editor, in edit mode. */
     const onCodeCell = (act: (view: EditorView) => Promise<boolean>) => {
       const cell = notebook.activeCell;
@@ -2981,9 +2983,12 @@ export function NotebookPane({
         journal ? Promise.resolve(false) : open.language.service.goToDefinition(),
       renameSymbol: newName =>
         journal || away() ? Promise.resolve(false) : open.language.service.rename(newName),
-      expandAbbreviation: () => onCodeCell(view => expandAbbreviationIn(view, emmetFailed)),
+      expandAbbreviation: () =>
+        onCodeCell(view => expandAbbreviationIn(view, emmetFailed, canUseEmmet)),
       wrapWithAbbreviation: abbreviation =>
-        onCodeCell(view => wrapWithAbbreviationIn(view, emmetFailed, abbreviation)),
+        onCodeCell(view =>
+          wrapWithAbbreviationIn(view, emmetFailed, { given: abbreviation, canEdit: canUseEmmet }),
+        ),
       isJournal,
       journal,
       toggleJournal: () => {

@@ -319,6 +319,10 @@ describe('wrapContext', () => {
     return found && found !== 'apart' ? found.syntax : null;
   };
 
+  it('refuses Markdown, whose HTML is only part of it', async () => {
+    expect(await wrap('Markdown', '|<p>x</p>|')).toBeNull();
+  });
+
   it.each([
     ['HTML', '|<p>x</p>|', 'html'],
     ['HTML', '<div>\n  |text|\n</div>', 'html'],

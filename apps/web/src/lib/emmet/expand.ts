@@ -225,6 +225,11 @@ function closers(before: string, after: string): string {
   return after.slice(0, taken);
 }
 
+/** Whether `before` ends in a template language's `{{ … }}` or `{% … %}`, which is text to HTML. */
+const inExpression = (before: string) =>
+  Math.max(before.lastIndexOf('{{'), before.lastIndexOf('{%')) >
+  Math.max(before.lastIndexOf('}}'), before.lastIndexOf('%}'));
+
 /** The abbreviation before `pos` expanded, or null when there is none. */
 export function expandAt(state: EditorState, pos: number, ctx: EmmetContext): Expansion | null {
   if (ctx.place === 'value' || ctx.place === 'selector') return null;
@@ -232,7 +237,13 @@ export function expandAt(state: EditorState, pos: number, ctx: EmmetContext): Ex
   const line = state.doc.lineAt(pos);
   const before = decode(state.sliceDoc(ctx.from, pos), ctx.host);
   const after = decode(state.sliceDoc(pos, line.to), ctx.host);
-  const own = css ? /[^\s{};]*$/.exec(before.text)![0] : before.text;
+  let start = 0;
+  if (css) {
+    // Step by step: a pattern tried from each place is slow on a long data URL.
+    start = before.text.length;
+    while (start > 0 && !/[\s{};]/.test(before.text[start - 1]!)) start--;
+  }
+  const own = before.text.slice(start);
   const close = closers(own, after.text);
   const found = extract(before.text + close, before.text.length + close.length, {
     type: css ? 'stylesheet' : 'markup',
@@ -242,6 +253,7 @@ export function expandAt(state: EditorState, pos: number, ctx: EmmetContext): Ex
   const { abbreviation, location } = found;
   // A tag, an entity or an escape isn't an abbreviation.
   if (/[<&]\/?$/.test(before.text.slice(0, location))) return null;
+  if (ctx.syntax === 'html' && inExpression(before.text.slice(0, location))) return null;
   const from = ctx.from + before.at[location]!;
   const to = pos + after.at[close.length]!;
   // The host's escapes beyond quotes and `$` mean something else here.

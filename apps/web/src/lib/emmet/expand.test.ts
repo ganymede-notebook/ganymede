@@ -57,6 +57,28 @@ describe('expandAt', () => {
     );
   });
 
+  it('finds a declaration after a long run without spaces, without a stall', async () => {
+    const url = 'a'.repeat(200_000);
+    const start = performance.now();
+    expect(await expand('CSS', `.a { background: url(${url}); m10| }`)).toContain('margin: 10px;');
+    const state = await stateAt('CSS', `.a { ${url}| }`);
+    const context = emmetContext(state, state.selection.main.head);
+    expect(context?.place).toBe('declaration');
+    expandAt(state, state.selection.main.head, context!);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  it.each(['{{ a|', '{{ a| }}', '{% if x %}{% a|', 'x }} {{ ul>li|'])(
+    'leaves a template language’s expression alone: %j',
+    async text => {
+      expect(await expand('HTML', text)).toBeNull();
+    },
+  );
+
+  it.each(['{{ x }} ul|', '{% if x %} ul|'])('expands after an expression: %j', async text => {
+    expect(await expand('HTML', text)).toContain('<ul>|</ul>');
+  });
+
   it('takes the brackets closed ahead of the cursor', async () => {
     expect(await expand('HTML', 'p{Hi|}')).toBe('<p>Hi</p>|');
     expect(await expand('HTML', 'a[href=x|]')).toBe('<a href="x">|</a>');
@@ -248,6 +270,7 @@ describe('encode', () => {
     expect(encode('"{a}" \\', python)).toBe('\\"{{a}}\\" \\\\');
     expect(encode('it\'s """', { ...python, quote: '"""', format: false })).toBe('it\'s \\"\\"\\"');
     expect(encode('"a"', { ...python, raw: true, format: false })).toBe("'a'");
+    expect(encode('\\d', { ...python, raw: true, format: false })).toBe('\\d');
     expect(encode('<b>', undefined)).toBe('<b>');
   });
 });

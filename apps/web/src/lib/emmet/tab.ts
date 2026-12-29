@@ -94,15 +94,26 @@ const tryExpand = (emmet: Expander, view: EditorView, ctx: EmmetContext): boolea
   return !!expansion;
 };
 
+/** Whether `view` can't be edited, or is gone: asked again after each wait. */
+const locked = (view: EditorView, canEdit: () => boolean) =>
+  view.state.readOnly || !view.dom.isConnected || !canEdit();
+
+const always = () => true;
+
 const within = <T>(promise: Promise<T>): Promise<T | undefined> =>
   Promise.race([promise, new Promise<undefined>(resolve => setTimeout(resolve, LOAD_WAIT_MS))]);
 
 /**
  * Tab: true when Emmet takes the key. While the library isn't there yet the
  * key is held, and `otherwise` does what it would have if nothing expands;
- * it is dropped when the text or the cursor moved on meanwhile.
+ * it is dropped when the text or the cursor moved on meanwhile, or the
+ * document can no longer be edited (`canEdit`, beside the editor's own state).
  */
-export function emmetTab(view: EditorView, otherwise: () => void): boolean {
+export function emmetTab(
+  view: EditorView,
+  otherwise: () => void,
+  canEdit: () => boolean = always,
+): boolean {
   const ctx = tabContext(view.state);
   if (!ctx) return false;
   if (loaded) return tryExpand(loaded, view, ctx);
@@ -110,7 +121,7 @@ export function emmetTab(view: EditorView, otherwise: () => void): boolean {
   within(tryLoad())
     .then(emmet => {
       const moved = view.state.doc !== doc || !view.state.selection.eq(selection);
-      if (moved || !view.dom.isConnected) return;
+      if (moved || locked(view, canEdit)) return;
       if (!emmet || !tryExpand(emmet, view, ctx)) otherwise();
     })
     .catch(failed);
@@ -157,8 +168,9 @@ export const NOTHING = 'There is no Emmet abbreviation at the cursor.';
 export async function expandAbbreviationIn(
   view: EditorView,
   notify: (message: string) => void,
+  canEdit: () => boolean = always,
 ): Promise<boolean> {
-  if (view.state.readOnly) return false;
+  if (locked(view, canEdit)) return false;
   const { doc, selection } = view.state;
   // What is selected isn't an abbreviation, and would be written over.
   if (!selection.main.empty) {
@@ -170,7 +182,7 @@ export async function expandAbbreviationIn(
     notify('Couldn’t load Emmet.');
     return false;
   }
-  if (view.state.doc !== doc) return false;
+  if (view.state.doc !== doc || locked(view, canEdit)) return false;
   const pos = selection.main.head;
   const ctx = emmetContext(view.state, pos);
   const expansion = ctx && emmet.expandAt(view.state, pos, ctx);
@@ -185,14 +197,14 @@ export async function expandAbbreviationIn(
 
 /**
  * The Wrap with Abbreviation command: the selection, or else the cursor's
- * line, asking for the abbreviation unless it is given.
+ * line, asking for the abbreviation unless it is `given`.
  */
 export async function wrapWithAbbreviationIn(
   view: EditorView,
   notify: (message: string) => void,
-  given?: string,
+  { given, canEdit = always }: { given?: string | undefined; canEdit?: () => boolean } = {},
 ): Promise<boolean> {
-  if (view.state.readOnly) return false;
+  if (locked(view, canEdit)) return false;
   const { doc, selection } = view.state;
   let { from, to } = selection.main;
   if (from === to) {
@@ -202,7 +214,7 @@ export async function wrapWithAbbreviationIn(
   }
   // A selection of whole lines, its indentation and last newline aside.
   from += /^\s*/.exec(doc.sliceString(from, to))![0].length;
-  to -= /\s*$/.exec(doc.sliceString(from, to))![0].length;
+  to = from + doc.sliceString(from, to).trimEnd().length;
   const ctx = from < to ? wrapContext(view.state, from, to) : null;
   if (ctx === 'apart') {
     notify('Select whole elements, or text, in one element.');
@@ -222,6 +234,10 @@ export async function wrapWithAbbreviationIn(
   }
   if (view.state.doc !== doc) {
     notify('The text changed meanwhile, so nothing was wrapped.');
+    return false;
+  }
+  if (locked(view, canEdit)) {
+    notify('This can’t be edited now, so nothing was wrapped.');
     return false;
   }
   const expansion = emmet.wrapWith(view.state, from, to, ctx, abbreviation);

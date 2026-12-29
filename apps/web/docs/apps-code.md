@@ -425,6 +425,8 @@ In HTML and JSX, the text before the cursor must be a tag's name, an Emmet
 snippet's, or have Emmet's operators: `.card`, `#main`, `ul>li` and
 `item*3` expand, while `hello`, `e.g`, `example.com` and a word ending a
 sentence don't. A word that is also a tag, such as `a` or `main`, does.
+On a line where a template language's expression or tag (two braces, or a
+brace and `%`) is open before the cursor, nothing expands.
 In CSS it must be one of Emmet's abbreviations for a property. Directly in
 `@media`, `@supports`, `@container`, `@layer`, `@scope` or
 `@starting-style`, or an at-rule Emmet's Tab doesn't know, rules are
