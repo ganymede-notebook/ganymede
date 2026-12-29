@@ -347,7 +347,7 @@ impl Router {
         let (ours, rest): (Vec<Value>, Vec<Value>) = std::mem::take(list)
             .into_iter()
             .partition(|r| r.get("method").and_then(Value::as_str) == Some(watch::METHOD));
-        let left = !rest.is_empty() || ours.is_empty();
+        let left = !rest.is_empty();
         *list = rest;
         if !ours.is_empty() {
             let watched = Arc::make_mut(&mut self.watched);

@@ -1292,6 +1292,20 @@ mod watch_tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[tokio::test]
+    async fn no_process_has_no_watcher() {
+        let (m, c, root) = session(&["cat"], true);
+        m.shutdown_all();
+        let watching = {
+            let mut st = c.session.state.lock().unwrap();
+            st.watch(&c.session, vec![file_uri(root.path())]);
+            st.watching.is_some()
+        };
+        // Asserted unlocked: dropping the client locks too.
+        assert!(!watching);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
     async fn the_watcher_ends_with_the_process_and_the_last_client() {
         // Stopped, then started again.
         let (m, c, root) = session(&["cat"], true);

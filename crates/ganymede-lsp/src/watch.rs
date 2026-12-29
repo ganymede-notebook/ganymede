@@ -324,7 +324,7 @@ mod os {
     use super::{Change, ChangeType};
     use notify::event::{ModifyKind, RemoveKind, RenameMode};
     use notify::{EventKind, RecursiveMode};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
     use std::path::{Component, Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError, TrySendError};
@@ -352,9 +352,12 @@ mod os {
         "build",
     ];
 
-    /// The most directories watched for one server on Linux, and walked at
-    /// once elsewhere, where one watch takes a folder.
+    /// The most directories watched for one server: one each on Linux, one a
+    /// folder elsewhere.
     const MAX_DIRS: usize = 5000;
+
+    /// How often a folder that isn't there, or lost its watch, is looked for.
+    const RETRY: Duration = Duration::from_secs(2);
 
     /// Changes are collected until this long passes without one,
     const QUIET: Duration = Duration::from_millis(100);
@@ -460,13 +463,14 @@ mod os {
             root_dir: PathBuf,
             deliver: impl Fn(Vec<Change>) + Send + 'static,
         ) -> Option<Self> {
-            Self::start_with(root_dir, deliver, os_watcher)
+            Self::start_with(root_dir, deliver, os_watcher, RETRY)
         }
 
         fn start_with(
             root_dir: PathBuf,
             deliver: impl Fn(Vec<Change>) + Send + 'static,
             make: impl FnOnce(Handler) -> notify::Result<Watcher>,
+            retry: Duration,
         ) -> Option<Self> {
             let (tx, rx) = mpsc::sync_channel(QUEUE);
             let shared = Arc::new(Shared::default());
@@ -478,6 +482,7 @@ mod os {
                 }
             };
             let mut worker = Worker::new(root_dir, watcher, shared.clone(), MAX_DIRS);
+            worker.retry = retry;
             let thread = std::thread::Builder::new()
                 .name("lsp file watch".into())
                 .spawn(move || worker.run(&rx, &deliver));
@@ -524,15 +529,21 @@ mod os {
         real: PathBuf,
     }
 
-    impl Folder {
-        /// The folder at `named`, if it is there and may be watched under
-        /// the canonical `root`.
-        fn new(root: &Path, named: &Path) -> Option<Self> {
-            let real = named.canonicalize().ok()?;
-            (admits(root, &real) && real.is_dir()).then(|| Folder {
-                named: named.to_owned(),
-                real,
-            })
+    type Identity = (u64, u64);
+
+    /// Which directory is at `path`, to tell one made anew from the one
+    /// watched; only whether there is one, where that can't be told.
+    fn identity(path: &Path) -> Option<Identity> {
+        let found = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some((found.dev(), found.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = found;
+            Some((0, 0))
         }
     }
 
@@ -561,10 +572,15 @@ mod os {
         /// [`RECURSIVE`], but for tests.
         recursive: bool,
         folders: Vec<Folder>,
-        /// The paths of folders that weren't there when told, to try again.
+        /// The paths of folders that weren't there when told, or may not be
+        /// watched, to try again.
         missing: Vec<PathBuf>,
-        /// The directories with a watch of their own.
-        watched: BTreeSet<PathBuf>,
+        /// Whether one of them wasn't there when last tried.
+        absent: bool,
+        /// [`RETRY`], but for tests.
+        retry: Duration,
+        /// The directories with a watch of their own, and which each was.
+        watched: BTreeMap<PathBuf, Option<Identity>>,
         max: usize,
         /// Whether the limit was reached, and logged.
         full: bool,
@@ -586,7 +602,9 @@ mod os {
                 recursive: RECURSIVE,
                 folders: Vec::new(),
                 missing: Vec::new(),
-                watched: BTreeSet::new(),
+                absent: false,
+                retry: RETRY,
+                watched: BTreeMap::new(),
                 max,
                 full: false,
                 rewalk: false,
@@ -601,6 +619,8 @@ mod os {
         }
 
         fn run(&mut self, rx: &mpsc::Receiver<Message>, deliver: &dyn Fn(Vec<Change>)) {
+            // When to look for a lost folder again.
+            let mut again = None;
             while !self.stopped() {
                 let folders = self.shared.folders.lock().unwrap().take();
                 if let Some(uris) = folders {
@@ -614,6 +634,15 @@ mod os {
                     if !changes.is_empty() {
                         deliver(changes);
                     }
+                    continue;
+                }
+                if !self.lost() {
+                    again = None;
+                } else if *again.get_or_insert_with(|| Instant::now() + self.retry)
+                    <= Instant::now()
+                {
+                    again = None;
+                    self.restore();
                     continue;
                 }
                 let message = match rx.try_recv() {
@@ -631,7 +660,7 @@ mod os {
                             self.cover(Walk::Watch);
                             continue;
                         }
-                        let received = match due {
+                        let received = match due.into_iter().chain(again).min() {
                             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                             Some(due) => {
                                 rx.recv_timeout(due.saturating_duration_since(Instant::now()))
@@ -659,19 +688,17 @@ mod os {
             let had = self.reals();
             self.folders.clear();
             self.missing.clear();
+            self.absent = false;
             if let Ok(root) = self.root_dir.canonicalize() {
                 for named in uris.iter().filter_map(|u| folder_path(u, &root)) {
-                    match Folder::new(&root, &named) {
-                        Some(folder) => self.folders.push(folder),
-                        None => self.missing.push(named),
-                    }
+                    self.add(&root, named);
                 }
             }
             let reals = self.reals();
             let inside = |path: &Path| reals.iter().any(|f| below(f, path, true).is_some());
             let unwanted: Vec<PathBuf> = self
                 .watched
-                .iter()
+                .keys()
                 .filter(|dir| {
                     if self.recursive {
                         !reals.contains(dir) || inside(dir)
@@ -692,13 +719,34 @@ mod os {
             }
             for real in &reals {
                 if !self.recursive {
-                    if !self.watched.contains(real) {
+                    if !self.watched.contains_key(real) {
                         self.walk(real.clone(), Walk::Watch);
                     }
                 } else if !inside(real) {
                     self.watch(real);
                 }
             }
+        }
+
+        /// Takes the folder at `named`, or keeps the path to try again.
+        fn add(&mut self, root: &Path, named: PathBuf) {
+            let there = named.canonicalize().ok().filter(|real| real.is_dir());
+            self.absent |= there.is_none();
+            match there {
+                Some(real) if admits(root, &real) => self.folders.push(Folder { named, real }),
+                _ => self.missing.push(named),
+            }
+        }
+
+        /// Whether a folder isn't there, or lost its watch, so that only
+        /// looking again will find it; not one the limit left out.
+        fn lost(&self) -> bool {
+            self.absent
+                || (!self.full
+                    && self
+                        .folders
+                        .iter()
+                        .any(|f| !self.watched.contains_key(&f.real) && !self.covered(&f.real)))
         }
 
         fn reals(&self) -> Vec<PathBuf> {
@@ -731,7 +779,7 @@ mod os {
         /// Watches `dir`, unless it is watched already or the limit is
         /// reached. Whether it is watched.
         fn watch(&mut self, dir: &Path) -> bool {
-            if self.watched.contains(dir) {
+            if self.watched.contains_key(dir) {
                 return true;
             }
             if self.watched.len() >= self.max {
@@ -745,7 +793,7 @@ mod os {
             };
             match self.watcher.watch(dir, mode) {
                 Ok(()) => {
-                    self.watched.insert(dir.to_owned());
+                    self.watched.insert(dir.to_owned(), identity(dir));
                     true
                 }
                 Err(e) if matches!(e.kind, notify::ErrorKind::MaxFilesWatch) => {
@@ -782,6 +830,7 @@ mod os {
             let gone: Vec<PathBuf> = self
                 .watched
                 .range(dir.to_owned()..)
+                .map(|(watched, _)| watched)
                 .take_while(|watched| watched.starts_with(dir))
                 .cloned()
                 .collect();
@@ -800,16 +849,10 @@ mod os {
         fn walk(&mut self, top: PathBuf, how: Walk) {
             // Each with whether all its files are to be noted.
             let mut dirs = vec![(top.clone(), false)];
-            let mut walked = 0;
             while let Some((dir, all)) = dirs.pop() {
-                // Where the OS watches the tree itself, the limit is on the
-                // walk, unless it is making up for a loss; else on the
-                // watches.
-                let limited = self.recursive && !matches!(how, Walk::Since(_));
-                if self.stopped() || (limited && walked >= self.max) {
+                if self.stopped() {
                     return;
                 }
-                walked += 1;
                 // Before reading it, so nothing made meanwhile is missed.
                 if !self.recursive && !self.watch(&dir) {
                     continue;
@@ -901,9 +944,7 @@ mod os {
                 let found = std::fs::symlink_metadata(&path);
                 let missing = matches!(&found, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
                 let dir = found.is_ok_and(|m| m.is_dir());
-                let is_dir = dir
-                    || matches!(event.kind, EventKind::Remove(RemoveKind::Folder))
-                    || self.watched.contains(&path);
+                let is_dir = dir || matches!(event.kind, EventKind::Remove(RemoveKind::Folder));
                 // A directory gone loses its watch, so that it can have one
                 // again; so does one replaced, where each has its own.
                 if gone || missing || (!self.recursive && seen.new && dir) {
@@ -931,7 +972,7 @@ mod os {
                 loss.pending = false;
                 std::mem::replace(&mut loss.since, SystemTime::now())
             };
-            for dir in std::mem::take(&mut self.watched) {
+            for dir in std::mem::take(&mut self.watched).into_keys() {
                 self.unwatch(&dir);
             }
             self.cover(Walk::Since(since - SLACK));
@@ -946,15 +987,22 @@ mod os {
                 return;
             }
             if let Ok(root) = self.root_dir.canonicalize() {
+                self.absent = false;
                 for named in std::mem::take(&mut self.missing) {
-                    match Folder::new(&root, &named) {
-                        Some(folder) => self.folders.push(folder),
-                        None => self.missing.push(named),
-                    }
+                    self.add(&root, named);
                 }
             }
             for real in self.reals() {
-                if self.watched.contains(&real)
+                // Deleted while something holds it open, a directory keeps
+                // its watch, and no event says it is gone.
+                if self
+                    .watched
+                    .get(&real)
+                    .is_some_and(|was| *was != identity(&real))
+                {
+                    self.forget(&real);
+                }
+                if self.watched.contains_key(&real)
                     || self.covered(&real)
                     // It must still be itself, not now a link out.
                     || !real.canonicalize().is_ok_and(|now| now == real && now.is_dir())
@@ -1177,7 +1225,7 @@ mod os {
         /// The directories with a watch, from `root`.
         fn watched(w: &Worker, root: &Path) -> Vec<String> {
             w.watched
-                .iter()
+                .keys()
                 .map(|d| {
                     let rest = d.strip_prefix(root).unwrap();
                     rest.to_string_lossy().replace('\\', "/")
@@ -1469,6 +1517,7 @@ mod os {
                 "/".into(),
                 |_| {},
                 |_| Err(notify::Error::generic("no more instances")),
+                RETRY,
             );
             assert!(failed.is_none());
         }
@@ -1713,6 +1762,131 @@ mod os {
             let want = [("f", ChangeType::Created), ("g", ChangeType::Changed)];
             assert_eq!(told(&mut w), each(&want));
             assert_eq!(watched(&w, &root), ["p", "q"]);
+        }
+
+        /// A watcher of the one folder `p`, looking again soon for a lost
+        /// one, and what it tells.
+        fn lone(p: &Path) -> (Watching, mpsc::Receiver<Vec<Change>>) {
+            let (tx, rx) = mpsc::channel();
+            let deliver = move |changes| {
+                // The test may be over.
+                let _ = tx.send(changes);
+            };
+            let retry = Duration::from_millis(20);
+            let root = p.parent().unwrap().to_owned();
+            let watching = Watching::start_with(root, deliver, os_watcher, retry).unwrap();
+            watching.folders(vec![uri(p)]);
+            (watching, rx)
+        }
+
+        /// Waits to be told of `file`, and says how.
+        fn told_of(rx: &mpsc::Receiver<Vec<Change>>, file: &str) -> ChangeType {
+            loop {
+                let changes = rx.recv_timeout(Duration::from_secs(10)).expect("not told");
+                if let Some(change) = changes.iter().find(|c| c.relative[0] == file) {
+                    return change.kind;
+                }
+            }
+        }
+
+        #[test]
+        fn the_one_folder_missing_when_told_is_found() {
+            let (_dir, root) = temp();
+            let p = root.join("p");
+            let (_watching, rx) = lone(&p);
+            std::thread::sleep(Duration::from_millis(200)); // allow-sleep: the folders are taken while p is missing
+                                                            // All at once, so the file is in it when it is found.
+            make(&root, &["new"]);
+            std::fs::write(root.join("new/f"), "").unwrap();
+            std::fs::rename(root.join("new"), &p).unwrap();
+            assert_eq!(told_of(&rx, "f"), ChangeType::Created);
+        }
+
+        /// Linux only: not tried where one watch takes a folder. With the
+        /// folder held open, as by a program working in it, inotify doesn't
+        /// say it went.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_one_folder_deleted_and_made_again_is_found() {
+            for (held, gone_a_while) in [(false, true), (true, true), (true, false)] {
+                let (_dir, root) = temp();
+                let p = root.join("p");
+                make(&root, &["p", "new"]);
+                std::fs::write(p.join("old"), "").unwrap();
+                std::fs::write(root.join("new/f"), "").unwrap();
+                let (_watching, rx) = lone(&p);
+                let _open = held.then(|| std::fs::File::open(&p).unwrap());
+                std::thread::sleep(Duration::from_millis(200)); // allow-sleep: lets the folder be watched
+                std::fs::remove_dir_all(&p).unwrap();
+                if gone_a_while {
+                    assert_eq!(told_of(&rx, "old"), ChangeType::Deleted);
+                    std::thread::sleep(Duration::from_millis(200)); // allow-sleep: looked for while it is gone
+                }
+                std::fs::rename(root.join("new"), &p).unwrap();
+                assert_eq!(
+                    told_of(&rx, "f"),
+                    ChangeType::Created,
+                    "{held} {gone_a_while}"
+                );
+            }
+        }
+
+        /// Only a folder that may yet be found is looked for.
+        #[test]
+        fn a_folder_left_out_or_outside_isnt_looked_for() {
+            let (_dir, base) = temp();
+            make(&base, &["root/a", "root/b", "out"]);
+            let root = base.join("root");
+            let (mut w, _, _) = limited(&root, 1);
+            w.set_folders(&[uri(&base.join("out"))]);
+            assert!(!w.lost());
+            w.set_folders(&[uri(&root.join("a")), uri(&root.join("b"))]);
+            assert!(w.full && !w.lost());
+            w.set_folders(&[uri(&root.join("none"))]);
+            assert!(w.lost());
+        }
+
+        /// What was renamed onto and then deleted is only deleted, also to a
+        /// server that takes changes alone.
+        #[test]
+        fn a_file_renamed_onto_then_deleted_is_not_changed() {
+            let (_dir, root) = temp();
+            let f = root.join("f");
+            let (mut w, _, _) = limited(&root, 100);
+            w.set_folders(&[uri(&root)]);
+            std::fs::write(&f, "").unwrap();
+            let to = EventKind::Modify(ModifyKind::Name(RenameMode::To));
+            event(&mut w, to, f.clone());
+            std::fs::remove_file(&f).unwrap();
+            let changes = w.flush();
+            assert_eq!(changes[0].kind, ChangeType::Deleted);
+            assert_eq!(changes[0].or, None);
+        }
+
+        #[test]
+        fn an_ignored_directory_deleted_isnt_told() {
+            let (_dir, root) = temp();
+            let (mut w, _, _) = limited(&root, 100);
+            w.set_folders(&[uri(&root)]);
+            let remove = EventKind::Remove(RemoveKind::Folder);
+            event(&mut w, remove, root.join("node_modules"));
+            assert_eq!(told(&mut w), each(&[]));
+        }
+
+        /// Where one watch takes a folder, a directory moved in is read
+        /// whole, however many it holds.
+        #[test]
+        fn a_directory_moved_in_is_walked_whole() {
+            let (_dir, root) = temp();
+            let (mut w, _, _) = limited(&root, 1);
+            w.recursive = true;
+            w.max = 1;
+            w.set_folders(&[uri(&root)]);
+            make(&root, &["in/a/b"]);
+            std::fs::write(root.join("in/a/b/f"), "").unwrap();
+            let to = EventKind::Modify(ModifyKind::Name(RenameMode::To));
+            event(&mut w, to, root.join("in"));
+            assert!(told(&mut w).iter().any(|(p, _)| p == "in/a/b/f"));
         }
 
         /// A folder that is now a link out isn't watched again.

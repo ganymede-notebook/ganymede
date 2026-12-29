@@ -13,6 +13,11 @@ workspace folders the editors share (`ganymede-lsp`'s `watch.rs`).
   given no folder, takes no notice of the changes it is told. The client is
   always said to watch: the server is initialized once, a folder may come
   later, and pyright never watches by itself.
+- A folder that isn't there, or lost its watch, has no event to announce its
+  return (its parent isn't watched), so it is looked for every 2 s, only
+  while there is one. A directory deleted while a program holds it open
+  keeps its watch and says nothing, so each flush also checks that a folder
+  is still the directory that was watched.
 - A watch a directory on Linux, so `node_modules` and the like cost none.
   macOS and Windows watch each folder whole and filter.
 - The patterns are matched by `glob.rs`: `globset` would have added `bstr`.
@@ -36,4 +41,5 @@ both ways (without, the 200 files' references stayed after going back), a
 `ruff.toml` written on disk changes ruff's diagnostics, and a project with
 25,000 directories under `node_modules` takes 4 inotify watches. With the
 root dir `/`, an editor naming only that costs no watch, and a second adding a
-project folder has its uses added and removed on disk in the references.
+project folder has its uses added and removed on disk in the references. As the only
+folder, a project deleted and made again, or not there when told, is followed.

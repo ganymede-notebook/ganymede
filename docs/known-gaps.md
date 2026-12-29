@@ -52,7 +52,9 @@ covers problems with the install itself.
   says they were there; on Windows, so do the files of a directory moved in
   then. A directory renamed or moved away is told as that one path, not each
   file it held, and files changed in the moment before a watch is in place go
-  untold.
+  untold. On Linux, a workspace folder moved away with a directory above it,
+  or deleted while empty and held open by a program, isn't noticed, so
+  another made in its place isn't watched.
 
 ## Kernels
 
