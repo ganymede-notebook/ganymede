@@ -323,7 +323,7 @@ pattern that takes only changes). A server that registers nothing
 
 What is watched is the editors' workspace folders, those below the root dir,
 and the root dir itself unless it is a whole filesystem or drive. A `rootUri`
-alone isn't watched, so a server no editor gave a folder, as a notebook's,
+alone isn't watched, so a server no editor gave a folder, as JupyterLab's,
 hears of nothing. A folder that isn't there yet, or is deleted and made
 again, is looked for every two seconds, and the files then in it are told.
 
