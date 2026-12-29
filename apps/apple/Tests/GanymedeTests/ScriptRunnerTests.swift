@@ -348,6 +348,25 @@ final class ScriptRunnerTests: XCTestCase {
         XCTAssertEqual(tracker.bytesProduced, 0, "Oversized Content-Length must abort before reading any body bytes")
     }
 
+    /// A stall longer than all the ticks together doesn't use them up (#1524).
+    func testAStallCostsAWaitOneTick() async throws {
+        let queue = DispatchQueue(label: "ScriptRunnerTests.stall")
+        let answered = AtomicCounter()
+        let expired = AtomicCounter()
+        queue.suspend()
+        countTicks(3, on: queue, while: { answered.value == 0 }, then: { expired.increment() })
+        try await Task.sleep(for: .milliseconds(500)) // allow-sleep: the stall itself
+        queue.resume()
+        // The callback the stall held up, due before a second tick.
+        await withCheckedContinuation { done in
+            queue.asyncAfter(deadline: .now() + .milliseconds(20)) {
+                answered.increment()
+                done.resume()
+            }
+        }
+        XCTAssertEqual(expired.value, 0)
+    }
+
     func testFetchAllowsBodyless1xxHEAD204And304WithOversizedContentLength() async throws {
         let oversized = DeviceBridge.maxBinaryBytes + 1024
         let headID = UUID().uuidString
@@ -687,8 +706,9 @@ private final class AtomicCounter: @unchecked Sendable {
 }
 
 /// How many ticks a stream test waits for cancellation before it gives up:
-/// 15 s of running time, under the fetch's 20 s request timeout.
-private let fallbackTicks = 150
+/// 10 s of running time. The fetch's own request timeout, 20 s, also ends a
+/// stream, and a stall doesn't stretch it, so this stays well below.
+private let fallbackTicks = 100
 
 /// Calls `expired` after `ticks` ticks of 100 ms on `queue`, unless a tick
 /// finds `isWaiting` false, which ends the chain. Each tick schedules the next,

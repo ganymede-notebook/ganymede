@@ -13,9 +13,9 @@ the three assertions about pacing failed.
   the wall clock and then let every remaining chunk through, so after the
   stall its overdue timer beat the delegate's late callback.
 - **Fix, tests only.** The gate and `CountingStreamTracker.waitUntilStopped`
-  give up after 150 ticks of 100 ms, each scheduled by the one before. A stall
-  costs one tick. If cancellation breaks, the stream still drains after 15 s,
-  under the fetch's 20 s request timeout.
+  give up after 100 ticks of 100 ms, each scheduled by the one before. A stall
+  costs one tick (`testAStallCostsAWaitOneTick`). If cancellation breaks, the
+  stream still drains after 10 s, well under the fetch's 20 s request timeout.
 - **Measured on Linux** (Swift 6.2.3), with the old and new gate and tracker
   copied into an executable, 10 processes in parallel, stopped for 7 s with
   `SIGSTOP` during the wait (the tracker's wait started alongside the gate's):
@@ -27,7 +27,7 @@ the three assertions about pacing failed.
   | new gate fell back | 0 of 10 | 0 of 10 |
   | new tracker gave up | 0 of 10 | 0 of 10 |
 
-  With no callback at all, the new gate fell back in all 10 after 15.0 s and
-  drained.
+  With no callback at all, the new gate, then at 150 ticks, fell back in all
+  10 after 15.0 s and drained.
 - **Not run on a simulator.** The test file parses on Linux and the helpers
   compile there; no Mac or simulator has run the tests.
