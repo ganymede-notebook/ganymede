@@ -11,7 +11,16 @@
  * only, so each `\r` stays in its line (and shows as a control character).
  */
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  redo,
+  redoDepth,
+  undo,
+  undoDepth,
+} from '@codemirror/commands';
 import {
   bracketMatching,
   foldGutter,
@@ -62,6 +71,8 @@ export type FileEditorOptions = {
   onEdit?(): void;
   /** The save key was pressed in the editor. */
   onSave?(): void;
+  /** Whether undo and redo have something to do, told when that changes. */
+  onHistory?(canUndo: boolean, canRedo: boolean): void;
 };
 
 export type FileEditor = {
@@ -77,6 +88,14 @@ export type FileEditor = {
   focus(): void;
   /** Opens find and replace. */
   find(): void;
+  findNext(): void;
+  findPrevious(): void;
+  undo(): void;
+  redo(): void;
+  /** Scrolls the cursor into view, after the space for the editor changed. */
+  revealCursor(): void;
+  /** Measures again, after a change CSS made that the editor can't see. */
+  measure(): void;
   dispose(): void;
 };
 
@@ -242,6 +261,14 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
   const locked = (on: boolean) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
   const separating = () => (format.mixed ? EditorState.lineSeparator.of('\n') : []);
   const indented = (text: string) => indentUnit.of(detectIndent(text, name));
+  let told = '';
+  const tellHistory = (state: EditorState) => {
+    const canUndo = undoDepth(state) > 0;
+    const canRedo = redoDepth(state) > 0;
+    if (told === `${canUndo} ${canRedo}`) return;
+    told = `${canUndo} ${canRedo}`;
+    options.onHistory?.(canUndo, canRedo);
+  };
 
   const view = new EditorView({
     parent,
@@ -287,6 +314,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         separator.of(separating()),
         EditorView.updateListener.of(update => {
           if (update.docChanged && !replacing) options.onEdit?.();
+          tellHistory(update.state);
         }),
       ],
     }),
@@ -370,6 +398,13 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
     },
     focus: () => view.focus(),
     find: () => void openSearchPanel(view),
+    findNext: () => void findNext(view),
+    findPrevious: () => void findPrevious(view),
+    undo: () => void undo(view),
+    redo: () => void redo(view),
+    revealCursor: () =>
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) }),
+    measure: () => view.requestMeasure(),
     dispose() {
       disposed = true;
       view.destroy();
