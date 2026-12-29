@@ -7,9 +7,9 @@ vi.mock('./sql-highlight', () => {
   throw new Error('chunk gone');
 });
 
-const { withDuckdbSql } = await import('./sql-languages');
+const { withEmbeddedLanguages } = await import('./sql-languages');
 
-describe('withDuckdbSql without the SQL chunk', () => {
+describe('withEmbeddedLanguages without its chunk', () => {
   it('loads TypeScript as it was', async () => {
     const plain = new LanguageSupport(StreamLanguage.define({ token: s => (s.next(), null) }));
     const spec: IEditorLanguage = {
@@ -17,7 +17,7 @@ describe('withDuckdbSql without the SQL chunk', () => {
       mime: 'application/typescript',
       load: async () => plain,
     };
-    const [wrapped] = withDuckdbSql([spec]);
+    const [wrapped] = withEmbeddedLanguages([spec]);
     await expect(wrapped!.load!()).resolves.toBe(plain);
   });
 });

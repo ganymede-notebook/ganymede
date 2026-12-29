@@ -3,7 +3,8 @@
 Help the apps give while you write: type errors, signatures, definitions
 and renames for TypeScript, the TypeScript the in-app kernel runs,
 problems, completion, hover and the rest from language servers for other
-languages and in text files, and the live Markdown preview.
+languages and in text files, highlighting of HTML, CSS and SQL written
+inside code, and the live Markdown preview.
 
 ## Type errors
 
@@ -353,6 +354,48 @@ if a package has no types or fetching fails, it falls back silently to
 `any`. TypeScript 6 is the last version that runs in a web page, so syntax
 or library types newer than it are unknown here, while the Mac's Node
 kernels may use a newer TypeScript.
+
+## HTML, CSS and SQL inside code
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+Some of what a cell holds is another language, and is highlighted as
+that language, in the cell editor, the expanded source view, code fences
+in Markdown cells and the reference pages. In the browser it is too in
+the file editor and in code in the agent's replies; the Mac, iPad and
+iPhone apps draw those two with their own highlighter, which leaves the
+text a string. It needs no kernel and no language server.
+
+- **TypeScript and JavaScript:** a template tagged `html` or `css`
+  (`` html`…` ``, `` ganymede.html`…` ``), with `${…}` left as
+  TypeScript. [SQL templates](apps-duckdb.md) are
+  highlighted too, and one cell can hold all three.
+- **Python:** a string passed first to a function named `HTML` or `html`
+  (`display.HTML("…")`), or to a function named `css`. A method named
+  `css`, such as `response.css("div.a")`, takes a selector and stays a
+  string. Taken are raw, byte and triple-quoted strings, adjacent
+  strings, and f-strings, whose `{…}` stay Python. A keyword argument
+  (`HTML(data="…")`), a string joined with `+` or `.format`, and a
+  string kept in a variable first are left as strings, and so are
+  t-strings.
+- **Python cell magics:** the body of a cell that starts with `%%html`,
+  `%%javascript` (or `%%js`), `%%css` or `%%sql`.
+
+Embedded HTML is highlighted as an HTML file is: `<style>` and `style`
+attributes as CSS, `<script>` as JavaScript. The HTML and CSS around a
+`${…}` or `{…}` read as if a name stood there, except where the hole is
+alone on its line and could be a whole CSS declaration (a mixin). A tag
+you type inside closes itself, and in the browser's file editor Toggle
+Comment comments in the embedded language. It comments whole lines, so
+it leaves alone a line that starts inside the embedded text and holds the
+quote that closes the string: the comment would take the quote in. With
+a selection, the other lines are toggled (except Python lines after the
+string, where the selection starts inside it), and a selection that takes
+in the line the string starts on is commented whole. A string with thousands of holes
+or escapes stays a plain string. There is no completion for the embedded
+language.
 
 ## Live Markdown preview
 

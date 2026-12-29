@@ -1,29 +1,39 @@
 import type { IEditorLanguage } from '@jupyterlab/codemirror';
 
-// Kept apart from sql-highlight.ts so lang-sql stays out of the main chunk:
-// it is imported when a language loads, as JupyterLab loads lang-sql.
+// Kept apart from embedded-languages.ts and sql-highlight.ts so lang-sql stays
+// out of the main chunk: they are imported when a language loads, as
+// JupyterLab loads lang-sql.
 
-/** The default languages that can hold `sql` template strings. */
-const WITH_SQL_TEMPLATES = new Set(['Javascript', 'TypeScript', 'JSX', 'TSX']);
+/** The default languages that hold other languages, and the rule of each. */
+const HOSTS = new Map([
+  ['Javascript', 'javascriptRule'],
+  ['TypeScript', 'javascriptRule'],
+  ['JSX', 'javascriptRule'],
+  ['TSX', 'javascriptRule'],
+  ['Python', 'pythonRule'],
+  ['ipython', 'pythonRule'],
+] as const);
 
 /**
- * JupyterLab's default languages, with `sql` templates in JavaScript and
- * TypeScript highlighted as SQL, and a "DuckDB SQL" language (#708).
+ * JupyterLab's default languages, with embedded SQL, HTML and CSS highlighted
+ * in JavaScript, TypeScript and Python (#708, #1517), and a "DuckDB SQL"
+ * language.
  */
-export function withDuckdbSql(defaults: readonly IEditorLanguage[]): IEditorLanguage[] {
+export function withEmbeddedLanguages(defaults: readonly IEditorLanguage[]): IEditorLanguage[] {
   const out = defaults.map(spec => {
-    if (!WITH_SQL_TEMPLATES.has(spec.name) || !spec.load) return spec;
+    const rule = HOSTS.get(spec.name as Parameters<typeof HOSTS.get>[0]);
+    if (!rule || !spec.load) return spec;
     const load = spec.load.bind(spec);
     return {
       ...spec,
       async load() {
-        const [support, sql] = await Promise.all([
+        const [support, embedded] = await Promise.all([
           load(),
-          // Without the SQL chunk (an old page after a deploy), the
-          // language still loads, with its templates plain.
-          import('./sql-highlight').catch(() => undefined),
+          // Without the chunk (an old page after a deploy), the language
+          // still loads, with its strings plain.
+          import('./embedded-languages').catch(() => undefined),
         ]);
-        return sql ? sql.withSqlTemplates(support) : support;
+        return embedded ? embedded.withEmbedded(support, embedded[rule]) : support;
       },
     };
   });

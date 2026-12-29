@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { javascript } from '@codemirror/lang-javascript';
 import { highlightCode, classHighlighter } from '@lezer/highlight';
 import { EditorLanguageRegistry } from '@jupyterlab/codemirror';
-import { duckdbSql, highlightSqlInto, withSqlTemplates } from './sql-highlight';
-import { withDuckdbSql } from './sql-languages';
+import { javascriptRule, withEmbedded } from './embedded-languages';
+import { duckdbSql, highlightSqlInto } from './sql-highlight';
+import { withEmbeddedLanguages } from './sql-languages';
 
 /** The text of each token the highlighter marks as a SQL keyword or type, in order. */
 function sqlTokens(language: { parser: { parse(s: string): never } }, code: string): string[] {
@@ -39,7 +40,7 @@ function classed(
   return out;
 }
 
-const ts = () => withSqlTemplates(javascript({ typescript: true })).language;
+const ts = () => withEmbedded(javascript({ typescript: true }), javascriptRule).language;
 const keywords = (code: string) => sqlTokens(ts() as never, code);
 
 describe('SQL in template strings', () => {
@@ -170,7 +171,7 @@ describe('DuckDB dialect', () => {
 
 describe('language registry', () => {
   const registry = new EditorLanguageRegistry();
-  for (const l of withDuckdbSql(EditorLanguageRegistry.getDefaultLanguages())) {
+  for (const l of withEmbeddedLanguages(EditorLanguageRegistry.getDefaultLanguages())) {
     registry.addLanguage(l);
   }
 
@@ -205,7 +206,7 @@ describe('language registry', () => {
 
   it('leaves the standard SQL language as JupyterLab has it', () => {
     const defaults = EditorLanguageRegistry.getDefaultLanguages();
-    const ours = withDuckdbSql(defaults).find(l => l.name === 'SQL')!;
+    const ours = withEmbeddedLanguages(defaults).find(l => l.name === 'SQL')!;
     expect(ours.load).toBe(defaults.find(l => l.name === 'SQL')!.load);
     expect(registry.findBest('sql')?.name).toBe('SQL');
   });
