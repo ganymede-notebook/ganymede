@@ -1,10 +1,11 @@
 // The pane around the text editor (#1488): its header, the conflict bar,
 // problems, reload guards and the find key.
 import '../test/notebook-env';
+import { undo } from '@codemirror/commands';
 import { searchPanelOpen } from '@codemirror/search';
 import { EditorView } from '@codemirror/view';
 import type { ServiceManager } from '@jupyterlab/services';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -245,7 +246,12 @@ describe('TextPane', () => {
 /** A pane on a server with a language server for TypeScript. */
 async function withServer(
   kind: 'ganymede' | 'browser' = 'ganymede',
-  { position = { line: 0, character: 4 }, inPageKernels = false } = {},
+  {
+    position = { line: 0, character: 4 },
+    inPageKernels = false,
+    onReferences = undefined as (() => void) | undefined,
+    onRenameNotice = undefined as ((message: string) => void) | undefined,
+  } = {},
 ) {
   FakeSocket.all = [];
   const disk = textFiles();
@@ -264,7 +270,14 @@ async function withServer(
   let taken = false;
   const takePosition = () => (taken ? undefined : ((taken = true), position));
   const pane = (path: string) => (
-    <TextPane backend={backend} path={path} onDocument={() => {}} takePosition={takePosition} />
+    <TextPane
+      backend={backend}
+      path={path}
+      onDocument={() => {}}
+      takePosition={takePosition}
+      onReferences={onReferences}
+      onRenameNotice={onRenameNotice}
+    />
   );
   const view = render(pane('a.ts'));
   await screen.findByRole('textbox', { name: 'a.ts' });
@@ -306,10 +319,10 @@ describe('TextPane and language servers (#1513)', () => {
     const input = await screen.findByRole('textbox', { name: 'New name' });
     await userEvent.type(input, 'b{Enter}', { initialSelectionStart: 0, initialSelectionEnd: 1 });
     await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(1));
-    const edit = { changes: { 'file:///root/other.ts': [{}] } };
+    const edit = { documentChanges: [{ kind: 'delete', uri: 'file:///root/other.ts' }] };
     await act(async () => socket.answer('textDocument/rename', edit));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Can’t rename: it would also change another file.',
+      'Can’t rename: it would delete the file other.ts.',
     );
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();
@@ -361,5 +374,191 @@ describe('TextPane and language servers (#1513)', () => {
     await waitFor(() => expect(disk.read('a.ts')).toBe('(x.let a\n'));
     type('y');
     expect(editor().state.doc.toString()).toBe('y(x.let a\n');
+  });
+});
+
+describe('TextPane and a rename of several files (#1542)', () => {
+  const uses = (line: number, character: number) => [
+    {
+      range: { start: { line, character }, end: { line, character: character + 1 } },
+      newText: 'b',
+    },
+  ];
+  const EDIT = {
+    changes: { 'file:///root/a.ts': uses(0, 4), 'file:///root/other.ts': uses(0, 0) },
+  };
+
+  async function asked(onReferences?: () => void, onRenameNotice?: (message: string) => void) {
+    const made = await withServer('ganymede', {
+      position: { line: 0, character: 4 },
+      onReferences,
+      onRenameNotice,
+    });
+    made.disk.write('other.ts', 'a()\r\n');
+    const socket = await started();
+    act(() => void fireEvent.keyDown(made.editor().contentDOM, { key: 'F2', keyCode: 113 }));
+    const input = await screen.findByRole('textbox', { name: 'New name' });
+    await userEvent.type(input, 'b{Enter}', { initialSelectionStart: 0, initialSelectionEnd: 1 });
+    await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(1));
+    // As from a menu, with the focus away from the editor.
+    (document.activeElement as HTMLElement).blur();
+    await act(async () => socket.answer('textDocument/rename', EDIT));
+    // Asked again once the server has read the other file.
+    await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(2));
+    await act(async () => socket.answer('textDocument/rename', EDIT));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename a to b in 2 files?' });
+    const button = (name: string) => within(dialog).getByRole('button', { name });
+    const content = () => screen.getByRole('textbox', { name: 'a.ts' });
+    return { ...made, socket, dialog, button, content };
+  }
+  const gone = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  it('changes both on Rename, with the editor locked until then and focused after', async () => {
+    const onReferences = vi.fn();
+    const { disk, editor, button, content } = await asked(onReferences);
+    expect(editor().state.readOnly).toBe(true);
+    expect(content()).toHaveAttribute('contenteditable', 'false');
+    await userEvent.click(button('Rename'));
+    await gone();
+    expect(disk.read('a.ts')).toBe('let b\n');
+    expect(disk.read('other.ts')).toBe('b()\r\n');
+    expect(screen.getByText('Renamed in 2 files.').closest('[role="status"]')).not.toBeNull();
+    expect(onReferences).toHaveBeenLastCalledWith(undefined);
+    expect(editor().state.readOnly).toBe(false);
+    expect(content()).toHaveFocus();
+  });
+
+  it('changes nothing on Escape, and gives the editor back', async () => {
+    const { disk, editor, content } = await asked();
+    await userEvent.keyboard('{Escape}');
+    await gone();
+    expect(editor().state.doc.toString()).toBe('let a\n');
+    expect(disk.read('other.ts')).toBe('a()\r\n');
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    expect(editor().state.readOnly).toBe(false);
+    expect(content()).toHaveFocus();
+  });
+
+  it('stays up, saying what it writes, until the writing is done', async () => {
+    const { disk, button, dialog } = await asked();
+    const save = disk.contents.save.getMockImplementation()!;
+    let finish!: () => void;
+    disk.contents.save.mockImplementation(async (path, body) => {
+      if (path === 'other.ts' && !finish) await new Promise<void>(resolve => (finish = resolve));
+      return save(path, body);
+    });
+    await userEvent.click(button('Rename'));
+    await waitFor(() => expect(dialog).toHaveTextContent('Saving other.ts…'));
+    expect(button('Cancel')).toBeDisabled();
+    await act(async () => finish());
+    await gone();
+  });
+
+  it('undoes this file when it changed on disk, and writes no other', async () => {
+    const { disk, editor, button } = await asked();
+    disk.write('a.ts', 'theirs\n');
+    await userEvent.click(button('Rename'));
+    await gone();
+    expect(editor().state.doc.toString()).toBe('let a\n');
+    expect(disk.read('a.ts')).toBe('theirs\n');
+    expect(disk.read('other.ts')).toBe('a()\r\n');
+    expect(screen.getByText(/No other file was written/)).toHaveTextContent(
+      'the change here was undone. a.ts changed on disk.',
+    );
+    // Undone, not edited back.
+    expect(undo(editor())).toBe(false);
+  });
+
+  /** Whether a reload or closing of the page is asked about. */
+  const held = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+  it('holds a reload or closing of the page while it writes', async () => {
+    const { disk, button } = await asked();
+    const save = disk.contents.save.getMockImplementation()!;
+    let finish!: () => void;
+    disk.contents.save.mockImplementation(async (path, body) => {
+      if (path === 'other.ts') await new Promise<void>(resolve => (finish = resolve));
+      return save(path, body);
+    });
+    expect(held()).toBe(false);
+    await userEvent.click(button('Rename'));
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(held()).toBe(true);
+    const reload = vi.fn();
+    const reloading = reloadPage(reload, () => true);
+    await new Promise(r => setTimeout(r, 30));
+    expect(reload).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await reloading;
+    expect(reload).toHaveBeenCalled();
+    expect(held()).toBe(false);
+  });
+
+  it('writes no further file once the pane is closed while writing', async () => {
+    const notice = vi.fn();
+    const { disk, view, button } = await asked(undefined, notice);
+    const save = disk.contents.save.getMockImplementation()!;
+    let finish!: () => void;
+    disk.contents.save.mockImplementation(async (path, body) => {
+      await new Promise<void>(resolve => (finish = resolve));
+      return save(path, body);
+    });
+    await userEvent.click(button('Rename'));
+    await waitFor(() => expect(disk.contents.save).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => finish());
+    await new Promise(r => setTimeout(r, 30));
+    expect(disk.contents.save).toHaveBeenCalledTimes(1);
+    expect(disk.read('other.ts')).toBe('a()\r\n');
+    expect(notice).toHaveBeenCalledWith(
+      'Renamed in a.ts, but not in other.ts: the file was closed.',
+    );
+  });
+
+  it('makes one rename of several files at a time', async () => {
+    const made = await withServer();
+    made.disk.write('other.ts', 'a()\r\n');
+    const socket = await started();
+    const get = made.disk.contents.get.getMockImplementation()!;
+    let finish!: () => void;
+    made.disk.contents.get.mockImplementation(async (path, options) => {
+      if (path === 'other.ts' && !finish) await new Promise<void>(resolve => (finish = resolve));
+      return get(path, options);
+    });
+    for (const times of [1, 2]) {
+      act(() => void fireEvent.keyDown(made.editor().contentDOM, { key: 'F2', keyCode: 113 }));
+      const input = await screen.findByRole('textbox', { name: 'New name' });
+      await userEvent.type(input, 'b{Enter}', { initialSelectionStart: 0, initialSelectionEnd: 1 });
+      await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(times * 2 - 1));
+      await act(async () => socket.answer('textDocument/rename', EDIT));
+      // Each asks again once the server has read the other file.
+      await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(times * 2));
+      await act(async () => socket.answer('textDocument/rename', EDIT));
+      if (times === 1) await waitFor(() => expect(finish).toBeDefined());
+    }
+    expect(screen.getByRole('alert')).toHaveTextContent('another rename is under way');
+    await act(async () => finish());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    // Once that one is over, the next is taken.
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    act(() => void fireEvent.keyDown(made.editor().contentDOM, { key: 'F2', keyCode: 113 }));
+    const input = await screen.findByRole('textbox', { name: 'New name' });
+    await userEvent.type(input, 'b{Enter}', { initialSelectionStart: 0, initialSelectionEnd: 1 });
+    for (const times of [5, 6]) {
+      await waitFor(() => expect(socket.asked('textDocument/rename')).toHaveLength(times));
+      await act(async () => socket.answer('textDocument/rename', EDIT));
+    }
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('writes nothing once the pane is closed', async () => {
+    const { disk, view } = await asked();
+    const errors = vi.spyOn(console, 'error');
+    view.unmount();
+    await new Promise(r => setTimeout(r, 30));
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
   });
 });

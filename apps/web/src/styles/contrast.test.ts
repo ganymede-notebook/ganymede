@@ -495,6 +495,17 @@ describe('secondary metadata text and native palettes (#814, #856)', () => {
           expect(onHover, `${theme.id} ${scheme} ${onHover.toFixed(2)}`).toBeGreaterThanOrEqual(AA);
         });
 
+        it(`a reference’s line number reads at ${AA}:1 in ${scheme}, chosen or not`, () => {
+          const vars = variables(scheme, theme);
+          const page = color(resolve('var(--window-bg)', vars));
+          const text = color(resolve(decl(app, '.reference-line', 'color', scheme)!, vars));
+          const chosen = decl(app, '.reference[aria-current]', 'background', scheme)!;
+          for (const bg of [page, over(color(resolve(chosen, vars)), page)]) {
+            const ratio = contrast(over(text, bg), bg);
+            expect(ratio, `${theme.id} ${scheme} ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(AA);
+          }
+        });
+
         it(`the cell’s meta text reads at ${AA}:1 in ${scheme}, on the card and selected`, () => {
           const vars = variables(scheme, theme);
           const page = color(resolve('var(--window-bg)', vars));

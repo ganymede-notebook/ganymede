@@ -55,6 +55,11 @@
 //! was behind has it when it catches up. New text for the server makes the
 //! kept one stale, and closing the document forgets it.
 //!
+//! A change of the server's workspace folders (see `router.rs`) closes every
+//! document first and opens it again after, with the text and version the
+//! server had: pyright otherwise answers nothing about a document that was
+//! open across one, until it is reopened.
+//!
 //! The text the server has is also what the shadow file system writes.
 //!
 //! Ranges are applied as the server reads them: lines end at `\r\n`,
@@ -145,6 +150,8 @@ pub(crate) fn may_name_document(message: &str) -> bool {
 }
 
 struct Doc {
+    /// The language the document was first opened as.
+    language: String,
     /// The text and version the server has.
     text: String,
     version: i64,
@@ -336,6 +343,11 @@ impl Documents {
             self.docs.insert(
                 uri.to_string(),
                 Doc {
+                    language: doc
+                        .and_then(|d| d.get("languageId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
                     text: text.to_string(),
                     version: theirs,
                     views: BTreeMap::from([(client, text.to_string())]),
@@ -446,6 +458,23 @@ impl Documents {
         }
     }
 
+    /// What to send the server before and after a change of its workspace
+    /// folders: a `didClose` for every open document, and a `didOpen` with
+    /// its text again.
+    pub(crate) fn reopening(&self) -> (Vec<Value>, Vec<Value>) {
+        let mut open: Vec<_> = self.docs.iter().collect();
+        open.sort_by_key(|(uri, _)| *uri);
+        open.into_iter()
+            .map(|(uri, d)| {
+                let item = json!({"uri": uri, "languageId": d.language,
+                    "version": d.version, "text": d.text});
+                let opened = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                    "params": {"textDocument": item}});
+                (closed(uri), opened)
+            })
+            .unzip()
+    }
+
     /// A client left: what to send the server (a `didClose` for each
     /// document only it had open, a full text for each whose server text
     /// was its), and the URIs whose server text changed.
@@ -459,11 +488,7 @@ impl Documents {
             d.touched.remove(&client);
             d.versions.remove(&client);
             if d.views.is_empty() {
-                send.push(json!({
-                    "jsonrpc": "2.0",
-                    "method": "textDocument/didClose",
-                    "params": {"textDocument": {"uri": uri}},
-                }));
+                send.push(closed(uri));
                 return false;
             }
             if let Some(m) = d.resync(uri) {
@@ -520,7 +545,7 @@ fn version_of(message: &Value) -> Option<i64> {
 
 /// `uri` as two spellings of it compare equal: decoded, with a Windows
 /// drive letter in lower case.
-fn comparable(uri: &str) -> String {
+pub(crate) fn comparable(uri: &str) -> String {
     let mut decoded = percent_encoding::percent_decode_str(uri)
         .decode_utf8_lossy()
         .into_owned();
@@ -534,6 +559,14 @@ fn comparable(uri: &str) -> String {
         }
     }
     decoded
+}
+
+fn closed(uri: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didClose",
+        "params": {"textDocument": {"uri": uri}},
+    })
 }
 
 fn full_change(uri: &str, version: i64, text: &str) -> Value {
@@ -734,6 +767,38 @@ mod tests {
         // A client opening different text replaces the server's.
         let (r, _) = d.client_message(3, &open("z\n"));
         assert_eq!(r, Relay::Replace(full_change(URI, 3, "z\n")));
+    }
+
+    /// Around a change of folders: each document as the server has it, and
+    /// its diagnostics still each client's.
+    #[test]
+    fn reopening_keeps_the_servers_text_and_version() {
+        let mut d = Documents::default();
+        d.client_message(1, &open("a\n"));
+        d.client_message(1, &edit(1, ((0, 1), (0, 1)), "b"));
+        d.client_message(2, &open("ab\n"));
+        let other = json!({"method": "textDocument/didOpen", "params": {"textDocument": {
+            "uri": "file:///a.rs", "languageId": "rust", "version": 7, "text": "x"}}});
+        d.client_message(2, &other);
+        let (closes, opens) = d.reopening();
+        assert_eq!(closes, [closed("file:///a.rs"), close()]);
+        assert_eq!(
+            opens[0]["params"]["textDocument"],
+            json!({"uri": "file:///a.rs", "languageId": "rust", "version": 7, "text": "x"})
+        );
+        assert_eq!(
+            opens[1]["params"]["textDocument"],
+            json!({"uri": URI, "languageId": "python", "version": 1, "text": "ab\n"})
+        );
+        // What the server says of the reopened text, in the client's version.
+        let said = json!({"method": "textDocument/publishDiagnostics",
+            "params": {"uri": URI, "version": 1, "diagnostics": []}});
+        let send = d.diagnostics(&said, &said.to_string(), &[2]).unwrap();
+        let got: Value = serde_json::from_str(&send[0].1).unwrap();
+        assert_eq!(got["params"]["version"], 0);
+        // The next change follows on.
+        let (r, _) = d.client_message(1, &edit(2, ((0, 0), (0, 0)), "c"));
+        assert_eq!(r, Relay::Replace(edit(2, ((0, 0), (0, 0)), "c")));
     }
 
     #[test]

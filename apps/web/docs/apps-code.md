@@ -284,6 +284,17 @@ argv = ["vscode-css-language-server", "--stdio"]
 languages = ["css", "scss"]
 ```
 
+- **The file's project** is named to the servers that take workspace folders,
+  so pyright, for one, reads its settings and finds references in files that
+  aren't open. It is the nearest folder, the file's own or one above it up to
+  the server's folder, with a `pyproject.toml`, `pyrightconfig.json`,
+  `setup.py` or `setup.cfg` (Python), a `tsconfig.json`, `jsconfig.json` or
+  `package.json` (TypeScript and JavaScript), a `Cargo.toml` (Rust) or a
+  `go.mod` (Go). The nearest wins, so in a repository of several packages the
+  project is the package. `/` and a drive's root are never named, a file of
+  another language has no project, and notebooks name none. A project file
+  made while the file is open counts once it is opened again or renamed. A
+  connected machine running an older Ganymede is told no project.
 - **Problems** are underlined as you type, from every server. **Show or Hide
   Type Errors** hides them.
 - **Completion** lists as you type a name or a character a server asks on,
@@ -312,8 +323,46 @@ languages = ["css", "scss"]
   at the place, asking about unsaved edits first. A message names a file
   outside the folder, and neither a notebook nor anything hidden (a `.venv`,
   say) is opened this way.
-- **A rename changes this file only.** When it would change others too,
-  nothing changes and a message says how many.
+- **A rename that reaches other files** asks first: it lists the files, this
+  one first, with the number of changes in each. **Rename** saves all of them
+  at once, this file's other unsaved edits included; **Cancel** (or `Esc`)
+  changes nothing. Undo in the editor covers only this file. Before asking,
+  the language server is told to read the other files again, so one changed
+  on disk since is renamed from its new text, and every one is read and
+  checked. The whole rename is refused, naming the file, when a place to
+  rename doesn't read the old name (the file changed again, or unsaved edits
+  in another tab moved or altered it), when a file is read-only, outside the
+  server's folder, hidden or a notebook, when the server would create, move
+  or delete a file, when more than 200 other files would change, or when the
+  server keeps naming further files. Unsaved edits elsewhere that leave the
+  renamed places as they are don't stop it: that editor then says the file
+  changed on disk, and keeps its edits until you choose. This file is saved
+  first; if it can't be, no other file is written (if the server doesn't
+  answer that save, the change stays in the editor, as the file may have
+  been written). The others are written one at a time, stopping at the first
+  that fails, and a message names the files changed and those not. Reloading
+  or closing the page while they are written asks first. Line endings, a byte
+  order mark and a missing final newline stay as they were. An open
+  References list is closed. A rename within the file is made as before,
+  unsaved and without asking. A rename waits for the search for the file's
+  project first, as Find References does.
+- **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
+  where the name at the cursor is used, its declaration included, under the
+  editor: by file, this one first, each place with its line. The first server
+  by name that has an answer is used, and finding them in files that aren't
+  open takes the file's project (above). Choosing a place goes there, in this
+  file or another, which opens as a definition does. The list stays as files
+  change, with the lines and places as they were when it was made, until
+  `Esc`, its Close button or another search; a notebook hides it, and it
+  follows a file or folder renamed or moved here. The arrow keys, `Home` and
+  `End` move in it and `Enter` chooses; from the editor, `Esc` then `Tab`
+  reaches its Close button, and `Tab` again the list. A new list takes the
+  focus unless you have gone elsewhere meanwhile. A server still starting is
+  waited for, as is the search for the file's project (two seconds at most).
+  When a server didn't answer and no other found anything, the message says
+  so rather than that there are no references. Places outside the server's folder, in
+  hidden folders or in notebooks are counted, not listed. Lines are shown for
+  this file and the first 50 others.
 - **Format File**, in the Command Palette and on its
   [key](shortcuts.md), formats the selection, or else the whole file, with
   the file's indentation, as one step of undo, leaving the cursor with its
@@ -321,13 +370,12 @@ languages = ["css", "scss"]
   its line and column instead. The first server by name that can does it.
 
 The servers read what is in the editor, saved or not, and are told of saves,
-renames and closing. A file that is read-only gets problems, hover and go to
-definition only. A connected machine's file uses that machine's servers.
+renames and closing. A file that is read-only gets problems, hover, go to
+definition and find references only. A connected machine's file uses that machine's servers.
 Nothing connects, and nothing changes, for a file no server matches, on the
 in-browser backend, in multi-root mode, or on an older Ganymede or a stock
 Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
-language servers. References, renames across files and workspace folders
-aren't available.
+language servers.
 
 ## TypeScript in the in-app kernel
 

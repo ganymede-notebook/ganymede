@@ -14,9 +14,22 @@ import { activateHover, runScopeHandlers, type EditorView } from '@codemirror/vi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSocket, diagnostic, fakeSettings } from '../../test/fake-language-server';
 import { createFileEditor, type FileEditor } from '../file-editor';
-import { resetTypeErrorsForTests, setTypeErrorsEnabled } from '../type-errors';
-import { attachFileLanguage, fileServers, languageId, type FileLanguage } from './file-load';
+import {
+  TYPE_ERRORS_DELAY_MS,
+  resetTypeErrorsForTests,
+  setTypeErrorsEnabled,
+} from '../type-errors';
+import {
+  attachFileLanguage,
+  fileServers,
+  languageId,
+  type FileHost,
+  type FileLanguage,
+} from './file-load';
 import { pathUnder, fileUri } from './file-uri';
+import { LANGUAGE_TIMEOUT_MS } from '../language-service';
+import { PROJECT_WAIT_MS } from './file-servers';
+import type { ListFolder } from './project';
 import type { LanguageServerStatus } from './status';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -25,6 +38,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
   virtualDocumentsUri: 'file:///root/.virtual_documents',
+  workspaceFolders: true,
   servers: [
     { name: 'alpha', languages: ['typescript', 'typescriptreact'], mimeTypes: [] },
     { name: 'beta', languages: ['typescript'], mimeTypes: [] },
@@ -42,6 +56,7 @@ const CAPABILITIES = {
   renameProvider: true,
   documentFormattingProvider: true,
   documentRangeFormattingProvider: true,
+  referencesProvider: true,
 };
 
 const opened: { file: FileEditor; language: FileLanguage }[] = [];
@@ -49,12 +64,23 @@ const opened: { file: FileEditor; language: FileLanguage }[] = [];
 function start(
   text: string,
   path = 'src/a.ts',
-  { readOnly = false, status = STATUS as LanguageServerStatus | null } = {},
+  {
+    readOnly = false,
+    status = STATUS as LanguageServerStatus | null,
+    list = (() => Promise.resolve([])) as ListFolder,
+  } = {},
 ) {
   const parent = document.createElement('div');
   document.body.append(parent);
   const file = createFileEditor(parent, { text, name: path.split('/').pop()!, readOnly });
-  const host = { notify: vi.fn(), open: vi.fn(), rendermime: {} as never };
+  const host = {
+    notify: vi.fn(),
+    open: vi.fn(),
+    references: vi.fn(),
+    renameFiles: vi.fn(async () => true),
+    list,
+    rendermime: {} as never,
+  };
   const language = attachFileLanguage(
     file.view,
     path,
@@ -565,16 +591,25 @@ describe('definition', () => {
   });
 });
 
-/** Rename the `a` at the start of `let a = a` to `bee`, and answer it. */
-async function renamed(edit: unknown) {
+/**
+ * Rename the `a` at the start of `let a = a` to `bee`, and answer each time
+ * it is asked, the last answer as often as needed.
+ */
+async function renamed(...answers: unknown[]) {
   const made = start('let a = a;');
   const [alpha, beta] = await ready(['alpha', 'beta']);
   cursor(made.view, 4);
-  const done = made.language.rename('bee');
-  await asked(alpha!, 'textDocument/rename');
-  alpha!.answer('textDocument/rename', edit);
-  beta!.answer('textDocument/rename', null);
-  return { ...made, did: await done };
+  let over = false;
+  const done = made.language.rename('bee').finally(() => (over = true));
+  for (let times = 1; !over; times++) {
+    await vi.waitFor(() =>
+      expect(over || alpha!.asked('textDocument/rename').length >= times).toBe(true),
+    );
+    if (over) break;
+    alpha!.answer('textDocument/rename', answers[Math.min(times, answers.length) - 1]);
+    beta!.answer('textDocument/rename', null);
+  }
+  return { ...made, alpha: alpha!, did: await done };
 }
 
 const uses = [4, 8].map(from => ({ range: range(0, from, 0, from + 1), newText: 'bee' }));
@@ -586,21 +621,6 @@ describe('rename', () => {
     expect(view.state.doc.toString()).toBe('let bee = bee;');
     undo(view);
     expect(view.state.doc.toString()).toBe('let a = a;');
-  });
-
-  it.each([
-    [1, 'Can’t rename: it would also change another file.'],
-    [2, 'Can’t rename: it would also change 2 other files.'],
-  ])('changes nothing when %d other files would change', async (count, message) => {
-    const other = Object.fromEntries(
-      Array.from({ length: count }, (_, i) => [`file:///root/src/${i}.ts`, uses]),
-    );
-    const { view, did, host } = await renamed({
-      changes: { 'file:///root/src/a.ts': uses, ...other },
-    });
-    expect(did).toBe(false);
-    expect(view.state.doc.toString()).toBe('let a = a;');
-    expect(host.notify).toHaveBeenCalledWith(message);
   });
 
   it('changes nothing when the file changed before the answer', async () => {
@@ -1486,29 +1506,198 @@ describe('a rename and other files', () => {
   const URI = 'file:///root/src/a.ts';
   const other = (name: string) => `file:///root/src/${name}`;
   const of = (uri: string, edits: object[] = uses) => ({ textDocument: { uri }, edits });
+  const raw = [4, 8].map(at => ({ ...range(0, at, 0, at + 1), text: 'bee' }));
+  const planned = (host: { renameFiles: unknown }) =>
+    vi.mocked(host.renameFiles as FileHost['renameFiles']);
+
+  it('gives the page the plan, and changes nothing by itself', async () => {
+    const { view, did, host } = await renamed({
+      changes: { [URI]: uses, [other('o%20o.ts')]: uses },
+    });
+    expect(did).toBe(true);
+    expect(view.state.doc.toString()).toBe('let a = a;');
+    const [plan] = planned(host).mock.calls[0]!;
+    expect(plan).toMatchObject({ oldName: 'a', newName: 'bee', path: 'src/a.ts', here: 2 });
+    expect(plan.files).toEqual([{ path: 'src/o o.ts', edits: raw }]);
+  });
+
+  it('has the servers read the other files again, and takes the second answer', async () => {
+    const stale = { changes: { [URI]: uses, [other('o.ts')]: [uses[0]] } };
+    const fresh = { changes: { [URI]: uses, [other('o.ts')]: uses } };
+    const { host, alpha } = await renamed(stale, fresh);
+    expect(planned(host).mock.calls[0]![0].files[0]!.edits).toEqual(raw);
+    const said = alpha
+      .methods()
+      .filter(m => m === 'textDocument/rename' || m === 'workspace/didChangeWatchedFiles');
+    expect(said).toEqual([
+      'textDocument/rename',
+      'workspace/didChangeWatchedFiles',
+      'textDocument/rename',
+    ]);
+    expect(alpha.of('workspace/didChangeWatchedFiles')).toEqual([
+      { changes: [{ uri: other('o.ts'), type: 2 }] },
+    ]);
+  });
+
+  const naming = (...names: string[]) => ({
+    changes: Object.fromEntries([[URI, uses], ...names.map(n => [other(n), uses])]),
+  });
+
+  it('asks a third time when the second answer names another file', async () => {
+    const { host, alpha } = await renamed(naming('o.ts'), naming('o.ts', 'p.ts'));
+    expect(alpha.asked('textDocument/rename')).toHaveLength(3);
+    expect(alpha.of('workspace/didChangeWatchedFiles').at(-1)).toEqual({
+      changes: [{ uri: other('p.ts'), type: 2 }],
+    });
+    expect(planned(host).mock.calls[0]![0].files.map(f => f.path)).toEqual([
+      'src/o.ts',
+      'src/p.ts',
+    ]);
+  });
+
+  it('refuses when the third answer names yet another', async () => {
+    const { host, did, view, alpha } = await renamed(
+      naming('o.ts'),
+      naming('o.ts', 'p.ts'),
+      naming('o.ts', 'p.ts', 'q.ts'),
+    );
+    expect(did).toBe(false);
+    expect(alpha.asked('textDocument/rename')).toHaveLength(3);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(view.state.doc.toString()).toBe('let a = a;');
+    expect(host.notify).toHaveBeenCalledWith('Nothing was renamed: the files keep changing.');
+  });
+
+  it('changes nothing when this file changed before the second answer', async () => {
+    const { view, language, host } = start('let a = a;');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 4);
+    const done = language.rename('bee');
+    for (const times of [1, 2]) {
+      await asked(alpha!, 'textDocument/rename', times);
+      if (times === 2) type(view, '!');
+      alpha!.answer('textDocument/rename', naming('o.ts'));
+      beta!.answer('textDocument/rename', null);
+    }
+    expect(await done).toBe(false);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(
+      'The file changed while renaming, so nothing was renamed.',
+    );
+  });
+
+  it('refuses two other files that are one path', async () => {
+    const { host, did } = await renamed({
+      changes: { [URI]: uses, [other('o.ts')]: uses, 'file:///root/src//o.ts': uses },
+    });
+    expect(did).toBe(false);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(
+      'Can’t rename: it would also change src/o.ts under two names.',
+    );
+  });
+
+  it('tells every server which files were written', async () => {
+    const { host } = await renamed({ changes: { [URI]: uses, [other('o.ts')]: uses } });
+    const [plan] = planned(host).mock.calls[0]!;
+    plan.wrote(['src/a.ts', 'src/o o.ts']);
+    for (const name of ['alpha', 'beta']) {
+      // After the one that had it read them again.
+      await vi.waitFor(() =>
+        expect(FakeSocket.of(name).of('workspace/didChangeWatchedFiles').slice(1)).toEqual([
+          {
+            changes: [
+              { uri: URI, type: 2 },
+              { uri: other('o%20o.ts'), type: 2 },
+            ],
+          },
+        ]),
+      );
+    }
+  });
+
+  it('changes this file as one step of undo when the page says, and takes it back', async () => {
+    const { view, host } = await renamed({
+      changes: { [URI]: uses, [other('o.ts')]: uses },
+    });
+    const [plan] = planned(host).mock.calls[0]!;
+    expect(plan.current()).toBe(true);
+    const revert = plan.apply();
+    expect(view.state.doc.toString()).toBe('let bee = bee;');
+    expect(plan.current()).toBe(false);
+    expect(revert()).toBe(true);
+    expect(view.state.doc.toString()).toBe('let a = a;');
+    // Undone, not edited back: there is nothing more to undo.
+    expect(undo(view)).toBe(false);
+  });
+
+  it('takes it back in a read-only editor, but not over later typing', async () => {
+    const edit = { changes: { [URI]: uses, [other('o.ts')]: uses } };
+    const first = await renamed(edit);
+    const [plan] = planned(first.host).mock.calls[0]!;
+    const revert = plan.apply();
+    first.file.setReadOnly(true);
+    expect(revert()).toBe(true);
+    expect(first.view.state.doc.toString()).toBe('let a = a;');
+    first.file.setReadOnly(false);
+    const again = plan.apply();
+    first.view.dispatch({ changes: { from: 0, insert: ' ' } });
+    expect(again()).toBe(false);
+    expect(first.view.state.doc.toString()).toBe(' let bee = bee;');
+  });
+
+  it('is no longer current once the file has moved or closed', async () => {
+    const { language, host } = await renamed({ changes: { [other('o.ts')]: uses } });
+    const [plan] = planned(host).mock.calls[0]!;
+    expect(plan.here).toBe(0);
+    expect(plan.current()).toBe(true);
+    language.setPath('src/b.ts');
+    expect(plan.current()).toBe(false);
+    language.setPath('src/a.ts');
+    expect(plan.current()).toBe(true);
+    language.dispose();
+    expect(plan.current()).toBe(false);
+  });
 
   it.each([
-    ['a file made', [of(URI), { kind: 'create', uri: other('n.ts') }], 'another file'],
-    ['this file moved', [{ kind: 'rename', oldUri: URI, newUri: other('n.ts') }], 'another file'],
+    [
+      'outside the server’s folder',
+      'file:///usr/lib/py/os.py',
+      'py/os.py, which is outside the server’s folder.',
+    ],
+    ['hidden', other('.venv/o.ts'), 'src/.venv/o.ts, which isn’t opened from here.'],
+    ['a notebook', other('n.ipynb'), 'src/n.ipynb, which isn’t opened from here.'],
+    ['this file spelled another way', 'file:///root//src/a.ts', 'src/a.ts under two names.'],
+  ])('refuses the whole rename for a file that is %s', async (_, uri, what) => {
+    const { view, did, host } = await renamed({ changes: { [URI]: uses, [uri]: uses } });
+    expect(did).toBe(false);
+    expect(view.state.doc.toString()).toBe('let a = a;');
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(`Can’t rename: it would also change ${what}`);
+  });
+
+  it.each([
+    ['a file made', [of(URI), { kind: 'create', uri: other('n.ts') }], 'create the file n.ts'],
     [
       'another file moved',
-      [{ kind: 'rename', oldUri: other('o.ts'), newUri: other('n.ts') }],
-      '2 other files',
+      [of(other('o.ts')), { kind: 'rename', oldUri: other('o.ts'), newUri: other('n.ts') }],
+      'move the file o.ts',
     ],
-    ['one file named twice', [of(other('o.ts')), of(other('o.ts'))], 'another file'],
-  ])('counts %s', async (_, documentChanges, count) => {
+  ])('refuses %s', async (_, documentChanges, what) => {
     const { did, host } = await renamed({ documentChanges });
     expect(did).toBe(false);
-    expect(host.notify).toHaveBeenCalledWith(`Can’t rename: it would also change ${count}.`);
+    expect(planned(host)).not.toHaveBeenCalled();
+    expect(host.notify).toHaveBeenCalledWith(`Can’t rename: it would ${what}.`);
   });
 
   it.each([
     ['changes', { changes: { [URI]: uses, [other('o.ts')]: [] } }],
     ['documentChanges', { documentChanges: [of(URI), of(other('o.ts'), [])] }],
   ])('takes no file with no edits in %s for one', async (_, edit) => {
-    const { did, view } = await renamed(edit);
+    const { did, view, host } = await renamed(edit);
     expect(did).toBe(true);
     expect(view.state.doc.toString()).toBe('let bee = bee;');
+    expect(planned(host)).not.toHaveBeenCalled();
   });
 });
 
@@ -1785,5 +1974,445 @@ describe('Enter while typing', () => {
     await answered(view, [alpha, beta], [{ label: 'bar' }]);
     press(view, 'Enter');
     expect(view.state.doc.toString()).toBe('foo.bar');
+  });
+});
+
+describe('the file’s project', () => {
+  const TAKES = {
+    ...CAPABILITIES,
+    workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
+  };
+  const FOLDERS = 'workspace/didChangeWorkspaceFolders';
+  const added = (socket: FakeSocket) =>
+    socket.of(FOLDERS).map(p => (p as { event: { added: { uri: string }[] } }).event.added[0]?.uri);
+
+  /** A listing each call of which waits to be answered. */
+  function listing() {
+    const asked: { path: string; answer(...names: string[]): void }[] = [];
+    const list = (path: string) =>
+      new Promise<{ name: string; type: string }[]>(resolve =>
+        asked.push({
+          path,
+          answer: (...names) => resolve(names.map(name => ({ name, type: 'file' }))),
+        }),
+      );
+    return { asked, list };
+  }
+
+  /** A Python file's editor whose server is ready and whose listing isn't. */
+  async function waiting(path = 'a/x.py', capabilities: object = TAKES) {
+    const { asked, list } = listing();
+    const started = start('x = 1', path, { list });
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    const py = FakeSocket.of('py');
+    py.start({ result: { capabilities } });
+    // The server's `initialized` shows its answer was taken.
+    await vi.waitFor(() => expect(py.methods()).toContain('initialized'));
+    return { ...started, asked, py };
+  }
+  const opens = (py: FakeSocket, times = 1) =>
+    vi.waitFor(() => expect(py.of('textDocument/didOpen')).toHaveLength(times));
+  const settled = () => new Promise(r => setTimeout(r, 20));
+
+  afterEach(() => vi.useRealTimers());
+
+  it('is found before the document is shown', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { asked, py, view } = await waiting();
+    type(view, '!');
+    // Past the wait after typing: that alone shows nothing.
+    await vi.advanceTimersByTimeAsync(TYPE_ERRORS_DELAY_MS + 100);
+    expect(py.methods()).toEqual(['initialize', 'initialized']);
+    asked[0]!.answer('pyproject.toml');
+    await opens(py);
+    expect(py.methods()).toEqual(['initialize', 'initialized', FOLDERS, 'textDocument/didOpen']);
+    expect(added(py)).toEqual(['file:///root/a']);
+  });
+
+  it('is waited for two seconds, and named when it comes after', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { asked, py } = await waiting();
+    await vi.advanceTimersByTimeAsync(PROJECT_WAIT_MS - 500);
+    expect(py.of('textDocument/didOpen')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    await opens(py);
+    expect(py.of(FOLDERS)).toEqual([]);
+    asked[0]!.answer('setup.py');
+    await vi.waitFor(() => expect(py.methods().at(-1)).toBe(FOLDERS));
+    // The relay reopens it, not the page.
+    expect(py.of('textDocument/didOpen')).toHaveLength(1);
+  });
+
+  it('is looked for again on a rename, and an answer about the old name ignored', async () => {
+    const { asked, py, language } = await waiting();
+    language.setPath('b/x.py');
+    asked[0]!.answer('pyproject.toml');
+    await settled();
+    expect(py.methods()).toEqual(['initialize', 'initialized']);
+    asked[1]!.answer('pyproject.toml');
+    await opens(py);
+    expect(added(py)).toEqual(['file:///root/b']);
+    expect(py.of('textDocument/didOpen')[0].textDocument.uri).toBe('file:///root/b/x.py');
+  });
+
+  it('closes the old name at once, and keeps a folder the new one shares', async () => {
+    const { asked, py, language } = await waiting();
+    asked[0]!.answer('pyproject.toml');
+    await opens(py);
+    language.setPath('a/y.py');
+    await vi.waitFor(() => expect(py.methods().at(-1)).toBe('textDocument/didClose'));
+    asked[1]!.answer('pyproject.toml');
+    await opens(py, 2);
+    expect(py.methods().slice(-2)).toEqual(['textDocument/didClose', 'textDocument/didOpen']);
+    expect(py.of(FOLDERS)).toHaveLength(1);
+  });
+
+  it('is no longer looked for once the editor is gone', async () => {
+    const { asked, language } = await waiting();
+    language.dispose();
+    asked[0]!.answer();
+    await settled();
+    expect(asked.map(a => a.path)).toEqual(['a']);
+  });
+
+  it.each([
+    ['Format File', 'textDocument/formatting', (l: FileLanguage) => l.format()],
+    ['Go to Definition', 'textDocument/definition', (l: FileLanguage) => l.goToDefinition()],
+    [
+      'completion',
+      'textDocument/completion',
+      (_: FileLanguage, v: EditorView) => startCompletion(v),
+    ],
+    ['hover', 'textDocument/hover', (_: FileLanguage, v: EditorView) => activateHover(v, 0, 1)],
+    [
+      'signature help',
+      'textDocument/signatureHelp',
+      (_: FileLanguage, v: EditorView) => type(v, '('),
+    ],
+  ])('isn’t waited for once %s is asked', async (_, method, ask) => {
+    const takes = { ...TAKES, signatureHelpProvider: { triggerCharacters: ['('] } };
+    const found = await waiting('a/x.py', takes);
+    const { py, language, host, view } = found;
+    const done = ask(language, view);
+    await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
+    expect(py.methods()).toEqual(['initialize', 'initialized', 'textDocument/didOpen', method]);
+    py.answer(method, null);
+    // Completion, hover and signature help give nothing to wait on.
+    await Promise.resolve(done);
+    expect(host.notify.mock.calls.flat().join()).not.toMatch(/No language server/);
+    // The search goes on.
+    found.asked[0]!.answer('pyproject.toml');
+    await vi.waitFor(() => expect(added(py)).toEqual(['file:///root/a']));
+  });
+
+  it.each([
+    ['Find References', 'textDocument/references', (l: FileLanguage) => l.references()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('is waited for by %s', async (_, method, ask) => {
+    const { asked, py, language } = await waiting();
+    const done = ask(language);
+    await settled();
+    expect(py.methods()).toEqual(['initialize', 'initialized']);
+    asked[0]!.answer('pyproject.toml');
+    await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
+    expect(py.methods().slice(2, 4)).toEqual([FOLDERS, 'textDocument/didOpen']);
+    py.answer(method, null);
+    await done;
+  });
+
+  it.each([
+    ['Find References', 'textDocument/references', (l: FileLanguage) => l.references()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('holds %s two seconds at most, though another question came first', async (_, method, ask) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { py, language } = await waiting();
+    const done = ask(language);
+    language.goToDefinition().catch(() => {});
+    await vi.advanceTimersByTimeAsync(PROJECT_WAIT_MS - 500);
+    expect(py.asked(method)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(py.asked(method)).toHaveLength(1));
+    py.answer(method, null);
+    await done;
+  });
+
+  it.each([
+    ['Find References', 'textDocument/references', (l: FileLanguage) => l.references()],
+    ['Rename', 'textDocument/rename', (l: FileLanguage) => l.rename('y')],
+  ])('shows no server the older text of a %s the file moved past', async (_, method, ask) => {
+    const { asked, py, language, view, host } = await waiting();
+    const done = ask(language);
+    type(view, '!');
+    asked[0]!.answer('pyproject.toml');
+    expect(await done).toBe(false);
+    expect(host.notify.mock.calls.flat().join()).toMatch(/The file changed/);
+    expect(py.asked(method)).toEqual([]);
+  });
+
+  it('is waited for when no server can format, and the file is read then', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const takes = { ...TAKES, documentFormattingProvider: false };
+    const { asked, py, language, host, view } = await waiting('a/x.py', takes);
+    await language.format();
+    expect(host.notify.mock.calls.flat().join()).toMatch(/No language server/);
+    type(view, '!');
+    await vi.advanceTimersByTimeAsync(TYPE_ERRORS_DELAY_MS + 100);
+    expect(py.of('textDocument/didOpen')).toEqual([]);
+    asked[0]!.answer('pyproject.toml');
+    await vi.waitFor(() => expect(py.of('textDocument/didOpen')).toHaveLength(1));
+    expect(py.methods()).toEqual(['initialize', 'initialized', FOLDERS, 'textDocument/didOpen']);
+  });
+
+  it('isn’t waited for after a rename to a language without project files', async () => {
+    const { language } = await waiting();
+    language.setPath('a/x.html');
+    const [html] = await ready(['html']);
+    expect(html!.of('textDocument/didOpen')).toHaveLength(1);
+  });
+
+  it('isn’t looked for where the relay doesn’t share folders', async () => {
+    const list = vi.fn(() => Promise.resolve([{ name: 'setup.py', type: 'file' }]));
+    const status = { ...STATUS, workspaceFolders: false };
+    start('x = 1', 'a/x.py', { status, list });
+    const [py] = await ready(['py'], TAKES);
+    expect(list).not.toHaveBeenCalled();
+    expect(py!.of(FOLDERS)).toEqual([]);
+  });
+
+  it('isn’t looked for where no server, or no project file, matches', async () => {
+    const list = vi.fn(() => Promise.resolve([]));
+    start('x', 'a/x.html', { list });
+    const [html] = await ready(['html']);
+    expect(html!.of('textDocument/didOpen')).toHaveLength(1);
+    // Renamed to a language with project files and no server here.
+    const { language } = start('x', 'b/x.py', { list });
+    await vi.waitFor(() => expect(list).toHaveBeenCalled());
+    await settled();
+    list.mockClear();
+    language.setPath('b/x.rs');
+    await settled();
+    expect(list).not.toHaveBeenCalled();
+  });
+});
+
+describe('references (#1541)', () => {
+  const at = (uri: string, line: number, character: number) => ({
+    uri,
+    range: range(line, character, line, character + 4),
+  });
+  const place = (line: number, character: number) => ({
+    line,
+    character,
+    end: { line, character: character + 4 },
+  });
+  const SOURCE = 'area = 1\narea\n';
+
+  async function ask(text = SOURCE, path = 'src/a.ts') {
+    const made = start(text, path);
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(made.view, text.indexOf('area') + 1);
+    const done = made.language.references();
+    await asked(alpha!, 'textDocument/references');
+    await asked(beta!, 'textDocument/references');
+    const answer = (result: unknown, second: unknown = null) => {
+      alpha!.answer('textDocument/references', result);
+      beta!.answer('textDocument/references', second);
+      return done;
+    };
+    return { ...made, alpha: alpha!, beta: beta!, done, answer };
+  }
+
+  it('declares the capability, and can where a server offers it, read-only too', async () => {
+    const { language } = start('x', 'src/a.ts', { readOnly: true });
+    expect(language.can('references')).toBe(false);
+    const [alpha] = await ready(['alpha', 'beta']);
+    expect(alpha!.of('initialize')[0].capabilities.textDocument.references).toEqual({});
+    expect(language.can('references')).toBe(true);
+  });
+
+  it('can’t where no server offers it, and says so', async () => {
+    const { language, host } = start('x');
+    await ready(['alpha', 'beta'], { textDocumentSync: 1 });
+    expect(language.can('references')).toBe(false);
+    expect(await language.references()).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith('No language server here can find references.');
+  });
+
+  it('says so before there is any server', async () => {
+    const { language, host } = start('x', 'a.txt');
+    expect(await language.references()).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith('No language server here can find references.');
+  });
+
+  it('gives the places by path, counting those that aren’t opened from here', async () => {
+    const { answer, host } = await ask();
+    const done = await answer([
+      at('file:///root/src/a.ts', 1, 0),
+      at('file:///root/src/a.ts', 0, 0),
+      at('file:///root/b%20c.ts', 2, 3),
+      at('file:///usr/lib/x.ts', 0, 0),
+      at('file:///root/.venv/x.py', 0, 0),
+      at('file:///root/n.ipynb', 0, 0),
+    ]);
+    expect(done).toBe(true);
+    expect(host.references.mock.calls).toEqual([
+      [undefined],
+      [
+        {
+          name: 'area',
+          path: 'src/a.ts',
+          source: SOURCE,
+          files: [
+            { path: 'src/a.ts', places: [place(0, 0), place(1, 0)] },
+            { path: 'b c.ts', places: [place(2, 3)] },
+          ],
+          elsewhere: 3,
+        },
+      ],
+    ]);
+    expect(host.notify).not.toHaveBeenCalled();
+  });
+
+  it('lists the open file even where its folder is hidden', async () => {
+    const { answer, host } = await ask(SOURCE, '.hidden/a.ts');
+    await answer([at('file:///root/.hidden/a.ts', 0, 0)]);
+    expect(host.references.mock.lastCall![0].files).toHaveLength(1);
+    expect(host.references.mock.lastCall![0].elsewhere).toBe(0);
+  });
+
+  it('says where all of them are places that aren’t opened from here', async () => {
+    const { answer, host } = await ask();
+    expect(await answer([at('file:///usr/lib/x.ts', 0, 0)])).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(
+      '1 reference to area, in a file that isn’t opened from here.',
+      true,
+    );
+    expect(host.references.mock.calls).toEqual([[undefined]]);
+  });
+
+  it('says nothing was found', async () => {
+    const { answer, host } = await ask();
+    expect(await answer([], [])).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith('No references found.', true);
+    expect(host.references.mock.calls).toEqual([[undefined]]);
+  });
+
+  it('says the server failed or didn’t answer', async () => {
+    const failing = await ask();
+    failing.alpha.fail('textDocument/references', 'broke');
+    failing.beta.answer('textDocument/references', null);
+    await failing.done;
+    expect(failing.host.notify).toHaveBeenCalledWith('Couldn’t find references: broke');
+
+    FakeSocket.all = [];
+    const silent = await ask();
+    silent.alpha.close();
+    silent.beta.close();
+    await silent.done;
+    expect(silent.host.notify).toHaveBeenCalledWith(
+      'Couldn’t find references: the language server didn’t answer.',
+    );
+  });
+
+  it('drops an answer about a text since changed', async () => {
+    const { view, answer, host } = await ask();
+    view.dispatch({ changes: { from: 0, insert: ' ' } });
+    expect(await answer([at('file:///root/src/a.ts', 0, 0)])).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(
+      'The file changed while looking for references, so none are listed.',
+    );
+    expect(host.references.mock.calls).toEqual([[undefined]]);
+  });
+
+  it('answers only the last of two searches', async () => {
+    const { language, alpha, beta, done, host } = await ask();
+    const next = language.references();
+    await asked(alpha, 'textDocument/references', 2);
+    await asked(beta, 'textDocument/references', 2);
+    expect(await done).toBe(false);
+    alpha.answer('textDocument/references', [at('file:///root/src/a.ts', 0, 0)]);
+    beta.answer('textDocument/references', null);
+    expect(await next).toBe(true);
+    expect(host.notify).not.toHaveBeenCalled();
+  });
+
+  it('drops an answer about a file since renamed', async () => {
+    const { language, answer, host } = await ask();
+    language.setPath('src/b.ts');
+    expect(await answer([at('file:///root/src/a.ts', 0, 0)])).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(
+      'The file changed while looking for references, so none are listed.',
+    );
+    expect(host.references.mock.calls).toEqual([[undefined]]);
+  });
+
+  it('takes the name from the file’s first place where the cursor is on none', async () => {
+    const { view, language, host } = start(' = area\n', 'src/a.ts');
+    const [alpha, beta] = await ready(['alpha', 'beta']);
+    cursor(view, 0);
+    const done = language.references();
+    await asked(alpha!, 'textDocument/references');
+    await asked(beta!, 'textDocument/references');
+    alpha!.answer('textDocument/references', [at('file:///root/src/a.ts', 0, 3)]);
+    beta!.answer('textDocument/references', null);
+    expect(await done).toBe(true);
+    expect(host.references.mock.lastCall![0].name).toBe('area');
+  });
+
+  /** A search asked before either server has answered `initialize`. */
+  async function early() {
+    const made = start(SOURCE);
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+    const [alpha, beta] = [FakeSocket.of('alpha'), FakeSocket.of('beta')];
+    cursor(made.view, 1);
+    return { ...made, alpha, beta, done: made.language.references() };
+  }
+
+  it('waits for a server still starting', async () => {
+    const { alpha, beta, done, host } = await early();
+    alpha.start({ result: { capabilities: CAPABILITIES } });
+    await asked(alpha, 'textDocument/references');
+    alpha.answer('textDocument/references', [at('file:///root/src/a.ts', 0, 0)]);
+    expect(await done).toBe(true);
+    expect(host.notify).not.toHaveBeenCalled();
+    expect(beta.asked('textDocument/references')).toEqual([]);
+  });
+
+  it('says no server can once those starting turn out not to', async () => {
+    const { alpha, beta, done, host } = await early();
+    for (const socket of [alpha, beta]) {
+      socket.start({ result: { capabilities: { textDocumentSync: 1 } } });
+    }
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith('No language server here can find references.');
+  });
+
+  it('gives a server the usual time to start, then says it didn’t answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { done, host } = await early();
+    await vi.advanceTimersByTimeAsync(LANGUAGE_TIMEOUT_MS - 500);
+    expect(host.notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await done).toBe(false);
+    expect(host.notify).toHaveBeenCalledWith(
+      'Couldn’t find references: the language server didn’t answer.',
+    );
+    vi.useRealTimers();
+  });
+
+  it('is on Shift-F12', async () => {
+    const { view } = start(SOURCE);
+    const [alpha] = await ready(['alpha', 'beta']);
+    const event = new KeyboardEvent('keydown', {
+      key: 'F12',
+      keyCode: 123,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    view.contentDOM.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await asked(alpha!, 'textDocument/references');
+    expect(alpha!.asked('textDocument/definition')).toHaveLength(0);
   });
 });

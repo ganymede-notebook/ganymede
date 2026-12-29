@@ -335,7 +335,12 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
   const prose = new Compartment();
 
   const labelled = () => EditorView.contentAttributes.of({ 'aria-label': name });
-  const locked = (on: boolean) => [EditorState.readOnly.of(on), EditorView.editable.of(!on)];
+  const locked = (on: boolean) => [
+    EditorState.readOnly.of(on),
+    EditorView.editable.of(!on),
+    // Still focusable, for its keys (Find References) and to be given the focus.
+    on ? EditorView.contentAttributes.of({ tabindex: '0' }) : [],
+  ];
   const separating = () => (format.mixed ? EditorState.lineSeparator.of('\n') : []);
   const indented = (text: string) => indentUnit.of(detectIndent(text, name));
   let told = '';

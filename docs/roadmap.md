@@ -207,10 +207,10 @@ something else are on the parked list,
 3. **TypeScript notebooks for TypeScript developers.**
    [cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel) is the first-class
    kernel, on Node and Deno first. Tables, charts, SQL, data files and
-   TypeScript language help have shipped (done, above). Next: error cases,
-   checks and a try-it form for guides to an API
-   ([#1356](https://github.com/ganymede-notebook/ganymede/issues/1356)), and
-   connecting to an MCP server from a notebook
+   TypeScript language help have shipped (done, above). So have the helpers
+   for guides to an API: error cases, checks and a try-it form
+   ([#1356](https://github.com/ganymede-notebook/ganymede/issues/1356)).
+   Next: connecting to an MCP server from a notebook
    ([#1347](https://github.com/ganymede-notebook/ganymede/issues/1347)).
 4. **Remote connections.** Switching to a server on another machine,
    connected machines and Tailscale sign-in have shipped. What is left is

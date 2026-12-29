@@ -750,6 +750,12 @@ targets:
       # The interface's text size (#1451), and a folder's row in Files.
       - path: Sources/Ganymede/InterfaceFonts.swift
       - path: Sources/Ganymede/FolderRowLabel.swift
+      # The sidebar's other rows that tests host (#1518).
+      - path: Sources/Ganymede/FolderContents.swift
+      - path: Sources/Ganymede/RunningList.swift
+      - path: Sources/Ganymede/FindStatusViews.swift
+      - path: Sources/Ganymede/PlaceMenu.swift
+      - path: Sources/Ganymede/StartFolderNoticeRow.swift
       # The agent code fence's language, captures and colors (#1139).
       - path: Sources/Ganymede/AgentCodeHighlight.swift
       - path: Sources/Ganymede/Editor/Highlighting.swift

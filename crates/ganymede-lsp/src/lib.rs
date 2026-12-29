@@ -13,7 +13,9 @@
 //! answered with its result. Notifications from the server go to every client,
 //! diagnostics about an open document only to those whose text it is; a
 //! response goes only to the client whose request it answers, and a request
-//! from the server is asked of one client (see `router.rs`). The server
+//! from the server is asked of one client (see `router.rs`, which also
+//! keeps the workspace folders clients share; the open documents are
+//! reopened around a change of them). The server
 //! gets one copy of each open document however many clients edit it (see
 //! `documents.rs`), and notebook documents are also written to disk for
 //! servers that read files (see [`shadow`]).
@@ -234,10 +236,12 @@ impl LspManager {
     }
 
     /// `GET /lsp/status`: `{"version", "sessions", "specs", "rootUri",
-    /// "virtualDocumentsUri"}`. The first three are `jupyter-lsp`'s. The
-    /// URIs are those the lab page config has, for a client that doesn't
-    /// load that page: the root's `file://` URI, and that of
-    /// [`VIRTUAL_DOCUMENTS_DIR`] under it.
+    /// "virtualDocumentsUri", "workspaceFolders"}`. The first three are
+    /// `jupyter-lsp`'s. The URIs are those the lab page config has, for a
+    /// client that doesn't load that page: the root's `file://` URI, and
+    /// that of [`VIRTUAL_DOCUMENTS_DIR`] under it. `workspaceFolders` says
+    /// the relay shares folders between clients, so one may name them: a
+    /// connected machine can run a release that passes them straight on.
     pub fn status(&self) -> Value {
         let sessions: Map<String, Value> = self
             .sessions
@@ -255,6 +259,7 @@ impl LspManager {
             "specs": specs,
             "rootUri": file_uri(&self.root_dir),
             "virtualDocumentsUri": virtual_documents_uri(&self.root_dir),
+            "workspaceFolders": true,
         })
     }
 
@@ -384,15 +389,35 @@ impl State {
         }
     }
 
-    /// Queues what the handshake has to send, in its order.
-    fn flush(&mut self) {
+    /// Queues `message` for the server, if it is running.
+    fn tell_server(&self, message: String) {
+        if let Some(r) = &self.running {
+            if r.to_server.send(message).is_err() {
+                tracing::debug!("language server gone before the relay's message");
+            }
+        }
+    }
+
+    /// Queues what the relay has to send of its own, in its order. `docs`
+    /// is held by the caller, so no document message comes between a change
+    /// of folders and the reopening around it.
+    fn flush(&mut self, docs: &(u64, documents::Documents)) {
         for out in self.router.take_outbox() {
             match out {
-                router::Out::Server(message) => {
-                    if let Some(r) = &self.running {
-                        if r.to_server.send(message).is_err() {
-                            tracing::debug!("language server gone before the handshake ended");
-                        }
+                router::Out::Server(message) => self.tell_server(message),
+                router::Out::Folders(message) => {
+                    // A table of another process has nothing open in this one.
+                    let (close, open) = if docs.0 == self.generation {
+                        docs.1.reopening()
+                    } else {
+                        Default::default()
+                    };
+                    for m in close {
+                        self.tell_server(m.to_string());
+                    }
+                    self.tell_server(message);
+                    for m in open {
+                        self.tell_server(m.to_string());
                     }
                 }
                 router::Out::Client(client, message) => self.send(client, message),
@@ -423,10 +448,11 @@ impl Session {
             .then(|| serde_json::from_str::<Value>(&message).ok())
             .flatten()
             .filter(|v| v.get("method").and_then(Value::as_str) == Some(METHOD));
+        // Documents before state, as everywhere. Held while sending, so a
+        // client catching up gets no older diagnostics after these, and for
+        // the handshake's end, which may change the server's folders.
+        let mut docs = self.documents.lock().await;
         if let Some(parsed) = parsed {
-            // Documents before state, as everywhere. Held while sending, so
-            // a client catching up gets no older diagnostics after these.
-            let mut docs = self.documents.lock().await;
             if docs.0 == generation {
                 let mut st = self.state.lock().unwrap();
                 if st.generation != generation {
@@ -442,12 +468,12 @@ impl Session {
                 }
             }
         }
-        self.route(generation, message);
+        self.route(&docs, generation, message);
     }
 
     /// A notification to every client, a response to the client that asked,
     /// a request to one client.
-    fn route(&self, generation: u64, message: String) {
+    fn route(&self, docs: &(u64, documents::Documents), generation: u64, message: String) {
         let mut st = self.state.lock().unwrap();
         // A process being ended still talks: not to its successor's clients.
         if st.generation != generation {
@@ -456,7 +482,7 @@ impl Session {
         st.last_server_message_at = Some(now_iso());
         let ids: Vec<u64> = st.clients.keys().copied().collect();
         let route = st.router.server_message(&message, &ids);
-        st.flush();
+        st.flush(docs);
         match route {
             router::Route::All => {
                 let message: Arc<str> = message.into();
@@ -464,6 +490,15 @@ impl Session {
             }
             router::Route::To(client, message) => st.send(client, message),
             router::Route::Nowhere => {}
+        }
+    }
+
+    /// The server hears of the folders only the departed client `id` had.
+    fn leave_folders(&self, docs: &(u64, documents::Documents), generation: u64, id: u64) {
+        let mut st = self.state.lock().unwrap();
+        if st.generation == generation {
+            st.router.leave_folders(id);
+            st.flush(docs);
         }
     }
 
@@ -544,6 +579,7 @@ impl LspClient {
         }
         let is_document = method.is_some_and(|m| m.starts_with("textDocument/did"));
         let is_initialized = method == Some("initialized");
+        let is_folders = method == Some(router::FOLDERS_CHANGED);
         // Document notifications (`didOpen`, `didChange`, `didClose`)
         // go through the document table, by their method rather than by
         // text another message may also contain (#356); requests go
@@ -551,18 +587,19 @@ impl LspClient {
         let Some(value) = value.filter(|_| is_document) else {
             // A request about a document waits for the document lock, so
             // the requester's text (when the server has another tab's)
-            // goes first and no other tab's change comes between.
-            let _docs = if documents::may_name_document(&message) {
+            // goes first and no other tab's change comes between. So does
+            // a change of folders, which reopens the documents.
+            let docs = if documents::may_name_document(&message) {
                 self.resync_for_request(&message).await
             } else {
-                None
+                self.session.documents.lock().await
             };
             let mut st = self.session.state.lock().unwrap();
             st.last_handler_message_at = Some(now_iso());
-            let routed = message.contains("\"id\"") || is_initialized;
+            let routed = message.contains("\"id\"") || is_initialized || is_folders;
             let message = if routed && st.generation == self.generation {
                 let message = st.router.client_message(self.id, message);
-                st.flush();
+                st.flush(&docs);
                 message
             } else {
                 Some(message)
@@ -639,8 +676,10 @@ impl LspClient {
     async fn resync_for_request(
         &self,
         message: &str,
-    ) -> Option<tokio::sync::MutexGuard<'_, (u64, documents::Documents)>> {
-        let value = serde_json::from_str::<Value>(message).ok()?;
+    ) -> tokio::sync::MutexGuard<'_, (u64, documents::Documents)> {
+        let Ok(value) = serde_json::from_str::<Value>(message) else {
+            return self.session.documents.lock().await;
+        };
         // The mark on a resolve's item, read from this parse of the
         // message: the router takes it off its own copy as it rewrites
         // the request for the server.
@@ -652,7 +691,7 @@ impl LspClient {
         };
         let mut docs = self.session.documents.lock().await;
         if docs.0 != self.generation {
-            return None;
+            return docs;
         }
         if let Some((change, uri)) =
             docs.1
@@ -663,7 +702,7 @@ impl LspClient {
             }
             let _ = self.to_server.send(change.to_string());
         }
-        Some(docs)
+        docs
     }
 
     /// The next message from the server; `None` once the server has
@@ -677,24 +716,25 @@ impl Drop for LspClient {
     fn drop(&mut self) {
         // Close what only this client had open, so the server doesn't
         // keep it and a later `didOpen` isn't a second one, and give the
-        // server another client's text where it had this one's. Moot when
-        // this was the last client: the server stops below.
+        // server another client's text where it had this one's. Then give
+        // up its folders, which reopens what is still open. Moot when this
+        // was the last client: the server stops below.
         let (session, id, generation) = (self.session.clone(), self.id, self.generation);
         let (to_server, shadow) = (self.to_server.clone(), self.shadow.clone());
         self.runtime.spawn(async move {
             let mut docs = session.documents.lock().await;
-            if docs.0 != generation {
-                return;
-            }
-            let (send, changed) = docs.1.disconnect(id);
-            if let Some(shadow) = &shadow {
-                for uri in &changed {
-                    write_shadow(&session.name, shadow, uri, docs.1.text(uri)).await;
+            if docs.0 == generation {
+                let (send, changed) = docs.1.disconnect(id);
+                if let Some(shadow) = &shadow {
+                    for uri in &changed {
+                        write_shadow(&session.name, shadow, uri, docs.1.text(uri)).await;
+                    }
+                }
+                for m in send {
+                    let _ = to_server.send(m.to_string());
                 }
             }
-            for m in send {
-                let _ = to_server.send(m.to_string());
-            }
+            session.leave_folders(&docs, generation, id);
         });
         self.session.disconnect(self.id);
     }

@@ -418,8 +418,11 @@ describe('keys and settings', () => {
     const { file, view } = editor('a', 'a.txt', { readOnly: true });
     expect(view.state.readOnly).toBe(true);
     expect(view.contentDOM.getAttribute('contenteditable')).toBe('false');
+    // Focusable all the same, for its keys.
+    expect(view.contentDOM.getAttribute('tabindex')).toBe('0');
     file.setReadOnly(false);
     expect(view.state.readOnly).toBe(false);
+    expect(view.contentDOM.hasAttribute('tabindex')).toBe(false);
   });
 
   it('wraps lines with the cells’ switch', () => {

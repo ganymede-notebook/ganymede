@@ -23,7 +23,9 @@ const { EditorView } = await import('@codemirror/view');
 const { createAgentLanguageService } = await import('../agent-language');
 const { resetTypeErrorsForTests, setTypeErrorsEnabled } = await import('../type-errors');
 const { attachCellProblems } = await import('./cell-problems');
-const { hoverContents, toSignatureHelp } = await import('./features');
+const { createServerBackend, hoverContents, toReferences, toRenameEdits, toSignatureHelp } =
+  await import('./features');
+const { NotebookDocument } = await import('./notebook-document');
 
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
@@ -1118,5 +1120,194 @@ describe('hoverDom', () => {
     const { dom } = hoverDom({ markdown: false, text: hostile, from: 0, to: 0 }, rendermime());
     expect(dom.textContent).toBe(hostile);
     expect(dom.querySelector('img, strong, script')).toBeNull();
+  });
+});
+
+describe('references (#1541)', () => {
+  const here = 'file:///root/b%20.py';
+  const at = (uri: string, line: number, character: number) => ({
+    uri,
+    range: { start: { line, character }, end: { line, character: character + 2 } },
+  });
+  const place = (uri: string, line: number, character: number) => ({
+    uri,
+    line,
+    character,
+    end: { line, character: character + 2 },
+  });
+
+  it('gives each place once, the asked file first, then by file and position', () => {
+    const raw = [
+      at('file:///root/c.py', 0, 0),
+      at('file:///root/a.py', 2, 0),
+      at('file:///root/a.py', 1, 4),
+      at('file:///root/a.py', 1, 1),
+      at('file:///root/b .py', 3, 0),
+      at(here, 3, 0),
+      at('file:///root/a.py', 1, 1),
+    ];
+    expect(toReferences(here, raw)).toEqual([
+      place(here, 3, 0),
+      place('file:///root/a.py', 1, 1),
+      place('file:///root/a.py', 1, 4),
+      place('file:///root/a.py', 2, 0),
+      place('file:///root/c.py', 0, 0),
+    ]);
+  });
+
+  it('leaves out what isn’t a place, and is null when nothing is one', () => {
+    const range = (a: object, b: object) => ({ uri: here, range: { start: a, end: b } });
+    const zero = { line: 0, character: 0 };
+    const bad = [
+      null,
+      'x',
+      { uri: 1, range: at(here, 0, 0).range },
+      { uri: here },
+      range(zero, { line: 0 }),
+      range({ line: -1, character: 0 }, zero),
+      range({ line: 0, character: 1.5 }, { line: 0, character: 2 }),
+      range({ line: 1, character: 0 }, zero),
+      range({ line: 0, character: 3 }, { line: 0, character: 2 }),
+    ];
+    expect(toReferences(here, bad)).toBeNull();
+    expect(toReferences(here, null)).toBeNull();
+    expect(toReferences(here, [])).toBeNull();
+    expect(toReferences(here, [...bad, at(here, 0, 0)])).toEqual([place(here, 0, 0)]);
+  });
+
+  type Reply =
+    { kind: 'result'; result: unknown } | { kind: 'error'; code: number; message: string };
+
+  function backend(...servers: { provides?: boolean | null; reply?: Reply }[]) {
+    const request = vi.fn();
+    const connections = servers.map(({ provides = true, reply }) => ({
+      ready: true,
+      provides: () => provides,
+      request: async (...args: unknown[]) => {
+        request(...args);
+        return reply ?? null;
+      },
+    }));
+    const document = new NotebookDocument([{ id: 'file', source: 'ab' }], undefined, {
+      file: true,
+    });
+    const made = createServerBackend({
+      connections: () => connections as never,
+      show: () => ({ uri: here, document }),
+    });
+    const ask = () =>
+      made.references({ cells: [{ id: 'file', source: 'ab' }], cell: 0, cursor: 1 });
+    return { ask, request };
+  }
+  const result = (result: unknown): Reply => ({ kind: 'result', result });
+  const failed = (message: string, code = -32000): Reply => ({ kind: 'error', code, message });
+
+  it('asks with the declaration, and takes the first server with a place', async () => {
+    const { ask, request } = backend(
+      { reply: result([]) },
+      { reply: result([at(here, 0, 0)]) },
+      { reply: result([at(here, 1, 0)]) },
+    );
+    expect(await ask()).toEqual({ places: [place(here, 0, 0)] });
+    expect(request.mock.calls[0]!.slice(0, 2)).toEqual([
+      'textDocument/references',
+      {
+        textDocument: { uri: here },
+        position: { line: 0, character: 1 },
+        context: { includeDeclaration: true },
+      },
+    ]);
+  });
+
+  it('says whether no server can, none answered, one failed or nothing was found', async () => {
+    expect(await backend().ask()).toBe('unable');
+    expect(await backend({ provides: false }).ask()).toBe('unable');
+    expect(await backend({ reply: failed('no', -32601) }).ask()).toBe('unable');
+    expect(await backend({}).ask()).toBe('unanswered');
+    expect(await backend({ reply: result(null) }).ask()).toBe('none');
+    // One that didn't answer may have had places.
+    expect(await backend({ reply: result(null) }, {}).ask()).toBe('unanswered');
+    expect(await backend({ reply: failed('broke') }).ask()).toEqual({ error: 'broke' });
+  });
+});
+
+describe('a text file’s rename in other files (#1542)', () => {
+  const URI = 'file:///r/a.py';
+  const OTHER = 'file:///r/b%20b.py';
+  const shown = {
+    uri: URI,
+    document: new NotebookDocument([{ id: 'file', source: 'a = 1\n' }], undefined, { file: true }),
+  };
+  const range = (line: number, from: number, to: number) => ({
+    start: { line, character: from },
+    end: { line, character: to },
+  });
+  const edit = (line: number, from: number, to = from + 1) => ({
+    range: range(line, from, to),
+    newText: 'bee',
+  });
+  const read = (raw: unknown) => toRenameEdits(shown, raw, false, true);
+  const here = [edit(0, 0)];
+
+  it('gives the other files’ edits as they are, in order, beside this file’s', () => {
+    expect(read({ changes: { [URI]: here, [OTHER]: [edit(7, 2), edit(3, 1)] } })).toEqual({
+      kind: 'edits',
+      edits: [{ cell: 0, from: 0, to: 1, text: 'bee' }],
+      files: [
+        {
+          uri: OTHER,
+          edits: [
+            { ...range(3, 1, 2), text: 'bee' },
+            { ...range(7, 2, 3), text: 'bee' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('gives no files for a rename within the file', () => {
+    expect(read({ changes: { [URI]: here } })).not.toHaveProperty('files');
+  });
+
+  it('takes a change to other files alone', () => {
+    expect(read({ changes: { [OTHER]: [edit(0, 0)] } })).toMatchObject({ edits: [] });
+  });
+
+  it('merges a file listed twice', () => {
+    const documentChanges = [
+      { textDocument: { uri: OTHER }, edits: [edit(1, 0)] },
+      { textDocument: { uri: 'file:///r/b b.py' }, edits: [edit(0, 0)] },
+    ];
+    expect(read({ documentChanges })).toMatchObject({
+      files: [{ uri: OTHER, edits: [{ start: { line: 0 } }, { start: { line: 1 } }] }],
+    });
+  });
+
+  it('refuses edits that overlap', () => {
+    expect(read({ changes: { [OTHER]: [edit(0, 0, 3), edit(0, 2)] } })).toEqual({
+      kind: 'error',
+      message: 'two of its changes to b b.py overlap.',
+    });
+  });
+
+  it.each([
+    ['not a list', {}],
+    ['not an edit', [1]],
+    ['no new text', [{ range: range(0, 0, 1) }]],
+    ['no range', [{ newText: 'x' }]],
+    ['a line before the file', [edit(-1, 0)]],
+    ['a column before the line', [edit(0, -1)]],
+    ['no whole number', [edit(0.5, 0)]],
+    ['an end before its start', [edit(0, 3, 1)]],
+  ])('takes nothing from %s', (_, list) => {
+    expect(read({ changes: { [URI]: here, [OTHER]: list } })).toBeNull();
+  });
+
+  it('refuses a file operation', () => {
+    const documentChanges = [{ kind: 'create', uri: OTHER }];
+    expect(read({ documentChanges })).toEqual({
+      kind: 'error',
+      message: 'it would create the file b b.py.',
+    });
   });
 });

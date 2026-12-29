@@ -3,12 +3,16 @@
 // hover, signature help, definition and rename by looking the name up in the
 // text (#1476), and completion of two names of its own (#1486). For text
 // files (#1513) it formats by trimming line ends, sends `lspother` and
-// `lspfar` to lsp-other.tsx, and renames `lspshared` there as well. Run with `second`, it
-// only marks `lspbad` and completes `lspsecond`. Given a file, it appends
-// what it is told about documents to it, a line of JSON each.
+// `lspfar` to lsp-other.tsx, renames `lspshared` there as well (in that
+// file as it last read it), and finds references in the document and in that file beside it (#1541). Run with `second`, it
+// only marks `lspbad` and completes `lspsecond`. The first also takes
+// workspace folders (#1538): a folder whose pyproject.toml says
+// `forbid = "<word>"` makes that word an error in the files under it. Given a
+// file, it appends what it is told about documents to it, a line of JSON each.
 import { Buffer } from 'node:buffer';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import process from 'node:process';
+import { URL } from 'node:url';
 
 const [, , role = 'first', log] = process.argv;
 const second = role === 'second';
@@ -20,16 +24,37 @@ function send(message) {
   process.stdout.write(body);
 }
 
+/** The word each workspace folder's settings forbid, by the folder's URI. */
+const forbidden = new Map();
+
+function folders({ added, removed }) {
+  for (const { uri } of removed) forbidden.delete(uri);
+  for (const { uri } of added) {
+    let settings = '';
+    try {
+      settings = readFileSync(new URL(`${uri.replace(/\/$/, '')}/pyproject.toml`), 'utf8');
+    } catch {
+      // A folder with no such file has no settings.
+    }
+    const word = /^forbid = "(\w+)"$/m.exec(settings)?.[1];
+    if (word) forbidden.set(uri, word);
+  }
+}
+
 function check({ uri, version }, text) {
+  const words = ['lspbad'];
+  for (const [folder, word] of forbidden) {
+    if (uri.startsWith(`${folder.replace(/\/$/, '')}/`)) words.push(word);
+  }
   const diagnostics = text.split('\n').flatMap((line, i) =>
-    [...line.matchAll(/lspbad/g)].map(match => ({
+    [...line.matchAll(new RegExp(words.join('|'), 'g'))].map(match => ({
       range: {
         start: { line: i, character: match.index },
         end: { line: i, character: match.index + match[0].length },
       },
       severity: 1,
       source: second ? 'second' : 'fake',
-      message: second ? 'the second server objects too' : 'lspbad is not allowed here',
+      message: second ? 'the second server objects too' : `${match[0]} is not allowed here`,
     })),
   );
   send({ method: 'textDocument/publishDiagnostics', params: { uri, version, diagnostics } });
@@ -97,6 +122,17 @@ function trimmed(text, range) {
   });
 }
 
+/**
+ * The files a rename has read from disk, as it found them until told they
+ * changed, as pyright keeps them. An open document is read as it is.
+ */
+const seen = new Map();
+
+function firstRead(uri) {
+  if (!seen.has(uri)) seen.set(uri, readFileSync(new URL(uri), 'utf8').replace(/^\uFEFF/, ''));
+  return seen.get(uri);
+}
+
 const sibling = (uri, name) => uri.slice(0, uri.lastIndexOf('/') + 1) + name;
 
 function language(method, uri, params) {
@@ -139,14 +175,32 @@ function language(method, uri, params) {
       range: range(at.line, at.start, at.word.length),
     };
   }
+  if (method === 'textDocument/references') {
+    const other = sibling(uri, 'lsp-other.tsx');
+    let beside = '';
+    try {
+      if (other !== uri) beside = readFileSync(new URL(other), 'utf8');
+    } catch {
+      // No file beside it.
+    }
+    return [
+      ...places(beside, at.word).map(r => ({ uri: other, range: r })),
+      ...places(text, at.word).map(r => ({ uri, range: r })),
+    ];
+  }
   if (method === 'textDocument/definition') {
     const found = declaration(text, at.word);
     return found ? { uri, range: range(found.line, 4, at.word.length) } : null;
   }
   if (method === 'textDocument/rename') {
-    const edits = places(text, at.word).map(r => ({ range: r, newText: params.newName }));
-    const other = at.word === 'lspshared' ? { [sibling(uri, 'lsp-other.tsx')]: edits } : {};
-    return { changes: { [uri]: edits, ...other } };
+    const edits = source =>
+      places(source, at.word).map(r => ({ range: r, newText: params.newName }));
+    const beside = sibling(uri, 'lsp-other.tsx');
+    const other =
+      at.word === 'lspshared'
+        ? { [beside]: edits(documents.get(beside) ?? firstRead(beside)) }
+        : {};
+    return { changes: { [uri]: edits(text), ...other } };
   }
   return null;
 }
@@ -167,13 +221,21 @@ function receive({ id, method, params }) {
       hoverProvider: true,
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
       definitionProvider: true,
+      referencesProvider: true,
       renameProvider: true,
       completionProvider: { resolveProvider: true },
+      workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
     };
     send({ id, result: { capabilities } });
+  } else if (method === 'workspace/didChangeWorkspaceFolders') {
+    folders(params.event);
   } else if (method === 'textDocument/didOpen') {
     documents.set(params.textDocument.uri, params.textDocument.text);
     check(params.textDocument, params.textDocument.text);
+  } else if (method === 'textDocument/didClose') {
+    documents.delete(params.textDocument.uri);
+  } else if (method === 'workspace/didChangeWatchedFiles') {
+    for (const { uri } of params.changes) seen.delete(uri);
   } else if (method === 'textDocument/didChange') {
     documents.set(params.textDocument.uri, params.contentChanges.at(-1).text);
     check(params.textDocument, params.contentChanges.at(-1).text);

@@ -236,8 +236,14 @@ impl FakeKernel {
                         "cursor_start": word[..start].chars().count(), "cursor_end": pos, "metadata": {}});
                     self.reply(channel, &msg, "complete_reply", &reply).await;
                 }
+                // The process dying while asked: as for `execute_request`.
+                (Channel::Shell, "inspect_request")
+                    if msg.content.get("code").is_some_and(|c| c == "die") =>
+                {
+                    return
+                }
                 (Channel::Shell, "inspect_request") => {
-                    let reply = serde_json::json!({"status": "ok", "found": false, "data": {}, "metadata": {}});
+                    let reply = inspect(&msg.content);
                     self.reply(channel, &msg, "inspect_reply", &reply).await;
                 }
                 (Channel::Shell, "comm_info_request") => {
@@ -437,6 +443,11 @@ impl FakeKernel {
                         self.reply(Channel::Control, &m, "kernel_info_reply", &kernel_info())
                             .await;
                         self.status(&m, ExecutionState::Idle).await;
+                    }
+                    // An inspection waits its turn, as on a real
+                    // kernel's shell channel.
+                    Ok(Some((Channel::Shell, m))) if m.msg_type() == "inspect_request" => {
+                        self.backlog.push_back((Channel::Shell, m));
                     }
                     Ok(None) => return true,
                     _ => {}
@@ -738,6 +749,30 @@ impl FakeKernel {
 
 /// The host API's comm target, as `ganymede-host` names it.
 const HOST_TARGET: &str = "ganymede.host.v1";
+
+/// The `inspect_reply`: `echo` and `écho` are known, with ANSI colours
+/// and the `cursor_pos` asked with; `long` is known, with a long text;
+/// `bad` fails; `aborted` is answered as a kernel answers what it
+/// dropped.
+fn inspect(request: &serde_json::Value) -> serde_json::Value {
+    let code = request["code"].as_str().unwrap_or_default();
+    let text = match code {
+        "echo" | "écho" => format!(
+            "\u{1b}[31mSignature:\u{1b}[0m {code}(text)\ncursor_pos {}",
+            request["cursor_pos"]
+        ),
+        "long" => "documentation\n".repeat(1000),
+        "bad" => {
+            return serde_json::json!({"status": "error",
+                "ename": "\u{1b}[31mTypeError\u{1b}[0m", "evalue": "cannot look up",
+                "traceback": []})
+        }
+        "aborted" => return serde_json::json!({"status": "aborted"}),
+        _ => return serde_json::json!({"status": "ok", "found": false, "data": {}, "metadata": {}}),
+    };
+    serde_json::json!({"status": "ok", "found": true,
+        "data": {"text/plain": text}, "metadata": {}})
+}
 
 /// The fake's `kernel_info_reply`, with an extra top-level field to prove
 /// unknown fields pass through the host.
