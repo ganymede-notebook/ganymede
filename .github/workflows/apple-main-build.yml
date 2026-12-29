@@ -15,12 +15,14 @@ name: Apple main build
 # release update feed (/releases/latest/download/appcast.xml) never offers
 # it. Installs with Settings › General › Updates set to Bleeding edge read
 # /releases/download/main-build/appcast.xml; other installs read the
-# release feed.
+# release feed. After a release, release.yml's bleeding-edge job puts the
+# release's feed there until the next build here (#1495).
 #
 # The prerelease is shared with release.yml's main-build job, which
 # uploads the CLI archives, the XCFramework and SHA256SUMS to it (#1191).
 # Each workflow uploads only its own assets with --clobber and deletes
-# only its own stale ones, so neither replaces the other's. This workflow
+# only its own stale ones, so neither replaces the other's; the exception
+# is appcast.xml, as above. This workflow
 # uploads Ganymede-macOS.zip, Ganymede-macOS-<build>.zip, SHA256SUMS-macOS
 # and appcast.xml. The notes are the CLI job's: they describe the Mac zip
 # too, so this workflow only writes notes when it creates the release

@@ -371,7 +371,8 @@ clients that read an older feed across a build from hitting a signature
 mismatch. A newer run cancels an older build, not its upload.
 
 `main-build` is shared with the CLI's main build (`release.yml`, above), and
-each workflow touches only its own assets: this one uploads the four named
+each workflow touches only its own assets, except `appcast.xml` after a
+release (below): this one uploads the four named
 above, `release.yml` the CLI archives, the XCFramework and `SHA256SUMS`,
 all with `--clobber`, so neither deletes or replaces the other's. The
 release notes are `release.yml`'s: they describe the Mac zip too, and this
@@ -381,13 +382,23 @@ they are missing and finds them if the other created them a moment ago. The
 tag follows `main` through `release.yml`, which moves it to its commit when
 the workflow token may (not across commits that change workflow files); this
 workflow doesn't move it, because the Mac build's commit can be older than the
-one the CLI's build is at. The appcast's notes and the attestation name the
-Mac build's commit.
+one the CLI's build is at. The attestation names the Mac build's
+commit, and so do the appcast's notes, unless the feed offers a release.
 
 The prerelease is never "latest", so `releases/latest/download/appcast.xml`
 never offers it. Every install defaults to **Release channel: Releases**
 (even a manually downloaded `main-build`); opting into **Bleeding edge**
 switches the updater to `releases/download/main-build/appcast.xml`.
+
+After a release is published, `release.yml`'s `bleeding-edge` job copies
+the release's `appcast.xml` to `main-build`
+(`scripts/offer-release-on-main-build.sh`, #1495), so installs on
+**Bleeding edge** are offered the release without waiting for the night's
+build. It leaves the feed alone if a newer main build is there, and skips
+prereleases. Only the feed changes: `Ganymede-macOS.zip` stays the last main
+build. The next main build is numbered above the release and replaces the
+feed. If the job fails, the release is still out: re-run the job, which
+also puts a feed back if a failed upload left `main-build` without one.
 
 Sparkle compares build numbers part by part, so a main build is numbered
 `<base>.<run number>` (for example `501.52`), where `<base>` is the
