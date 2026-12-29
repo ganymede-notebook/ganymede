@@ -1112,6 +1112,26 @@ final class APIReferenceTests: XCTestCase {
         ]))
     }
 
+    /// Lets the main actor's queued work run until `done`, for at most 1000
+    /// turns, and fails at the caller's line if it is still false. It counts
+    /// turns, not seconds: a hosted simulator can stall the whole test process
+    /// for more than a minute, and a timeout then gives up on work that was
+    /// never lost (#1515). Only for work that stays on the main actor: a turn
+    /// here does not wait for another executor, a timer or a web view.
+    @MainActor
+    private func turnsUntil(
+        _ what: String,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ done: () -> Bool
+    ) async {
+        for _ in 0..<1000 {
+            if done() { return }
+            await Task.yield()
+        }
+        XCTFail("\(what): not after 1000 turns of the main actor", file: file, line: line)
+    }
+
     /// Insert runs `insert-snippet` with the example's JSON on the page the
     /// view names, then tells the view to show that notebook (#1186). It
     /// runs once the page shows a notebook: a sleeping iPad tab opens its
@@ -1128,19 +1148,20 @@ final class APIReferenceTests: XCTestCase {
         var answer = true
         page.commandCall = { id, arg in sent.append((id, arg)); return answer }
         var prepared = 0
-        let inserted = expectation(description: "the notebook took the example")
+        var inserted = 0
         let coordinator = APIReferenceWebCoordinator(root: root)
         coordinator.reportInsertRefused = { _ in XCTFail("not refused") }
         coordinator.configure(
             insertEnabled: true,
             insertTarget: { page },
             prepareInsert: { prepared += 1 },
-            onInserted: { inserted.fulfill() }
+            onInserted: { inserted += 1 }
         )
 
         coordinator.onInsert("x = 1", "python", 1)
-        await fulfillment(of: [inserted], timeout: 5)
+        await turnsUntil("the notebook took the example") { inserted > 0 }
 
+        XCTAssertEqual(inserted, 1)
         XCTAssertEqual(prepared, 1, "the target is readied first (a sleeping iPad tab wakes)")
         XCTAssertEqual(sent.map(\.0), ["insert-snippet"])
         XCTAssertEqual(
@@ -1150,17 +1171,17 @@ final class APIReferenceTests: XCTestCase {
 
         // A refusal stays on the reference and says so on the page (#1211).
         answer = false
-        let refused = expectation(description: "the page is told the insert was refused")
-        var refusedRequest: Int?
-        coordinator.reportInsertRefused = { refusedRequest = $0; refused.fulfill() }
+        var refusedRequests: [Int?] = []
+        coordinator.reportInsertRefused = { refusedRequests.append($0) }
         coordinator.configure(
             insertEnabled: true,
             insertTarget: { page },
             onInserted: { XCTFail("a refused insert doesn't show the notebook") }
         )
         coordinator.onInsert("x = 1", "python", 2)
-        await fulfillment(of: [refused], timeout: 5)
-        XCTAssertEqual(refusedRequest, 2, "the refusal names the click it answers")
+        await turnsUntil("the page is told the insert was refused") { !refusedRequests.isEmpty }
+        XCTAssertEqual(refusedRequests, [2], "told once, and the refusal names the click it answers")
+        XCTAssertEqual(inserted, 1)
 
         // With no notebook to insert into there is no command, whatever the
         // page posts.
@@ -1230,19 +1251,23 @@ final class APIReferenceTests: XCTestCase {
         let coordinator = APIReferenceWebCoordinator(root: root)
         var steps: [APIReferenceWebCoordinator.InsertStep] = []
         coordinator.onInsertStep = { steps.append($0) }
-        let inserted = expectation(description: "taken")
-        let refused = expectation(description: "refused")
-        coordinator.reportInsertRefused = { _ in refused.fulfill() }
-        coordinator.configure(insertEnabled: true, insertTarget: { page }, onInserted: { inserted.fulfill() })
+        var inserted = 0
+        var refused = 0
+        coordinator.reportInsertRefused = { _ in refused += 1 }
+        coordinator.configure(insertEnabled: true, insertTarget: { page }, onInserted: { inserted += 1 })
 
         coordinator.handle(referenceExample: body, isMainFrame: true)
-        await fulfillment(of: [inserted], timeout: 5)
+        await turnsUntil("taken") { inserted > 0 }
+        XCTAssertEqual(inserted, 1)
+        XCTAssertEqual(refused, 0)
         XCTAssertEqual(steps, [.received, .handedOver, .taken])
 
         steps = []
         answer = false
         coordinator.handle(referenceExample: body, isMainFrame: true)
-        await fulfillment(of: [refused], timeout: 5)
+        await turnsUntil("refused") { refused > 0 }
+        XCTAssertEqual(refused, 1)
+        XCTAssertEqual(inserted, 1)
         XCTAssertEqual(steps, [.received, .handedOver, .couldNotInsert])
     }
 
