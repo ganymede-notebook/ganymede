@@ -1,7 +1,7 @@
 # Roadmap
 
-What is done, and what comes next, in order. Each step lands as its own
-pull request with a GitHub issue, and records what it learned in the
+What is done, and what comes next. Each step lands as its own pull
+request with a GitHub issue, and records what it learned in the
 [development log](notes.md).
 
 ## Done
@@ -174,13 +174,51 @@ pull request with a GitHub issue, and records what it learned in the
 
 ## Next
 
-In order of priority. The larger pieces are proposals from the Ganymede 1.0
-outlook, and [#1055](https://github.com/ganymede-notebook/ganymede/issues/1055) lists
+Grouped by what the work serves. Notebooks as programs comes after the
+rest ([What it is for](why.md#what-it-is-for)). The larger pieces are
+proposals from the Ganymede 1.0 outlook, and
+[#1055](https://github.com/ganymede-notebook/ganymede/issues/1055) lists
 their issues in the order they can be built. Smaller ideas that wait for
 something else are on the parked list,
 [#1325](https://github.com/ganymede-notebook/ganymede/issues/1325).
 
-1. **The notebook as a program.** A notebook takes parameters, returns named
+1. **The apps as a full runtime.** The apps run notebooks in-process (or, on
+   the Mac, optionally through the background `ganymede serve`), with no
+   external server, in TypeScript and, through Pyodide, Python. Next:
+   - keeping running kernels when the background server is restarted from the
+     menu bar or for a change of the MCP settings
+     ([#1343](https://github.com/ganymede-notebook/ganymede/issues/1343));
+   - more device APIs: Music
+     ([#1270](https://github.com/ganymede-notebook/ganymede/issues/1270)), Messages
+     ([#1271](https://github.com/ganymede-notebook/ganymede/issues/1271)) and Notes
+     ([#1272](https://github.com/ganymede-notebook/ganymede/issues/1272));
+   - a Controls view, which shows a notebook's parameters and outputs
+     without its code
+     ([#1323](https://github.com/ganymede-notebook/ganymede/issues/1323)).
+2. **Journals, and a person and an agent in one live notebook.** Rooms in
+   the apps, the journal view, connected machines, the Ask the agent box and
+   notifications for an open journal have shipped. Next:
+   - asking the agent from a cell, and seeing which cell it is on
+     ([#1140](https://github.com/ganymede-notebook/ganymede/issues/1140));
+   - notifications for journals that aren't open
+     ([#1275](https://github.com/ganymede-notebook/ganymede/issues/1275));
+   - cell-by-cell differences between two notebooks
+     ([#1313](https://github.com/ganymede-notebook/ganymede/issues/1313)), then a
+     view of them in the apps, against git, an earlier version of a cell or
+     another run
+     ([#1326](https://github.com/ganymede-notebook/ganymede/issues/1326)).
+3. **TypeScript notebooks for TypeScript developers.**
+   [cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel) is the first-class
+   kernel, on Node and Deno first. Tables, charts, SQL, data files and
+   TypeScript language help have shipped (done, above). Next: error cases,
+   checks and a try-it form for guides to an API
+   ([#1356](https://github.com/ganymede-notebook/ganymede/issues/1356)), and
+   connecting to an MCP server from a notebook
+   ([#1347](https://github.com/ganymede-notebook/ganymede/issues/1347)).
+4. **Remote connections.** Switching to a server on another machine,
+   connected machines and Tailscale sign-in have shipped. What is left is
+   under [Open](#open).
+5. **Notebooks as programs.** A notebook takes parameters, returns named
    results, and runs from the CLI, the server API, app links, Shortcuts and
    other notebooks, through one run contract, under per-notebook grants that
    only narrow (done, above). Next:
@@ -202,39 +240,6 @@ something else are on the parked list,
 
    Later: editing other notebooks
    ([What this leaves out](host-api.md#what-this-leaves-out)).
-2. **The apps as a full runtime.** The apps run notebooks in-process (or, on
-   the Mac, optionally through the background `ganymede serve`), with no
-   external server, in TypeScript and, through Pyodide, Python. Next:
-   - keeping running kernels when the background server is restarted from the
-     menu bar or for a change of the MCP settings
-     ([#1343](https://github.com/ganymede-notebook/ganymede/issues/1343));
-   - more device APIs: Music
-     ([#1270](https://github.com/ganymede-notebook/ganymede/issues/1270)), Messages
-     ([#1271](https://github.com/ganymede-notebook/ganymede/issues/1271)) and Notes
-     ([#1272](https://github.com/ganymede-notebook/ganymede/issues/1272));
-   - a Controls view, which shows a notebook's parameters and outputs
-     without its code
-     ([#1323](https://github.com/ganymede-notebook/ganymede/issues/1323)).
-3. **A person and an agent in one live notebook.** Rooms in the apps, the
-   journal view, connected machines, the Ask the agent box and notifications
-   for an open journal have shipped. Next:
-   - asking the agent from a cell, and seeing which cell it is on
-     ([#1140](https://github.com/ganymede-notebook/ganymede/issues/1140));
-   - notifications for journals that aren't open
-     ([#1275](https://github.com/ganymede-notebook/ganymede/issues/1275));
-   - cell-by-cell differences between two notebooks
-     ([#1313](https://github.com/ganymede-notebook/ganymede/issues/1313)), then a
-     view of them in the apps, against git, an earlier version of a cell or
-     another run
-     ([#1326](https://github.com/ganymede-notebook/ganymede/issues/1326)).
-4. **TypeScript notebooks for TypeScript developers.**
-   [cdp-kernel](https://github.com/ganymede-notebook/cdp-kernel) is the first-class
-   kernel, on Node and Deno first. Tables, charts, SQL, data files and
-   TypeScript language help have shipped (done, above). Next: error cases,
-   checks and a try-it form for guides to an API
-   ([#1356](https://github.com/ganymede-notebook/ganymede/issues/1356)), and
-   connecting to an MCP server from a notebook
-   ([#1347](https://github.com/ganymede-notebook/ganymede/issues/1347)).
 
 ## Not now
 

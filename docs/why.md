@@ -25,27 +25,38 @@ Deno's, grew alongside it, and is the kernel Ganymede is built around.
 [The iPad use case](ipados.md) has the original plan and what it
 decided.
 
-## What it is for now
+## What it is for
 
-Four priorities, in order:
+Five things drove it, in this order:
 
-1. **The notebook as a program.** A notebook takes parameters, returns
-   named results, and runs from the CLI, the server API, app links,
-   Shortcuts and other notebooks. A kernel can read and run notebooks
-   through the host API, under explicit per-notebook grants; a notebook
-   run from another can't reach more than its caller. ([Notebooks as programs](programs.md))
-2. **The apps as a full runtime.** The apps run notebooks in-process
-   with no external server, with device APIs, automation, widgets and
-   the share extension, and can switch to a remote server from the
-   window. ([Ganymede's app](app.md))
-3. **A person and an agent in one live notebook.** An agent reads,
-   edits and runs the same live document a person has open.
-   ([An agent and a person in one notebook](agent-journals.md))
-4. **TypeScript notebooks for TypeScript developers**, with cdp-kernel
-   as the first-class kernel.
+1. **A lightweight, portable Jupyter server.** One Rust core that runs as
+   a command, a server or a library inside an app.
+2. **The iPad and iPhone apps.** They run notebooks in-process with no
+   external server, with device APIs, automation, widgets and the share
+   extension. ([Ganymede's app](app.md))
+3. **The Mac app.** The same notebooks and core in a desktop app, with
+   the kernels installed on the Mac.
+4. **Better TypeScript notebooks.** [cdp-kernel](https://cdp-kernel.org) is
+   the first-class kernel, with libraries for tables, charts, data and
+   the device. ([TypeScript cell APIs](cell-api/jupyter.md))
+5. **Remote connections.** The apps can switch to a server on another
+   machine from the window.
+
+**Notebooks as journals, and a person and an agent in one live notebook,**
+came up along the way, from using what was already built, and are now high
+on the list. An agent keeps a notebook as it works, and reads, edits and
+runs the same live document a person has open.
+([An agent and a person in one notebook](agent-journals.md))
+
+**Notebooks as programs** came after all of these, and is nice to have. A
+notebook takes parameters, returns named results, and runs from the CLI,
+the server API, app links, Shortcuts and other notebooks. A kernel can read
+and run notebooks through the host API, under explicit per-notebook grants;
+a notebook run from another can't reach more than its caller.
+([Notebooks as programs](programs.md))
 
 Not now: MCP Apps, a native kernel for another language, CurveZMQ. The
-[Roadmap](roadmap.md) has what comes next under each priority.
+[Roadmap](roadmap.md) has what comes next for each.
 
 ## Principles
 

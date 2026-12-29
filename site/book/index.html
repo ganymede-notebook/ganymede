@@ -927,7 +927,7 @@ html:not(.js) .pager { display: none; }
     <p class="chapter-num">Chapter 6<span class="of"> of 14</span></p>
     <h2 id="ch6-h">Rooms: one live notebook for everyone</h2>
   </header>
-  <p>A room is a notebook held live in the server as a Yjs document (the Rust port, <code>yrs</code>), which every client edits at once: JupyterLab with its collaboration extension, ganymede-ui, an agent through MCP, and the server&#39;s own cell runner. The room, not any client, owns the file: it loads it, autosaves it and merges in changes other programs make. Rooms are what make priority 3, a person and an agent in one live notebook, possible, and the apps have opened notebooks through rooms since ganymede-ui 0.10.0.</p>
+  <p>A room is a notebook held live in the server as a Yjs document (the Rust port, <code>yrs</code>), which every client edits at once: JupyterLab with its collaboration extension, ganymede-ui, an agent through MCP, and the server&#39;s own cell runner. The room, not any client, owns the file: it loads it, autosaves it and merges in changes other programs make. Rooms are what make a person and an agent in one live notebook possible, and the apps have opened notebooks through rooms since ganymede-ui 0.10.0.</p>
 <p>The protocol is <code>jupyter-collaboration</code>&#39;s, so JupyterLab&#39;s own collaboration extension works against Ganymede unchanged.</p>
 <h3 id="ch6-two-halves">Two halves</h3>
 <p><strong><a class="code-link" href="https://github.com/ganymede-notebook/ganymede/tree/main/crates/ganymede-documents" target="_blank" rel="noopener"><code>ganymede-documents</code></a></strong> (about 6,700 lines, no I/O) is the pure part:</p>
