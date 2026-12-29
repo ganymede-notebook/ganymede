@@ -410,6 +410,46 @@ async fn a_resolve_follows_its_items_document_through_the_relay() {
     assert_eq!(got[1]["result"]["params"], json!({"label": "x", "data": 7}));
 }
 
+/// Clients sharing a server share its folders (#1538): it hears of one
+/// added twice once, and of its removal when both have left.
+#[tokio::test]
+async fn a_folder_two_clients_share_stays_until_both_leave() {
+    let root = tempfile::tempdir().unwrap();
+    let m = manager(root.path(), &[("echo", &["cat"], false)]);
+    let change = |added: serde_json::Value, removed: serde_json::Value| {
+        json!({"jsonrpc": "2.0", "method": "workspace/didChangeWorkspaceFolders",
+            "params": {"event": {"added": added, "removed": removed}}})
+    };
+    let folder = json!([{"uri": "file:///w/pkg", "name": "pkg"}]);
+    let add = change(folder.clone(), json!([]));
+    /// What the server got, in order, up to a marker sent now.
+    async fn got(c: &mut ganymede_lsp::LspClient) -> Vec<serde_json::Value> {
+        let ping = r#"{"jsonrpc":"2.0","method":"ping"}"#;
+        c.send(ping.into()).await;
+        let mut got = Vec::new();
+        loop {
+            let m = next(c).await.unwrap();
+            if m == ping {
+                return got;
+            }
+            got.push(serde_json::from_str(&m).unwrap());
+        }
+    }
+
+    let a = m.connect("echo").unwrap();
+    let b = m.connect("echo").unwrap();
+    // Keeps the server running, and reads what it gets after they leave.
+    let mut c = m.connect("echo").unwrap();
+    a.send(add.to_string()).await;
+    b.send(add.to_string()).await;
+    assert_eq!(got(&mut c).await, [add]);
+    drop(a);
+    assert_eq!(got(&mut c).await, [] as [serde_json::Value; 0]);
+    drop(b);
+    // The marker above has gone by: only what `b` leaving sends is left.
+    assert_eq!(got(&mut c).await, [change(json!([]), folder)]);
+}
+
 /// A request is routed by its method, even when its text names a
 /// document notification (#356).
 #[tokio::test]

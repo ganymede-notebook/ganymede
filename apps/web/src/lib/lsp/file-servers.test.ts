@@ -17,6 +17,8 @@ import { createFileEditor, type FileEditor } from '../file-editor';
 import { resetTypeErrorsForTests, setTypeErrorsEnabled } from '../type-errors';
 import { attachFileLanguage, fileServers, languageId, type FileLanguage } from './file-load';
 import { pathUnder, fileUri } from './file-uri';
+import { PROJECT_WAIT_MS } from './file-servers';
+import type { ListFolder } from './project';
 import type { LanguageServerStatus } from './status';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -49,12 +51,16 @@ const opened: { file: FileEditor; language: FileLanguage }[] = [];
 function start(
   text: string,
   path = 'src/a.ts',
-  { readOnly = false, status = STATUS as LanguageServerStatus | null } = {},
+  {
+    readOnly = false,
+    status = STATUS as LanguageServerStatus | null,
+    list = (() => Promise.resolve([])) as ListFolder,
+  } = {},
 ) {
   const parent = document.createElement('div');
   document.body.append(parent);
   const file = createFileEditor(parent, { text, name: path.split('/').pop()!, readOnly });
-  const host = { notify: vi.fn(), open: vi.fn(), rendermime: {} as never };
+  const host = { notify: vi.fn(), open: vi.fn(), list, rendermime: {} as never };
   const language = attachFileLanguage(
     file.view,
     path,
@@ -1785,5 +1791,120 @@ describe('Enter while typing', () => {
     await answered(view, [alpha, beta], [{ label: 'bar' }]);
     press(view, 'Enter');
     expect(view.state.doc.toString()).toBe('foo.bar');
+  });
+});
+
+describe('the file’s project', () => {
+  const TAKES = {
+    ...CAPABILITIES,
+    workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
+  };
+  const FOLDERS = 'workspace/didChangeWorkspaceFolders';
+  const added = (socket: FakeSocket) =>
+    socket.of(FOLDERS).map(p => (p as { event: { added: { uri: string }[] } }).event.added[0]?.uri);
+
+  /** A listing each call of which waits to be answered. */
+  function listing() {
+    const asked: { path: string; answer(...names: string[]): void }[] = [];
+    const list = (path: string) =>
+      new Promise<{ name: string; type: string }[]>(resolve =>
+        asked.push({
+          path,
+          answer: (...names) => resolve(names.map(name => ({ name, type: 'file' }))),
+        }),
+      );
+    return { asked, list };
+  }
+
+  /** A Python file's editor whose server is ready and whose listing isn't. */
+  async function waiting(path = 'a/x.py') {
+    const { asked, list } = listing();
+    const started = start('x = 1', path, { list });
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    const py = FakeSocket.of('py');
+    py.start({ result: { capabilities: TAKES } });
+    // The server's `initialized` shows its answer was taken.
+    await vi.waitFor(() => expect(py.methods()).toContain('initialized'));
+    return { ...started, asked, py };
+  }
+  const opens = (py: FakeSocket, times = 1) =>
+    vi.waitFor(() => expect(py.of('textDocument/didOpen')).toHaveLength(times));
+  const settled = () => new Promise(r => setTimeout(r, 20));
+
+  afterEach(() => vi.useRealTimers());
+
+  it('is found before the document is shown', async () => {
+    const { asked, py, view } = await waiting();
+    type(view, '!');
+    await settled();
+    expect(py.methods()).toEqual(['initialize', 'initialized']);
+    asked[0]!.answer('pyproject.toml');
+    await opens(py);
+    expect(py.methods()).toEqual(['initialize', 'initialized', FOLDERS, 'textDocument/didOpen']);
+    expect(added(py)).toEqual(['file:///root/a']);
+  });
+
+  it('is waited for two seconds, and named when it comes after', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { asked, py } = await waiting();
+    await vi.advanceTimersByTimeAsync(PROJECT_WAIT_MS - 500);
+    expect(py.of('textDocument/didOpen')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    await opens(py);
+    expect(py.of(FOLDERS)).toEqual([]);
+    asked[0]!.answer('setup.py');
+    await opens(py, 2);
+    expect(py.methods().slice(-3)).toEqual([
+      'textDocument/didClose',
+      FOLDERS,
+      'textDocument/didOpen',
+    ]);
+  });
+
+  it('is looked for again on a rename, and an answer about the old name ignored', async () => {
+    const { asked, py, language } = await waiting();
+    language.setPath('b/x.py');
+    asked[0]!.answer('pyproject.toml');
+    await settled();
+    expect(py.methods()).toEqual(['initialize', 'initialized']);
+    asked[1]!.answer('pyproject.toml');
+    await opens(py);
+    expect(added(py)).toEqual(['file:///root/b']);
+    expect(py.of('textDocument/didOpen')[0].textDocument.uri).toBe('file:///root/b/x.py');
+  });
+
+  it('closes the old name at once, and keeps a folder the new one shares', async () => {
+    const { asked, py, language } = await waiting();
+    asked[0]!.answer('pyproject.toml');
+    await opens(py);
+    language.setPath('a/y.py');
+    await vi.waitFor(() => expect(py.methods().at(-1)).toBe('textDocument/didClose'));
+    asked[1]!.answer('pyproject.toml');
+    await opens(py, 2);
+    expect(py.methods().slice(-2)).toEqual(['textDocument/didClose', 'textDocument/didOpen']);
+    expect(py.of(FOLDERS)).toHaveLength(1);
+  });
+
+  it('is no longer looked for once the editor is gone', async () => {
+    const { asked, language } = await waiting();
+    language.dispose();
+    asked[0]!.answer();
+    await settled();
+    expect(asked.map(a => a.path)).toEqual(['a']);
+  });
+
+  it('isn’t looked for where no server, or no project file, matches', async () => {
+    const list = vi.fn(() => Promise.resolve([]));
+    start('x', 'a/x.html', { list });
+    const [html] = await ready(['html']);
+    expect(html!.of('textDocument/didOpen')).toHaveLength(1);
+    // Renamed to a language with project files and no server here.
+    const { language } = start('x', 'b/x.py', { list });
+    await vi.waitFor(() => expect(list).toHaveBeenCalled());
+    await settled();
+    list.mockClear();
+    language.setPath('b/x.rs');
+    await settled();
+    expect(list).not.toHaveBeenCalled();
   });
 });

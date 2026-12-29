@@ -31,15 +31,38 @@
 //! server's data>}`, where `n` numbers the document in this router, to
 //! keep large completion lists small. A resolve's answer is marked too,
 //! so a resolved item resolved again keeps its document.
+//!
+//! Workspace folders are shared too (#1538). The server hears of a folder
+//! when the first client adds it, and of its removal when the last client
+//! that added it removes it or leaves. The server's
+//! `workspace/workspaceFolders` is answered here with every folder held,
+//! since no one client knows them all.
 
 use crate::documents::{self, Encoding};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The key, in an item's `data`, of the router's number for the document
 /// the request that returned the item named.
 const ITEM_DOC: &str = "ganymede.doc";
+
+/// The notification by which workspace folders come and go.
+pub(crate) const FOLDERS_CHANGED: &str = "workspace/didChangeWorkspaceFolders";
+
+/// A workspace folder the server has, under the URI and name it was told,
+/// and the clients that added it.
+struct Folder {
+    uri: String,
+    name: String,
+    clients: BTreeSet<u64>,
+}
+
+impl Folder {
+    fn json(&self) -> Value {
+        json!({"uri": self.uri, "name": self.name})
+    }
+}
 
 /// How to mark the answer to a request: its items, or (for a resolve) the
 /// one item it returns, with document number `doc`.
@@ -60,8 +83,8 @@ pub enum Route {
     Nowhere,
 }
 
-/// A message the handshake sends besides the one in hand, in the order to
-/// send them (see [`Router::take_outbox`]).
+/// A message the relay sends of its own, besides the one in hand, in the
+/// order to send them (see [`Router::take_outbox`]).
 #[derive(Debug, PartialEq)]
 pub enum Out {
     Server(String),
@@ -105,6 +128,8 @@ pub struct Router {
     handshake: Handshake,
     held: VecDeque<Held>,
     outbox: Vec<Out>,
+    /// The workspace folders, by URI as two spellings compare equal.
+    folders: BTreeMap<String, Folder>,
     /// The position encoding the server chose.
     encoding: Encoding,
 }
@@ -112,8 +137,9 @@ pub struct Router {
 impl Router {
     /// A message from `client`, rewritten for the server; `None` when it
     /// goes nowhere (an answer to a server request asked of another
-    /// client, a cancel for a request already answered) or waits for the
-    /// handshake. What else to send is in [`Router::take_outbox`].
+    /// client, a cancel for a request already answered), waits for the
+    /// handshake, or is replaced (a change of folders). What else to send
+    /// is in [`Router::take_outbox`].
     pub fn client_message(&mut self, client: u64, message: String) -> Option<String> {
         let Ok(mut v) = serde_json::from_str::<Value>(&message) else {
             return Some(message);
@@ -158,6 +184,13 @@ impl Router {
             }
             // The relay sends the server its own.
             (None, Some(m)) if m == "initialized" => None,
+            (None, Some(m)) if m == FOLDERS_CHANGED => {
+                match self.change_folders(client, v.get("params")) {
+                    Some(()) => None,
+                    // Not a change the relay can read: the server's to judge.
+                    None => Some(message),
+                }
+            }
             (None, Some(m)) if m == "$/cancelRequest" => {
                 let theirs = obj.get("params").and_then(|p| p.get("id")).cloned()?;
                 let held = self
@@ -183,10 +216,66 @@ impl Router {
         }
     }
 
-    /// What the handshake has to send since this was last asked: queue
-    /// these, in order, before letting go of the router.
+    /// What the relay has to send of its own since this was last asked:
+    /// queue these, in order, before letting go of the router.
     pub fn take_outbox(&mut self) -> Vec<Out> {
         std::mem::take(&mut self.outbox)
+    }
+
+    /// A client's change of folders: the server is told of those this
+    /// client is the first to add or the last to remove. `None`, with
+    /// nothing changed, when `params` isn't such a change.
+    fn change_folders(&mut self, client: u64, params: Option<&Value>) -> Option<()> {
+        let event = params?.get("event")?;
+        let removed = folders_in(event.get("removed")?)?;
+        let added = folders_in(event.get("added")?)?;
+        let mut left = BTreeSet::new();
+        for (uri, _) in removed {
+            let key = documents::comparable(uri);
+            if let Some(folder) = self.folders.get_mut(&key) {
+                if folder.clients.remove(&client) && folder.clients.is_empty() {
+                    left.insert(key);
+                }
+            }
+        }
+        // Before the emptied ones go, so one removed and added back at
+        // once stays as the server has it.
+        let mut new = Vec::new();
+        for (uri, name) in added {
+            let folder = self
+                .folders
+                .entry(documents::comparable(uri))
+                .or_insert_with(|| {
+                    let folder = Folder {
+                        uri: uri.to_string(),
+                        name: name.to_string(),
+                        clients: BTreeSet::new(),
+                    };
+                    new.push(folder.json());
+                    folder
+                });
+            folder.clients.insert(client);
+        }
+        let gone = left
+            .into_iter()
+            .filter(|key| self.folders[key].clients.is_empty())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|key| self.folders.remove(&key))
+            .map(|folder| folder.json())
+            .collect();
+        self.tell_folders(new, gone);
+        Some(())
+    }
+
+    /// Queues the server's change of folders, when there is one.
+    fn tell_folders(&mut self, added: Vec<Value>, removed: Vec<Value>) {
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        let message = json!({"jsonrpc": "2.0", "method": FOLDERS_CHANGED,
+            "params": {"event": {"added": added, "removed": removed}}});
+        self.outbox.push(Out::Server(message.to_string()));
     }
 
     /// A client's `initialize`: for the server, held, or answered.
@@ -256,6 +345,16 @@ impl Router {
         };
         let id = obj.get("id").filter(|id| !id.is_null()).cloned();
         match (id, obj.contains_key("method")) {
+            (Some(id), true)
+                if obj.get("method").and_then(Value::as_str)
+                    == Some("workspace/workspaceFolders") =>
+            {
+                let folders: Vec<Value> = self.folders.values().map(Folder::json).collect();
+                let result = (!folders.is_empty()).then_some(folders);
+                let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                self.outbox.push(Out::Server(answer.to_string()));
+                Route::Nowhere
+            }
             // A request from the server: ask one client.
             (Some(id), true) => {
                 let Some(&client) = clients.first() else {
@@ -317,9 +416,9 @@ impl Router {
         n
     }
 
-    /// A new server process: forget the old one's requests and encoding,
-    /// but keep the document numbers, so an item marked before the
-    /// restart that a client resolves after it still names its own
+    /// A new server process: forget the old one's requests, folders and
+    /// encoding, but keep the document numbers, so an item marked before
+    /// the restart that a client resolves after it still names its own
     /// document, not one numbered alike since (#356).
     pub fn restart(&mut self) {
         *self = Router {
@@ -334,11 +433,21 @@ impl Router {
         self.encoding
     }
 
-    /// `client` left: answers to its requests go nowhere, and what the
-    /// server asked of it is asked of the next client in `remaining`.
+    /// `client` left: answers to its requests go nowhere, what the server
+    /// asked of it is asked of the next client in `remaining`, and the
+    /// server hears of the folders no other client added (in the outbox).
     pub fn disconnect(&mut self, client: u64, remaining: &[u64]) -> Vec<(u64, Arc<str>)> {
         self.pending.retain(|_, (c, _, _)| *c != client);
         self.held.retain(|h| h.client != client);
+        let mut gone = Vec::new();
+        self.folders.retain(|_, folder| {
+            let last = folder.clients.remove(&client) && folder.clients.is_empty();
+            if last {
+                gone.push(folder.json());
+            }
+            !last
+        });
+        self.tell_folders(Vec::new(), gone);
         let Some(&next) = remaining.first() else {
             self.asked.retain(|_, (c, _)| *c != client);
             return Vec::new();
@@ -352,6 +461,15 @@ impl Router {
         }
         resend
     }
+}
+
+/// The URI and name of each folder in `list`; `None` when it isn't a
+/// list of folders.
+fn folders_in(list: &Value) -> Option<Vec<(&str, &str)>> {
+    list.as_array()?
+        .iter()
+        .map(|f| Some((f.get("uri")?.as_str()?, f.get("name")?.as_str()?)))
+        .collect()
 }
 
 /// The answer to a held `initialize`: the server's result.
@@ -816,6 +934,118 @@ mod tests {
         let ours = sent(init(&mut r, 1, 2));
         to(r.server_message(&ok(&ours["id"]), &[1]));
         assert_eq!(r.encoding(), Encoding::Utf8);
+    }
+
+    const PKG: &str = "file:///c%3A/w/pkg";
+
+    fn folder(uri: &str) -> Value {
+        json!({"uri": uri, "name": "pkg"})
+    }
+
+    fn change(added: &[&str], removed: &[&str]) -> Value {
+        let list = |uris: &[&str]| uris.iter().map(|u| folder(u)).collect::<Vec<_>>();
+        json!({"jsonrpc": "2.0", "method": FOLDERS_CHANGED,
+            "params": {"event": {"added": list(added), "removed": list(removed)}}})
+    }
+
+    /// What the server is told when `client` changes folders.
+    fn told(r: &mut Router, client: u64, added: &[&str], removed: &[&str]) -> Vec<(u64, Value)> {
+        let message = change(added, removed).to_string();
+        assert_eq!(r.client_message(client, message), None);
+        outbox(r)
+    }
+
+    fn server(added: &[&str], removed: &[&str]) -> Vec<(u64, Value)> {
+        vec![(0, change(added, removed))]
+    }
+
+    #[test]
+    fn the_server_hears_of_a_folder_from_its_first_client_and_its_last() {
+        let mut r = Router::default();
+        assert_eq!(told(&mut r, 1, &[PKG], &[]), server(&[PKG], &[]));
+        // Added again, by another client, and spelled another way.
+        assert_eq!(told(&mut r, 1, &[PKG], &[]), []);
+        assert_eq!(told(&mut r, 2, &["file:///C:/w/pkg"], &[]), []);
+        // Removed by one of the two, then by one that never added it.
+        assert_eq!(told(&mut r, 1, &[], &[PKG]), []);
+        assert_eq!(told(&mut r, 3, &[], &[PKG]), []);
+        // The last: under the URI the server was told.
+        assert_eq!(
+            told(&mut r, 2, &[], &["file:///C:/w/pkg"]),
+            server(&[], &[PKG])
+        );
+        assert_eq!(told(&mut r, 2, &[], &[PKG]), []);
+    }
+
+    #[test]
+    fn a_change_names_only_what_the_server_hasnt_heard() {
+        let mut r = Router::default();
+        let (a, b, c) = ("file:///a", "file:///b", "file:///c");
+        told(&mut r, 1, &[a, b], &[]);
+        told(&mut r, 2, &[b], &[]);
+        assert_eq!(told(&mut r, 1, &[c], &[a, b]), server(&[c], &[a]));
+        // Out and in at once is no change.
+        assert_eq!(told(&mut r, 1, &[c], &[c]), []);
+    }
+
+    #[test]
+    fn a_client_that_leaves_gives_up_its_folders() {
+        let mut r = Router::default();
+        let (a, b) = ("file:///a", "file:///b");
+        told(&mut r, 1, &[a, b], &[]);
+        told(&mut r, 2, &[b], &[]);
+        r.disconnect(1, &[2]);
+        assert_eq!(outbox(&mut r), server(&[], &[a]));
+        r.disconnect(3, &[2]);
+        assert_eq!(outbox(&mut r), []);
+        r.disconnect(2, &[]);
+        assert_eq!(outbox(&mut r), server(&[], &[b]));
+    }
+
+    #[test]
+    fn the_server_is_told_every_folder_held() {
+        let mut r = Router::default();
+        let ask = json!({"jsonrpc": "2.0", "id": "f", "method": "workspace/workspaceFolders"});
+        let answer =
+            |result: Value| vec![(0, json!({"jsonrpc": "2.0", "id": "f", "result": result}))];
+        // Not asked of a client.
+        assert_eq!(r.server_message(&ask.to_string(), &[1, 2]), Route::Nowhere);
+        assert_eq!(outbox(&mut r), answer(json!(null)));
+        told(&mut r, 1, &["file:///a"], &[]);
+        told(&mut r, 2, &["file:///b"], &[]);
+        assert_eq!(r.server_message(&ask.to_string(), &[1, 2]), Route::Nowhere);
+        assert_eq!(
+            outbox(&mut r),
+            answer(json!([folder("file:///a"), folder("file:///b")]))
+        );
+    }
+
+    #[test]
+    fn a_restart_forgets_the_folders() {
+        let mut r = Router::default();
+        told(&mut r, 1, &[PKG], &[]);
+        r.restart();
+        assert_eq!(told(&mut r, 2, &[PKG], &[]), server(&[PKG], &[]));
+    }
+
+    #[test]
+    fn a_change_of_folders_the_relay_cant_read_passes_as_it_is() {
+        let mut r = Router::default();
+        for params in [
+            json!(null),
+            json!({"event": {"added": [folder(PKG)]}}),
+            json!({"event": {"added": [folder(PKG)], "removed": [{"uri": 1, "name": "x"}]}}),
+            json!({"event": {"added": [folder(PKG), {"uri": PKG}], "removed": []}}),
+        ] {
+            let message = json!({"method": FOLDERS_CHANGED, "params": params}).to_string();
+            assert_eq!(
+                r.client_message(1, message.clone()).as_deref(),
+                Some(&*message)
+            );
+            assert_eq!(outbox(&mut r), []);
+        }
+        // None of them was counted.
+        assert_eq!(told(&mut r, 2, &[PKG], &[]), server(&[PKG], &[]));
     }
 
     #[test]

@@ -111,6 +111,10 @@ export function TextPane({
             {
               notify: (message, info) => setNotice({ message, info }),
               open: (to, position) => page.current.onOpenAt?.(to, position),
+              list: async folder => {
+                const { content } = await services.contents.get(folder, { content: true });
+                return content as { name: string; type: string }[];
+              },
               rendermime: createRendermime(doc.path, services.contents),
             },
           )

@@ -520,7 +520,7 @@ fn version_of(message: &Value) -> Option<i64> {
 
 /// `uri` as two spellings of it compare equal: decoded, with a Windows
 /// drive letter in lower case.
-fn comparable(uri: &str) -> String {
+pub(crate) fn comparable(uri: &str) -> String {
     let mut decoded = percent_encoding::percent_decode_str(uri)
         .decode_utf8_lossy()
         .into_owned();

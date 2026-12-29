@@ -284,6 +284,18 @@ then keeps that text: diagnostics follow it, to the editors that have it,
 until another tab edits, and a request from the other tab still being
 answered may come back against it.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, which passes each editor's change of workspace
+> folders on as it is.
+
+Editors share the server's workspace folders too. It hears of a folder
+(`workspace/didChangeWorkspaceFolders`) when the first editor adds it, and of
+its removal when the last editor that added it removes it or disconnects, so
+two tabs on one project don't add it twice or take it from each other. When
+the server asks for `workspace/workspaceFolders`, Ganymede answers with every
+folder held.
+
 `typescript-language-server` needs TypeScript 5: TypeScript 7 has no
 `tsserver.js`. For TypeScript notebooks on cdp-kernel (0.8.0 and later,
 which reports `application/typescript`), `jupyterlab-lsp` 5.3 attaches

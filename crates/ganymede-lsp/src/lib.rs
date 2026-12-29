@@ -13,7 +13,8 @@
 //! answered with its result. Notifications from the server go to every client,
 //! diagnostics about an open document only to those whose text it is; a
 //! response goes only to the client whose request it answers, and a request
-//! from the server is asked of one client (see `router.rs`). The server
+//! from the server is asked of one client (see `router.rs`, which also
+//! keeps the workspace folders clients share). The server
 //! gets one copy of each open document however many clients edit it (see
 //! `documents.rs`), and notebook documents are also written to disk for
 //! servers that read files (see [`shadow`]).
@@ -384,7 +385,7 @@ impl State {
         }
     }
 
-    /// Queues what the handshake has to send, in its order.
+    /// Queues what the relay has to send of its own, in its order.
     fn flush(&mut self) {
         for out in self.router.take_outbox() {
             match out {
@@ -499,6 +500,7 @@ impl Session {
         for (client, message) in st.router.disconnect(id, &remaining) {
             st.send(client, message);
         }
+        st.flush();
         if st.clients.is_empty() {
             if let Some(r) = st.running.take() {
                 r.kill();
@@ -544,6 +546,7 @@ impl LspClient {
         }
         let is_document = method.is_some_and(|m| m.starts_with("textDocument/did"));
         let is_initialized = method == Some("initialized");
+        let is_folders = method == Some(router::FOLDERS_CHANGED);
         // Document notifications (`didOpen`, `didChange`, `didClose`)
         // go through the document table, by their method rather than by
         // text another message may also contain (#356); requests go
@@ -559,7 +562,7 @@ impl LspClient {
             };
             let mut st = self.session.state.lock().unwrap();
             st.last_handler_message_at = Some(now_iso());
-            let routed = message.contains("\"id\"") || is_initialized;
+            let routed = message.contains("\"id\"") || is_initialized || is_folders;
             let message = if routed && st.generation == self.generation {
                 let message = st.router.client_message(self.id, message);
                 st.flush();

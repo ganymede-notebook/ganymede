@@ -4,11 +4,14 @@
 // text (#1476), and completion of two names of its own (#1486). For text
 // files (#1513) it formats by trimming line ends, sends `lspother` and
 // `lspfar` to lsp-other.tsx, and renames `lspshared` there as well. Run with `second`, it
-// only marks `lspbad` and completes `lspsecond`. Given a file, it appends
-// what it is told about documents to it, a line of JSON each.
+// only marks `lspbad` and completes `lspsecond`. The first also takes
+// workspace folders (#1538): a folder whose pyproject.toml says
+// `forbid = "<word>"` makes that word an error in the files under it. Given a
+// file, it appends what it is told about documents to it, a line of JSON each.
 import { Buffer } from 'node:buffer';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import process from 'node:process';
+import { URL } from 'node:url';
 
 const [, , role = 'first', log] = process.argv;
 const second = role === 'second';
@@ -20,16 +23,37 @@ function send(message) {
   process.stdout.write(body);
 }
 
+/** The word each workspace folder's settings forbid, by the folder's URI. */
+const forbidden = new Map();
+
+function folders({ added, removed }) {
+  for (const { uri } of removed) forbidden.delete(uri);
+  for (const { uri } of added) {
+    let settings = '';
+    try {
+      settings = readFileSync(new URL(`${uri.replace(/\/$/, '')}/pyproject.toml`), 'utf8');
+    } catch {
+      // A folder with no such file has no settings.
+    }
+    const word = /^forbid = "(\w+)"$/m.exec(settings)?.[1];
+    if (word) forbidden.set(uri, word);
+  }
+}
+
 function check({ uri, version }, text) {
+  const words = ['lspbad'];
+  for (const [folder, word] of forbidden) {
+    if (uri.startsWith(`${folder.replace(/\/$/, '')}/`)) words.push(word);
+  }
   const diagnostics = text.split('\n').flatMap((line, i) =>
-    [...line.matchAll(/lspbad/g)].map(match => ({
+    [...line.matchAll(new RegExp(words.join('|'), 'g'))].map(match => ({
       range: {
         start: { line: i, character: match.index },
         end: { line: i, character: match.index + match[0].length },
       },
       severity: 1,
       source: second ? 'second' : 'fake',
-      message: second ? 'the second server objects too' : 'lspbad is not allowed here',
+      message: second ? 'the second server objects too' : `${match[0]} is not allowed here`,
     })),
   );
   send({ method: 'textDocument/publishDiagnostics', params: { uri, version, diagnostics } });
@@ -169,8 +193,11 @@ function receive({ id, method, params }) {
       definitionProvider: true,
       renameProvider: true,
       completionProvider: { resolveProvider: true },
+      workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
     };
     send({ id, result: { capabilities } });
+  } else if (method === 'workspace/didChangeWorkspaceFolders') {
+    folders(params.event);
   } else if (method === 'textDocument/didOpen') {
     documents.set(params.textDocument.uri, params.textDocument.text);
     check(params.textDocument, params.textDocument.text);
