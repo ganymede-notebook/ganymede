@@ -88,25 +88,116 @@ describe('a new version from disk', () => {
     expect(file.text()).toBe('new\nzero\none\ntwo\nnew\n');
   });
 
-  it.each([
-    ['forward', 0, 11],
-    ['backward', 11, 0],
-  ])('keeps a %s selection inside a shorter text', (_, anchor, head) => {
-    const { file, view } = editor('aaaaa\nbbb\nccc\nddd\n');
-    view.dispatch({ selection: { anchor, head } }); // to c|cc
-    file.setText('ccc\nxxx\n');
-    expect(file.text()).toBe('ccc\nxxx\n');
-    const { main } = view.state.selection;
-    expect(view.state.sliceDoc(main.from, main.to)).toBe('c');
-    expect(main.anchor < main.head).toBe(anchor < head);
+  describe.each([
+    ['forward', false],
+    ['backward', true],
+  ])('with a %s selection', (_, backward) => {
+    /** `[` and `]` mark the selection in `before`, and what is left of it in `after`. */
+    const marks = (text: string) => ({
+      text: text.replace(/[[\]]/g, ''),
+      from: text.indexOf('['),
+      to: text.indexOf(']') - 1,
+    });
+    it.each([
+      ['a line added above', 'one\n[two]\nthree\n', 'one\nnew\n[two]\nthree\n'],
+      ['one that starts alike', 'one\n[two]\nthree\n', 'one\ntwin\n[two]\nthree\n'],
+      ['a line added below', 'one\n[two]\nthree\n', 'one\n[two]\nnew\nthree\n'],
+      ['lines added on both sides', 'one\n[two]\nthree\n', 'one\nnew\n[two]\nmore\nthree\n'],
+      ['the lines around it replaced', 'one\n[two]\nthree\n', 'x\n[two]\ny\n'],
+      ['the line above removed', 'one\n[two]\nthree\n', '[two]\nthree\n'],
+      ['a line added at the top', '[one]\ntwo\n', 'new\n[one]\ntwo\n'],
+      ['a line added after a line and its end', 'one\n[two\n]three\n', 'one\n[two\n]new\nthree\n'],
+      ['a line added before a line and its end', 'one\n[two\n]three\n', 'one\nnew\n[two\n]three\n'],
+      ['a line added between a line end and it', 'one[\ntwo]\nthree\n', 'one\nnew[\ntwo]\nthree\n'],
+      ['two lines moved', 'a\n[b\nc]\nd\n', 'x\ny\na\n[b\nc]\nd\n'],
+      ['part of a line', 'one\nt[w]o\nthree\n', 'new\none\nt[w]o\nmore\nthree\n'],
+      ['the whole file', '[one\ntwo]', 'new\n[one\ntwo]\nmore'],
+    ])('keeps just what was selected: %s', (_, before, after) => {
+      const old = marks(before);
+      const now = marks(after);
+      const { file, view } = editor(old.text);
+      const ends = backward ? [old.to, old.from] : [old.from, old.to];
+      view.dispatch({ selection: { anchor: ends[0]!, head: ends[1]! } });
+      file.setText(now.text);
+      expect(file.text()).toBe(now.text);
+      const { main } = view.state.selection;
+      expect([main.from, main.to]).toEqual([now.from, now.to]);
+      expect(main.anchor > main.head).toBe(backward);
+    });
+
+    // `<` and `>` mark where the cursor is left: a backward selection's, a forward one's.
+    it.each([
+      ['a line added inside', 'one\n[two\nthree]\n', 'one\n<two\nnew\nthree>\n'],
+      ['its line changed', 'one\n[two]\nthree\n', 'one\n<TWO>\nthree\n'],
+      ['its line removed', 'one\n[two]\nthree\n', 'one\n<t>hree\n'],
+      ['a shorter file', '[aaaaa\nbbb\nc]cc\nddd\n', '<c>cc\nxxx\n'],
+      ['an empty file', 'one\n[two]\n', '<>'],
+      ['the same characters elsewhere in its line', 'x = [a]\nz\n', '<a = b>\nz\n'],
+    ])('keeps only the cursor: %s', (_, before, after) => {
+      const old = marks(before);
+      const { file, view } = editor(old.text);
+      const ends = backward ? [old.to, old.from] : [old.from, old.to];
+      view.dispatch({ selection: { anchor: ends[0]!, head: ends[1]! } });
+      file.setText(after.replace(/[<>]/g, ''));
+      expect(file.text()).toBe(after.replace(/[<>]/g, ''));
+      const { main } = view.state.selection;
+      expect(main.empty).toBe(true);
+      expect(main.head).toBe(backward ? after.indexOf('<') : after.indexOf('>') - 1);
+    });
   });
 
-  it('moves each end of a selection with its line', () => {
-    const { file, view } = editor('one\ntwo\nthree\nfour\n');
-    view.dispatch({ selection: { anchor: 5, head: 11 } }); // t|wo to thr|ee
-    file.setText('new\none\ntwo\nmore\nthree\nend\n');
-    const { main } = view.state.selection;
-    expect(view.state.sliceDoc(main.from, main.to)).toBe('wo\nmore\nthr');
+  it('never selects text that wasn’t selected, whatever changed', () => {
+    // Every selection of every short file, against every other one.
+    const files = [
+      '',
+      'a',
+      'a\n',
+      'ab\na',
+      'a\nab',
+      'a\nb\n',
+      '\na\n',
+      'b\na\nab',
+      'ab\na\na',
+      'a\n\nab',
+    ];
+    for (const before of files) {
+      const { file, view } = editor(before);
+      for (const after of files) {
+        for (let anchor = 0; anchor <= before.length; anchor++) {
+          for (let head = 0; head <= before.length; head++) {
+            if (head === anchor) continue;
+            file.setText(before);
+            view.dispatch({ selection: { anchor, head } });
+            const selected = view.state.sliceDoc(Math.min(anchor, head), Math.max(anchor, head));
+            file.setText(after);
+            const { main } = view.state.selection;
+            const now = view.state.sliceDoc(main.from, main.to);
+            if (file.text() !== after || (now !== '' && now !== selected)) {
+              expect.fail(JSON.stringify({ before, after, anchor, head, now }));
+            }
+          }
+        }
+      }
+    }
+  });
+
+  // `|` is the cursor.
+  it.each([
+    ['above the change', 'a|\n}\nb\n}\nc\n', 'a|\n}\nb\nnew\n}\nc\n'],
+    ['on a repeated line below it', 'a\n}\nb\n|}\nc\n', 'a\n}\nnew\n}\nmore\nb\n|}\nc\n'],
+    ['at the start of a line pushed down', 'a\n}\n|b\n}\nc\n', 'a\n}\nnew\n|b\n}\nc\n'],
+    ['above the change, repeated in it', 'a\n}|\nb\n}\nc\n', 'a\n}|\nx\n}\ny\n'],
+    ['on the nearest like it, the last', 'a\n}\nb\n}|\nc\n', 'p\n}\nq\n}|\nr\n'],
+    ['on the nearest like it, the first', 'p\n}|\nq\nr\n', 'x\n}|\ny\n}\nz\n'],
+    ['its line gone, one like it above', '}\na\n}|\nb\n', '}\na\nx|\nb\n'],
+    ['its line gone, one like it below', 'a\n}|\nb\n}\n', 'a\nx|\nb\n}\n'],
+    ['its line changed', 'one\ntwo\nth|ree\n', 'one\ntwo\n|THREE\n'],
+    ['repeated lines removed', 'a\na\n|a', 'a\na|'],
+  ])('keeps a cursor with its own line: %s', (_, before, after) => {
+    const { file, view } = editor(before.replace('|', ''));
+    view.dispatch({ selection: { anchor: before.indexOf('|') } });
+    file.setText(after.replace('|', ''));
+    expect(view.state.selection.main.head).toBe(after.indexOf('|'));
   });
 
   it('keeps several cursors', () => {
