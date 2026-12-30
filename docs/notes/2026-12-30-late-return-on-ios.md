@@ -5,13 +5,21 @@ its own key handlers when WebKit's change arrives, or after 50 ms if none
 has. On a slow device the change can come later than that. Then one Return
 added two lines. A Backspace could delete twice.
 
-`apps/web/src/lib/late-ios-keys.ts` stops the late change. It notes each of
-these key presses, and whether CodeMirror has run it. When WebKit's
-`beforeinput` comes for a key that has run, it prevents the change. Cells,
-the expanded source view, text files and the DuckDB console all use it. It
-does nothing on other systems.
+`apps/web/src/lib/late-ios-keys.ts` stops the late change. It notes each key
+that CodeMirror ran from its timer. When WebKit's `beforeinput` for that key
+comes, it prevents the change. When in doubt, it lets the change through, which
+is what happens without it. Cells, the expanded source view, text files and the
+DuckDB console all use it. It does nothing on other systems.
 
-The ⌃D, ⌃T, ⌃H, ⌃K and ⌃O keys of a hardware keyboard are not covered.
+Its limits:
+
+- Two different keys within 50 ms, such as Backspace then Return: CodeMirror
+  runs only one of them, and the result is the same as before.
+- The ⌃D, ⌃T, ⌃H, ⌃K and ⌃O keys of a hardware keyboard are not covered.
+- If a change comes more than two seconds after CodeMirror ran the key, it is
+  applied again.
+- If a key's change never comes, the next change for that key within two
+  seconds is taken for it.
 
 The tests run the real `@codemirror/view` as iOS in jsdom. One of them
 expects two lines without the extension. If it fails, CodeMirror may have

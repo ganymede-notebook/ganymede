@@ -37,86 +37,70 @@ const HELD: Record<number, RegExp> = {
   46: /^delete\w*Forward$/, // Delete
 };
 
-/** A change older than this is not the key's: dictation, say, has no `keydown`. */
+/**
+ * How long after CodeMirror ran a key its change is still looked for. An older
+ * run no longer takes a change that came with no `keydown`: dictation, say.
+ */
 const STALE_MS = 2000;
-
-interface Press {
-  down: KeyboardEvent;
-  /** CodeMirror's own `keydown` for this press, once it has run the key. */
-  ran?: KeyboardEvent;
-  /** WebKit's change came first and was let through. */
-  passed?: boolean;
-}
 
 const settings = Facet.define<Options, Options>({ combine: values => values[0] ?? {} });
 
+// When in doubt, WebKit's change is let through, which is what happens without
+// this extension.
 export const lateIOSKeysPlugin = ViewPlugin.define((view: EditorView) => {
   const { ios = isIOS(), trusted = (e: KeyboardEvent) => e.isTrusted } = view.state.facet(settings);
   if (!ios) return {};
 
-  // Oldest first: with a held key, or Return twice quickly, several presses can
-  // wait for their changes, which come in the order of the presses.
-  let presses: Press[] = [];
-
-  // `defaultPrevented` is read later, not at the `keydown`: listeners after
-  // this one may prevent the key, and then WebKit makes no change for it.
-  const prune = (now: number) => {
-    presses = presses.filter(p => !p.down.defaultPrevented && now - p.down.timeStamp <= STALE_MS);
-  };
+  /** WebKit follows the last `keydown` of a held key with a change. */
+  let real = false;
+  /** A change was let through, and CodeMirror hasn't read it yet. */
+  let unread = false;
+  /** CodeMirror's `keydown`s for the keys its timer ran: their changes are still to come. */
+  let owed: KeyboardEvent[] = [];
 
   const keydown = (event: KeyboardEvent & { synthetic?: boolean }) => {
     if (!(event.keyCode in HELD)) return;
-    prune(event.timeStamp);
-    if (event.synthetic) {
-      // When a change that was let through makes CodeMirror run the key, this
-      // is that run, even if it names a later press: the oldest without one.
-      const press = presses.find(p => !p.ran && p.down.keyCode === event.keyCode);
-      if (!press) return;
-      if (press.passed) presses = presses.filter(p => p !== press);
-      else press.ran = event;
-      return;
-    }
-    // A change that was let through has been read by now.
-    presses = presses.filter(p => !p.passed);
     // A constructed `keydown` (the keyboard bar's) is followed by no change.
-    if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || !trusted(event)) {
-      return;
-    }
-    presses.push({ down: event });
+    if (!event.synthetic) real = trusted(event);
+    // CodeMirror is reading a change that was let through: nothing is owed.
+    else if (unread) unread = false;
+    else if (real) owed.push(event);
   };
 
   const beforeinput = (event: InputEvent) => {
-    prune(event.timeStamp);
-    presses = presses.filter(p => !p.passed);
-    // An autocorrection before Return (`insertReplacementText`) matches no key.
-    const press = presses.find(p => HELD[p.down.keyCode]!.test(event.inputType));
-    if (!press) return;
+    // An autocorrection before Return (`insertReplacementText`) is no key's change.
+    if (!Object.values(HELD).some(types => types.test(event.inputType))) return;
+    owed = owed.filter(run => event.timeStamp - run.timeStamp <= STALE_MS);
+    const run = owed.shift();
+    // Another key's run is first: its change never came. CodeMirror holds one
+    // key at a time, so of two different keys pressed quickly only one runs.
+    if (run && !HELD[run.keyCode]!.test(event.inputType)) owed = [];
     // Run and handled (a completion accepted by Return included): the change
     // would be a second one. A run that no handler took changed nothing, so
     // WebKit's change is still wanted.
-    if (press.ran?.defaultPrevented) {
+    else if (run?.defaultPrevented) {
+      // CodeMirror ignores a prevented event.
       event.preventDefault();
-      event.stopPropagation();
-    } else if (!press.ran) {
-      // CodeMirror runs the key when it reads the change.
-      press.passed = true;
       return;
     }
-    presses = presses.filter(p => p !== press);
+    unread = true;
   };
-  // A press whose change never comes stays until it is stale. The next press's
-  // change is then stopped in its place, and CodeMirror's timer runs that
-  // press: still one line each.
 
-  // Native listeners, in the capture phase: CodeMirror's `domEventHandlers`
-  // never see the first `keydown`, which it keeps to itself.
+  // Native listeners: CodeMirror's `domEventHandlers` never see the first
+  // `keydown`, which it keeps to itself. That one in the capture phase, to run
+  // before CodeMirror's even when the extension is added to a live editor.
   const dom = view.contentDOM;
   dom.addEventListener('keydown', keydown, true);
-  dom.addEventListener('beforeinput', beforeinput, true);
+  dom.addEventListener('beforeinput', beforeinput);
   return {
+    // CodeMirror has read a change and had no key to run for it (dictation,
+    // say): it dispatches the change itself, as input, deletions included.
+    update(update) {
+      if (update.transactions.some(tr => tr.isUserEvent('input'))) unread = false;
+    },
     destroy() {
       dom.removeEventListener('keydown', keydown, true);
-      dom.removeEventListener('beforeinput', beforeinput, true);
+      dom.removeEventListener('beforeinput', beforeinput);
     },
   };
 });
