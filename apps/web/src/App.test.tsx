@@ -2193,7 +2193,12 @@ describe('App', () => {
     // Switched back in another window.
     localStorage.clear();
     act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })));
-    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: true }));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: true, typeErrors: true }));
+    await act(async () => {
+      await window.ganymede!.command('toggle-type-errors');
+    });
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ typeErrors: false }));
+    localStorage.clear();
     resetWrapCodeForTests();
     vi.unstubAllGlobals();
   });

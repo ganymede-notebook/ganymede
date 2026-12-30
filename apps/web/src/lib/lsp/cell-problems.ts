@@ -33,6 +33,7 @@ import { createServerBackend, type Shown } from './features';
 import { fileUri, pathUnder, unopened } from './file-uri';
 import { NotebookDocument, type Position } from './notebook-document';
 import { type ListFolder, projectSearch } from './project';
+import { pageSockets } from './page-servers';
 import { type LanguageServerStatus, serversFor } from './status';
 import { textChange } from './workspace';
 
@@ -112,6 +113,7 @@ export function attachCellProblems(
   delay = TYPE_ERRORS_DELAY_MS,
 ): IDisposable & { backend: LanguageBackend } {
   const model = notebook.model!;
+  const open = pageSockets(settings);
   /** By server name, in name order. */
   const connections = new Map<string, LanguageServerConnection<NotebookDocument>>();
   /** Each server's marks, by cell. */
@@ -288,7 +290,7 @@ export function attachCellProblems(
         server,
         new LanguageServerConnection<NotebookDocument>({
           name: server,
-          settings,
+          open: () => open(server),
           rootUri: status.rootUri,
           onDiagnostics: (document, raw) => receive(server, document, raw),
           onClosed: () => forget(server),

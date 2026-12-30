@@ -4,14 +4,13 @@
  * is for this file load the client (`file-servers.ts`).
  */
 import type { EditorView } from '@codemirror/view';
-import type { ServerConnection } from '@jupyterlab/services';
 import type { IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import type { FileEdit } from '../language-service';
 import { languageForFile } from '../file-editor';
-import type { Connect } from './file-servers';
 import type { Position } from './notebook-document';
 import type { ListFolder } from './project';
-import { fetchLanguageServers, serversFor, type LanguageServerStatus } from './status';
+import type { OpenSocket } from './socket';
+import { serversFor, type LanguageServerStatus } from './status';
 
 /** The protocol's language ids, by file extension. */
 const IDS: Record<string, string> = {
@@ -134,23 +133,21 @@ export interface FileHost {
   renameFiles(rename: ProjectRename): Promise<boolean>;
   /** What is in a folder where the file is, to find its project. */
   list: ListFolder;
-  /** Renders a hover's Markdown; without it there is no hover. */
-  rendermime?: IRenderMimeRegistry;
+  /**
+   * Renders a hover's Markdown; without it there is no hover. A page that
+   * loads it only for this gives a function, called when a server has the file.
+   */
+  rendermime?: IRenderMimeRegistry | (() => Promise<IRenderMimeRegistry>);
 }
 
 /**
- * Where the servers are: the page's own server's (`pageServers`), or another
+ * Where the servers are: the page's own server's (`page-servers.ts`), or another
  * way to them, such as one the apps' editor page supplies.
  */
 export interface ServerSource {
   status(): Promise<LanguageServerStatus | null>;
-  connect: Connect | ServerConnection.ISettings;
+  open: OpenSocket;
 }
-
-export const pageServers = (settings: ServerConnection.ISettings): ServerSource => ({
-  status: () => fetchLanguageServers(settings),
-  connect: settings,
-});
 
 export type FileFeature = 'definition' | 'references' | 'rename' | 'format';
 
@@ -188,10 +185,13 @@ export function attachFileLanguage(
     if (loading || !fileServers(status, at).length) return;
     loading = true;
     try {
-      const { attachFileServers } = await import('./file-servers');
+      const [{ attachFileServers }, rendermime] = await Promise.all([
+        import('./file-servers'),
+        typeof host.rendermime === 'function' ? host.rendermime() : host.rendermime,
+      ]);
       // Disposed or renamed while the client loaded.
       if (!(disposed as boolean)) {
-        attached = attachFileServers(view, at, status, source.connect, host);
+        attached = attachFileServers(view, at, status, source.open, host, rendermime);
       }
     } finally {
       loading = false;

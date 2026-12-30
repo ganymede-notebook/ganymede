@@ -29,6 +29,7 @@ import {
 import { pathUnder, fileUri } from './file-uri';
 import { LANGUAGE_TIMEOUT_MS } from '../language-service';
 import { PROJECT_WAIT_MS, type ListFolder } from './project';
+import { pageSockets } from './page-servers';
 import type { LanguageServerStatus } from './status';
 
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -82,7 +83,7 @@ function start(
   const language = attachFileLanguage(
     file.view,
     path,
-    { status: () => Promise.resolve(status), connect: fakeSettings() },
+    { status: () => Promise.resolve(status), open: pageSockets(fakeSettings()) },
     host,
   );
   opened.push({ file, language });

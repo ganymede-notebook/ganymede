@@ -6,8 +6,8 @@ import {
   RECONNECT_MAX_MS,
   RECONNECT_MS,
   STABLE_MS,
-  socketUrl,
 } from './connection';
+import { pageSockets, socketUrl } from './page-servers';
 
 const URI = 'file:///v/a.ipynb';
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -20,7 +20,7 @@ let connections: LanguageServerConnection<string>[] = [];
 function connect(name = 'pyright', settings = fakeSettings()) {
   const connection = new LanguageServerConnection<string>({
     name,
-    settings,
+    open: () => pageSockets(settings)(name),
     rootUri: 'file:///v',
     onDiagnostics,
     onClosed,

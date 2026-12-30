@@ -5,9 +5,6 @@
  * them (none configured, an older Ganymede, a stock Jupyter server) answers
  * something else, or nothing: that is `null`, not an error.
  */
-import { URLExt } from '@jupyterlab/coreutils';
-import type { ServerConnection } from '@jupyterlab/services';
-import { serverGet } from '../server-request';
 
 export interface ServerSpec {
   name: string;
@@ -53,18 +50,6 @@ export function parseStatus(body: unknown): LanguageServerStatus | null {
     }));
   const workspaceFolders = status!.workspaceFolders === true;
   return servers.length ? { servers, rootUri, workspaceFolders } : null;
-}
-
-export async function fetchLanguageServers(
-  settings: ServerConnection.ISettings,
-): Promise<LanguageServerStatus | null> {
-  try {
-    const url = URLExt.join(settings.baseUrl, 'lsp/status');
-    return parseStatus(await serverGet(settings, url, res => res.json() as Promise<unknown>));
-  } catch {
-    // No servers here, or no server: nothing to show either way.
-    return null;
-  }
 }
 
 /** The names of the servers for a notebook's language or MIME type. */

@@ -171,7 +171,7 @@ import {
 import { setWrapCodeEnabled, subscribeWrapCode, wrapCodeEnabled } from './lib/wrap-code';
 import { emmetTabEnabled, setEmmetTabEnabled, subscribeEmmetTab } from './lib/emmet/settings';
 import type { TextEmmet } from './components/TextPane';
-import { setTypeErrorsEnabled, typeErrorsEnabled } from './lib/type-errors';
+import { onTypeErrorsSwitch, setTypeErrorsEnabled, typeErrorsEnabled } from './lib/type-errors';
 import { CommandPalette } from './components/CommandPalette';
 import { VariableModal } from './components/VariableModal';
 import { VariablesPanel } from './components/VariablesPanel';
@@ -2468,6 +2468,7 @@ export function App() {
   const consoleKeyed = JSON.stringify(consoleShown && duck ? duck : null);
   const wrapped = useSyncExternalStore(subscribeWrapCode, wrapCodeEnabled, wrapCodeEnabled);
   const emmetTab = useSyncExternalStore(subscribeEmmetTab, emmetTabEnabled, emmetTabEnabled);
+  const typeErrors = useSyncExternalStore(onTypeErrorsSwitch, typeErrorsEnabled, typeErrorsEnabled);
   useEffect(() => {
     const kernel = shown?.kernelName ?? null;
     postState({
@@ -2501,6 +2502,7 @@ export function App() {
       editingCell: shown?.editingCell ?? false,
       wrapCode: wrapped,
       emmetTab,
+      typeErrors,
       activeCell: shown?.activeCell ?? null,
       cellCount: shown?.cellCount ?? 0,
       notebookOpen: !!shown,
@@ -2563,6 +2565,7 @@ export function App() {
     heardMoves,
     wrapped,
     emmetTab,
+    typeErrors,
   ]);
 
   // What the command palette lists, now: for its rows, and to find the

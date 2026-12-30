@@ -5,9 +5,8 @@
  * socket closes, so neither `shutdown` nor `exit` is ever sent.
  */
 import { LSPClient, type Transport } from '@codemirror/lsp-client';
-import { URLExt } from '@jupyterlab/coreutils';
-import type { ServerConnection } from '@jupyterlab/services';
 import { parseJson } from '../parse-json';
+import type { LanguageSocket } from './socket';
 import { NotebookWorkspace, decodedUri, sameUri } from './workspace';
 
 /** How long a server gets to start: a cold pyright takes seconds. */
@@ -27,21 +26,13 @@ export interface ShownDocument<T> {
 
 export interface ConnectionOptions<T> {
   name: string;
-  settings: ServerConnection.ISettings;
+  /** Opens a socket to the server, for each try; may throw. */
+  open(): LanguageSocket;
   rootUri: string;
   /** The server's diagnostics about the text of `snapshot`, unchecked. */
   onDiagnostics(snapshot: T, diagnostics: unknown[]): void;
   /** The connection went: what it said no longer holds. */
   onClosed(): void;
-}
-
-export function socketUrl(settings: ServerConnection.ISettings, name: string): string {
-  let url = URLExt.join(settings.wsUrl, 'lsp/ws', encodeURIComponent(name));
-  // As JupyterLab's kernel sockets do.
-  if (settings.appendToken && settings.token !== '') {
-    url += `?token=${encodeURIComponent(settings.token)}`;
-  }
-  return url;
 }
 
 /** The part of the client's capabilities the connection rewrites. */
@@ -81,7 +72,7 @@ export type Reply =
   { kind: 'result'; result: unknown } | { kind: 'error'; code?: number; message: string } | null;
 
 interface Session {
-  socket: WebSocket;
+  socket: LanguageSocket;
   client?: LSPClient;
   workspace?: NotebookWorkspace;
   ready: boolean;
@@ -325,10 +316,10 @@ export class LanguageServerConnection<T> {
   }
 
   private connect(): void {
-    const { settings, name } = this.options;
-    let socket: WebSocket;
+    const { name } = this.options;
+    let socket: LanguageSocket;
     try {
-      socket = new settings.WebSocket(socketUrl(settings, name));
+      socket = this.options.open();
     } catch (e) {
       // A URL outside a machine's mount, or one the browser won't open.
       console.warn(`Couldn’t connect to the language server ${name}:`, e);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fakeSettings } from '../../test/fake-language-server';
-import { fetchLanguageServers, serversFor } from './status';
+import { fetchLanguageServers } from './page-servers';
+import { serversFor } from './status';
 
 const STATUS = {
   version: 2,
