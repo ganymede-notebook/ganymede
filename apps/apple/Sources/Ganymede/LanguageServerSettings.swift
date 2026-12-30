@@ -111,6 +111,9 @@ final class LanguageServerSettings {
     private(set) var missing: [KnownLanguageServer] = []
     /// The configured ones whose program isn't found, by name.
     private(set) var notFound: Set<String> = []
+    /// The server that Remove left, as its table had changed since it was
+    /// shown. Its row says so.
+    private(set) var changed: String?
     /// Why the file couldn't be read or written.
     private(set) var error: String?
     /// Why the app's server didn't take the last change. It does when it
@@ -128,7 +131,7 @@ final class LanguageServerSettings {
     init(
         store: any GanymedeConfigStore,
         path: @escaping () -> String = { getenv("PATH").map { String(cString: $0) } ?? "" },
-        toolchains: URL = LanguageServerSettings.rustupToolchains,
+        toolchains: URL = LanguageServerSettings.rustupToolchains(),
         apply: @escaping () -> Void
     ) {
         self.store = store
@@ -139,6 +142,7 @@ final class LanguageServerSettings {
 
     /// Reads the file and looks for the programs again.
     func refresh() {
+        changed = nil
         do {
             show(try store.read())
             error = nil
@@ -159,10 +163,10 @@ final class LanguageServerSettings {
     func applied(failure: String?) { applyError = failure }
 
     /// Removes the table `server` was read from. One changed since stays, and
-    /// is returned as it is now, to be asked about.
-    func remove(_ server: ConfiguredLanguageServer) -> ConfiguredLanguageServer? {
+    /// the list shows it as it is now.
+    func remove(_ server: ConfiguredLanguageServer) {
         write(server.name, NSNull()) { $0 == nil || $0 == server.table }
-        return error == nil ? configured.first { $0.name == server.name } : nil
+        if error == nil, configured.contains(where: { $0.name == server.name }) { changed = server.name }
     }
 
     /// Writes `value` for `name` when `allowed` takes the table there now.
@@ -225,10 +229,13 @@ final class LanguageServerSettings {
         }
     }
 
-    nonisolated static var rustupToolchains: URL {
-        let home = ProcessInfo.processInfo.environment["RUSTUP_HOME"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rustup")
-        return home.appendingPathComponent("toolchains")
+    nonisolated static func rustupToolchains(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        let rustup = environment["RUSTUP_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".rustup")
+        return rustup.appendingPathComponent("toolchains")
     }
 }
 
@@ -300,7 +307,7 @@ struct LanguageServersSection: View {
                     .accessibilityLabel("Refresh language servers")
             }
         } footer: {
-            Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a server added here once it is opened again. They are kept in ganymede.toml. You can add others or change them there, and Ganymede uses that after it restarts.")
+            Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a server added here once it is opened again. They are kept in ganymede.toml. You can add others or change them there. A server that is running reads the file when it restarts, or at the next Add or Remove here.")
         }
         .onAppear { settings.refresh() }
         .confirmationDialog(
@@ -308,7 +315,7 @@ struct LanguageServersSection: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { server in
-            Button("Remove", role: .destructive) { remove(server) }
+            Button("Remove", role: .destructive) { settings.remove(server) }
                 .accessibilityIdentifier("language-server-remove-confirm")
         } message: { server in
             Text("Its settings in ganymede.toml, [language_servers.\(server.name)], were written outside this window. Add can’t bring them back.")
@@ -327,20 +334,20 @@ struct LanguageServersSection: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+                if settings.changed == server.name {
+                    Text("Not removed: it changed in ganymede.toml meanwhile. This is how it is now.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("language-server-changed-\(server.name)")
+                }
             }
             Spacer()
             Button("Remove") {
-                if server.isStandard { remove(server) } else { removing = server }
+                if server.isStandard { settings.remove(server) } else { removing = server }
             }
                 .accessibilityLabel("Remove \(server.title)")
                 .accessibilityIdentifier("language-server-remove-\(server.name)")
         }
-    }
-
-    private func remove(_ server: ConfiguredLanguageServer) {
-        guard let changed = settings.remove(server) else { return }
-        // Once the question that led here, if one did, has closed.
-        DispatchQueue.main.async { removing = changed }
     }
 
     private func detail(_ server: ConfiguredLanguageServer) -> String {

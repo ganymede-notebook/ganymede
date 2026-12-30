@@ -110,7 +110,8 @@ final class LanguageServerSettingsTests: XCTestCase {
         // Removing asks first unless Add would bring back the same table.
         XCTAssertEqual(settings.configured.map(\.isStandard), [false, true])
 
-        XCTAssertNil(settings.remove(settings.configured[1]))
+        settings.remove(settings.configured[1])
+        XCTAssertNil(settings.changed)
         XCTAssertEqual(applied, 2)
         XCTAssertEqual(settings.configured.map(\.name), ["moons"])
         XCTAssertEqual(settings.available.map(\.name), ["ruff"])
@@ -147,13 +148,16 @@ final class LanguageServerSettingsTests: XCTestCase {
         let mine = text
         XCTAssertTrue(mine.contains("--preview"))
 
-        let changed = try XCTUnwrap(settings.remove(shown), "It is asked about as it is now")
+        settings.remove(shown)
 
         XCTAssertEqual(text, mine)
         XCTAssertEqual(applied, 1, "Only the Add")
+        XCTAssertEqual(settings.changed, "ruff", "Its row says so")
+        let changed = try XCTUnwrap(settings.configured.first)
         XCTAssertEqual(changed.argv, ["ruff", "server", "--preview"])
         XCTAssertFalse(changed.isStandard)
-        XCTAssertNil(settings.remove(changed))
+        settings.remove(changed)
+        XCTAssertNil(settings.changed)
         XCTAssertFalse(text.contains("ruff"), text)
     }
 
@@ -184,6 +188,16 @@ final class LanguageServerSettingsTests: XCTestCase {
         // One of its own beside rustup.
         try install("rust-analyzer")
         XCTAssertTrue(settings().available.contains { $0.name == "rust-analyzer" })
+    }
+
+    func testFindsRustupsToolchains() {
+        let home = URL(fileURLWithPath: "/Users/me")
+        XCTAssertEqual(
+            LanguageServerSettings.rustupToolchains(environment: [:], home: home).path,
+            "/Users/me/.rustup/toolchains")
+        XCTAssertEqual(
+            LanguageServerSettings.rustupToolchains(environment: ["RUSTUP_HOME": "/opt/rustup"], home: home).path,
+            "/opt/rustup/toolchains")
     }
 
     func testAFailureToTakeAChangeIsShownUntilAServerHasIt() {

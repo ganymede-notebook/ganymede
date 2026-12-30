@@ -22,4 +22,6 @@ removes one.
   the real one.
 - Remove compares the table with the one it was shown for. A row can be out of
   date, as Ganymede's own editor can change the file with Settings open.
+  If they differ it leaves the table and the row says so. Putting the question
+  up again from the question's own button would depend on when its sheet closes.
 - Settings doesn't install anything. It gives the command to copy.
