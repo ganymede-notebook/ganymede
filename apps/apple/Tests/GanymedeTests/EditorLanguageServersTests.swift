@@ -225,8 +225,14 @@ final class EditorLanguageServersTests: XCTestCase {
                 "document.querySelector('.cm-lintRange-error')?.textContent ?? ''") as? String == "moon"
         }
 
-        // The app's calls reach the page, and through it the server.
+        // The app's calls reach the page, and through it the server. The
+        // page's selection follows the cursor only with the keyboard in it.
+        let window = NSWindow(
+            contentRect: page.webView.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = page.webView
         document.reveal(EditorPosition(line: 0, character: 2))
+        XCTAssertTrue(window.firstResponder === page.webView)
         try await waitUntil("the cursor is at the place") {
             try await page.webView.evaluateJavaScript("""
             (() => {

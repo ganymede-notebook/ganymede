@@ -312,6 +312,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
 
     func reveal(_ position: EditorPosition) {
         call("reveal({ line, character })", ["line": position.line, "character": position.character])
+        // The cursor shows only in the editor with the keyboard.
+        focus()
     }
 
     /// Calls the page, in turn with the others, for no answer.
