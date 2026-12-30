@@ -62,13 +62,6 @@ with Tab are [Emmet's](apps-code.md#emmet-abbreviations).
 > **Unreleased.** Emmet is available only from a build of `main` (HEAD),
 > not in the latest release.
 
-Expand Abbreviation, Wrap with Abbreviation… and Expand Emmet Abbreviations
-with Tab are [Emmet's](apps-code.md#emmet-abbreviations).
-
-> [!NOTE]
-> **Unreleased.** Emmet is available only from a build of `main` (HEAD),
-> not in the latest release.
-
 The palette also lists commands the menus and buttons already run: Close
 Notebook and Clear Recent Notebooks (when you have recents), Restart Kernel
 and Run All Cells, Shut Down Kernel, Shut Down Other Kernels, Refresh Kernel

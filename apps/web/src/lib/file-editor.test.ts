@@ -463,8 +463,6 @@ it('still joins a late change to its undo after a new version', () => {
   expect(view.state.doc.toString()).toBe('c\nd\n');
 });
 
-// HTML and CSS inside a file's code (#1517): the editor with Toggle Comment
-// and closing brackets, which the cells don't have.
 describe('Select All from a menu', () => {
   const shown = { from: 100, to: 200 };
 
@@ -486,6 +484,8 @@ describe('Select All from a menu', () => {
   });
 });
 
+// HTML and CSS inside a file's code (#1517): the editor with Toggle Comment
+// and closing brackets, which the cells don't have.
 describe('HTML embedded in a file', () => {
   /** The editor on `marked`, its language loaded, the cursor at the `|`. */
   async function at(name: string, marked: string) {

@@ -111,6 +111,8 @@ final class WorkspaceTabHandoff {
             }
         }
 
+        // As in `transferSession`: the new window's edited dot is right.
+        session.editorTab?.document.takeTextInBackground()
         guard let detached = sourceController.detachSession(sessionID) else { return false }
         openWindow(
             sessions: [detached],

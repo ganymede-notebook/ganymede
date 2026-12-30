@@ -109,7 +109,7 @@ enum EditorSwitch: String, CaseIterable {
 /// `file.html`, which holds the text and nothing else. It has the bundle's
 /// files and no server: no cookies, no token, no storage that lasts.
 @MainActor
-final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDelegate {
+final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     static let scheme = "ganymede-file"
     static let pageURL = URL(string: "\(scheme)://app/file.html")!
     static let handlerName = "ganymedeFile"
@@ -125,6 +125,11 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDele
     /// `focus()` came before the page could take it.
     private var wantsFocus = false
     private(set) var needsReload = false
+    /// When the page's process ended lately; this many in `endsWindow` and
+    /// it isn't loaded again unasked, since the file may be the cause.
+    private var ends: [ContinuousClock.Instant] = []
+    private static let endsAllowed = 3
+    private static let endsWindow: Duration = .seconds(60)
     private var themeObserver: ThemeObserver?
     private var fontObserver: CodeFontObserver?
     private var switchObserver: ForegroundObserver?
@@ -163,7 +168,6 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDele
         config.userContentController.add(FilePageHandler(self), name: Self.handlerName)
         webView.page = self
         webView.navigationDelegate = self
-        webView.uiDelegate = self
         webView.isInspectable = true
         #if os(macOS)
         webView.setValue(false, forKey: "drawsBackground")
@@ -343,27 +347,26 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate, WKUIDele
         decisionHandler(.cancel)
     }
 
-    func webView(
-        _ webView: WKWebView,
-        createWebViewWith configuration: WKWebViewConfiguration,
-        for navigationAction: WKNavigationAction,
-        windowFeatures: WKWindowFeatures
-    ) -> WKWebView? {
-        if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url,
-           APIReferenceResources.isExternalNavigableURL(url) {
-            openExternally(url)
-        }
-        return nil
-    }
-
     // MARK: Recovery
 
     /// The page's process ended: load it again, which gets the last text the
     /// document has. In the background that waits for the foreground.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
+        let now = ContinuousClock.now
+        ends = ends.filter { now - $0 < Self.endsWindow } + [now]
+        guard ends.count < Self.endsAllowed else {
+            document?.pageStopped()
+            return
+        }
         needsReload = true
         if !isBackgrounded() { reloadIfNeeded() }
+    }
+
+    func reload() {
+        ends = []
+        needsReload = true
+        reloadIfNeeded()
     }
 
     func reloadIfNeeded() {
@@ -416,12 +419,18 @@ final class FileEditorWebView: WKWebView {
             #selector(UIResponderStandardEditActions.findPrevious(_:)),
         ]
         if find.contains(action) { return page?.ready == true }
+        // The editor makes some edits itself (Return, paired brackets, Emmet),
+        // which WebKit's own undo doesn't know.
+        if action == #selector(undo(_:)) { return page?.canUndo == true }
+        if action == #selector(redo(_:)) { return page?.canRedo == true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func find(_ sender: Any?) { page?.command("find") }
     override func findNext(_ sender: Any?) { page?.command("find-next") }
     override func findPrevious(_ sender: Any?) { page?.command("find-previous") }
+    @objc func undo(_ sender: Any?) { page?.command("undo") }
+    @objc func redo(_ sender: Any?) { page?.command("redo") }
     #endif
 }
 

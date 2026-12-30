@@ -156,6 +156,35 @@ final class FileEditorPageTests: XCTestCase {
         XCTAssertEqual(shown, "start\r\nend\r\n")
     }
 
+    /// A file that ends the process each time it is shown isn't loaded
+    /// forever; Try Again loads it once more.
+    func testAPageThatKeepsStoppingWaitsForTryAgain() async throws {
+        let (document, page) = try await opened()
+        for _ in 0..<2 {
+            page.webViewWebContentProcessDidTerminate(page.webView)
+            try await waitUntil("the page is ready again") { page.ready }
+        }
+        XCTAssertNil(document.problem)
+
+        page.webViewWebContentProcessDidTerminate(page.webView)
+
+        XCTAssertFalse(page.needsReload)
+        XCTAssertNotNil(document.problem)
+        try "theirs\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: file.path)
+        await document.checkForChanges()
+        XCTAssertEqual(document.text, "theirs\n")
+        XCTAssertNotNil(document.problem, "a read doesn't hide that the editor stopped")
+
+        await document.retry()
+
+        XCTAssertNil(document.problem)
+        try await waitUntil("the page is ready again") { page.ready }
+        let shown = await text(page)
+        XCTAssertEqual(shown, "theirs\n")
+    }
+
     // MARK: Settings
 
     func testALoadedPageTakesANewTheme() async throws {
@@ -211,6 +240,27 @@ final class FileEditorPageTests: XCTestCase {
         EditorSwitch.heard(first, previous: changed, defaults: defaults, center: center)
         XCTAssertFalse(EditorSwitch.wrapCode.isOn(in: defaults))
         XCTAssertTrue(EditorSwitch.emmetTab.isOn(in: defaults))
+    }
+
+    /// From the message a notebook page sends to what a text file's page is
+    /// told: both switches, by the names the page gives them.
+    func testANotebookPagesMessageReachesTheEditor() async throws {
+        let (_, page) = try await opened()
+        let coordinator = WebViewCoordinator(place: .thisDevice, sharesName: false, usesDevice: false)
+        let body: [String: Any] = [
+            "path": "Io.ipynb", "dirty": false, "kernelMissing": false, "trusted": true,
+            "kernels": [Any](), "backend": NSNull(), "wrapCode": true, "emmetTab": false,
+        ]
+        XCTAssertNotNil(PageState(body: body))
+
+        coordinator.received(stateBody: body, defaults: defaults, center: center)
+
+        XCTAssertTrue(EditorSwitch.wrapCode.isOn(in: defaults))
+        XCTAssertFalse(EditorSwitch.emmetTab.isOn(in: defaults))
+        try await waitUntil("the switches are taken") {
+            let calls = try await self.calls(page)
+            return calls.contains("wrap true") && calls.contains("emmet false")
+        }
     }
 
     // MARK: Navigation
@@ -385,6 +435,24 @@ final class FileEditorPageTests: XCTestCase {
             WorkspaceTabHandoff().transferSession(
                 sessionID: id, from: source, sourceWindow: windows[0], to: target, targetWindow: windows[1], at: nil)
         }
+    }
+
+    func testATabDraggedOutToItsOwnWindowBringsItsNewestText() async throws {
+        let root = URL(fileURLWithPath: "/Users/tester/Project", isDirectory: true)
+        let controller = WorkspaceTabController(target: .folder(root), root: root)
+        _ = controller.addEditorTab(
+            request: EditorRequest(path: root.appendingPathComponent("other.txt").path),
+            machineName: nil, sidebarRoot: root)
+        let (id, page) = try editorTab(in: controller, root: root)
+        let document = try XCTUnwrap(controller.sessions.first { $0.id == id }?.editorTab?.document)
+        page.type("typed", tell: false)
+        let handoff = WorkspaceTabHandoff()
+
+        XCTAssertTrue(handoff.detachToNewWindow(sessionID: id, from: controller) { _ in })
+
+        try await waitUntil("the moved tab has the text") { document.dirty && document.text == "typed" }
+        XCTAssertFalse(page.closed)
+        if let pending = handoff.pending { handoff.take(pending) }
     }
 
     func testMergingWindowsBringsATabsNewestText() async throws {

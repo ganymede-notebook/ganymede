@@ -138,6 +138,41 @@ final class IOSMenuUITests: GanymedeUITestCase {
         XCTAssertTrue(shown, "Cell › Find… in a text editor tab showed no find bar; menu log: \(log)")
     }
 
+    /// Edit › Undo and Redo in a text file (#1502) go through the editor's own
+    /// history: it closes a bracket itself, which WebKit's undo doesn't know.
+    func testIPadUndoAndRedoInATextFileFollowTheEditor() throws {
+        try XCTSkipUnless(isPad, "iPad-only menu test")
+
+        try writeNotebook(relativePath: "menu-undo.ipynb", cells: [codeCell("console.log('menu-undo');")])
+        _ = try writeTextFile(relativePath: "undo-me.txt", contents: "alpha")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "menu-undo.ipynb")
+        waitForNotebookOpen(timeout: 35)
+
+        let sidebar = app.collectionViews["navigator-sidebar"]
+        waitFor(sidebar, timeout: 15)
+        let row = sidebar.buttons
+            .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "undo-me.txt", "undo-me.txt,"))
+            .firstMatch
+        waitFor(row, timeout: 15)
+        if !row.isHittable { sidebar.swipeDown() }
+        row.tap()
+
+        let editor = editorText
+        waitFor(editor, timeout: 15)
+        let value = { editor.value as? String ?? "" }
+        editor.tap()
+        editor.typeText("(")
+        XCTAssertTrue(waitUntil(timeout: 5) { value().contains("()") }, "the editor closes the bracket: \(value())")
+
+        try menuBarItem("Undo", in: "Edit").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !value().contains("(") }, "Edit › Undo left \(value())")
+        XCTAssertTrue(value().contains("alpha"))
+
+        try menuBarItem("Redo", in: "Edit").tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { value().contains("()") }, "Edit › Redo left \(value())")
+    }
+
     private var springboard: XCUIApplication {
         XCUIApplication(bundleIdentifier: "com.apple.springboard")
     }

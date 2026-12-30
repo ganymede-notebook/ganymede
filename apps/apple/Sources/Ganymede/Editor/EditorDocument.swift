@@ -44,6 +44,8 @@ protocol EditorPage: AnyObject {
     /// The page's text now; nil when it holds none or can't say.
     func currentText(reply: @escaping @MainActor (EditorPageText?) -> Void)
     func setName(_ name: String)
+    /// Loads the page again, after it stopped too often to do so by itself.
+    func reload()
     /// The document is closed: the page is torn down.
     func close()
 }
@@ -69,11 +71,16 @@ final class EditorDocument {
     /// The page the text is edited in (#1502). It is the document's, not a
     /// view's, so cursor, scroll and undo outlive tab switches and moves.
     @ObservationIgnored private(set) var page: EditorPage?
-    /// How long a save waits for the page's text.
+    /// How long a save or a reload from disk waits for the page.
     @ObservationIgnored var pageTimeout: Duration = .seconds(2)
     /// The number of the text the page holds; messages about another are
     /// ignored.
     @ObservationIgnored private(set) var pageGeneration = 0
+    /// The last number given to a text; a page may hold a newer one than
+    /// `pageGeneration` while its answer is late.
+    @ObservationIgnored private var lastGeneration = 0
+    /// The page stopped too often and waits for Try Again.
+    @ObservationIgnored private var stopped = false
     /// The newest edit the page has told of, and the one `text` holds.
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private var held = 0
@@ -129,6 +136,8 @@ final class EditorDocument {
 
     private static let notShown = "The editor couldn’t show the file. Close it and open it again."
 
+    private static let keptStopping = "The editor stopped several times while showing this file."
+
     private var client: TextFileClient? {
         request.endpoint(local: local()).map { TextFileClient(endpoint: $0, path: path) }
     }
@@ -166,6 +175,18 @@ final class EditorDocument {
         showText()
     }
 
+    /// The page's process ended several times in a short while, so it isn't
+    /// loaded again until the person asks.
+    func pageStopped() {
+        stopped = true
+        problem = Self.keptStopping
+    }
+
+    /// A read or save went well: nothing to report but a stopped page.
+    private func clearProblem() {
+        problem = stopped ? Self.keptStopping : nil
+    }
+
     /// The page's text was edited; the text follows.
     func edited(generation: Int, revision: Int) {
         guard generation == pageGeneration, revision > held else { return }
@@ -194,7 +215,7 @@ final class EditorDocument {
     /// Forgets the edits, for Don't Save: nothing the page still sends
     /// marks the file edited again.
     func discardEdits() {
-        pageGeneration += 1
+        pageGeneration = nextGeneration()
         dirty = false
         syncWindow()
     }
@@ -210,9 +231,14 @@ final class EditorDocument {
             unlessEditedAfter: unlessEditedAfter)
     }
 
+    private func nextGeneration() -> Int {
+        lastGeneration += 1
+        return lastGeneration
+    }
+
     /// Gives the page `text`, whatever it holds.
     private func showText() {
-        pageGeneration += 1
+        pageGeneration = nextGeneration()
         edits = 0
         held = 0
         page?.show(content(generation: pageGeneration)) { [weak self] shown in
@@ -263,9 +289,13 @@ final class EditorDocument {
         await read(keepingEdits: false)
     }
 
-    /// Repeats what failed: the save, or the read.
+    /// Repeats what failed: the page, the save, or the read.
     func retry() async {
-        if failedSave {
+        if stopped {
+            stopped = false
+            problem = nil
+            page?.reload()
+        } else if failedSave {
             await save()
         } else {
             await read(keepingEdits: true)
@@ -294,7 +324,7 @@ final class EditorDocument {
             } else {
                 take(snapshot)
             }
-            problem = nil
+            clearProblem()
         } catch {
             problem = errorMessage(error)
             failedSave = false
@@ -353,7 +383,7 @@ final class EditorDocument {
             // The page started again while the file was written: what it
             // held after `saving` is gone, and `pageReady` has said so.
             guard pageGeneration == savingGeneration else { return false }
-            problem = nil
+            clearProblem()
             // Edits made while saving stay unsaved.
             if edits == savingRevision || (held == edits && text.utf8.elementsEqual(saving.utf8)) {
                 dirty = false
@@ -407,20 +437,31 @@ final class EditorDocument {
     /// Takes a text read unasked, unless the page was edited since the text
     /// it last sent: typing may have started while the file was read. The
     /// document changes in the page's reply itself, so no message of the
-    /// page's can come between.
+    /// page's can come between. False when the page refused, or didn't answer
+    /// within `pageTimeout`; its late answer still counts.
     private func takeUnlessEdited(_ snapshot: TextFileClient.Snapshot) async -> Bool {
         guard let page else { return false }
         let before = pageGeneration
-        let next = before + 1
+        let seen = changes
+        let next = nextGeneration()
+        let timeout = pageTimeout
         var fresh = content(generation: next, unlessEditedAfter: held)
         fresh.text = snapshot.text ?? ""
         return await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                once.resume(false)
+            }
             page.show(fresh) { [weak self] shown in
-                // No answer, or the page started again meanwhile with the
-                // old text: the next poll reads the file again.
-                guard let self, let shown, self.pageGeneration == before else {
-                    continuation.resume(returning: false)
-                    return
+                // No answer: the next poll reads the file again.
+                guard let self, let shown else { return once.resume(false) }
+                // Something came between, such as a save, another read or the
+                // page starting again. A page that took this text and no
+                // later one gets the document's.
+                guard self.pageGeneration == before, self.changes == seen else {
+                    if shown.accepted, next > self.pageGeneration { self.showText() }
+                    return once.resume(false)
                 }
                 if shown.accepted {
                     self.pageGeneration = next
@@ -432,7 +473,7 @@ final class EditorDocument {
                     self.markDirty()
                     self.changedOnDisk = true
                 }
-                continuation.resume(returning: shown.accepted)
+                once.resume(shown.accepted)
             }
         }
     }

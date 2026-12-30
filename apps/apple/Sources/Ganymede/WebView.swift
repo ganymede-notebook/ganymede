@@ -1412,13 +1412,19 @@ private final class AgentKeysHandler: NSObject, WKScriptMessageHandlerWithReply 
 extension WebViewCoordinator {
     /// The page's `state` message. Only the page itself may send it.
     func received(state message: WKScriptMessage) {
-        if message.frameInfo.isMainFrame, let state = PageState(body: message.body) {
-            EditorSwitch.heard(state, previous: page?.state, defaults: UITestHarness.defaults)
-            page?.update(state)
-            kernels.showing(notebook: state.path)
-            // Applied, so no later load needs them (#1232).
-            if let ids = state.heardMoves { UnheardFileMoves.shared.heard(ids, onPort: loaded?.port) }
-        }
+        if message.frameInfo.isMainFrame { received(stateBody: message.body) }
+    }
+
+    /// The `state` message's body; text files follow its switches (#1502).
+    func received(
+        stateBody body: Any, defaults: UserDefaults = UITestHarness.defaults, center: NotificationCenter = .default
+    ) {
+        guard let state = PageState(body: body) else { return }
+        EditorSwitch.heard(state, previous: page?.state, defaults: defaults, center: center)
+        page?.update(state)
+        kernels.showing(notebook: state.path)
+        // Applied, so no later load needs them (#1232).
+        if let ids = state.heardMoves { UnheardFileMoves.shared.heard(ids, onPort: loaded?.port) }
     }
 
     /// The page's `agent` message: built-in agent state snapshot (#123, #249).

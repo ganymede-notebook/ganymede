@@ -174,6 +174,47 @@ final class EditorPageTests: XCTestCase {
         XCTAssertEqual(try onDisk(), "start\nmine")
     }
 
+    /// A page that hangs while the file is read again: the document isn't
+    /// blocked, and a late answer brings page and document back together.
+    func testAReloadGivesUpOnAHungPageAndTakesItsLateAnswer() async throws {
+        let (document, page) = try await opened()
+        document.pageTimeout = .milliseconds(50)
+        try writeOnDisk("theirs\n")
+        page.holds = true
+
+        await document.checkForChanges()
+        XCTAssertEqual(page.held, 1)
+        XCTAssertEqual(document.text, "start\n")
+        await document.checkForChanges()
+        XCTAssertEqual(page.held, 2, "the document can read again")
+
+        page.release()
+
+        XCTAssertEqual(page.text, "theirs\n")
+        XCTAssertEqual(document.text, "theirs\n")
+        XCTAssertFalse(document.dirty)
+        page.type("mine", send: true)
+        XCTAssertTrue(document.dirty, "the document hears the page")
+        let saved = await document.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try onDisk(), "theirs\nmine")
+    }
+
+    func testAPageThatHangsDuringAReloadStillLetsItsTextBeSaved() async throws {
+        let (document, page) = try await opened()
+        document.pageTimeout = .milliseconds(50)
+        try writeOnDisk("theirs\n")
+        page.holds = true
+        await document.checkForChanges()
+        page.answers = false
+        page.type("sent", send: true)
+
+        let saved = await document.overwrite()
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try onDisk(), "start\nsent")
+    }
+
     func testAPageStartedAgainGetsTheLastTextAndStaysEdited() async throws {
         let (document, page) = try await opened()
         page.type("sent ", send: true)
@@ -391,6 +432,11 @@ final class StandInPage: EditorPage {
     var shows = true
     /// False for a page that is hung: it never replies.
     var answers = true
+    /// True for a page that answers `show` only on `release()`.
+    var holds = false
+    private var waiting: [() -> Void] = []
+    var held: Int { waiting.count }
+    private(set) var reloads = 0
     /// Runs once the text has been given, as typing right after would.
     var afterAnswer: (() -> Void)?
 
@@ -399,6 +445,10 @@ final class StandInPage: EditorPage {
     }
 
     func show(_ content: EditorPageContent, reply: @escaping @MainActor (EditorPageShown?) -> Void) {
+        if holds {
+            waiting.append { [weak self] in self?.show(content, reply: reply) }
+            return
+        }
         guard shows else { return reply(nil) }
         if let after = content.unlessEditedAfter, revision > after {
             return reply(EditorPageShown(accepted: false, revision: revision))
@@ -416,7 +466,17 @@ final class StandInPage: EditorPage {
         afterAnswer?()
     }
 
+    /// Answers what it held, in order.
+    func release() {
+        holds = false
+        let held = waiting
+        waiting = []
+        for answer in held { answer() }
+    }
+
     func setName(_ name: String) { self.name = name }
+
+    func reload() { reloads += 1 }
 
     func close() { closed = true }
 
