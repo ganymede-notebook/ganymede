@@ -51,6 +51,19 @@ enum ToolbarTitleWidth {
         return min(max(room, narrowest), widest)
     }
 
+    /// The room of the items that come and go, in `extraWidth`s.
+    static func extras(
+        muted: Bool, trusted: Bool, accessWanted: [String]?, showsJournalPicker: Bool, updateReady: Bool
+    ) -> Int {
+        var extras = 0
+        if muted { extras += 1 }
+        if !trusted { extras += 1 }
+        if !(accessWanted ?? []).isEmpty { extras += 1 }
+        if showsJournalPicker { extras += 4 }
+        if updateReady { extras += 1 }
+        return extras
+    }
+
     /// The chip's first words. A console has a kernel but no status line
     /// (`HeaderStatus.make` is for notebooks), so its chip names the kernel
     /// alone.

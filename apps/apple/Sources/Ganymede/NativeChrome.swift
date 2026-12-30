@@ -448,7 +448,9 @@ struct ProjectLine: View {
 /// front of the run, so nothing after them moves when they do, and nothing
 /// moves when Interrupt enables or the title gains its "Edited" line. The
 /// update button sits at the end of the leading region, so an update
-/// appearing moves nothing at all (#812).
+/// appearing moves none of the groups (#812). In a narrow window a long title
+/// gives up room for a button that arrives, and the kernel's button moves
+/// with the title's edge (#1561).
 ///
 /// The run group is one `HStack` (`RunCellMenu`) inside its `ToolbarItem`,
 /// letting the toolbar's own glass draw the capsule once (matching the right
@@ -491,18 +493,16 @@ struct NotebookToolbar: ToolbarContent {
 
     /// The most the title may take beside the items there are now (#1561).
     private var titleMostWidth: CGFloat {
-        var extras = 0
-        if KernelHost.mutes.isMuted(place.deviceMuteKey) { extras += 1 }
-        if !page.state.trusted { extras += 1 }
-        if page.state.accessWanted?.isEmpty == false { extras += 1 }
-        // The picker is as wide as four of the buttons.
-        if page.state.showsJournalPicker { extras += 4 }
-        if update != nil { extras += 1 }
         return ToolbarTitleWidth.most(
             detailWidth: detailWidth,
             sidebarShown: sidebarShown,
             chipWidth: ToolbarTitleWidth.chipWidth(header: header, kernelName: page.state.kernelDisplayName),
-            extras: extras)
+            extras: ToolbarTitleWidth.extras(
+                muted: KernelHost.mutes.isMuted(place.deviceMuteKey),
+                trusted: page.state.trusted,
+                accessWanted: page.state.accessWanted,
+                showsJournalPicker: page.state.showsJournalPicker,
+                updateReady: update != nil))
     }
 
     private var saveNoteStyle: AnyShapeStyle {
@@ -539,7 +539,9 @@ struct NotebookToolbar: ToolbarContent {
                 // An agent's `metadata.title` can be a sentence: held to the
                 // room the window has beside the other items, so it truncates
                 // instead of pushing the kernel's button and the groups into
-                // the toolbar's overflow menu (#1561).
+                // the toolbar's overflow menu (#1561). It keeps 80 points, so
+                // a very narrow window, or a journal's with a long kernel
+                // name, can still overflow.
                 .frame(maxWidth: titleMostWidth, alignment: .leading)
                 // The toolbar's glass clips its item at the edge: room so
                 // the title's first letter isn't cut off (#867).

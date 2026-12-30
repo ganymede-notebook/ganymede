@@ -44,6 +44,25 @@ final class ToolbarTitleWidthTests: XCTestCase {
         XCTAssertEqual(cap(detail: 752, extras: 2), 161)
     }
 
+    func testEachItemThatComesAndGoesCounts() {
+        func extras(
+            muted: Bool = false, trusted: Bool = true, access: [String]? = nil,
+            journal: Bool = false, update: Bool = false
+        ) -> Int {
+            ToolbarTitleWidth.extras(
+                muted: muted, trusted: trusted, accessWanted: access,
+                showsJournalPicker: journal, updateReady: update)
+        }
+        XCTAssertEqual(extras(), 0)
+        XCTAssertEqual(extras(muted: true), 1)
+        XCTAssertEqual(extras(trusted: false), 1)
+        XCTAssertEqual(extras(access: ["run"]), 1)
+        XCTAssertEqual(extras(access: []), 0)
+        XCTAssertEqual(extras(journal: true), 4)
+        XCTAssertEqual(extras(update: true), 1)
+        XCTAssertEqual(extras(muted: true, trusted: false, access: ["run"], journal: true, update: true), 8)
+    }
+
     func testAHiddenSidebarLeavesLessAtTheSameDetailWidth() {
         XCTAssertLessThan(cap(detail: 752, sidebar: false), cap(detail: 752))
     }
