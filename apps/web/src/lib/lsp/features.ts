@@ -315,9 +315,12 @@ function definingFiles(raw: unknown): string[] | null {
   return uris.length ? uris : null;
 }
 
-/** Python's import statements, one with its names in brackets up to the bracket's end. */
+/**
+ * Python's import statements, one with its names in brackets up to the
+ * bracket's end. A line after a backslash starts none, unless a comment holds it.
+ */
 const IMPORTS =
-  /(?<=^|(?<!\\)\n|[;:])[ \t]*(?:from\b(?:\\\n|[^\n;#(])*\bimport[\s\\]*\((?:#[^\n]*\n|[^)#])*|(?:from|import)\b(?:\\\n|[^\n;#])*)/g;
+  /(?<=^|(?<!(?:^|\n)[^\n#]*\\)\n|[;:])[ \t]*(?:from\b(?:\\\n|[^\n;#(])*\bimport[\s\\]*\((?:#[^\n]*\n|[^)#])*|(?:from|import)\b(?:\\\n|[^\n;#])*)/g;
 
 /**
  * Whether the edits rename only a name that an import gives (`import a as b`),
