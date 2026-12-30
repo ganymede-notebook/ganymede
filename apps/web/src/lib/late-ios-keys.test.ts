@@ -152,6 +152,14 @@ function webkit(view: View, inputType: string) {
   }
 }
 
+/** WebKit types an `h` at the cursor. */
+function letter(view: View) {
+  const { focusNode, focusOffset } = document.getSelection()!;
+  if (focusNode instanceof Text) focusNode.insertData(focusOffset, 'h');
+  else focusNode!.insertBefore(document.createTextNode('h'), focusNode!.firstChild);
+  flush(view);
+}
+
 const text = (view: View) => view.state.doc.toString();
 const late = () => vi.advanceTimersByTimeAsync(60);
 const frame = () => vi.advanceTimersByTimeAsync(20);
@@ -219,10 +227,48 @@ describe('one Return, late', () => {
   it('is not undone by a ⌃ letter before it, which is not covered', async () => {
     const view = editor('ab');
     keydown(view, 'h', { ctrlKey: true });
-    await late();
+    expect(change(view, 'deleteContentBackward')).toBe(false);
+    expect(text(view)).toBe('a\nz');
     keydown(view, 'Enter');
     await late();
     expect(change(view, 'insertParagraph')).toBe(true);
+    expect(text(view)).toBe('a\n\nz');
+  });
+
+  it.each([
+    ['a letter', 'h', {}],
+    ['⌃Return', 'Enter', { ctrlKey: true }],
+    ['⌥Backspace', 'Backspace', { altKey: true }],
+    ['⌘Backspace', 'Backspace', { metaKey: true }],
+  ] as const)(
+    'is not undone by %s after it, which CodeMirror does not hold',
+    async (_, key, mods) => {
+      const view = editor('ab');
+      keydown(view, 'Enter');
+      await late();
+      keydown(view, key, mods);
+      expect(change(view, 'insertParagraph')).toBe(true);
+    },
+  );
+
+  it('lets through the change of a late ⌃H', async () => {
+    const view = editor('abc');
+    keydown(view, 'h', { ctrlKey: true });
+    await late();
+    expect(change(view, 'deleteContentBackward')).toBe(false);
+  });
+
+  it('is not undone by a change before it that altered nothing', async () => {
+    const enter = cm.keymap.of([{ key: 'Enter', run: commands.insertNewline }]);
+    const view = editor('ab', { keys: false, more: [enter], at: 0 });
+    keydown(view, 'Backspace');
+    await late();
+    expect(change(view, 'deleteContentBackward')).toBe(false);
+    await frame();
+    keydown(view, 'Enter');
+    await late();
+    expect(change(view, 'insertParagraph')).toBe(true);
+    expect(text(view)).toBe('\nab\nz');
   });
 
   it('is not taken for an autocorrection', async () => {
@@ -330,6 +376,24 @@ describe('two late Returns', () => {
   });
 });
 
+describe('a late change while CodeMirror holds the next press', () => {
+  it.each([
+    ['the same key', 'Enter', 'insertParagraph', 'abc\n\n\nz'],
+    ['another key', 'Backspace', 'deleteContentBackward', 'abc\nz'],
+  ] as const)('runs each once: %s', async (_, key, inputType, expected) => {
+    const view = editor('abc');
+    keydown(view, 'Enter');
+    await late();
+    keydown(view, key);
+    await frame();
+    expect(change(view, 'insertParagraph')).toBe(false);
+    expect(text(view)).toBe(expected);
+    expect(change(view, inputType)).toBe(true);
+    await late();
+    expect(text(view)).toBe(expected);
+  });
+});
+
 describe('two different keys within 50 ms, both late: no worse than without', () => {
   it.each([
     ['Backspace', 'deleteContentBackward', 'Enter', 'insertParagraph'],
@@ -359,18 +423,37 @@ describe('two different keys within 50 ms, both late: no worse than without', ()
 
 describe('a run whose change never comes', () => {
   it.each([
-    ['late', 60],
-    ['in time', 0],
-  ])('leaves the next press, its change %s, one line', async (_, wait) => {
+    ['late', 60, true],
+    ['in time', 0, false],
+  ])('leaves the next press, its change %s, one line', async (_, wait, stopped) => {
     const view = editor('ab');
     keydown(view, 'Enter');
     await late();
     keydown(view, 'Enter');
     await vi.advanceTimersByTimeAsync(wait);
-    expect(change(view, 'insertParagraph')).toBe(true);
+    expect(change(view, 'insertParagraph')).toBe(stopped);
     await late();
     expect(text(view)).toBe('ab\n\n\nz');
   });
+
+  it.each([
+    ['Return', 'Enter', 'insertParagraph', {}, 'ab\n\nh\nz'],
+    ['Backspace', 'Backspace', 'deleteContentBackward', {}, 'abh\nz'],
+    ['⌃H', 'h', 'deleteContentBackward', { ctrlKey: true }, 'abh\nz'],
+  ] as const)(
+    'keeps a letter typed right after a %s',
+    async (_, key, inputType, mods, expected) => {
+      const result = await compare('ab', async view => {
+        keydown(view, 'Enter');
+        await late();
+        keydown(view, key, mods);
+        change(view, inputType);
+        await frame();
+        letter(view);
+      });
+      expect(result).toEqual({ with: expected, without: expected });
+    },
+  );
 
   // Counted from the run, 50 ms after the press.
   it.each([

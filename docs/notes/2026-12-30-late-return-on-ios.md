@@ -7,7 +7,9 @@ added two lines. A Backspace could delete twice.
 
 `apps/web/src/lib/late-ios-keys.ts` stops the late change. It notes each key
 that CodeMirror ran from its timer. When WebKit's `beforeinput` for that key
-comes, it prevents the change. When in doubt, it lets the change through, which
+comes, it prevents the change. If CodeMirror holds a newer key at that moment,
+the change goes through: CodeMirror runs the newer key in its place, and the
+change of that one is prevented instead. When in doubt, it lets the change through, which
 is what happens without it. Cells, the expanded source view, text files and the
 DuckDB console all use it. It does nothing on other systems.
 

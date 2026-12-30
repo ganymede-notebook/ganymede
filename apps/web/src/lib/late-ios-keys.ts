@@ -37,6 +37,12 @@ const HELD: Record<number, RegExp> = {
   46: /^delete\w*Forward$/, // Delete
 };
 
+/** Whether CodeMirror holds this `keydown` back, by its own rule. */
+function isHeld(event: KeyboardEvent): boolean {
+  if (event.altKey || event.metaKey) return false;
+  return event.ctrlKey ? /^[dthko]$/.test(event.key) : event.keyCode in HELD;
+}
+
 /**
  * How long after CodeMirror ran a key its change is still looked for. An older
  * run no longer takes a change that came with no `keydown`: dictation, say.
@@ -51,20 +57,38 @@ export const lateIOSKeysPlugin = ViewPlugin.define((view: EditorView) => {
   const { ios = isIOS(), trusted = (e: KeyboardEvent) => e.isTrusted } = view.state.facet(settings);
   if (!ios) return {};
 
-  /** WebKit follows the last `keydown` of a held key with a change. */
+  /** CodeMirror holds a key it hasn't run yet. */
+  let held = false;
+  /** WebKit will follow that key with a change. */
   let real = false;
   /** A change was let through, and CodeMirror hasn't read it yet. */
-  let unread = false;
-  /** CodeMirror's `keydown`s for the keys its timer ran: their changes are still to come. */
+  let unread: InputEvent | undefined;
+  /** CodeMirror's `keydown`s for keys it ran whose changes are still to come. */
   let owed: KeyboardEvent[] = [];
 
   const keydown = (event: KeyboardEvent & { synthetic?: boolean }) => {
-    if (!(event.keyCode in HELD)) return;
-    // A constructed `keydown` (the keyboard bar's) is followed by no change.
-    if (!event.synthetic) real = trusted(event);
+    if (!event.synthetic) {
+      if (!isHeld(event)) return;
+      held = true;
+      // A constructed `keydown` (the keyboard bar's) is followed by no change.
+      real = trusted(event);
+      return;
+    }
+    held = false;
     // CodeMirror is reading a change that was let through: nothing is owed.
-    else if (unread) unread = false;
-    else if (real) owed.push(event);
+    if (unread) unread = undefined;
+    else if (real && event.keyCode in HELD) owed.push(event);
+  };
+
+  const letThrough = (event: InputEvent) => {
+    unread = event;
+    // CodeMirror reads a change at once, or in the next frame. After that
+    // frame it has been read, or it changed nothing (Backspace at the start).
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        if (unread === event) unread = undefined;
+      }, 0),
+    );
   };
 
   const beforeinput = (event: InputEvent) => {
@@ -72,18 +96,24 @@ export const lateIOSKeysPlugin = ViewPlugin.define((view: EditorView) => {
     if (!Object.values(HELD).some(types => types.test(event.inputType))) return;
     owed = owed.filter(run => event.timeStamp - run.timeStamp <= STALE_MS);
     const run = owed.shift();
+    if (!run) return letThrough(event);
     // Another key's run is first: its change never came. CodeMirror holds one
     // key at a time, so of two different keys pressed quickly only one runs.
-    if (run && !HELD[run.keyCode]!.test(event.inputType)) owed = [];
-    // Run and handled (a completion accepted by Return included): the change
-    // would be a second one. A run that no handler took changed nothing, so
-    // WebKit's change is still wanted.
-    else if (run?.defaultPrevented) {
-      // CodeMirror ignores a prevented event.
-      event.preventDefault();
-      return;
+    if (!HELD[run.keyCode]!.test(event.inputType)) {
+      owed = [];
+      return letThrough(event);
     }
-    unread = true;
+    // The change of the run, or of a newer key that CodeMirror still holds, if
+    // the run's never came. Let through, it has CodeMirror run the held key in
+    // its place, and that key is owed a change instead. Stopped, it would
+    // leave the key held, and CodeMirror would drop the next letter typed.
+    if (held) return;
+    // A run that no handler took changed nothing, so WebKit's change is still
+    // wanted.
+    if (!run.defaultPrevented) return letThrough(event);
+    // Run and handled (a completion accepted by Return included): the change
+    // would be a second one. CodeMirror ignores a prevented event.
+    event.preventDefault();
   };
 
   // Native listeners: CodeMirror's `domEventHandlers` never see the first
@@ -93,11 +123,6 @@ export const lateIOSKeysPlugin = ViewPlugin.define((view: EditorView) => {
   dom.addEventListener('keydown', keydown, true);
   dom.addEventListener('beforeinput', beforeinput);
   return {
-    // CodeMirror has read a change and had no key to run for it (dictation,
-    // say): it dispatches the change itself, as input, deletions included.
-    update(update) {
-      if (update.transactions.some(tr => tr.isUserEvent('input'))) unread = false;
-    },
     destroy() {
       dom.removeEventListener('keydown', keydown, true);
       dom.removeEventListener('beforeinput', beforeinput);
