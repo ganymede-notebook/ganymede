@@ -95,6 +95,13 @@ struct IPadSceneStart {
     /// date, so a changed clock doesn't matter.
     private(set) var revision = 0
 
+    /// Whether `started` has run: before that, a saved value isn't another
+    /// name to take up.
+    private var hasStarted = false
+
+    /// Whether the scene has saved tabs still to come, as found at `begin`.
+    private var awaitsSaved = false
+
     /// Whether this scene has held more than start tabs.
     private(set) var used = false
 
@@ -185,6 +192,75 @@ struct IPadSceneStart {
         return true
     }
 
+    // MARK: What the scene does, and what it then writes
+
+    /// The values to write to the scene's storage and to the app's copy; nil
+    /// leaves that one as it is.
+    struct Writes: Equatable {
+        var own: String?
+        var app: String?
+    }
+
+    /// The scene's first appear. Returns the saved tabs to show, if any; not
+    /// with `takesSaved` false, at a launch that opens something else. Show
+    /// them, then call `started`.
+    mutating func begin(
+        own: String, last: String, takesSaved: Bool, claim: inout Claim, open: Set<String>
+    ) -> String? {
+        identify(own: own, last: last)
+        guard takesSaved else { return nil }
+        awaitsSaved = own.isEmpty
+        return Self.tabs(own: own, last: last, claim: &claim, open: open)
+    }
+
+    /// The scene shows its first tabs, `snapshot`. Nothing is written over
+    /// saved tabs that haven't arrived yet.
+    mutating func started(showing snapshot: String, active: Bool) -> Writes {
+        hasStarted = true
+        guard awaitsSaved else { return save(snapshot, active: active) }
+        awaitSaved(showing: snapshot)
+        // Writes nothing, but notes that the scene holds tabs.
+        return Writes(app: appCopy(of: snapshot, active: active))
+    }
+
+    /// The tabs changed to `snapshot`.
+    mutating func changed(to snapshot: String, active: Bool) -> Writes {
+        shouldSave(snapshot) ? save(snapshot, active: active) : Writes()
+    }
+
+    /// The scene became active: the window used last wins.
+    mutating func activated(showing snapshot: String) -> Writes {
+        guard appCopy(of: snapshot, active: true) != nil else { return Writes() }
+        return Writes(app: stamped(snapshot, changed: false))
+    }
+
+    /// The scene is leaving the screen: it saves what it still holds back.
+    mutating func left(showing snapshot: String) -> Writes {
+        settle() ? save(snapshot, active: false) : Writes()
+    }
+
+    /// The scene's saved value changed to `saved` (see `arrived`). `show`
+    /// shows the tabs it is given and returns what is then shown, which is
+    /// saved even when it is no different.
+    mutating func arrive(
+        _ saved: String, last: String, showing snapshot: String, used: Bool, active: Bool,
+        show: (String) -> String
+    ) -> Writes {
+        switch arrived(saved, last: last, showing: snapshot, used: used) {
+        case .ignore: Writes()
+        case .keepShown: save(snapshot, active: active)
+        case .restore(let chosen): save(show(chosen), active: active)
+        }
+    }
+
+    /// One value, for both places.
+    private mutating func save(_ snapshot: String, active: Bool) -> Writes {
+        let value = stamped(snapshot, changed: true)
+        return Writes(own: value, app: appCopy(of: snapshot, active: active) == nil ? nil : value)
+    }
+
+    // MARK: Saved tabs
+
     /// What to do with saved tabs that arrive late.
     enum Arrival: Equatable {
         case ignore
@@ -195,16 +271,29 @@ struct IPadSceneStart {
     }
 
     /// The scene's saved value changed from outside, to `saved`, while it
-    /// shows `snapshot` and the app's copy is `last`. Only a provisional
-    /// scene whose tabs nobody has changed takes it, or the newer copy of it,
-    /// and not when `used`: restoring would discard a page the person used or
-    /// has unsaved edits in. Tabs it already shows aren't loaded again.
+    /// shows `snapshot` and the app's copy is `last`. A provisional scene
+    /// whose tabs nobody has changed takes it, or the newer copy of it, but
+    /// not when `used`: restoring would discard a page the person used or has
+    /// unsaved edits in. Tabs it already shows aren't loaded again.
+    ///
+    /// A scene whose tabs are already its own keeps them. A value under
+    /// another name is then the one it saved under before this launch: it
+    /// takes up that name, so that the value, if it is what the next launch
+    /// reads, loses to what is shown. Its own writes come here too, under its
+    /// own name. (A value that never arrives before the app ends can't be
+    /// told from another scene's.)
     mutating func arrived(
         _ saved: String, last: String, showing snapshot: String, used: Bool
     ) -> Arrival {
-        guard let untouched, IPadRestorableTabSet(saved: saved) != nil,
-              Self.shape(snapshot) == untouched
-        else { return .ignore }
+        guard let value = IPadRestorableTabSet(saved: saved) else { return .ignore }
+        guard let untouched, Self.shape(snapshot) == untouched else {
+            guard hasStarted, let scene = value.scene, scene != sceneID else { return .ignore }
+            self.untouched = nil
+            let count = revision
+            identify(own: saved, last: last)
+            revision = max(revision, count)
+            return .keepShown
+        }
         self.untouched = nil
         identify(own: saved, last: last)
         let chosen = Self.fresher(own: saved, last: last)

@@ -2916,34 +2916,23 @@ struct ContentView: View {
     /// newer copy of them (#1563), else, for the first scene of this launch,
     /// the last used window's.
     private func restoreIPadTabs() {
-        var provisional = false
         let own = UITestHarness.dropsSceneTabs ? "" : savedIPadTabs
-        sceneStart.identify(own: own, last: lastOpen.tabs)
-        if let path = UITestHarness.takeInitialOpenRelativePath() {
+        let path = UITestHarness.takeInitialOpenRelativePath()
+        // Not `connectedScenes`, which leaves out a window iPadOS has
+        // disconnected to save memory.
+        let open = Set(UIApplication.shared.openSessions.map { $0.persistentIdentifier })
+        let saved = sceneStart.begin(
+            own: own, last: lastOpen.tabs,
+            takesSaved: path == nil && !UITestHarness.shouldSkipTabRestore,
+            claim: &IPadSceneStart.claim, open: open)
+        if let path {
             let resolved = model.mountTable.resolveInitialOpenPath(path)
             iPadTabStore.openNotebook(path: resolved, place: .thisDevice)
-        } else if !UITestHarness.shouldSkipTabRestore {
-            // Not `connectedScenes`, which leaves out a window iPadOS has
-            // disconnected to save memory.
-            let open = Set(UIApplication.shared.openSessions.map { $0.persistentIdentifier })
-            if let saved = IPadSceneStart.tabs(
-                own: own, last: lastOpen.tabs, claim: &IPadSceneStart.claim, open: open
-            ) {
-                showSavedIPadTabs(saved)
-            }
-            if own.isEmpty {
-                sceneStart.awaitSaved(showing: iPadRestorableSnapshot)
-                provisional = true
-            }
+        } else if let saved {
+            showSavedIPadTabs(saved)
         }
         syncMachineFolderForCurrentPlace()
-        // Not over saved tabs that haven't arrived yet.
-        if provisional {
-            // Writes nothing yet, but notes that the scene holds tabs.
-            keepForApp(active: phase == .active)
-        } else {
-            saveIPadTabs(active: phase == .active)
-        }
+        write(sceneStart.started(showing: iPadRestorableSnapshot, active: phase == .active))
         noteNotebookScene()
         // A link that arrived before the tabs did.
         showThisDeviceForParkedLink()
@@ -2965,43 +2954,30 @@ struct ContentView: View {
 
     private func restoreArrivedIPadTabs(_ saved: String) {
         guard !UITestHarness.dropsSceneTabs else { return }
-        switch sceneStart.arrived(
+        var restored = false
+        write(sceneStart.arrive(
             saved, last: lastOpen.tabs, showing: iPadRestorableSnapshot,
-            used: iPadTabStore.holdsPersonsWork
-        ) {
-        case .ignore:
-            break
-        case .keepShown:
-            saveIPadTabs(active: phase == .active)
-        case .restore(let chosen):
+            used: iPadTabStore.holdsPersonsWork, active: phase == .active
+        ) { chosen in
+            restored = true
             showSavedIPadTabs(chosen)
-            // Here too: with its removed folders left out, what is shown may
-            // not have changed.
-            saveIPadTabs(active: phase == .active)
+            return iPadRestorableSnapshot
+        })
+        if restored {
             syncMachineFolderForCurrentPlace()
             showThisDeviceForParkedLink()
         }
     }
 
     private func keepIPadTabs(_ snapshot: String) {
-        guard didRestoreIPadTabs, sceneStart.shouldSave(snapshot) else { return }
-        saveIPadTabs(active: phase == .active)
+        guard didRestoreIPadTabs else { return }
+        write(sceneStart.changed(to: snapshot, active: phase == .active))
     }
 
-    /// Saves the scene's tabs, as one value in its own storage and in the
-    /// app's copy (#1563).
-    private func saveIPadTabs(active: Bool) {
-        let saved = sceneStart.stamped(iPadRestorableSnapshot, changed: true)
-        savedIPadTabs = saved
-        keepForApp(saved, active: active)
-    }
-
-    /// The app-wide copy of this scene's tabs, when it is this scene's to
-    /// write: `saved`, or with none the tabs as they were last saved.
-    private func keepForApp(_ saved: String? = nil, active: Bool) {
-        guard let snapshot = sceneStart.appCopy(of: iPadRestorableSnapshot, active: active)
-        else { return }
-        lastOpen.tabs = saved ?? sceneStart.stamped(snapshot, changed: false)
+    /// Writes the scene's tabs where `IPadSceneStart` says to.
+    private func write(_ writes: IPadSceneStart.Writes) {
+        if let own = writes.own { savedIPadTabs = own }
+        if let app = writes.app { lastOpen.tabs = app }
     }
 
     /// The window used last wins: a scene becoming active keeps its tabs for
@@ -3009,9 +2985,9 @@ struct ContentView: View {
     private func keepIPadTabs(from old: ScenePhase, to new: ScenePhase) {
         guard isIPadTabbed, didRestoreIPadTabs else { return }
         if new == .active {
-            keepForApp(active: true)
-        } else if old == .active, sceneStart.settle() {
-            saveIPadTabs(active: false)
+            write(sceneStart.activated(showing: iPadRestorableSnapshot))
+        } else if old == .active {
+            write(sceneStart.left(showing: iPadRestorableSnapshot))
         }
     }
 

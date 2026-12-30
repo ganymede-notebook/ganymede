@@ -10,5 +10,9 @@
   matter.
 - A scene still waiting for its saved value writes no copy, which would take
   away what that value is compared with.
-- Saved tabs encode with sorted keys, so an unchanged set doesn't count as
+- Saved tabs encode with sorted keys, so an unchanged set doesn't trigger
   a save.
+- A scene whose tabs changed before its saved value arrived takes up that
+  value's name when it does, and saves what it shows again.
+- The app keeps one copy, of the window used last, so another window can
+  still come back with older tabs after an abrupt end.
