@@ -14,5 +14,8 @@
   a save.
 - A scene whose tabs changed before its saved value arrived takes up that
   value's name when it does, and saves what it shows again.
-- The app keeps one copy, of the window used last, so another window can
-  still come back with older tabs after an abrupt end.
+- The app keeps one copy, of the window used last. It is read once at
+  launch, before any window writes it, so that window gets its newest tabs
+  back whichever window opens first, if its scene storage was written out
+  with its name at least once. The others may come back with older tabs
+  after an abrupt end.

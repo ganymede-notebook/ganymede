@@ -2921,8 +2921,11 @@ struct ContentView: View {
         // Not `connectedScenes`, which leaves out a window iPadOS has
         // disconnected to save memory.
         let open = Set(UIApplication.shared.openSessions.map { $0.persistentIdentifier })
+        // Before any scene of this launch has written the app's copy.
+        let launch = IPadSceneStart.launchCopy ?? lastOpen.tabs
+        IPadSceneStart.launchCopy = launch
         let saved = sceneStart.begin(
-            own: own, last: lastOpen.tabs,
+            own: own, last: lastOpen.tabs, launch: launch,
             takesSaved: path == nil && !UITestHarness.shouldSkipTabRestore,
             claim: &IPadSceneStart.claim, open: open)
         if let path {
@@ -2956,7 +2959,8 @@ struct ContentView: View {
         guard !UITestHarness.dropsSceneTabs else { return }
         var restored = false
         write(sceneStart.arrive(
-            saved, last: lastOpen.tabs, showing: iPadRestorableSnapshot,
+            saved, last: lastOpen.tabs, launch: IPadSceneStart.launchCopy ?? "",
+            showing: iPadRestorableSnapshot,
             used: iPadTabStore.holdsPersonsWork, active: phase == .active
         ) { chosen in
             restored = true
