@@ -20,6 +20,10 @@
 //! server forwards an allowlist of routes to them for the app's own pages
 //! (#894, `docs/embedding.md`).
 //!
+//! An app that lets a person pick language servers can change them on the
+//! running server ([`ganymede_server_set_language_servers`], #1577), which
+//! leaves its kernels alone.
+//!
 //! An app that keeps answers per notebook file can watch the server's own
 //! writes of them ([`ganymede_server_set_write_observer`],
 //! [`ganymede_server_set_write_callbacks`]): the callbacks get each
@@ -32,8 +36,9 @@
 //! then lists no kernels and refuses to start one, unless the config
 //! sets `gateway_url`, whose kernels it runs as usual.
 
+use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::sync::{mpsc, Arc, Once, RwLock};
+use std::sync::{mpsc, Arc, Once, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -44,6 +49,7 @@ use ganymede_kernel_host::{
     AppKernel, Ended, Kernelspec, LaunchOptions, LaunchedKernel, Origin, Provisioner,
     RegisteredKernels, TransportFactory,
 };
+use ganymede_lsp::{LanguageServerSpec, LspManager};
 use ganymede_server::config::Config;
 use ganymede_server::mount::Machines;
 use ganymede_server::mounts::{MountRegistry, MountSpec};
@@ -59,6 +65,8 @@ pub struct GanymedeServer {
     machines: Arc<Machines>,
     /// Named filesystem mounts for a multi-root server.
     mounts: Arc<MountRegistry>,
+    /// The language server manager, when the server has one.
+    lsp: Arc<OnceLock<Arc<LspManager>>>,
     /// Told of the server's writes of files.
     write_observer: Arc<WriteObserver>,
     stop: tokio::sync::mpsc::Sender<()>,
@@ -255,6 +263,55 @@ pub unsafe extern "C" fn ganymede_server_machines(server: *const GanymedeServer)
     };
     let ids = serde_json::to_string(&server.machines.ids()).unwrap_or_else(|_| "[]".to_string());
     into_c(ids)
+}
+
+/// Takes the language servers in `json` in place of the ones the server
+/// has, while it runs: a JSON object with a value for each name, as the
+/// `[language_servers.<name>]` tables of `ganymede.toml` are (`{}` for
+/// none). A server whose value is the same goes on with its process and
+/// its editors. One that changed or is gone is stopped, and its editors'
+/// sockets close. Nothing is written to `ganymede.toml`. Takes any thread.
+///
+/// Returns 0 on success. On failure (JSON that isn't such an object, a
+/// multi-root server, or a build that can't start processes, as on iOS)
+/// returns nonzero with nothing changed and, if `error_out` is not NULL,
+/// sets `*error_out` to a message to free with [`ganymede_string_free`].
+///
+/// # Safety
+///
+/// `server` is live; `json` is a NUL-terminated string; `error_out` is NULL
+/// or valid for a write.
+#[no_mangle]
+pub unsafe extern "C" fn ganymede_server_set_language_servers(
+    server: *mut GanymedeServer,
+    json: *const c_char,
+    error_out: *mut *mut c_char,
+) -> c_int {
+    let result = (|| -> Result<(), String> {
+        // SAFETY: the caller passes a live server or NULL, and a string or NULL.
+        let Some(server) = (unsafe { server.as_ref() }) else {
+            return Err("server is NULL".to_string());
+        };
+        let json = unsafe { from_c(json) }.ok_or_else(|| "json must not be NULL".to_string())?;
+        let servers: BTreeMap<String, LanguageServerSpec> =
+            serde_json::from_str(&json).map_err(|e| format!("not language servers: {e}"))?;
+        let lsp = server
+            .lsp
+            .get()
+            .ok_or_else(|| "this server can't run language servers".to_string())?;
+        lsp.set_servers(servers);
+        Ok(())
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            if !error_out.is_null() {
+                // SAFETY: the caller passes a pointer valid for a write.
+                unsafe { *error_out = into_c(e) };
+            }
+            1
+        }
+    }
 }
 
 /// Attaches directory `path` under virtual mount `name` on a multi-root
@@ -1125,6 +1182,8 @@ fn start(json: Option<&str>) -> anyhow::Result<GanymedeServer> {
     let for_server = registered.clone();
     let machines = Arc::new(Machines::new());
     let machines_for_server = machines.clone();
+    let lsp = Arc::new(OnceLock::new());
+    let lsp_for_server = lsp.clone();
     let mounts = Arc::new(MountRegistry::new());
     let mounts_for_server = mounts.clone();
     let write_observer = Arc::new(WriteObserver::new());
@@ -1153,6 +1212,7 @@ fn start(json: Option<&str>) -> anyhow::Result<GanymedeServer> {
                 stop: Some(stop_rx),
                 registered: Some(for_server),
                 machines: Some(machines_for_server),
+                lsp: Some(lsp_for_server),
                 mounts: Some(mounts_for_server),
                 write_observer: Some(write_observer_for_server),
                 ..kernels
@@ -1168,6 +1228,7 @@ fn start(json: Option<&str>) -> anyhow::Result<GanymedeServer> {
             url: CString::new(url)?,
             registered,
             machines,
+            lsp,
             mounts,
             write_observer,
             stop: stop_tx,

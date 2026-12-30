@@ -67,6 +67,19 @@ int ganymede_server_remove_machine(GanymedeServer *server, const char *id);
  * ganymede_string_free. NULL when server is NULL. Any thread. */
 char *ganymede_server_machines(const GanymedeServer *server);
 
+/* Takes the language servers in json in place of the ones the server has,
+ * while it runs: a JSON object with a value for each name, as the
+ * [language_servers.<name>] tables of ganymede.toml are ({} for none). A
+ * server whose value is the same goes on with its process and its editors;
+ * one that changed or is gone is stopped, and its editors' sockets close.
+ * Nothing is written to ganymede.toml. Any thread.
+ * Returns 0, or nonzero on failure (JSON that isn't such an object, a
+ * multi-root server, a build that can't start processes) with nothing
+ * changed: then *error_out (if error_out is not NULL) is a message to free
+ * with ganymede_string_free. */
+int ganymede_server_set_language_servers(GanymedeServer *server,
+                                         const char *json, char **error_out);
+
 /* Attaches directory path under virtual mount name on a multi-root server
  * (started with "mounts" in config_json). Validates name, case-insensitive
  * uniqueness, directory existence, and canonical non-overlap against active

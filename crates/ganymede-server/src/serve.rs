@@ -737,6 +737,10 @@ pub struct Startup {
     /// The named filesystem mounts on a multi-root server, kept by the app so
     /// it can attach, detach, and list mounts while the server runs.
     pub mounts: Option<Arc<crate::mounts::MountRegistry>>,
+    /// Given the language server manager of a single-root server that can
+    /// start processes, kept by the app so it can change the servers while
+    /// the server runs (#1577).
+    pub lsp: Option<Arc<std::sync::OnceLock<Arc<LspManager>>>>,
     /// Told of each write the server makes of a file, with the file's
     /// stamp before and after (#916), kept by the app so it can set and
     /// replace its function while the server runs. Nothing is reported
@@ -1546,7 +1550,6 @@ pub async fn run_with(
                     root_dir: root_dir.clone(),
                 })
             })
-            .filter(|m| !m.is_empty())
             .map(Arc::new),
         RootMode::Multi { .. } => {
             if !cfg.language_servers.is_empty() {
@@ -1555,6 +1558,10 @@ pub async fn run_with(
             None
         }
     };
+    if let (Some(slot), Some(lsp)) = (&startup.lsp, &lsp) {
+        // Its first and only value: a slot is one server's.
+        let _ = slot.set(lsp.clone());
+    }
     if !cfg.language_servers.is_empty() && !LspManager::supported() {
         tracing::warn!("language servers are configured but cannot run on this platform");
     }

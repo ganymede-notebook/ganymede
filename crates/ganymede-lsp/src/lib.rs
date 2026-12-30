@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use tokio::sync::mpsc;
 
 /// The spec format version `jupyter-lsp` 2.x reports.
@@ -192,7 +192,7 @@ pub fn virtual_documents_uri(root_dir: &Path) -> String {
 }
 
 pub struct LspManager {
-    sessions: BTreeMap<String, Arc<Session>>,
+    sessions: RwLock<BTreeMap<String, Arc<Session>>>,
     shadow: Arc<shadow::Shadow>,
     root_dir: PathBuf,
 }
@@ -200,35 +200,54 @@ pub struct LspManager {
 impl LspManager {
     /// Specs with an empty `argv` are left out.
     pub fn new(config: LspConfig) -> Self {
-        let sessions = config
-            .servers
-            .into_iter()
-            .filter(|(name, spec)| {
-                if spec.argv.is_empty() {
-                    tracing::info!(server = %name, "language server has no argv; skipped");
-                }
-                !spec.argv.is_empty()
-            })
-            .map(|(name, spec)| {
-                let s = Arc::new_cyclic(|me| Session {
-                    name: name.clone(),
-                    spec,
-                    state: Mutex::new(State::default()),
-                    documents: tokio::sync::Mutex::new((0, documents::Documents::default())),
-                    processes: tokio::sync::watch::channel(0).0,
-                    root_dir: config.root_dir.clone(),
-                    me: me.clone(),
-                });
-                (name, s)
-            })
-            .collect();
         let dir = config.root_dir.join(VIRTUAL_DOCUMENTS_DIR);
         let uri = virtual_documents_uri(&config.root_dir);
-        LspManager {
-            sessions,
+        let manager = LspManager {
+            sessions: Default::default(),
             shadow: Arc::new(shadow::Shadow::new(dir, uri)),
             root_dir: config.root_dir,
+        };
+        manager.set_servers(config.servers);
+        manager
+    }
+
+    /// Takes `servers` in place of the ones it has, while it runs. A server
+    /// whose spec is the same goes on with its process and clients. One that
+    /// changed or is gone is stopped, which ends its clients.
+    pub fn set_servers(&self, servers: BTreeMap<String, LanguageServerSpec>) {
+        let mut sessions = self.sessions.write().unwrap();
+        let mut before = std::mem::take(&mut *sessions);
+        for (name, spec) in servers {
+            if spec.argv.is_empty() {
+                tracing::info!(server = %name, "language server has no argv; skipped");
+                continue;
+            }
+            let session = match before.remove(&name) {
+                Some(same) if same.spec == spec => same,
+                changed => {
+                    if let Some(old) = changed {
+                        old.stop();
+                    }
+                    Arc::new_cyclic(|me| Session {
+                        name: name.clone(),
+                        spec,
+                        state: Mutex::new(State::default()),
+                        documents: tokio::sync::Mutex::new((0, documents::Documents::default())),
+                        processes: tokio::sync::watch::channel(0).0,
+                        root_dir: self.root_dir.clone(),
+                        me: me.clone(),
+                    })
+                }
+            };
+            sessions.insert(name, session);
         }
+        for gone in before.values() {
+            gone.stop();
+        }
+    }
+
+    fn sessions(&self) -> Vec<Arc<Session>> {
+        self.sessions.read().unwrap().values().cloned().collect()
     }
 
     /// Whether this platform can start language servers at all.
@@ -238,7 +257,7 @@ impl LspManager {
 
     /// Whether any server is configured.
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty()
+        self.sessions.read().unwrap().is_empty()
     }
 
     /// `GET /lsp/status`: `{"version", "sessions", "specs", "rootUri",
@@ -249,15 +268,12 @@ impl LspManager {
     /// the relay shares folders between clients, so one may name them: a
     /// connected machine can run a release that passes them straight on.
     pub fn status(&self) -> Value {
-        let sessions: Map<String, Value> = self
-            .sessions
+        let all = self.sessions();
+        let sessions: Map<String, Value> =
+            all.iter().map(|s| (s.name.clone(), s.model())).collect();
+        let specs: Map<String, Value> = all
             .iter()
-            .map(|(name, s)| (name.clone(), s.model()))
-            .collect();
-        let specs: Map<String, Value> = self
-            .sessions
-            .iter()
-            .map(|(name, s)| (name.clone(), s.spec.censored()))
+            .map(|s| (s.name.clone(), s.spec.censored()))
             .collect();
         json!({
             "version": SPEC_VERSION,
@@ -277,8 +293,9 @@ impl LspManager {
     /// Outside a Tokio runtime: the client keeps the runtime's handle to
     /// clean up when it's dropped.
     pub fn connect(&self, name: &str) -> Result<LspClient> {
-        let session = self
-            .sessions
+        // Held until it has started: `set_servers` then stops it if it goes.
+        let sessions = self.sessions.read().unwrap();
+        let session = sessions
             .get(name)
             .cloned()
             .ok_or_else(|| Error::NotFound(name.into()))?;
@@ -316,7 +333,7 @@ impl LspManager {
 
     /// Ends every server, as the server stops.
     pub fn shutdown_all(&self) {
-        for s in self.sessions.values() {
+        for s in self.sessions() {
             s.stop();
         }
     }
@@ -326,7 +343,7 @@ impl LspManager {
     pub async fn shutdown_all_and_wait(&self) {
         self.shutdown_all();
         let ended = async {
-            for s in self.sessions.values() {
+            for s in self.sessions() {
                 let _ = s.processes.subscribe().wait_for(|n| *n == 0).await;
             }
         };
@@ -1176,6 +1193,90 @@ mod tests {
             virtual_documents_uri(Path::new("/srv/nb")),
             "file:///srv/nb/.virtual_documents"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod set_servers_tests {
+    use super::*;
+
+    fn cat(languages: &[&str]) -> LanguageServerSpec {
+        LanguageServerSpec {
+            argv: vec!["cat".into()],
+            languages: languages.iter().map(|l| l.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn named(specs: &[(&str, LanguageServerSpec)]) -> BTreeMap<String, LanguageServerSpec> {
+        specs
+            .iter()
+            .map(|(n, s)| (n.to_string(), s.clone()))
+            .collect()
+    }
+
+    /// What `c` is sent next; `None` once its server is stopped.
+    async fn next(c: &mut LspClient) -> Option<Arc<str>> {
+        tokio::time::timeout(std::time::Duration::from_secs(10), c.recv())
+            .await
+            .expect("an answer or the end")
+    }
+
+    #[tokio::test]
+    async fn only_the_changed_and_the_gone_are_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let py = cat(&["python"]);
+        let m = LspManager::new(LspConfig {
+            servers: named(&[
+                ("same", py.clone()),
+                ("changed", py.clone()),
+                ("gone", py.clone()),
+            ]),
+            root_dir: root.path().into(),
+        });
+        let mut same = m.connect("same").unwrap();
+        let mut changed = m.connect("changed").unwrap();
+        let mut gone = m.connect("gone").unwrap();
+        let ended = gone.session.clone();
+
+        m.set_servers(named(&[
+            ("same", py.clone()),
+            ("changed", cat(&["r"])),
+            ("new", py.clone()),
+            ("off", LanguageServerSpec::default()),
+        ]));
+
+        assert!(next(&mut changed).await.is_none());
+        assert!(next(&mut gone).await.is_none());
+        same.send(r#"{"method":"still"}"#.into()).await;
+        assert!(next(&mut same).await.unwrap().contains("still"));
+        let waited = ended.processes.subscribe();
+        let reaped = async { waited.clone().wait_for(|n| *n == 0).await.map(|_| ()) };
+        tokio::time::timeout(std::time::Duration::from_secs(10), reaped)
+            .await
+            .expect("the process ends")
+            .unwrap();
+
+        let s = m.status();
+        let names: Vec<&String> = s["sessions"].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["changed", "new", "same"]);
+        assert_eq!(s["sessions"]["same"]["status"], "started");
+        assert_eq!(s["sessions"]["changed"]["status"], "not_started");
+        assert_eq!(s["specs"]["changed"]["languages"], json!(["r"]));
+        assert!(matches!(m.connect("gone"), Err(Error::NotFound(_))));
+
+        let mut new = m.connect("new").unwrap();
+        new.send(r#"{"method":"hello"}"#.into()).await;
+        assert!(next(&mut new).await.unwrap().contains("hello"));
+
+        // A client of a server that was stopped leaves its successor alone.
+        let _again = m.connect("changed").unwrap();
+        drop(changed);
+        assert_eq!(m.status()["sessions"]["changed"]["status"], "started");
+
+        m.set_servers(BTreeMap::new());
+        assert!(m.is_empty());
+        assert!(next(&mut same).await.is_none());
     }
 }
 
