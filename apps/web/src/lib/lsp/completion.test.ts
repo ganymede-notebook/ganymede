@@ -28,10 +28,9 @@ const { KERNEL_LATE_MS, LATE_MS, RESOLVE_WAIT_MS, ServerCompleterModel } =
   await import('../server-completion');
 const { attachCellProblems } = await import('./cell-problems');
 
-const URI = 'file:///root/.virtual_documents/a.ipynb';
+const URI = 'file:///root/a.ipynb';
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   servers: [
     { name: 'pyright', languages: ['python'], mimeTypes: [] },
     { name: 'ruff', languages: ['python'], mimeTypes: [] },
@@ -108,6 +107,12 @@ describe('toCompletions', () => {
     ],
   ])('starts before the word where %s repeats it', (_, source, item, expected) => {
     expect(replaces(one(item, ask(`${source}|`)))).toEqual(expected);
+  });
+
+  it('starts at a word longer than the text first read near the cursor', () => {
+    const name = 'moon_'.repeat(20);
+    const at = ask(`x = ${name.slice(0, 90)}|`);
+    expect(replaces(one({ label: name }, at))).toEqual([4, 94, name, name]);
   });
 
   it('reads a null editRange as none', () => {
@@ -398,7 +403,10 @@ async function setup({
   Widget.attach(notebook, holder);
   const problems = none
     ? undefined
-    : attachCellProblems(notebook, fakeSettings(), STATUS, () => 'a.ipynb');
+    : attachCellProblems(notebook, fakeSettings(), STATUS, () => 'a.ipynb', {
+        list: () => Promise.resolve([]),
+        open: () => {},
+      });
   const owner = {};
   const session = {
     session: kernel ? { kernel } : null,

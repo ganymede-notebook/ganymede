@@ -224,11 +224,19 @@ const language = vi.hoisted(() => ({
   rename: vi.fn(async () => true),
   definitionAt: vi.fn(async () => null as unknown),
   notify: undefined as ((message: string) => void) | undefined,
+  canEdit: undefined as (() => boolean) | undefined,
 }));
 vi.mock('../lib/language-editor', () => ({
   attachLanguageFeatures: vi.fn(
-    (_notebook: unknown, _session: unknown, notify: (m: string) => void) => {
+    (
+      _notebook: unknown,
+      _session: unknown,
+      notify: (m: string) => void,
+      _servers: unknown,
+      canEdit: () => boolean,
+    ) => {
       language.notify = notify;
+      language.canEdit = canEdit;
       return {
         service: {
           goToDefinition: language.goToDefinition,
@@ -3885,7 +3893,7 @@ describe('NotebookPane', () => {
     const socket = FakeSocket.of('pyright');
     await act(async () => socket.start());
     const uris = () => socket.of('textDocument/didOpen').map(p => p.textDocument.uri);
-    expect(uris()).toEqual(['file:///root/.virtual_documents/moons/Io.ipynb']);
+    expect(uris()).toEqual(['file:///root/moons/Io.ipynb']);
     // The new name is free.
     const get = fake.contents.get.getMockImplementation()! as (path: string) => Promise<unknown>;
     fake.contents.get.mockImplementation((async (path: string) => {
@@ -3898,7 +3906,7 @@ describe('NotebookPane', () => {
     expect(fake.contents.rename).toHaveBeenCalledWith('moons/Io.ipynb', 'moons/Europa.ipynb');
     act(() => modelOf().cells.get(0).sharedModel.setSource('print(2)'));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(uris().at(-1)).toBe('file:///root/.virtual_documents/moons/Europa.ipynb');
+    expect(uris().at(-1)).toBe('file:///root/moons/Europa.ipynb');
   });
 
   it('asks for no language servers with the in-browser backend', async () => {
@@ -3916,9 +3924,7 @@ describe('NotebookPane', () => {
     const socket = FakeSocket.of('pyright');
     await act(async () => socket.start());
     await act(async () =>
-      socket.publish('file:///root/.virtual_documents/moons/Io.ipynb', undefined, [
-        diagnostic(0, 0, 5),
-      ]),
+      socket.publish('file:///root/moons/Io.ipynb', undefined, [diagnostic(0, 0, 5)]),
     );
     expect(marks()).toEqual(['print']);
     await reload();
@@ -4839,10 +4845,13 @@ describe('NotebookPane read-only when another Ganymede server owns the notebook 
     expect(screen.getByTestId('keyboard-bar')).toBeInTheDocument();
     expect(fakes.notebooks).toHaveLength(1);
     expect(fakes.notebooks[0]).toBe(initialNotebook);
+    expect(language.canEdit!()).toBe(true);
 
     // Also reacts immediately to room state transitions without waiting for a poll.
     act(() => shared.setState('read_only', true));
     await waitFor(() => expect(latest()!.readOnly).toBe(true));
+    // A rename under way asks once more before it edits (#1554).
+    expect(language.canEdit!()).toBe(false);
     act(() => shared.setState('read_only', false));
     await waitFor(() => expect(latest()!.readOnly).toBe(false));
 

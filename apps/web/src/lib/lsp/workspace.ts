@@ -6,12 +6,6 @@
 import { type LSPClient, Workspace, type WorkspaceFile } from '@codemirror/lsp-client';
 import { ChangeSet, Text } from '@codemirror/state';
 
-/** The URI of the virtual document for the notebook at `path`. */
-export function documentUri(virtualDocumentsUri: string, path: string): string {
-  const parts = path.split('/').filter(Boolean).map(encodeURIComponent);
-  return [virtualDocumentsUri.replace(/\/+$/, ''), ...parts].join('/');
-}
-
 /**
  * Whether two URIs name one file: servers escape some characters their own
  * way, and write a Windows drive letter in either case.

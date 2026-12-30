@@ -2,7 +2,7 @@
 // hover, signature help, go to definition and rename (#1476) from them: the app, a real
 // `ganymede serve`, and the stand-in server global-setup configures for
 // Python (fake-lsp.mjs), which objects to `lspbad`.
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ROOT_DIR } from './env';
@@ -11,17 +11,19 @@ import {
   openWithToken,
   pythonNotebook,
   removeFromServer,
+  sidebarItem,
   statusLine,
 } from './helpers';
 
 const NOTEBOOK = 'language servers.ipynb';
+const PROJECT = 'lsp notebook project';
 
 test.beforeEach(() => {
   writeFileSync(join(ROOT_DIR, NOTEBOOK), pythonNotebook(['x = 1', 'y = x']));
 });
 
 test.afterEach(async () => {
-  await removeFromServer(NOTEBOOK);
+  await removeFromServer(NOTEBOOK, PROJECT);
 });
 
 test('marks the cell with the mistake, follows it, and clears when fixed', async ({ page }) => {
@@ -276,6 +278,34 @@ test('Tab completes from the server, with no kernel', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(lines(1)).toHaveText(['y = lspsum + lspmax + lsqlate']);
   await expect(page.getByText('Inserted lsqlate without its import')).toBeVisible();
+});
+
+// The document is at the notebook's own path, in its project (#1552).
+test('a notebook in a project: a module beside it, and the settings', async ({ page }) => {
+  const at = (name: string) => join(ROOT_DIR, PROJECT, name);
+  mkdirSync(at('pkg'), { recursive: true });
+  writeFileSync(at('pyproject.toml'), 'forbid = "lspproject"\n');
+  writeFileSync(at('pkg/lspmod_moons.py'), '# Moons.\ndef plume(x):\n    return x\n');
+  const source = pythonNotebook(['from lspmod_moons import plume', 'plume(lspproject)']);
+  writeFileSync(at('pkg/nb.ipynb'), source);
+  await openWithToken(page);
+  await sidebarItem(page, PROJECT).click();
+  await sidebarItem(page, 'pkg').click();
+  await openNotebook(page, 'nb.ipynb');
+  const cells = page.locator('.jp-CodeCell');
+  // The setting's word, and no unresolved module.
+  await expect(cells.nth(1).locator('.cm-lintRange-error')).toHaveText('lspproject');
+  await expect(page.locator('.jp-CodeCell .cm-lintRange-error')).toHaveCount(1);
+  expect(readFileSync(at('pkg/nb.ipynb'), 'utf8')).toBe(source);
+
+  await cells.nth(1).locator('.cm-content').click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('F12');
+  const module = page.getByRole('textbox', { name: 'lspmod_moons.py' });
+  await expect(module).toBeVisible();
+  // At the name: what is typed next lands there.
+  await page.keyboard.type('at_');
+  await expect(page.locator('.file-editor .cm-line').nth(1)).toHaveText('def at_plume(x):');
 });
 
 test('the switch hides the marks only', async ({ page }) => {

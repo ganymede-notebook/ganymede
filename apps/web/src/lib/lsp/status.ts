@@ -19,7 +19,6 @@ export interface LanguageServerStatus {
   /** In name order. */
   servers: ServerSpec[];
   rootUri: string;
-  virtualDocumentsUri: string;
   /**
    * The relay shares workspace folders between clients, so a client may name
    * them. An older one, as a connected machine may run, passes each change
@@ -39,8 +38,8 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 export function parseStatus(body: unknown): LanguageServerStatus | null {
   const status = record(body);
   const specs = record(status?.specs);
-  const { rootUri, virtualDocumentsUri } = status ?? {};
-  if (!specs || typeof rootUri !== 'string' || typeof virtualDocumentsUri !== 'string') {
+  const rootUri = status?.rootUri;
+  if (!specs || typeof rootUri !== 'string') {
     return null;
   }
   const servers = Object.keys(specs)
@@ -53,7 +52,7 @@ export function parseStatus(body: unknown): LanguageServerStatus | null {
       mimeTypes: strings(record(specs[name])?.mime_types),
     }));
   const workspaceFolders = status!.workspaceFolders === true;
-  return servers.length ? { servers, rootUri, virtualDocumentsUri, workspaceFolders } : null;
+  return servers.length ? { servers, rootUri, workspaceFolders } : null;
 }
 
 export async function fetchLanguageServers(

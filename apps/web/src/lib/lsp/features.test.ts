@@ -29,13 +29,12 @@ const { NotebookDocument } = await import('./notebook-document');
 
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   servers: [
     { name: 'pyright', languages: ['python'], mimeTypes: [] },
     { name: 'ruff', languages: ['python'], mimeTypes: [] },
   ],
 };
-const URI = 'file:///root/.virtual_documents/a%20b.ipynb';
+const URI = 'file:///root/a%20b.ipynb';
 const ALL = {
   textDocumentSync: 2,
   hoverProvider: true,
@@ -106,7 +105,11 @@ async function setup(
   cells = CELLS,
 ) {
   open(cells);
-  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path);
+  const opened = vi.fn();
+  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path, {
+    list: () => Promise.resolve([]),
+    open: opened,
+  });
   const session = fakeSession();
   const notify = vi.fn();
   const askName = vi.fn(async () => null as string | null);
@@ -128,6 +131,7 @@ async function setup(
     problems,
     session,
     notify,
+    opened,
     askName,
     pyright: FakeSocket.of('pyright'),
     ruff: FakeSocket.of('ruff'),
@@ -505,6 +509,26 @@ describe('go to definition', () => {
     expect(view(0).state.sliceDoc(7, 11)).toBe('math');
   });
 
+  it('opens a module under the server’s folder', async () => {
+    const { went, notify, opened } = await go({
+      uri: 'file:///root/pkg/my%20moons.py',
+      range: range(3, 4, 9),
+    });
+    expect(went).toBe(true);
+    expect(opened).toHaveBeenCalledWith('pkg/my moons.py', { line: 3, character: 4 });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a notebook', 'file:///root/other.ipynb'],
+    ['a hidden file', 'file:///root/.venv/lib/six.py'],
+  ])('doesn’t open %s', async (_, uri) => {
+    const { went, notify, opened } = await go({ uri, range: range(0, 0, 1) });
+    expect(went).toBe(false);
+    expect(opened).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalled();
+  });
+
   it('names a file outside the notebook', async () => {
     const { went, notify } = await go([
       { uri: 'file:///lib/typeshed/stdlib/pathlib.pyi', range: range(1, 0, 4) },
@@ -622,6 +646,15 @@ describe('go to definition', () => {
 });
 
 describe('rename', () => {
+  /** Answer what a rename asks before it is applied: where the name is defined. */
+  const defined = async (t: { pyright: FakeSocket; ruff: FakeSocket }, result: unknown = null) => {
+    await flush();
+    for (const socket of [t.pyright, t.ruff]) {
+      if (socket.asked('textDocument/definition').length) {
+        socket.answer('textDocument/definition', result);
+      }
+    }
+  };
   const edit = (r: object, newText = 'sum_') => ({ range: r, newText });
   const changes = (uri: string, edits: unknown[]) => ({ changes: { [uri]: edits } });
   const go = async (result: unknown, cells = CELLS) => {
@@ -631,6 +664,7 @@ describe('rename', () => {
     await flush();
     t.pyright.answer('textDocument/rename', result);
     t.ruff.answer('textDocument/rename', null);
+    await defined(t);
     return { ...t, done: await done };
   };
 
@@ -744,6 +778,7 @@ describe('rename', () => {
         TOTAL.map(r => edit(r)),
       ),
     );
+    await defined(t);
     expect(await done).toBe(true);
   });
 
@@ -797,6 +832,7 @@ describe('rename', () => {
         changes(URI, [edit(range(0, 0, 4), 'size'), edit(range(1, 0, 4), 'size')]),
       );
       t.ruff.answer('textDocument/rename', null);
+      await defined(t);
       return { ...t, done: await done };
     };
 
@@ -847,7 +883,119 @@ describe('rename', () => {
       await flush();
       t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 0, 4), 't')]));
       t.ruff.answer('textDocument/rename', null);
+      await defined(t);
       expect(await done).toBe(true);
+    });
+  });
+
+  // pyright, with no project, renames an imported name in the notebook alone.
+  describe('the name’s definition', () => {
+    const MOONS = 'file:///root/pkg/moons.py';
+    /** Rename the last `comet` of `source`, the server changing each of `spots`. */
+    const renaming = async (source: string, spots: object[], ...after: string[]) => {
+      const cells = [source, ...after].map((text, i) => code(`c${i}`, text));
+      const t = await setup(undefined, cells);
+      select(0, source.length);
+      const done = t.service.rename('moon');
+      await flush();
+      t.pyright.answer(
+        'textDocument/rename',
+        changes(
+          URI,
+          spots.map(r => edit(r, 'moon')),
+        ),
+      );
+      t.ruff.answer('textDocument/rename', null);
+      await flush();
+      return { ...t, done };
+    };
+    const imported = () =>
+      renaming('from moons import comet\ncomet', [range(0, 18, 23), range(1, 0, 5)]);
+
+    it.each([
+      ['a module’s', MOONS, 'moons.py'],
+      ['the standard library’s', 'file:///lib/os/__init__.pyi', '__init__.pyi'],
+    ])('leaves %s name alone', async (_, uri, name) => {
+      const t = await imported();
+      await defined(t, [{ uri, range: range(0, 0, 5) }]);
+      expect(await t.done).toBe(false);
+      expect(t.notify).toHaveBeenCalledWith(
+        `Can’t rename: it would also change ${name}, which is outside this notebook.`,
+      );
+      expect(text(0)).toBe('from moons import comet\ncomet');
+    });
+
+    it.each([
+      ['in the notebook', [{ uri: URI, range: range(0, 18, 23) }]],
+      ['nowhere to be found', []],
+    ])('renames a name defined %s', async (_, result) => {
+      const t = await imported();
+      await defined(t, result);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import moon\nmoon');
+    });
+
+    /** Every `comet` in `source`, as the server would change it. */
+    const all = (source: string) =>
+      source
+        .split('\n')
+        .flatMap((line, n) =>
+          [...line.matchAll(/\bcomet\b/g)].map(m => range(n, m.index, m.index + 5)),
+        );
+
+    it.each([
+      'from moons import plume as comet\ncomet',
+      'import moons as comet\ncomet',
+      'import os; from moons import (\n  a, # (two)\n  plume as comet,\n)\ncomet',
+      'from moons import a, \\\n  plume as \\\n  comet\ncomet',
+      'from moons import plume as comet\nimport os\ncomet',
+      'from moons import plume as comet\nraise e \\\n  from comet',
+      'if True:\n  from moons import plume as comet\nwith open("f") as comet:\n  comet',
+    ])('renames the name an import gives, whatever it stands for: %j', async source => {
+      const t = await renaming(source, all(source));
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe(source.replaceAll('comet', 'moon'));
+    });
+
+    it('reads a cell’s edits against its own imports', async () => {
+      const source = 'from moons import plume as comet';
+      const next = 'import oss.pathx.abcdefghi; comet';
+      const at = next.indexOf('comet');
+      const t = await renaming(source, [...all(source), range(2, at, at + 5)], next);
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import plume as moon');
+      expect(text(1)).toBe('import oss.pathx.abcdefghi; moon');
+    });
+
+    it.each([
+      'from moons import comet\nwith open("f") as comet:\n  comet',
+      'from moons import (\n  a, # (two)\n  comet,\n)\nwith open("f") as comet:\n  comet',
+      'from moons import comet\nfrom rings import plume as comet\ncomet',
+      'with open("f") as comet:\n  comet',
+    ])('leaves a name that an `as` elsewhere gives too: %j', async source => {
+      const t = await renaming(source, all(source));
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(false);
+      expect(text(0)).toBe(source);
+    });
+
+    it.each([
+      ['an error', async (s: FakeSocket) => s.fail('textDocument/definition', 'Busy.')],
+      ['no answer', async () => void (await vi.advanceTimersByTimeAsync(LANGUAGE_TIMEOUT_MS))],
+    ])('renames nothing on %s about it', async (_, answer) => {
+      const t = await imported();
+      await answer(t.pyright);
+      // ruff is asked too, and has nothing to say.
+      if (t.ruff.asked('textDocument/definition').length) {
+        t.ruff.answer('textDocument/definition', null);
+      }
+      expect(await t.done).toBe(false);
+      expect(t.notify).toHaveBeenCalledWith(
+        'Nothing was renamed: the language service didn’t answer.',
+      );
+      expect(text(0)).toBe('from moons import comet\ncomet');
     });
   });
 
@@ -967,6 +1115,7 @@ describe('rename', () => {
           TOTAL.map(r => edit(r)),
         ),
       );
+      await defined(t);
       expect(await done).toBe(true);
     },
   );
@@ -994,6 +1143,7 @@ describe('rename', () => {
     await flush();
     Object.defineProperty(cell(0), 'editor', { get: () => null });
     t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 7, 11), 'm')]));
+    await defined(t);
     expect(await done).toBe(true);
     expect(text(0)).toBe('import m');
   });
@@ -1028,7 +1178,7 @@ describe('the document a question is about', () => {
     path = 'b.ipynb';
     ignore(service.hover(cell(0), 8));
     await flush();
-    const uri = 'file:///root/.virtual_documents/b.ipynb';
+    const uri = 'file:///root/b.ipynb';
     expect(asked(pyright)[0]).toMatchObject({ textDocument: { uri } });
     expect(pyright.of('textDocument/didOpen').at(-1).textDocument.uri).toBe(uri);
   });

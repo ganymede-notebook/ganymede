@@ -232,6 +232,7 @@ let service: IDisposable & ReturnType<typeof createLanguageService>;
 const hooks = {
   askName: vi.fn<(cell: unknown, current: string) => Promise<string | null>>(),
   notify: vi.fn<(message: string) => void>(),
+  canEdit: vi.fn(() => true),
 };
 
 function start(options: FakeOptions | null = {}, content = CONTENT) {
@@ -264,6 +265,7 @@ const cursorAt = (i: number, at: number) => view(i).dispatch({ selection: { anch
 beforeEach(() => {
   hooks.askName.mockReset();
   hooks.notify.mockReset();
+  hooks.canEdit.mockReset().mockReturnValue(true);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
 
@@ -712,6 +714,21 @@ describe('rename', () => {
     expect(text(0)).toBe(CELL0);
     expect(text(2)).toBe('console.log(total, total) // edited');
     expect(hooks.notify).toHaveBeenCalledWith(expect.stringContaining('changed'));
+  });
+
+  it('applies nothing when the notebook can’t be edited once the kernel answers', async () => {
+    const k = start()!;
+    await settle();
+    cursorAt(0, 3);
+    const done = service.rename('sum');
+    await settle();
+    hooks.canEdit.mockReturnValue(false);
+    k.reply(EDITS);
+    expect(await done).toBe(false);
+    expect(text(0)).toBe(CELL0);
+    expect(hooks.notify).toHaveBeenCalledWith(
+      'Nothing was renamed: the notebook can’t be edited now.',
+    );
   });
 
   it('applies nothing when a code cell was added while the kernel answered', async () => {
