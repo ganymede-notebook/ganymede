@@ -15,10 +15,18 @@ extension WKWebView {
     /// Nil, when shown again, gives back WebKit's own.
     func hidesFromAccessibility(_ hidden: Bool) {
         if hidden {
-            if accessibilityElements?.isEmpty != true { accessibilityElements = [] }
+            guard accessibilityElements?.isEmpty != true else { return }
+            accessibilityElements = []
+            endEditingOnceHidden()
         } else if accessibilityElements?.isEmpty == true {
             accessibilityElements = nil
         }
+    }
+
+    /// A tab that is no longer shown gives up the keyboard, or typing would
+    /// go on in a page nobody sees (#1502). Not within SwiftUI's update.
+    func endEditingOnceHidden() {
+        Task { @MainActor [weak self] in _ = self?.endEditing(true) }
     }
 }
 #endif

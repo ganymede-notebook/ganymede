@@ -169,18 +169,19 @@ final class IOSMenuUITests: GanymedeUITestCase {
             XCTAssertTrue(waitUntil(timeout: 15) { matches(self.text(of: file)) }, "\(what): \(text(of: file).debugDescription)")
         }
         XCTAssertTrue(waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("alpha") })
-        // The middle of the empty area below the only line: the cursor goes to
-        // the end of the text, once the keyboard is up.
-        editor.tap()
+        // `editor.tap()` lands on the first letter. Below the only line the
+        // cursor goes to the end of the text.
+        let below = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        below.tap()
         waitFor(app.keyboards.firstMatch, timeout: 10)
         app.typeText("\n")
         saved("Return") { $0 == "alpha\n" }
 
-        editor.tap()
+        below.tap()
         try menuBarItem("Undo", in: "Edit").tap()
         saved("Edit › Undo") { $0 == "alpha" }
 
-        editor.tap()
+        below.tap()
         try menuBarItem("Redo", in: "Edit").tap()
         saved("Edit › Redo") { $0 == "alpha\n" }
     }

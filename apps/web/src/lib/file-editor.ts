@@ -331,6 +331,32 @@ const plainFindFields = EditorView.updateListener.of(({ view, state, startState 
   }
 });
 
+/**
+ * The tap that gives the editor the focus on iOS. WebKit has put the cursor
+ * where the tap was by the time of its click, but CodeMirror hears of that in
+ * a later event. When its update for the new focus comes first, on a page
+ * that is slow just then, it puts its own cursor back: the start of the file.
+ * So take WebKit's cursor at the click. Later taps aren't touched.
+ */
+function firstTap(): Extension {
+  let focusing = false;
+  return EditorView.domEventObservers({
+    touchstart: (_event, view) => {
+      focusing = !view.hasFocus;
+    },
+    click: (_event, view) => {
+      if (!focusing) return;
+      focusing = false;
+      const at = document.getSelection();
+      if (!at?.isCollapsed || !at.focusNode || !view.contentDOM.contains(at.focusNode)) return;
+      const head = view.posAtDOM(at.focusNode, at.focusOffset);
+      const { main } = view.state.selection;
+      if (main.empty && main.head === head) return;
+      view.dispatch({ selection: { anchor: head }, userEvent: 'select.pointer' });
+    },
+  });
+}
+
 export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
   let name = options.name;
   let format = parse(options.text);
@@ -391,6 +417,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         jupyterTheme,
         wrapCode(),
         emmetKeys(),
+        firstTap(),
         prose.of(wrapsProse(name)),
         tableKeys(options.onSave),
         // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).

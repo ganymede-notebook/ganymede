@@ -28,3 +28,8 @@ parameters from WebPrivacy` in the log), and on GitHub's simulators the page
   sets `inactiveSchedulingPolicy = .none`.
 - SwiftUI's `accessibilityHidden` doesn't reach the web view inside a
   representable: the container answers for it, on the Mac as on iPad.
+- On iOS, WebKit places the cursor for the tap that gives the focus, and
+  CodeMirror can put its own back before it hears of that. `firstTap` takes
+  WebKit's at the click.
+- A hidden iPad tab keeps the keyboard unless told to end editing, and typing
+  goes on in it.

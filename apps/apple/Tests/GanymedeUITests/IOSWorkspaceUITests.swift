@@ -99,6 +99,31 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
             "on disk: \(((try? String(contentsOf: file, encoding: .utf8)) ?? "").debugDescription)")
     }
 
+    /// The keyboard goes with the tab it typed in: typing went on in the
+    /// hidden file.
+    func testIPadKeyboardLeavesWithItsTextFile() throws {
+        try XCTSkipUnless(isPad, "iPad-only text file test")
+
+        try writeNotebook(relativePath: "leave-host.ipynb", cells: [codeCell("console.log('leave-host');")])
+        _ = try writeTextFile(relativePath: "first.txt", contents: "first")
+        _ = try writeTextFile(relativePath: "second.txt", contents: "second")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "leave-host.ipynb")
+        waitForNotebookOpen(timeout: 35)
+        waitFor(element("sidebar-tab-files"), timeout: 10)
+        openSidebarItem("first.txt")
+        let editor = editorText
+        waitFor(editor, timeout: 15)
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        waitFor(app.keyboards.firstMatch, timeout: 10)
+
+        openSidebarItem("second.txt")
+
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { !self.app.keyboards.firstMatch.exists || !self.app.keyboards.firstMatch.isHittable },
+            "the keyboard still types in the hidden file")
+    }
+
     func testIPadInspectorVariablesAndFillScreen() throws {
         try XCTSkipUnless(isPad, "iPad-only inspector test")
 

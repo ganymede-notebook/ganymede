@@ -519,6 +519,7 @@ final class FileEditorContainer: UIView {
         didSet {
             guard hidesFromAccessibility != oldValue else { return }
             accessibilityElements = hidesFromAccessibility ? [] : nil
+            if hidesFromAccessibility { page?.webView.endEditingOnceHidden() }
         }
     }
 

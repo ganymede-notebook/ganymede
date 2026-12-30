@@ -330,6 +330,30 @@ describe('keys and settings', () => {
     expect(searchPanelOpen(view.state)).toBe(true);
   });
 
+  it('takes the cursor from the tap that gives it the focus, and from no later one', () => {
+    const { view, content } = editor('alpha\nbeta');
+    const cursorAt = (offset: number) =>
+      document
+        .getSelection()!
+        .collapse(content.querySelectorAll('.cm-line')[1]!.firstChild, offset);
+    const focused = vi.spyOn(view, 'hasFocus', 'get');
+    const tap = (offset: number, hadFocus: boolean) => {
+      focused.mockReturnValue(hadFocus);
+      content.dispatchEvent(
+        Object.assign(new Event('touchstart', { bubbles: true }), {
+          touches: [{}],
+          targetTouches: [{}],
+        }),
+      );
+      cursorAt(offset);
+      content.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return view.state.selection.main.head;
+    };
+    expect(tap(4, false)).toBe(10);
+    view.dispatch({ selection: { anchor: 2 } });
+    expect(tap(1, true)).toBe(2);
+  });
+
   it('takes what is typed in the find and replace fields as it is', () => {
     const { view, file } = editor('foo');
     file.find();
