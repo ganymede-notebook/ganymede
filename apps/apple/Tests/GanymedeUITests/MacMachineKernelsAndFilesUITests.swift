@@ -285,7 +285,7 @@ final class MacMachineKernelsAndFilesUITests: MacMachineUITestCase {
         waitFor(openAsText, timeout: 25)
         openAsText.click()
         XCTAssertTrue(waitUntil(timeout: 20) {
-            self.app.webViews.matching(identifier: "editor-text-view")
+            self.elements("editor-text-view")
                 .descendants(matching: .textView).allElementsBoundByIndex.contains {
                 ($0.value as? String)?.hasPrefix("a,b") == true
             }
