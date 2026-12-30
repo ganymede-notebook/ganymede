@@ -5,7 +5,6 @@
  * the editor is changed there and saved by its own document; the others are
  * then written one at a time, stopping at the first that fails. No UI.
  */
-import type { Backend } from '../backends';
 import type { FileEdit } from '../language-service';
 import { messageOf } from '../problems';
 import { status } from '../saver';
@@ -15,7 +14,9 @@ import {
   statFile,
   saveUnsure,
   within,
+  type FileBackend,
   type TextDocument,
+  type TextState,
 } from '../text-document';
 import type { ProjectRename } from './file-load';
 
@@ -75,7 +76,7 @@ export function renamedText(text: string, edits: FileEdit[], name: string): stri
 
 /** Reads every file and makes its edits, or throws a `Refusal` naming one. */
 export async function prepareRename(
-  backend: Backend,
+  backend: FileBackend,
   { files, oldName }: Pick<ProjectRename, 'files' | 'oldName'>,
 ): Promise<Prepared[]> {
   if (!oldName) throw new Refusal('the name being renamed isn’t known.');
@@ -125,7 +126,7 @@ export type Applied = {
  * isn't or can't be, or when `stopped` says why.
  */
 export async function writeFiles(
-  { services }: Backend,
+  { services }: FileBackend,
   files: Prepared[],
   stopped: () => string | undefined,
   writing: (path: string) => void = () => {},
@@ -191,9 +192,11 @@ export function outcome({ written, failed, left }: Applied): { message: string; 
 export type RenamedFile = { path: string; places: number };
 
 export interface RenameHost {
-  backend: Backend;
+  backend: FileBackend;
   /** The document of the file the rename was asked in. */
-  document: TextDocument;
+  document: Pick<TextDocument, 'path' | 'save' | 'lastSave'> & {
+    snapshot(): Pick<TextState, 'readOnly' | 'conflict' | 'problem'>;
+  };
   /** Whether that file's editor is gone. */
   gone(): boolean;
   /** The person's yes or no to changing `files`, the open one first. */

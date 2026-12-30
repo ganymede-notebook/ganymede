@@ -34,13 +34,14 @@ function start(languages = ['typescript']) {
   const asked: AppQuestion[] = [];
   const sent: Message[] = [];
   const answers: Record<string, unknown> = { initialize: { capabilities: CAPABILITIES } };
+  const app: { answer?: (question: AppQuestion) => unknown; read?: () => Promise<string> } = {};
   const servers = createAppServers(question => {
     asked.push(question);
     const { ask } = question;
     if (ask === 'status') {
       return Promise.resolve({ rootUri: 'file:///root', specs: { one: { languages } } });
     }
-    if (ask === 'read') return Promise.resolve('\n\n\na moon\n');
+    if (ask === 'read') return app.read?.() ?? Promise.resolve('\n\n\na moon\n');
     if (ask === 'connect') queueMicrotask(() => servers.event({ id: question.id, type: 'open' }));
     if (ask === 'send') {
       const message = JSON.parse(question.data) as Message;
@@ -49,7 +50,7 @@ function start(languages = ['typescript']) {
         receive({ id: message.id, result: answers[message.method!] });
       }
     }
-    return Promise.resolve(null);
+    return Promise.resolve(app.answer?.(question) ?? null);
   });
   const receive = (message: object) =>
     servers.event({
@@ -63,6 +64,7 @@ function start(languages = ['typescript']) {
     page,
     posted,
     asked,
+    app,
     of,
     answers,
     receive,
@@ -196,6 +198,51 @@ describe('the file page with language servers', () => {
     expect(document.querySelector('.file-references')).toBeNull();
   });
 
+  it('shows no list whose file moved while it loaded, and reads nothing for it', async () => {
+    const t = start();
+    t.answers['textDocument/references'] = uses;
+    t.set('src/a.ts');
+    await t.opened();
+    // At once as its place is made, before its code can have loaded.
+    const moved = new Promise<void>(resolve => {
+      new MutationObserver((_, seen) => {
+        if (!document.querySelector('.file-references')) return;
+        seen.disconnect();
+        t.page.setName('b.ts', 'src/b.ts');
+        resolve();
+      }).observe(document.body, { childList: true });
+    });
+    t.press('F12', { shiftKey: true });
+    await moved;
+    await import('./file-references');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(document.querySelector('.file-references')).toBeNull();
+    expect(t.asked.filter(q => q.ask === 'read')).toEqual([]);
+  });
+
+  it('reads no further file once the list is closed', async () => {
+    const t = start();
+    const others = Array.from({ length: 12 }, (_, i) => ({
+      uri: `file:///root/lib/${i}.ts`,
+      range: range(0, 0, 4),
+    }));
+    t.answers['textDocument/references'] = [uses[0], ...others];
+    const held: ((text: string) => void)[] = [];
+    t.app.read = () => new Promise(resolve => held.push(resolve));
+    t.set('src/a.ts');
+    await t.opened();
+    const list = await listed(t, '13 references to moon in 13 files');
+    await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+    const asked = held.length;
+    expect(asked).toBeLessThan(others.length);
+    fireEvent.click(within(list).getByRole('button', { name: 'Close references' }));
+    // React takes a root away on its next turn.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    for (const answer of held) answer('moon');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(held).toHaveLength(asked);
+  });
+
   it('has one list, gone once the file moves or the page goes', async () => {
     const t = start();
     t.answers['textDocument/references'] = uses;
@@ -219,13 +266,11 @@ describe('the file page with language servers', () => {
     expect(document.querySelector('.file-references')).toBeNull();
   });
 
-  it('refuses a rename that reaches other files', async () => {
-    const t = start();
-    t.set('src/a.ts');
-    await t.opened();
+  /** Renames `moon` to `io` with F2, in this file and `lib/m.ts`. */
+  const rename = async (t: ReturnType<typeof start>, edits = uses) => {
     t.answers['textDocument/prepareRename'] = range(0, 0, 4);
     t.answers['textDocument/rename'] = {
-      changes: Object.fromEntries(uses.map(u => [u.uri, [{ range: u.range, newText: 'io' }]])),
+      changes: Object.fromEntries(edits.map(u => [u.uri, [{ range: u.range, newText: 'io' }]])),
     };
     t.press('F2');
     const input = await vi.waitFor(() => {
@@ -235,14 +280,169 @@ describe('the file page with language servers', () => {
     });
     input.value = 'io';
     input.form!.requestSubmit();
-    await vi.waitFor(() =>
-      expect(t.posted.at(-1)).toEqual({
-        type: 'notice',
-        message:
-          'Nothing was renamed: “moon” is used in another file too, which this editor can’t change.',
+  };
+
+  /** An app with `lib/m.ts` on its disk, which asks nobody and says yes. */
+  const app = (t: ReturnType<typeof start>) => {
+    const disk = { text: '\r\n\n\na moon é\n', time: '1' };
+    const model = () => ({
+      status: 200,
+      body: { type: 'file', last_modified: disk.time, writable: true, size: disk.text.length },
+    });
+    const told = {
+      disk,
+      files: [] as unknown[],
+      model: vi.fn((content: boolean) => {
+        const bytes = String.fromCharCode(...new TextEncoder().encode(disk.text));
+        const { status, body } = model();
+        return content
+          ? { status, body: { ...body, format: 'base64', content: btoa(bytes) } }
+          : { status, body };
       }),
+      write: vi.fn((text: string, _lastModified: string): object => {
+        disk.text = text;
+        disk.time = '2';
+        return model();
+      }),
+      save: vi.fn((): object => ({ saved: true, unsure: false })),
+      yes: () => Promise.resolve(true),
+      over: 0,
+    };
+    t.app.answer = q => {
+      if (q.ask === 'model') return told.model(q.content);
+      if (q.ask === 'write') return told.write(q.text, q.lastModified);
+      if (q.ask === 'save') return told.save();
+      if (q.ask === 'renamed') told.over++;
+      if (q.ask !== 'rename') return null;
+      told.files = [q.from, q.to, ...q.files];
+      return told.yes();
+    };
+    return told;
+  };
+  const noticed = (t: ReturnType<typeof start>, message: string) =>
+    vi.waitFor(() => expect(t.posted.at(-1)).toEqual({ type: 'notice', message }));
+
+  it('renames in other files once the app says yes, this file saved first (#1575)', async () => {
+    const t = start();
+    const told = app(t);
+    let yes!: (answer: boolean) => void;
+    told.yes = () => new Promise(resolve => (yes = resolve));
+    told.save.mockImplementation(() => {
+      expect(t.view().state.doc.toString()).toBe('io()\n');
+      expect(told.write).not.toHaveBeenCalled();
+      return { saved: true, unsure: false };
+    });
+    t.set('src/a.ts');
+    await t.opened();
+    await rename(t);
+    await vi.waitFor(() =>
+      expect(told.files).toEqual([
+        'moon',
+        'io',
+        { path: 'src/a.ts', places: 1 },
+        { path: 'lib/m.ts', places: 1 },
+      ]),
     );
     expect(t.view().state.doc.toString()).toBe('moon()\n');
+    expect(told.write).not.toHaveBeenCalled();
+    yes(true);
+    await noticed(t, 'Renamed in 2 files.');
+    expect(told.write.mock.calls).toEqual([['\r\n\n\na io é\n', '1']]);
+    expect(told.save).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(told.over).toBe(1));
+    expect(t.view().state.readOnly).toBe(false);
+  });
+
+  it('writes nothing on a no, or when a file isn’t as the server read it', async () => {
+    const t = start();
+    const told = app(t);
+    told.yes = () => Promise.resolve(false);
+    t.set('src/a.ts');
+    await t.opened();
+    await rename(t);
+    await vi.waitFor(() => expect(told.over).toBe(1));
+
+    told.files = [];
+    told.disk.text = 'other\n';
+    await rename(t);
+    await noticed(
+      t,
+      'Can’t rename: lib/m.ts isn’t as the language server read it: it changed, or has unsaved edits elsewhere.',
+    );
+    expect(told.files).toEqual([]);
+    expect(told.save).not.toHaveBeenCalled();
+    expect(told.write).not.toHaveBeenCalled();
+    expect(t.view().state.doc.toString()).toBe('moon()\n');
+  });
+
+  it.each([
+    [
+      'takes its change back when this file can’t be saved',
+      { saved: false, unsure: false, problem: 'Disk full.' },
+      'No other file was written, and the change here was undone. Disk full.',
+      'moon()\n',
+    ],
+    [
+      'takes its change back when this file changed on disk',
+      { saved: false, unsure: false, conflict: 'changed' },
+      'No other file was written, and the change here was undone. src/a.ts changed on disk.',
+      'moon()\n',
+    ],
+    [
+      'keeps its change when nothing says whether this file was saved',
+      { saved: false, unsure: true, problem: 'Lost.' },
+      'No other file was written. src/a.ts may have changed on disk: the server didn’t answer the save. The change is still here, unsaved.',
+      'io()\n',
+    ],
+  ])('%s', async (_, saved, message, text) => {
+    const t = start();
+    const told = app(t);
+    told.save.mockReturnValue(saved);
+    t.set('src/a.ts');
+    await t.opened();
+    await rename(t);
+    await noticed(t, message);
+    expect(t.view().state.doc.toString()).toBe(text);
+    expect(t.view().state.readOnly).toBe(false);
+    expect(told.write).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      { status: 403, message: 'Permission denied' },
+      'Renamed in src/a.ts, but not in lib/m.ts: Permission denied',
+    ],
+    [
+      { status: 409, message: 'Newer.' },
+      'Renamed in src/a.ts, but not in lib/m.ts: it changed on disk.',
+    ],
+    [
+      { status: 0, message: 'The connection was lost.' },
+      'Renamed in src/a.ts; lib/m.ts may have changed. lib/m.ts: The connection was lost.',
+    ],
+  ])('says which files changed when one can’t be written: %o', async (answer, message) => {
+    const t = start();
+    app(t).write.mockReturnValue(answer);
+    t.set('src/a.ts');
+    await t.opened();
+    await rename(t);
+    await noticed(t, message);
+    expect(t.view().state.doc.toString()).toBe('io()\n');
+  });
+
+  it('makes one rename at a time', async () => {
+    const t = start();
+    const told = app(t);
+    let yes!: (answer: boolean) => void;
+    told.yes = () => new Promise(resolve => (yes = resolve));
+    t.set('src/a.ts');
+    await t.opened();
+    await rename(t);
+    await vi.waitFor(() => expect(told.files).not.toEqual([]));
+    await rename(t);
+    await noticed(t, 'Nothing was renamed: another rename is under way.');
+    yes(true);
+    await noticed(t, 'Renamed in 2 files.');
   });
 
   it('puts the cursor at a place the app names', () => {

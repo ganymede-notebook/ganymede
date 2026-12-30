@@ -879,6 +879,7 @@ targets:
       - path: Sources/Ganymede/Editor/FileEditorPage.swift
       - path: Sources/Ganymede/Editor/FileEditorView.swift
       - path: Sources/Ganymede/Editor/EditorLanguageServers.swift
+      - path: Sources/Ganymede/Editor/EditorRename.swift
       - path: Sources/Ganymede/FileStack.swift
       - path: Sources/Ganymede/CrashScrub.swift
       - path: Sources/Ganymede/NotebookActions.swift
@@ -1085,6 +1086,7 @@ targets:
       - path: Sources/Ganymede/Editor/FileEditorPage.swift
       - path: Sources/Ganymede/Editor/FileEditorView.swift
       - path: Sources/Ganymede/Editor/EditorLanguageServers.swift
+      - path: Sources/Ganymede/Editor/EditorRename.swift
       - path: Sources/Ganymede/FileStack.swift
       - path: Sources/Ganymede/NotebookIndex.swift
       - path: Sources/Ganymede/HostDefaults.swift

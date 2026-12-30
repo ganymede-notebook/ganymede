@@ -204,6 +204,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         webView = FileEditorWebView(frame: .zero, configuration: config)
         servers = EditorLanguageServers { [weak document] in document?.endpoint }
         super.init()
+        servers.document = document
         servers.tell = { [weak self] event in self?.heard(event) }
         config.userContentController.addScriptMessageHandler(
             LanguageServerHandler(servers), contentWorld: .page, name: Self.serverHandlerName)

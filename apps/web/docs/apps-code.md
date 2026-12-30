@@ -403,7 +403,10 @@ there:
 - The list of references stays with the file it was asked in as another opens
   in its own tab, and goes when its file is moved or renamed. On iPhone the
   other file takes the screen, so the list goes too.
-- A rename that would change other files is refused.
+- A rename that reaches other files is asked about in the app's own sheet. The
+  editor's page can write only the files you agreed to there, once each, until
+  that rename ends. Closing the file while the others are written stops it
+  there, without a message.
 - What a server has to say shows in a bar above the text.
 
 ## TypeScript in the in-app kernel

@@ -46,6 +46,22 @@ final class EditorLanguageServersTests: XCTestCase {
         XCTAssertEqual(LanguageServerQuestion(body: ["ask": "read", "path": "a.py"]), .read(path: "a.py"))
         XCTAssertNil(LanguageServerQuestion(body: ["ask": "read"]))
         XCTAssertEqual(
+            LanguageServerQuestion(body: ["ask": "model", "path": "a.py", "content": true]),
+            .model(path: "a.py", content: true))
+        XCTAssertEqual(
+            LanguageServerQuestion(body: [
+                "ask": "rename", "from": "a", "to": "b", "files": [["path": "a.py", "places": 2]],
+            ]),
+            .rename(EditorRename(from: "a", to: "b", files: [.init(path: "a.py", places: 2)])))
+        XCTAssertNil(LanguageServerQuestion(body: ["ask": "rename", "from": "a", "to": "b", "files": [[:]]]))
+        XCTAssertNil(LanguageServerQuestion(body: ["ask": "rename", "from": "a", "to": "b", "files": []]))
+        XCTAssertEqual(
+            LanguageServerQuestion(body: ["ask": "write", "path": "a.py", "text": "", "lastModified": "t"]),
+            .write(path: "a.py", text: "", lastModified: "t"))
+        XCTAssertNil(LanguageServerQuestion(body: ["ask": "write", "path": "a.py", "text": ""]))
+        XCTAssertEqual(LanguageServerQuestion(body: ["ask": "renamed"]), .renamed)
+        XCTAssertEqual(LanguageServerQuestion(body: ["ask": "save"]), .save)
+        XCTAssertEqual(
             LanguageServerQuestion(body: ["ask": "connect", "id": 1, "server": "ruff"]),
             .connect(id: 1, server: "ruff"))
         XCTAssertEqual(LanguageServerQuestion(body: ["ask": "send", "id": 1, "data": "{}"]), .send(id: 1, data: "{}"))
@@ -105,6 +121,151 @@ final class EditorLanguageServersTests: XCTestCase {
         }
     }
 
+    private func refuses(_ what: String, _ work: () async throws -> Any) async throws {
+        do {
+            _ = try await work()
+            XCTFail("allowed: \(what)")
+        } catch is EditorLanguageServers.Refusal {
+            // As it should.
+        }
+    }
+
+    /// Servers whose page asks about renames in `a.py`.
+    private func renaming() throws -> (EditorLanguageServers, EditorDocument) {
+        let endpoint = try serve()
+        let document = EditorDocument(EditorRequest(path: "/a.py"), local: { endpoint })
+        documents.append(document)
+        let servers = EditorLanguageServers { endpoint }
+        servers.document = document
+        return (servers, document)
+    }
+
+    private func ask(_ servers: EditorLanguageServers, _ document: EditorDocument, _ paths: [String]) async throws
+        -> Task<Bool, any Error> {
+        let rename = EditorRename(from: "moon", to: "luna", files: paths.map { .init(path: $0, places: 1) })
+        let answer = Task { try await servers.rename(rename) }
+        while document.renaming == nil { await Task.yield() }
+        XCTAssertEqual(document.renaming, rename)
+        return answer
+    }
+
+    func testWritesOnlyTheFilesAgreedToOnceEach() async throws {
+        let (servers, document) = try renaming()
+        let b = files.appendingPathComponent("b.py")
+        try "moon\n".write(to: b, atomically: true, encoding: .utf8)
+        let model = try await servers.model("b.py", content: true)
+        XCTAssertEqual(model["status"] as? Int, 200)
+        let body = try XCTUnwrap(model["body"] as? [String: Any])
+        XCTAssertEqual(body["content"] as? String, Data("moon\n".utf8).base64EncodedString())
+        let modified = try XCTUnwrap(body["last_modified"] as? String)
+        let gone = try await servers.model("none.py", content: false)
+        XCTAssertEqual(gone["status"] as? Int, 404)
+        XCTAssertNotNil(gone["message"])
+        try await refuses("a model outside") { try await servers.model("../b.py", content: false) }
+
+        try await refuses("a write unasked") { try await servers.write("", to: "b.py", lastModified: modified) }
+        try await refuses("a rename outside") {
+            try await servers.rename(EditorRename(from: "a", to: "b", files: [.init(path: "../b.py", places: 1)]))
+        }
+        XCTAssertNil(document.renaming)
+
+        let no = try await ask(servers, document, ["a.py", "b.py"])
+        try await refuses("a second rename") {
+            try await servers.rename(EditorRename(from: "a", to: "b", files: [.init(path: "b.py", places: 1)]))
+        }
+        document.answerRename(false)
+        let refused = try await no.value
+        XCTAssertFalse(refused)
+        XCTAssertNil(document.renaming)
+        try await refuses("a write after a no") { try await servers.write("", to: "b.py", lastModified: modified) }
+
+        let yes = try await ask(servers, document, ["a.py", "b.py", "c.py"])
+        document.answerRename(true)
+        let agreed = try await yes.value
+        XCTAssertTrue(agreed)
+        try await refuses("the page's own file") { try await servers.write("", to: "a.py", lastModified: modified) }
+        try await refuses("another file") { try await servers.write("", to: "d.py", lastModified: modified) }
+        let written = try await servers.write("luna\n", to: "b.py", lastModified: modified)
+        XCTAssertEqual(written["status"] as? Int, 200)
+        XCTAssertEqual(try String(contentsOf: b, encoding: .utf8), "luna\n")
+        try await refuses("a second write") { try await servers.write("", to: "b.py", lastModified: modified) }
+        servers.endRename()
+        try await refuses("a write after the end") { try await servers.write("", to: "c.py", lastModified: modified) }
+        XCTAssertEqual(try String(contentsOf: b, encoding: .utf8), "luna\n")
+    }
+
+    func testAPageThatGoesTakesItsQuestionAndItsFilesAlong() async throws {
+        let (servers, document) = try renaming()
+        let waiting = try await ask(servers, document, ["b.py"])
+        servers.closeAll()
+        let answer = try await waiting.value
+        XCTAssertFalse(answer)
+        XCTAssertNil(document.renaming)
+
+        let yes = try await ask(servers, document, ["b.py"])
+        document.answerRename(true)
+        _ = try await yes.value
+        servers.closeAll()
+        try await refuses("a write once closed") { try await servers.write("", to: "b.py", lastModified: "") }
+    }
+
+    func testANewerFileIsNotWrittenOver() async throws {
+        let (servers, document) = try renaming()
+        let b = files.appendingPathComponent("b.py")
+        try "moon\n".write(to: b, atomically: true, encoding: .utf8)
+        let body = try await servers.model("b.py", content: false)["body"] as? [String: Any]
+        let modified = try XCTUnwrap(body?["last_modified"] as? String)
+        try "newer\n".write(to: b, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: b.path)
+        let yes = try await ask(servers, document, ["b.py"])
+        document.answerRename(true)
+        _ = try await yes.value
+        let answer = try await servers.write("luna\n", to: "b.py", lastModified: modified)
+        XCTAssertEqual(answer["status"] as? Int, 409)
+        XCTAssertEqual(try String(contentsOf: b, encoding: .utf8), "newer\n")
+    }
+
+    func testSaysWhatCameOfSavingThePagesFile() async throws {
+        let (servers, document) = try renaming()
+        await document.load()
+        func save() async throws -> (saved: Bool, unsure: Bool, conflict: String?, problem: String?) {
+            let answer = try await servers.save()
+            return (
+                answer["saved"] as? Bool == true, answer["unsure"] as? Bool == true,
+                answer["conflict"] as? String, answer["problem"] as? String)
+        }
+        var came = try await save()
+        XCTAssertFalse(came.saved, "nothing was written")
+        XCTAssertFalse(came.unsure)
+
+        document.edited("luna = 4\n")
+        came = try await save()
+        XCTAssertTrue(came.saved)
+        XCTAssertFalse(came.unsure)
+        let a = files.appendingPathComponent("a.py")
+        XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), "luna = 4\n")
+
+        document.edited("mine\n")
+        try "theirs\n".write(to: a, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: a.path)
+        came = try await save()
+        XCTAssertFalse(came.saved)
+        XCTAssertFalse(came.unsure)
+        XCTAssertEqual(came.conflict, "changed")
+        XCTAssertNil(came.problem)
+    }
+
+    func testTellsAnUnansweredSaveFromARefusedOne() {
+        for status in [0, 408, 502, 504] {
+            XCTAssertTrue(TextFileClient.Failure(message: "", status: status).unanswered, "\(status)")
+        }
+        for status in [400, 403, 404, 409, 500, 503] {
+            XCTAssertFalse(TextFileClient.Failure(message: "", status: status).unanswered, "\(status)")
+        }
+    }
+
     func testRefusesASocketToAServerTheStatusDidNotName() throws {
         let endpoint = try XCTUnwrap(ServerEndpoint(string: "http://127.0.0.1:1", token: ""))
         let servers = EditorLanguageServers { endpoint }
@@ -145,7 +306,7 @@ final class EditorLanguageServersTests: XCTestCase {
       my ($method) = $body =~ /"method":"([^"]*)"/;
       note("$method " . ($uri =~ m{([^/]*)$})[0]);
       if ($body =~ /"method":"initialize"/) {
-        say_(qq("id":$id,"result":{"capabilities":{"textDocumentSync":1,"definitionProvider":true,"referencesProvider":true}}));
+        say_(qq("id":$id,"result":{"capabilities":{"textDocumentSync":1,"definitionProvider":true,"referencesProvider":true,"renameProvider":true}}));
       } elsif ($body =~ m{"method":"textDocument/didOpen"}) {
         say_(qq("method":"textDocument/publishDiagnostics","params":{"uri":"$uri","diagnostics":[{$range,"severity":1,"message":"No such moon"}]}));
       } elsif ($body =~ m{"method":"textDocument/definition"}) {
@@ -154,6 +315,10 @@ final class EditorLanguageServersTests: XCTestCase {
       } elsif ($body =~ m{"method":"textDocument/references"}) {
         my $there = $uri =~ s/a\.py$/b.py/r;
         say_(qq("id":$id,"result":[{"uri":"$uri",$range},{"uri":"$there",$range}]));
+      } elsif ($body =~ m{"method":"textDocument/rename"}) {
+        my $there = $uri =~ s/a\.py$/b.py/r;
+        my $edit = qq({$range,"newText":"luna"});
+        say_(qq("id":$id,"result":{"changes":{"$uri":[$edit],"$there":[$edit]}}));
       } elsif (defined $id) {
         say_(qq("id":$id,"result":null));
       }
@@ -289,6 +454,35 @@ final class EditorLanguageServersTests: XCTestCase {
             (try await page.webView.evaluateJavaScript(
                 "document.querySelector('.references-list')?.textContent ?? ''") as? String)?
                 .contains("moon = 6 # there") == true
+        }
+
+        // A rename in both files: asked about, then this one is saved and the
+        // other written.
+        _ = try await page.webView.evaluateJavaScript("""
+        document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'F2', code: 'F2', keyCode: 113, bubbles: true, cancelable: true })); ''
+        """)
+        try await waitUntil("the new name is asked for") {
+            try await page.webView.evaluateJavaScript("""
+            (() => {
+              const input = document.querySelector('.cm-editor input');
+              if (!input) return false;
+              input.value = 'luna';
+              input.form.requestSubmit();
+              return true;
+            })()
+            """) as? Bool == true
+        }
+        try await waitUntil("the rename is asked about") { document.renaming != nil }
+        XCTAssertEqual(
+            document.renaming,
+            EditorRename(from: "moon", to: "luna", files: [.init(path: "a.py", places: 1), .init(path: "b.py", places: 1)]))
+        document.answerRename(true)
+        try await waitUntil("the rename is told") { document.notice != nil }
+        XCTAssertEqual(document.notice, "Renamed in 2 files.")
+        XCTAssertFalse(document.dirty)
+        for (name, text) in [("a.py", "luna = 5\n"), ("b.py", "luna = 6 # there\n")] {
+            XCTAssertEqual(try String(contentsOf: files.appendingPathComponent(name), encoding: .utf8), text)
         }
 
         try FileManager.default.moveItem(

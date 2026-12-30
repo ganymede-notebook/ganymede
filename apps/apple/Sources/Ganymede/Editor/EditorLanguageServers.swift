@@ -18,6 +18,16 @@ enum LanguageServerQuestion: Equatable {
     case list(path: String)
     /// A file's text, for the lines in a list of references.
     case read(path: String)
+    /// A file's contents model, for a rename that reaches it (#1575).
+    case model(path: String, content: Bool)
+    /// Ask the person about a rename in several files.
+    case rename(EditorRename)
+    /// Write a file the person agreed to change.
+    case write(path: String, text: String, lastModified: String)
+    /// The rename is over, and what it could write with it.
+    case renamed
+    /// Save the page's own file.
+    case save
     /// Open a socket to a language server, which the page calls `id`.
     case connect(id: Int, server: String)
     case send(id: Int, data: String)
@@ -34,6 +44,21 @@ enum LanguageServerQuestion: Equatable {
         case "read":
             guard let path = body["path"] as? String else { return nil }
             self = .read(path: path)
+        case "model":
+            guard let path = body["path"] as? String, let content = body["content"] as? Bool else { return nil }
+            self = .model(path: path, content: content)
+        case "rename":
+            guard let rename = EditorRename(body: body) else { return nil }
+            self = .rename(rename)
+        case "write":
+            guard let path = body["path"] as? String, let text = body["text"] as? String,
+                  let lastModified = body["lastModified"] as? String
+            else { return nil }
+            self = .write(path: path, text: text, lastModified: lastModified)
+        case "renamed":
+            self = .renamed
+        case "save":
+            self = .save
         case "connect":
             guard let id = body["id"] as? Int, let server = body["server"] as? String else { return nil }
             self = .connect(id: id, server: server)
@@ -77,6 +102,12 @@ final class EditorLanguageServers {
 
     /// Hears what the sockets bring, in order.
     var tell: (LanguageSocketEvent) -> Void = { _ in }
+    /// The document of the page's file, which asks the person about a rename.
+    weak var document: EditorDocument?
+    /// The files a rename the person agreed to may still write, each once.
+    private var writable: Set<String> = []
+    /// A rename is asked about or being made.
+    private var renaming = false
     /// Asked every time, so a restarted server's new address is picked up.
     private let endpoint: () -> ServerEndpoint?
     private let session: URLSession
@@ -104,7 +135,7 @@ final class EditorLanguageServers {
     /// Opens, sends on or closes a socket, at once; what is thrown refuses it.
     func act(on question: LanguageServerQuestion) throws {
         switch question {
-        case .status, .list, .read:
+        case .status, .list, .read, .model, .rename, .write, .renamed, .save:
             break
         case .connect(let id, let server):
             try connect(id, to: server)
@@ -122,6 +153,7 @@ final class EditorLanguageServers {
     func closeAll() {
         for socket in sockets.values { socket.cancel(with: .goingAway, reason: nil) }
         sockets = [:]
+        endRename()
     }
 
     private func reached() throws -> ServerEndpoint {
@@ -168,6 +200,69 @@ final class EditorLanguageServers {
         return text
     }
 
+    /// The server's answer about the file at `path`, whatever it is.
+    func model(_ path: String, content: Bool) async throws -> [String: Any] {
+        guard Self.staysInside(path) else { throw Refusal(message: "That isn't a file's path.") }
+        return await answer(to: try request(
+            path, content ? ["type": "file", "format": "base64", "content": "1"] : ["content": "0"]))
+    }
+
+    /// Whether the person agrees to a rename. A yes lets the page write each
+    /// of its files once, until the rename ends; its own is the document's.
+    func rename(_ rename: EditorRename) async throws -> Bool {
+        guard !renaming, let document else { throw Refusal(message: "Another rename is under way.") }
+        guard rename.files.allSatisfy({ Self.staysInside($0.path) }) else {
+            throw Refusal(message: "That isn't a file's path.")
+        }
+        renaming = true
+        // The page going, or starting again, is a no.
+        guard await document.confirm(rename), renaming else {
+            endRename()
+            return false
+        }
+        writable = Set(rename.files.map(\.path)).subtracting([document.contentsPath])
+        return true
+    }
+
+    func endRename() {
+        writable = []
+        guard renaming else { return }
+        renaming = false
+        document?.answerRename(false)
+    }
+
+    /// Writes `text` to a file of the rename, unless it is newer than
+    /// `lastModified`, and gives the server's answer.
+    func write(_ text: String, to path: String, lastModified: String) async throws -> [String: Any] {
+        guard writable.remove(path) != nil else { throw Refusal(message: "This file isn't in the rename.") }
+        let file = TextFileClient(endpoint: try reached(), path: path)
+        return await answer(to: file.writeRequest(text, lastModified: lastModified))
+    }
+
+    /// Saves the page's own file.
+    func save() async throws -> [String: Any] {
+        guard let document else { throw Refusal(message: "The file is closed.") }
+        return await document.saveRenamed()
+    }
+
+    /// The answer as `app-rename.ts` takes it: the status, and the contents
+    /// model or why there is none. Status 0 when the server gave no answer.
+    private func answer(to request: URLRequest) async -> [String: Any] {
+        do {
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            guard (200..<300).contains(status) else {
+                let message = (body?["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                return ["status": status, "message": message ?? "The server answered HTTP \(status)."]
+            }
+            guard let body else { return ["status": 0, "message": "The server's answer could not be read."] }
+            return ["status": status, "body": body]
+        } catch {
+            return ["status": 0, "message": error.localizedDescription]
+        }
+    }
+
     /// Whether no segment of `path` is empty or leaves its folder.
     private static func staysInside(_ path: String) -> Bool {
         !path.split(separator: "/", omittingEmptySubsequences: false)
@@ -176,13 +271,17 @@ final class EditorLanguageServers {
 
     /// The contents API's model of `path`.
     private func contents(_ path: String, _ query: [String: String]) async throws -> [String: Any] {
+        try await json(request(path, query)) as? [String: Any] ?? [:]
+    }
+
+    private func request(_ path: String, _ query: [String: String]) throws -> URLRequest {
         var request = try reached().request(path.isEmpty ? "api/contents" : "api/contents/\(path)")
         if let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
             request.url = parts.url
         }
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        return try await json(request) as? [String: Any] ?? [:]
+        return request
     }
 
     private func connect(_ id: Int, to server: String) throws {
@@ -262,6 +361,17 @@ final class LanguageServerHandler: NSObject, WKScriptMessageHandlerWithReply {
             reply(replyHandler) { try await servers.list(path) }
         case .read(let path):
             reply(replyHandler) { try await servers.read(path) }
+        case .model(let path, let content):
+            reply(replyHandler) { try await servers.model(path, content: content) }
+        case .rename(let rename):
+            reply(replyHandler) { try await servers.rename(rename) }
+        case .write(let path, let text, let lastModified):
+            reply(replyHandler) { try await servers.write(text, to: path, lastModified: lastModified) }
+        case .save:
+            reply(replyHandler) { try await servers.save() }
+        case .renamed:
+            servers.endRename()
+            replyHandler(nil, nil)
         case .connect, .send, .close:
             do {
                 try servers.act(on: question)

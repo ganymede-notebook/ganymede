@@ -30,6 +30,12 @@ export type TextState = {
 
 type Read = { text: string; lastModified: string; writable: boolean };
 
+/** As much of a backend as a file is read and written through. */
+export type FileBackend = {
+  config: Pick<Backend['config'], 'kind'>;
+  services: { contents: Pick<Contents.IManager, 'get' | 'save'> };
+};
+
 const TOO_LARGE = (size: number) =>
   new Error(
     `This file is ${megabytes(size)}, over the ${megabytes(MAX_TEXT_FILE_BYTES)} the editor opens.`,
@@ -37,7 +43,7 @@ const TOO_LARGE = (size: number) =>
 const NOT_TEXT = 'This isn’t a UTF-8 text file, so it can’t be edited here.';
 
 /** The file's text exactly as stored, or why it can't be edited. */
-export async function readTextFile(backend: Backend, path: string): Promise<Read> {
+export async function readTextFile(backend: FileBackend, path: string): Promise<Read> {
   const { contents } = backend.services;
   const meta = await contents.get(path, { content: false });
   if (meta.type === 'directory') throw new Error('This is a folder, not a file.');
@@ -101,7 +107,7 @@ export function within<T>(promise: Promise<T>, what: string): Promise<T> {
 
 /** The file without its content; undefined when it is gone. */
 export async function statFile(
-  { contents }: Backend['services'],
+  { contents }: FileBackend['services'],
   path: string,
 ): Promise<Contents.IModel | undefined> {
   try {
@@ -118,7 +124,7 @@ export async function statFile(
  * backend ignore it, so look first (`statFile`).
  */
 export function saveTextFile(
-  { contents }: Backend['services'],
+  { contents }: FileBackend['services'],
   path: string,
   content: string,
   lastModified?: string,
