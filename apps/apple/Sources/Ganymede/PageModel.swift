@@ -333,10 +333,14 @@ final class PageModel {
     /// Number of views currently watching memory (for tests).
     var memoryWatchers: Int { memoryWatch.watchers }
 
-    func update(_ state: PageState) {
+    func update(
+        _ state: PageState, defaults: UserDefaults = UITestHarness.defaults, center: NotificationCenter = .default
+    ) {
         // After `forgetPage` until the new page's load commits: a page the
         // scene has dropped may still post.
         guard pageStart >= 0 else { return }
+        // Text files follow the cells' switches (#1502).
+        EditorSwitch.heard(state, previous: self.state, defaults: defaults, center: center)
         let wasOpen = self.state.notebookHasOpened
         if state != self.state { self.state = state }
         applyFormBar()

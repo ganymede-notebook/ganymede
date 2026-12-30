@@ -270,14 +270,13 @@ final class FileEditorPageTests: XCTestCase {
     /// told: both switches, by the names the page gives them.
     func testANotebookPagesMessageReachesTheEditor() async throws {
         let (_, page) = try await opened()
-        let coordinator = WebViewCoordinator(place: .thisDevice, sharesName: false, usesDevice: false)
         let body: [String: Any] = [
             "path": "Io.ipynb", "dirty": false, "kernelMissing": false, "trusted": true,
             "kernels": [Any](), "backend": NSNull(), "wrapCode": true, "emmetTab": false,
         ]
-        XCTAssertNotNil(PageState(body: body))
+        let state = try XCTUnwrap(PageState(body: body))
 
-        coordinator.received(stateBody: body, defaults: defaults, center: center)
+        PageModel().update(state, defaults: defaults, center: center)
 
         XCTAssertTrue(EditorSwitch.wrapCode.isOn(in: defaults))
         XCTAssertFalse(EditorSwitch.emmetTab.isOn(in: defaults))
