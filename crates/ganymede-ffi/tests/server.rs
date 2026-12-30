@@ -11,10 +11,10 @@ use ganymede_ffi::{
     ganymede_kernel_deliver, ganymede_kernel_ended, ganymede_kernel_register,
     ganymede_server_add_machine, ganymede_server_add_machine_password, ganymede_server_add_mount,
     ganymede_server_machines, ganymede_server_mounts, ganymede_server_remove_machine,
-    ganymede_server_remove_mount, ganymede_server_set_write_callbacks,
-    ganymede_server_set_write_observer, ganymede_server_start, ganymede_server_stop,
-    ganymede_server_url, ganymede_string_free, GanymedeKernelCallbacks, GanymedeServer,
-    GanymedeWriteCallbacks,
+    ganymede_server_remove_mount, ganymede_server_set_language_servers,
+    ganymede_server_set_write_callbacks, ganymede_server_set_write_observer, ganymede_server_start,
+    ganymede_server_stop, ganymede_server_url, ganymede_string_free, GanymedeKernelCallbacks,
+    GanymedeServer, GanymedeWriteCallbacks,
 };
 
 /// `GET path` with the token as a header; the status line and body.
@@ -1111,6 +1111,65 @@ fn the_apps_server_honours_another_servers_room_lock() {
     drop(lock);
     assert!(writable(), "the other server let go");
     unsafe { ganymede_server_stop(server) };
+}
+
+/// Sets `json` as the language servers; the message when it is refused.
+fn set_language_servers(server: *mut GanymedeServer, json: &str) -> Option<String> {
+    let json = CString::new(json).unwrap();
+    let mut err: *mut c_char = std::ptr::null_mut();
+    let refused =
+        unsafe { ganymede_server_set_language_servers(server, json.as_ptr(), &mut err) } != 0;
+    assert_eq!(refused, !err.is_null());
+    refused.then(|| {
+        let message = unsafe { CStr::from_ptr(err) }.to_str().unwrap().to_string();
+        unsafe { ganymede_string_free(err) };
+        message
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn language_servers_change_on_a_running_server() {
+    temp_runtime_dir();
+    let root = tempfile::tempdir().unwrap();
+    let start = |config: String| {
+        let config = CString::new(config).unwrap();
+        let server = unsafe { ganymede_server_start(config.as_ptr(), std::ptr::null_mut()) };
+        assert!(!server.is_null());
+        let url = unsafe { CStr::from_ptr(ganymede_server_url(server)) };
+        (server, url.to_str().unwrap().to_string())
+    };
+    let secret = root.path().join("secret");
+    let (server, url) = start(format!(
+        r#"{{"root_dir": {:?}, "cookie_secret_file": {secret:?}}}"#,
+        root.path()
+    ));
+    let status = || get(&url, "/lsp/status");
+    // As a server without the feature answers, before and after.
+    assert!(status().starts_with("HTTP/1.1 404"), "{}", status());
+
+    let one = r#"{"echo": {"argv": ["cat"], "languages": ["python"]}}"#;
+    assert_eq!(set_language_servers(server, one), None);
+    let reply = status();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(reply.contains(r#""echo""#), "{reply}");
+
+    for bad in ["[]", "{", r#"{"echo": {"argv": "cat"}}"#] {
+        let message = set_language_servers(server, bad).expect(bad);
+        assert!(message.contains("not language servers"), "{message}");
+    }
+    assert!(status().contains(r#""echo""#));
+
+    assert_eq!(set_language_servers(server, "{}"), None);
+    assert!(status().starts_with("HTTP/1.1 404"), "{}", status());
+    unsafe { ganymede_server_stop(server) };
+
+    let (multi, _) = start(format!(
+        r#"{{"mounts": [], "cookie_secret_file": {secret:?}}}"#
+    ));
+    let message = set_language_servers(multi, one).unwrap();
+    assert!(message.contains("can't run language servers"), "{message}");
+    unsafe { ganymede_server_stop(multi) };
 }
 
 #[test]

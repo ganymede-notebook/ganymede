@@ -1723,6 +1723,7 @@ impl From<ganymede_lsp::Error> for HttpError {
 pub(crate) fn lsp(s: &AppState) -> HttpResult<&ganymede_lsp::LspManager> {
     s.lsp
         .as_deref()
+        .filter(|m| !m.is_empty())
         .ok_or_else(|| HttpError(404, "Not Found".into()))
 }
 

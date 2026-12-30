@@ -1231,6 +1231,7 @@ dependencies = [
  "async-trait",
  "ganymede-api",
  "ganymede-kernel-host",
+ "ganymede-lsp",
  "ganymede-server",
  "hex",
  "serde_json",
