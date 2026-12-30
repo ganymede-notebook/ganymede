@@ -9,7 +9,10 @@
  * knows whether a text it holds is the newest, whatever order it hears them
  * in. `generation` is the app's number for the `set` the text came from.
  */
-import { createFileEditor, type FileEditor } from './file-editor';
+import { createFileEditor, showPosition, type FileEditor } from './file-editor';
+import type { AppServers } from './lsp/app-servers';
+import { attachFileLanguage, type FileLanguage } from './lsp/file-load';
+import type { Position } from './lsp/notebook-document';
 
 /** How long after an edit the page sends the text, at the most. */
 export const TEXT_DELAY_MS = 300;
@@ -17,6 +20,8 @@ export const TEXT_DELAY_MS = 300;
 export type FileContent = {
   text: string;
   name: string;
+  /** The file's contents path, for its language servers; without it they aren't asked. */
+  path?: string;
   readOnly: boolean;
   generation: number;
   /**
@@ -33,14 +38,23 @@ export type FileMessage =
   | { type: 'edited'; generation: number; revision: number }
   | ({ type: 'text' } & FileText)
   | { type: 'save' }
-  | { type: 'history'; canUndo: boolean; canRedo: boolean };
+  | { type: 'history'; canUndo: boolean; canRedo: boolean }
+  /** Open another file of the same server at a position: a definition's. */
+  | ({ type: 'open'; path: string } & Position)
+  /** Something a language server's answer has to say to the person. */
+  | { type: 'notice'; message: string };
 
 export type FileCommand = 'undo' | 'redo' | 'find' | 'find-next' | 'find-previous' | 'focus';
 
 export type FileBridge = {
   /** Takes a text; `accepted` is false when it was refused (`unlessEditedAfter`). */
   set(content: FileContent): { accepted: boolean; revision: number };
-  setName(name: string): void;
+  /** The file was renamed or moved. */
+  setName(name: string, path?: string): void;
+  /** The file was saved, which language servers are told. */
+  saved(): void;
+  /** Puts the cursor at a place and shows it; nothing before the first `set`. */
+  reveal(at: Position): void;
   setReadOnly(readOnly: boolean): void;
   /** The text now; null before the first `set`. */
   text(): FileText | null;
@@ -56,8 +70,10 @@ export type FilePage = FileBridge & {
 export function createFilePage(
   parent: HTMLElement,
   post: (message: FileMessage) => void,
+  servers?: AppServers,
 ): FilePage {
   let editor: FileEditor | undefined;
+  let language: FileLanguage | undefined;
   let generation = 0;
   let revision = 0;
   /** The app has been told of an edit since it last had the text. */
@@ -112,6 +128,35 @@ export function createFilePage(
     focus: e => e.focus(),
   };
 
+  const notice = (message: string) => post({ type: 'notice', message });
+
+  /** The file's language servers (#1570), which the app reaches for the page. */
+  const setPath = (path: string | undefined) => {
+    if (!editor || !servers || path === undefined) return;
+    if (language) return language.setPath(path);
+    language = attachFileLanguage(editor.view, path, servers.source, {
+      notify: notice,
+      open: (to, { line, character }) => post({ type: 'open', path: to, line, character }),
+      // The app has nowhere to list them, so it says how many there are.
+      references: found => {
+        if (!found) return;
+        const uses = found.files.reduce((n, f) => n + f.places.length, 0) + found.elsewhere;
+        const name = found.name ? `“${found.name}”` : 'This name';
+        const where = found.files.length > 1 ? ` in ${found.files.length} files` : '';
+        notice(`${name} is used ${uses === 1 ? 'once' : `${uses} times`}${where}.`);
+      },
+      renameFiles: ({ oldName, files }) => {
+        const others = files.length === 1 ? 'another file' : `${files.length} other files`;
+        notice(
+          `Nothing was renamed: “${oldName}” is used in ${others} too, which this editor can’t change.`,
+        );
+        return Promise.resolve(false);
+      },
+      list: servers.list,
+      rendermime: async () => (await import('./lsp/hover-rendermime')).createHoverRendermime(),
+    });
+  };
+
   return {
     set(content) {
       const { unlessEditedAfter } = content;
@@ -141,9 +186,15 @@ export function createFilePage(
       generation = content.generation;
       revision = 0;
       told = false;
+      setPath(content.path);
       return { accepted: true, revision };
     },
-    setName: name => editor?.setName(name),
+    setName(name, path) {
+      editor?.setName(name);
+      setPath(path);
+    },
+    saved: () => language?.saved(),
+    reveal: at => editor && showPosition(editor.view, at),
     setReadOnly: readOnly => editor?.setReadOnly(readOnly),
     text() {
       if (!editor) return null;
@@ -161,6 +212,8 @@ export function createFilePage(
       stopTimer();
       parent.removeEventListener('focusin', tellHistory);
       parent.removeEventListener('focusout', tellHistory);
+      language?.dispose();
+      language = undefined;
       editor?.dispose();
       editor = undefined;
     },

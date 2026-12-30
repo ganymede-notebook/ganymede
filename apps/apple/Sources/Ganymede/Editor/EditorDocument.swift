@@ -17,6 +17,8 @@ struct EditorPageText: Equatable, Sendable {
 struct EditorPageContent: Equatable, Sendable {
     var text: String
     var name: String
+    /// The file's contents path, for its language servers (#1570).
+    var path: String
     var readOnly: Bool
     var generation: Int
     /// For a text read from the disk unasked: the page refuses it when its
@@ -43,7 +45,13 @@ protocol EditorPage: AnyObject {
     func show(_ content: EditorPageContent, reply: @escaping @MainActor (EditorPageShown?) -> Void)
     /// The page's text now; nil when it holds none or can't say.
     func currentText(reply: @escaping @MainActor (EditorPageText?) -> Void)
-    func setName(_ name: String)
+    func setName(_ name: String, path: String)
+    /// The file was saved, which language servers are told.
+    func saved()
+    /// Puts the cursor at a place and shows it.
+    func reveal(_ position: EditorPosition)
+    /// Ends the page's connections; it stays on screen as its screen closes.
+    func disconnect()
     /// Loads the page again, after it stopped too often to do so by itself.
     func reload()
     /// The document is closed: the page is torn down.
@@ -99,6 +107,17 @@ final class EditorDocument {
         if failedSave, let problem { return problem }
         return "“\(name)” was moved, renamed or deleted outside Ganymede. Its text is still here."
     }
+    /// What a language server had to say (#1570), until it is dismissed.
+    var notice: String?
+    /// The file and place a definition is at, until the view that shows this
+    /// document, which knows where a file opens, takes it (`editorJumps`). No
+    /// closure of the view's is kept here: it would hold this document.
+    private(set) var jump: EditorJump?
+    /// Where to put the cursor once the page has the text.
+    @ObservationIgnored private var place: EditorPosition?
+    /// Where to put it in a file about to be opened.
+    private static var expected: EditorJump?
+    @ObservationIgnored private var closed = false
     @ObservationIgnored private var lastModified: String?
     /// A read or write is under way; another waits for the next try.
     @ObservationIgnored private var busy = false
@@ -122,9 +141,9 @@ final class EditorDocument {
         }
     }
     @ObservationIgnored private var closeGuard: EditorCloseGuard?
-    /// Every open editor, for the prompt on quit.
-    private static let all = NSHashTable<EditorDocument>.weakObjects()
     #endif
+    /// Every open editor, for the prompt on quit and a place in an open file.
+    private static let all = NSHashTable<EditorDocument>.weakObjects()
 
     init(
         _ request: EditorRequest,
@@ -134,9 +153,11 @@ final class EditorDocument {
         self.request = request
         self.local = local
         self.errorMessage = errorMessage
-        #if os(macOS)
+        if let expected = Self.expected, expected.request == request {
+            place = expected.position
+            Self.expected = nil
+        }
         Self.all.add(self)
-        #endif
     }
 
     var name: String {
@@ -147,8 +168,15 @@ final class EditorDocument {
 
     private static let keptStopping = "The editor stopped several times while showing this file."
 
+    /// The server the file is on.
+    var endpoint: ServerEndpoint? { request.endpoint(local: local()) }
+
+    /// The path as the contents API has it: the Mac's sidebar gives one with
+    /// a slash before it.
+    private var contentsPath: String { String(path.drop { $0 == "/" }) }
+
     private var client: TextFileClient? {
-        request.endpoint(local: local()).map { TextFileClient(endpoint: $0, path: path) }
+        endpoint.map { TextFileClient(endpoint: $0, path: path) }
     }
 
     /// Why there is no client: the machine the request names isn't one the
@@ -167,8 +195,65 @@ final class EditorDocument {
 
     /// Tears the page down, as the tab or screen that showed the file closes.
     func close() {
+        closed = true
         page?.close()
         page = nil
+    }
+
+    /// The screen or window that showed the file goes, with an animation in
+    /// which the text still shows.
+    func leave() {
+        closed = true
+        page?.disconnect()
+    }
+
+    /// Asks for the file a definition is in, which is on this one's server, at
+    /// `position`.
+    func open(_ path: String, at position: EditorPosition) {
+        // As this file's own path is written, so an open file is found.
+        let path = self.path.hasPrefix("/") ? "/" + path : path
+        jump = EditorJump(request: EditorRequest(path: path, machine: self.request.machine), position: position)
+    }
+
+    /// The place a definition is at, once.
+    func takeJump() -> EditorJump? {
+        defer { jump = nil }
+        return jump
+    }
+
+    /// Lets the file of `jump` take this one's screen, once this one is saved;
+    /// its text is nowhere else. The bar says why it couldn't be.
+    func giveWay(to jump: EditorJump, opening: (EditorRequest) -> Void) async {
+        guard await save() else { return }
+        leave()
+        Self.show(jump, opening: opening)
+    }
+
+    /// Opens the file of `jump` with `opening`, at its place, wherever it is
+    /// open or else in a new editor. Not for an iPad's windows, which each
+    /// have their own editor of a file (`IPadTabStore.reveal`).
+    static func show(_ jump: EditorJump, opening: (EditorRequest) -> Void) {
+        if let shown = all.allObjects.first(where: { $0.request == jump.request && !$0.closed }) {
+            shown.reveal(jump.position)
+        } else {
+            expected = jump
+        }
+        opening(jump.request)
+    }
+
+    /// Puts the cursor at `position`, now or once the page has the text.
+    func reveal(_ position: EditorPosition) {
+        guard loaded, let page, page.ready else {
+            place = position
+            return
+        }
+        page.reveal(position)
+    }
+
+    private func revealPlace() {
+        guard let place, page?.ready == true else { return }
+        self.place = nil
+        page?.reveal(place)
     }
 
     /// The page is ready for a text: at first, and again after its process
@@ -238,7 +323,7 @@ final class EditorDocument {
 
     private func content(generation: Int, unlessEditedAfter: Int? = nil) -> EditorPageContent {
         EditorPageContent(
-            text: text, name: name, readOnly: false, generation: generation,
+            text: text, name: name, path: contentsPath, readOnly: false, generation: generation,
             unlessEditedAfter: unlessEditedAfter)
     }
 
@@ -253,9 +338,11 @@ final class EditorDocument {
         edits = 0
         held = 0
         page?.show(content(generation: pageGeneration)) { [weak self] shown in
+            guard let self else { return }
+            if shown?.accepted == true { return self.revealPlace() }
             // The page kept its old text, whose edits no longer count. One
             // whose process ended starts again and is given the text then.
-            guard shown == nil, let self, self.page?.ready == true else { return }
+            guard shown == nil, self.page?.ready == true else { return }
             self.problem = Self.notShown
         }
     }
@@ -292,7 +379,7 @@ final class EditorDocument {
         request = next
         changes += 1
         missing = false
-        page?.setName(name)
+        page?.setName(name, path: contentsPath)
         syncWindow()
     }
 
@@ -390,6 +477,7 @@ final class EditorDocument {
             changes += 1
             changedOnDisk = false
             missing = false
+            page?.saved()
             if older {
                 problem = "The editor didn’t answer, so the last text it sent was saved. "
                     + "What you typed after that isn’t in the file."
@@ -625,6 +713,30 @@ final class EditorDocument {
     #endif
 }
 
+/// Where a definition is, for the view to open (#1570).
+struct EditorJump: Equatable {
+    var request: EditorRequest
+    var position: EditorPosition
+}
+
+private struct EditorJumps: ViewModifier {
+    let document: EditorDocument
+    let follow: (EditorJump) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: document.jump) {
+            if let jump = document.takeJump() { follow(jump) }
+        }
+    }
+}
+
+extension View {
+    /// Opens with `follow` what the document's Go to Definition leads to.
+    func editorJumps(of document: EditorDocument, follow: @escaping (EditorJump) -> Void) -> some View {
+        modifier(EditorJumps(document: document, follow: follow))
+    }
+}
+
 /// Resumes a continuation once, whichever answer comes first.
 @MainActor
 private final class ResumeOnce {
@@ -642,7 +754,7 @@ private final class ResumeOnce {
 
 #if os(macOS)
 /// Stands in as the window's delegate to ask before an editor with unsaved
-/// edits closes; everything else goes to SwiftUI's own delegate.
+/// edits closes, and to end its connections as it does; everything else goes to SwiftUI's own delegate.
 @MainActor
 private final class EditorCloseGuard: NSObject, NSWindowDelegate {
     private weak var document: EditorDocument?
@@ -659,6 +771,11 @@ private final class EditorCloseGuard: NSObject, NSWindowDelegate {
             return false
         }
         return original?.windowShouldClose?(sender) ?? true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        document?.leave()
+        original?.windowWillClose?(notification)
     }
 
     nonisolated override func responds(to selector: Selector!) -> Bool {

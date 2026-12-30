@@ -1,16 +1,15 @@
-import { EditorView } from '@codemirror/view';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Backend } from '../lib/backends';
 import { expandAbbreviationIn, wrapWithAbbreviationIn } from '../lib/emmet/tab';
-import { createFileEditor, type FileEditor } from '../lib/file-editor';
+import { createFileEditor, showPosition, type FileEditor } from '../lib/file-editor';
 import { createRendermime } from '../lib/jupyterlab';
 import {
   attachFileLanguage,
-  pageServers,
   type FileLanguage,
   type FoundReferences,
   type ProjectRename,
 } from '../lib/lsp/file-load';
+import { pageServers } from '../lib/lsp/page-servers';
 import { renameAcross, type RenamedFile } from '../lib/lsp/project-rename';
 import { guardReload } from '../lib/reload';
 import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
@@ -58,16 +57,6 @@ export type TextEmmet = {
 
 /** A place in a file, as a language server counts it: from zero. */
 export type Position = { line: number; character: number };
-
-function moveTo(view: EditorView, at: Position) {
-  const { doc } = view.state;
-  const line = doc.line(Math.min(doc.lines, at.line + 1));
-  const anchor = Math.min(line.to, line.from + at.character);
-  view.dispatch({
-    selection: { anchor },
-    effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
-  });
-}
 
 /**
  * A text file in the notebook's place (ganymede#1488): its name, whether it has
@@ -215,7 +204,7 @@ export function TextPane({
     });
     page.current.onCursor?.({
       reveal: at => {
-        moveTo(made.view, at);
+        showPosition(made.view, at);
         made.focus();
       },
       focus: () => made.focus(),
@@ -250,7 +239,7 @@ export function TextPane({
     page.current.onLanguage?.(servers);
     doc.onSaved = () => servers?.saved();
     const at = page.current.takePosition?.();
-    if (at) moveTo(made.view, at);
+    if (at) showPosition(made.view, at);
     // Ready to type, unless a keyboard would come up over the file, or the
     // person is typing somewhere else.
     const focused = document.activeElement;

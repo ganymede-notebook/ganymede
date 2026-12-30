@@ -502,6 +502,9 @@ struct PageState: Decodable, Equatable {
     /// Expand Emmet Abbreviations with Tab, which text files follow too
     /// (#1526); absent from a page older than that.
     var emmetTab: Bool?
+    /// Show Type Errors, which a text file's marks follow too (#1570);
+    /// absent from a page older than that.
+    var typeErrors: Bool?
     /// The 0-based active cell index in Notebook view, or the current reading
     /// cell index in Journal view (#913); absent from a page older than that.
     var activeCell: Int?

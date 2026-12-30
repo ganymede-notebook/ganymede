@@ -1,10 +1,12 @@
 /**
  * file.html: the Apple apps' editor for a text file (ganymede#1502). The apps
- * load it from their own bundle, so it has no server and needs none. See
+ * load it from their own bundle, so it has no server; the app asks one for it
+ * about language servers only (`lib/lsp/app-servers.ts`). See
  * `lib/file-page.ts` for what it and the app say to each other. The theme and
  * code font arrive as they do for the app's notebook page and reference
  * (`window.ganymedeTheme`, `window.ganymedeCodeFont`); `window.ganymedeWrapCode`
- * is the Wrap Code switch and `window.ganymedeEmmetTab` Emmet's Tab.
+ * is the Wrap Code switch, `window.ganymedeEmmetTab` Emmet's Tab and
+ * `window.ganymedeTypeErrors` the marks for problems.
  */
 // The code font's size and family for `.cm-editor`, as notebook cells get them.
 import '@jupyterlab/codemirror/style/base.css';
@@ -14,6 +16,8 @@ import { onThemeChange, startTheme } from './lib/app-theme';
 import { startCodeFont } from './lib/code-font';
 import { createFilePage, type FileBridge, type FileMessage } from './lib/file-page';
 import { setEmmetTabEnabled } from './lib/emmet/settings';
+import { createAppServers, type AppQuestion, type SocketEvent } from './lib/lsp/app-servers';
+import { setTypeErrorsEnabled } from './lib/type-errors';
 import { setWrapCodeEnabled } from './lib/wrap-code';
 
 import './styles/app.css';
@@ -24,18 +28,32 @@ declare global {
     /** Set by the Apple apps before the page loads. */
     ganymedeWrapCode?: unknown;
     ganymedeEmmetTab?: unknown;
+    ganymedeTypeErrors?: unknown;
     __ganymedeFile?: FileBridge & {
       setWrap(on: boolean): void;
       setEmmetTab(on: boolean): void;
+      setTypeErrors(on: boolean): void;
+      /** What happened to a language server's socket. */
+      socket(event: SocketEvent): void;
     };
   }
 }
 
 type Handler = { postMessage(message: FileMessage): void };
 
-const handler = (window as { webkit?: { messageHandlers?: { ganymedeFile?: Handler } } }).webkit
-  ?.messageHandlers?.ganymedeFile;
-const post = (message: FileMessage) => handler?.postMessage(message);
+/** Answers with a promise, which the app settles. */
+type ServerHandler = { postMessage(question: AppQuestion): Promise<unknown> };
+
+const handlers = (
+  window as {
+    webkit?: { messageHandlers?: { ganymedeFile?: Handler; ganymedeServer?: ServerHandler } };
+  }
+).webkit?.messageHandlers;
+const post = (message: FileMessage) => handlers?.ganymedeFile?.postMessage(message);
+const servers = createAppServers(
+  question =>
+    handlers?.ganymedeServer?.postMessage(question) ?? Promise.reject(new Error('No server')),
+);
 
 // JupyterLab's `--jp-*` variables, which the editor's colors come from.
 const variables = document.createElement('style');
@@ -48,9 +66,10 @@ startTheme();
 startCodeFont();
 setWrapCodeEnabled(window.ganymedeWrapCode === true);
 setEmmetTabEnabled(window.ganymedeEmmetTab !== false);
+setTypeErrorsEnabled(window.ganymedeTypeErrors !== false);
 
 const root = document.getElementById('file-root')!;
-const page = createFilePage(root, post);
+const page = createFilePage(root, post, servers);
 
 const setCodeFont = window.ganymedeSetCodeFont;
 window.ganymedeSetCodeFont = value => {
@@ -61,11 +80,15 @@ window.ganymedeSetCodeFont = value => {
 window.__ganymedeFile = {
   set: page.set,
   setName: page.setName,
+  saved: page.saved,
+  reveal: page.reveal,
   setReadOnly: page.setReadOnly,
   text: page.text,
   command: page.command,
   setWrap: setWrapCodeEnabled,
   setEmmetTab: setEmmetTabEnabled,
+  setTypeErrors: setTypeErrorsEnabled,
+  socket: servers.event,
 };
 
 // The on-screen keyboard of an iPad or iPhone covers the page rather than

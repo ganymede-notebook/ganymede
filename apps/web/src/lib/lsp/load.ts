@@ -8,7 +8,7 @@ import type { IDisposable } from '@lumino/disposable';
 import { LANGUAGES } from '../kernel-comm';
 import type { LanguageBackend } from '../language-service';
 import type { NotebookHost } from './cell-problems';
-import { fetchLanguageServers } from './status';
+import { fetchLanguageServers } from './page-servers';
 
 export type LanguageServers = ReturnType<typeof attachLanguageServers>;
 

@@ -40,7 +40,7 @@ import {
   type TransactionSpec,
 } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
-import type { ServerConnection } from '@jupyterlab/services';
+import type { IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import { StringExt } from '@lumino/algorithm';
 import { joinUndo } from '../file-editor';
 import { askNameNear, editorLanguageExtension } from '../language-editor';
@@ -63,6 +63,7 @@ import { keepReturns, minimalChanges, sameLineAndColumn } from './minimal-edits'
 import { NotebookDocument, type Position } from './notebook-document';
 import { projectSearch } from './project';
 import { codeMirrorSnippet } from './snippet';
+import type { OpenSocket } from './socket';
 import type { LanguageServerStatus } from './status';
 import { decodedUri, sameUri } from './workspace';
 
@@ -82,18 +83,6 @@ const METHOD_NOT_FOUND = -32601;
 const PART = 'file';
 
 type FileConnection = LanguageServerConnection<NotebookDocument>;
-
-/** A connection to the server `name`, for a caller with its own way to it. */
-export type Connect = (
-  name: string,
-  rootUri: string,
-  on: { onDiagnostics(snapshot: NotebookDocument, raw: unknown[]): void; onClosed(): void },
-) => FileConnection;
-
-const socketConnect =
-  (settings: ServerConnection.ISettings): Connect =>
-  (name, rootUri, on) =>
-    new LanguageServerConnection<NotebookDocument>({ name, settings, rootUri, ...on });
 
 /**
  * The text as the servers read it. A file of mixed line endings keeps each
@@ -153,11 +142,11 @@ export function attachFileServers(
   view: EditorView,
   path: string,
   status: LanguageServerStatus,
-  connect: Connect | ServerConnection.ISettings,
+  open: OpenSocket,
   host: FileHost,
+  rendermime: IRenderMimeRegistry | undefined,
   delay = TYPE_ERRORS_DELAY_MS,
 ): FileLanguage {
-  const open = toConnect(connect);
   let at = path;
   let language = '';
   /** By server name, in name order. */
@@ -950,7 +939,7 @@ export function attachFileServers(
           return disposed;
         },
       },
-      host.rendermime,
+      rendermime,
     ),
     // The shortcuts table's keys, so a rebinding applies.
     Prec.highest(
@@ -1015,7 +1004,10 @@ export function attachFileServers(
       for (const name of wanted) {
         connections.set(
           name,
-          open(name, status.rootUri, {
+          new LanguageServerConnection<NotebookDocument>({
+            name,
+            open: () => open(name),
+            rootUri: status.rootUri,
             onDiagnostics: (document, raw) => {
               const marks = cellDiagnostics(document, raw).get(PART);
               if (marks) found.set(name, marks);
@@ -1073,8 +1065,4 @@ export function attachFileServers(
       unswitch();
     },
   };
-}
-
-function toConnect(connect: Connect | ServerConnection.ISettings): Connect {
-  return typeof connect === 'function' ? connect : socketConnect(connect);
 }

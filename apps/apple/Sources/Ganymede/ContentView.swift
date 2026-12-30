@@ -1479,7 +1479,12 @@ struct ContentView: View {
         // A link closes nothing: an editor may have unsaved edits. Its
         // alert, and the folder picker a grant needs, are its own.
         NavigationStack {
-            EditorWindow(request: request) { editing = nil }
+            EditorWindow(
+                request: request,
+                openFile: { editing = $0.request },
+                onClose: { editing = nil }
+            )
+            .id(request)
         }
         .environment(model)
         .modifier(LinkAlert(links: links, isEnabled: terminal == nil, grant: startGrant, change: changeFolder))

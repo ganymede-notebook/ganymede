@@ -11,6 +11,7 @@ struct EditorWindow: View {
     var hidesFromAccessibility = false
     #if os(macOS)
     private let ownWindow: Bool
+    @Environment(\.openWindow) private var openWindow
     #endif
     #if os(iOS)
     @Environment(AppModel.self) private var model
@@ -20,6 +21,8 @@ struct EditorWindow: View {
     /// strip and shared iPad toolbar own navigation title, Save, and Close.
     var embeddedInTab = false
     @State private var confirmingClose = false
+    /// Shows another file, where a definition is (#1570).
+    private var openFile: ((EditorJump) -> Void)?
     #endif
 
     #if os(macOS)
@@ -34,8 +37,12 @@ struct EditorWindow: View {
         self.hidesFromAccessibility = hidesFromAccessibility
     }
     #else
-    init(request: EditorRequest, embeddedInTab: Bool = false, onClose: (() -> Void)? = nil) {
+    init(
+        request: EditorRequest, embeddedInTab: Bool = false, openFile: ((EditorJump) -> Void)? = nil,
+        onClose: (() -> Void)? = nil
+    ) {
         _document = State(initialValue: EditorDocument(request))
+        self.openFile = openFile
         self.embeddedInTab = embeddedInTab
         self.onClose = onClose
     }
@@ -44,9 +51,10 @@ struct EditorWindow: View {
     /// tab switches.
     init(
         document: EditorDocument, embeddedInTab: Bool = false, hidesFromAccessibility: Bool = false,
-        onClose: (() -> Void)? = nil
+        openFile: ((EditorJump) -> Void)? = nil, onClose: (() -> Void)? = nil
     ) {
         _document = State(initialValue: document)
+        self.openFile = openFile
         self.embeddedInTab = embeddedInTab
         self.hidesFromAccessibility = hidesFromAccessibility
         self.onClose = onClose
@@ -81,6 +89,12 @@ struct EditorWindow: View {
                     Button("Try Again") { Task { await document.retry() } }
                 }
             }
+            if document.loaded, let notice = document.notice {
+                bar(notice) {
+                    Button("Dismiss") { document.notice = nil }
+                }
+                .accessibilityIdentifier("editor-notice")
+            }
             if document.loaded {
                 FileEditorView(document: document, hidesFromAccessibility: hidesFromAccessibility)
             } else if let problem = document.problem {
@@ -97,6 +111,7 @@ struct EditorWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .editorJumps(of: document, follow: follow)
         #if os(macOS)
         .task {
             // A document shown before keeps its edits; the poll below
@@ -114,7 +129,7 @@ struct EditorWindow: View {
             enabled: !embeddedInTab,
             title: title,
             document: document,
-            onClose: onClose,
+            onClose: leave,
             confirmingClose: $confirmingClose
         ))
         .task {
@@ -136,13 +151,42 @@ struct EditorWindow: View {
         ) {
             Button("Save") {
                 Task {
-                    if await document.save() { onClose?() }
+                    if await document.save() { leave?() }
                 }
             }
-            Button("Don’t Save", role: .destructive) { onClose?() }
+            Button("Don’t Save", role: .destructive) { leave?() }
         }
         #endif
     }
+
+    private func follow(_ jump: EditorJump) {
+        #if os(macOS)
+        EditorDocument.show(jump) { request in
+            WorkspaceTabs.openEditor(request, preferredWindow: document.window) { openWindow(value: $0) }
+        }
+        #else
+        // A tab stays; the iPhone's screen shows the other file in this one's place.
+        guard !embeddedInTab else {
+            openFile?(jump)
+            return
+        }
+        Task {
+            await document.giveWay(to: jump) { _ in openFile?(jump) }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    /// Closes the iPhone's screen, and with it the file's connections.
+    private var leave: (() -> Void)? {
+        onClose.map { close in
+            {
+                document.leave()
+                close()
+            }
+        }
+    }
+    #endif
 
     private func bar<Buttons: View>(_ message: String, @ViewBuilder buttons: () -> Buttons) -> some View {
         HStack {

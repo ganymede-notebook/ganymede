@@ -371,6 +371,17 @@ function firstTap(): Extension {
   });
 }
 
+/** Puts the cursor at a place as a language server counts it, from zero, and shows it. */
+export function showPosition(view: EditorView, at: { line: number; character: number }): void {
+  const { doc } = view.state;
+  const line = doc.line(Math.min(doc.lines, at.line + 1));
+  const anchor = Math.min(line.to, line.from + at.character);
+  view.dispatch({
+    selection: { anchor },
+    effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+  });
+}
+
 export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
   let name = options.name;
   let format = parse(options.text);

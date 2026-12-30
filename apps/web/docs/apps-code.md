@@ -388,8 +388,22 @@ renames and closing. A file that is read-only gets problems, hover, go to
 definition and find references only. A connected machine's file uses that machine's servers.
 Nothing connects, and nothing changes, for a file no server matches, on the
 in-browser backend, in multi-root mode, or on an older Ganymede or a stock
-Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
-language servers.
+Jupyter server.
+
+The text editors of the Mac, iPad and iPhone apps use the language servers of
+the file's own Ganymede server in the same way: on a Mac its own, and for a
+connected machine's file that machine's. An iPad or iPhone can't run language
+servers, so its own files get none. What differs
+there:
+
+- The keys are the default ones. A key you changed for notebooks or for the
+  browser's editor isn't changed here.
+- A definition in another file opens it in a tab, on iPhone in place of the
+  file you are in, which is saved first.
+- Find References says how many times and in how many files a name is used,
+  and doesn't list them.
+- A rename that would change other files is refused.
+- What a server has to say shows in a bar above the text.
 
 ## TypeScript in the in-app kernel
 

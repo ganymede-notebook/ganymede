@@ -8,6 +8,7 @@ type FileMessage = { type: string; [key: string]: unknown };
 type FileContent = {
   text: string;
   name: string;
+  path?: string;
   readOnly: boolean;
   generation: number;
   unlessEditedAfter?: number;
@@ -18,6 +19,8 @@ declare global {
   interface Window {
     __ganymedeFile?: {
       set(content: FileContent): { accepted: boolean; revision: number };
+      setName(name: string, path?: string): void;
+      socket(event: { id: number; type: string; data?: string }): void;
       setWrap(on: boolean): void;
       setEmmetTab(on: boolean): void;
       text(): FileText | null;
@@ -234,4 +237,102 @@ test.describe('on a touch screen', () => {
       .toBeLessThanOrEqual(300);
     await expect(page.locator('#file-root')).toHaveCSS('height', '300px');
   });
+});
+
+test('asks the app about language servers, and loads their client only for a file they have', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const scripts: string[] = [];
+  page.on('request', r => scripts.push(r.url()));
+  await page.addInitScript(() => {
+    // The app and, behind it, a server that marks the first word and knows it.
+    type Question = { ask: string; id: number; data: string; path?: string };
+    type Request = { id?: number; method: string; params: { textDocument?: { uri: string } } };
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } };
+    const asked: Question[] = [];
+    const say = (id: number, message: object) =>
+      window.__ganymedeFile!.socket({ id, type: 'message', data: JSON.stringify(message) });
+    const answers: Record<string, unknown> = {
+      initialize: {
+        capabilities: { textDocumentSync: 1, hoverProvider: true, definitionProvider: true },
+      },
+      'textDocument/hover': {
+        contents: { kind: 'markdown', value: '**Four** moons\n\n```python\nmoon: int\n```' },
+      },
+      'textDocument/definition': { uri: 'file:///root/lib/m.py', range },
+    };
+    const postMessage = (question: Question): Promise<unknown> => {
+      asked.push(question);
+      const { ask, id } = question;
+      if (ask === 'status') {
+        return Promise.resolve({
+          rootUri: 'file:///root',
+          workspaceFolders: true,
+          specs: { py: { languages: ['python'], mime_types: [] } },
+        });
+      }
+      if (ask === 'list') return Promise.resolve([{ name: 'pyproject.toml', type: 'file' }]);
+      if (ask === 'connect') {
+        setTimeout(() => window.__ganymedeFile!.socket({ id, type: 'open' }));
+      }
+      if (ask === 'send') {
+        const { id: request, method, params } = JSON.parse(question.data) as Request;
+        if (request !== undefined && method in answers) {
+          setTimeout(() => say(id, { jsonrpc: '2.0', id: request, result: answers[method] }));
+        }
+        if (method === 'textDocument/didOpen') {
+          const diagnostics = [{ range, severity: 1, message: 'No such moon' }];
+          const about = { uri: params.textDocument!.uri, diagnostics };
+          const publish = { method: 'textDocument/publishDiagnostics', params: about };
+          setTimeout(() => say(id, { jsonrpc: '2.0', ...publish }));
+        }
+      }
+      return Promise.resolve(null);
+    };
+    const win = window as unknown as {
+      webkit: { messageHandlers: object };
+      asked: Question[];
+    };
+    win.asked = asked;
+    // `open` sets the rest of `webkit` after this.
+    let webkit = { messageHandlers: {} };
+    Object.defineProperty(window, 'webkit', {
+      get: () => webkit,
+      set: (value: typeof webkit) => {
+        webkit = { messageHandlers: { ...value.messageHandlers, ganymedeServer: { postMessage } } };
+      },
+    });
+  });
+  const asked = () =>
+    page.evaluate(() =>
+      (window as unknown as { asked: { ask: string; path?: string }[] }).asked.map(q =>
+        q.path === undefined ? q.ask : `${q.ask} ${q.path}`,
+      ),
+    );
+  await open(page);
+  await set(page, { text: 'moon\n', name: 'a.txt', path: 'src/a.txt' });
+  await expect.poll(asked).toEqual(['status']);
+  await expect(page.locator('.cm-content')).toContainText('moon');
+  const client = () => scripts.filter(url => /file-servers|hover-rendermime/.test(url)).length;
+  expect(client()).toBe(0);
+
+  await page.evaluate(() => window.__ganymedeFile!.setName('a.py', 'src/a.py'));
+  await expect(page.locator('.cm-lintRange-error')).toHaveText('moon');
+  expect(client()).toBeGreaterThan(0);
+  expect(await asked()).toContain('list src');
+
+  await page.locator('.cm-lintRange-error').hover();
+  const hover = page.locator('.cm-hover-help');
+  await expect(hover.locator('strong')).toHaveText('Four');
+  await expect(hover.locator('code')).toContainText('moon: int');
+
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('F12');
+  await expect
+    .poll(() => told(page))
+    .toContainEqual({ type: 'open', path: 'lib/m.py', line: 0, character: 0 });
+  expect(await page.evaluate(() => (window as unknown as Told).violations)).toEqual([]);
+  expect(errors).toEqual([]);
 });

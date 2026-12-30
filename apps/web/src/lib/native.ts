@@ -455,6 +455,8 @@ export type PageState = {
   wrapCode?: boolean;
   /** Expand Emmet Abbreviations with Tab (#1526), kept by the app as Wrap Code is. */
   emmetTab?: boolean;
+  /** Show Type Errors (#669), which the text editor's marks follow too (#1570). */
+  typeErrors?: boolean;
   /**
    * The 0-based index of the active cell in Notebook view, or the current
    * visible reading cell in Journal view (#913); null when no notebook is open
