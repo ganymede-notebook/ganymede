@@ -4,6 +4,52 @@ import SwiftUI
 import AppKit
 #endif
 
+/// The text a page holds, as `window.__ganymedeFile.text()` gives it.
+/// `generation` is the document's number for the text it gave the page;
+/// `revision` counts the edits made since.
+struct EditorPageText: Equatable, Sendable {
+    var generation: Int
+    var revision: Int
+    var text: String
+}
+
+/// What a document gives its page to show.
+struct EditorPageContent: Equatable, Sendable {
+    var text: String
+    var name: String
+    var readOnly: Bool
+    var generation: Int
+    /// For a text read from the disk unasked: the page refuses it when its
+    /// text was edited after this revision.
+    var unlessEditedAfter: Int?
+}
+
+/// The page's answer to `EditorPage.show`.
+struct EditorPageShown: Equatable, Sendable {
+    var accepted: Bool
+    var revision: Int
+}
+
+/// The editor page a document's text is edited in (#1502): `file.html` in a
+/// web view (`FileEditorPage`), or a test's stand-in. It tells the document
+/// of edits with `edited(generation:revision:)` and `received(_:)`, and of
+/// being ready, at first and after its process ended, with `pageReady()`.
+@MainActor
+protocol EditorPage: AnyObject {
+    /// Loaded, and its process running.
+    var ready: Bool { get }
+    /// Gives the page a text. `reply` gets nil when the page couldn't say.
+    /// A page that isn't ready accepts: it is given the text once it is.
+    func show(_ content: EditorPageContent, reply: @escaping @MainActor (EditorPageShown?) -> Void)
+    /// The page's text now; nil when it holds none or can't say.
+    func currentText(reply: @escaping @MainActor (EditorPageText?) -> Void)
+    func setName(_ name: String)
+    /// Loads the page again, after it stopped too often to do so by itself.
+    func reload()
+    /// The document is closed: the page is torn down.
+    func close()
+}
+
 /// One text file being edited (#122): its text as last loaded or saved,
 /// whether it has unsaved edits, and whether the file changed on disk
 /// since. Reads and writes go through `/api/contents`, on the app's own
@@ -17,18 +63,42 @@ final class EditorDocument {
     var path: String { request.path }
     /// The connected machine whose file this is; nil for this device's.
     var machine: String? { request.machine }
-    /// The text the view shows after a load; the view owns the text in
-    /// between and reports edits with `edited`.
+    /// The last text loaded or heard from the page, which owns the text in
+    /// between.
     @ObservationIgnored private(set) var text = ""
-    /// Bumped whenever `text` is replaced from the server, so the view
-    /// knows to take it.
+    /// Bumped whenever `text` is replaced from the server.
     private(set) var generation = 0
+    /// The page the text is edited in (#1502). It is the document's, not a
+    /// view's, so cursor, scroll and undo outlive tab switches and moves.
+    @ObservationIgnored private(set) var page: EditorPage?
+    /// How long a save or a reload from disk waits for the page.
+    @ObservationIgnored var pageTimeout: Duration = .seconds(2)
+    /// The number of the text the page holds; messages about another are
+    /// ignored.
+    @ObservationIgnored private(set) var pageGeneration = 0
+    /// The last number given to a text; a page may hold a newer one than
+    /// `pageGeneration` while its answer is late.
+    @ObservationIgnored private var lastGeneration = 0
+    /// The page stopped too often and waits for Try Again.
+    @ObservationIgnored private var stopped = false
+    /// The newest edit the page has told of, and the one `text` holds.
+    @ObservationIgnored private var edits = 0
+    @ObservationIgnored private var held = 0
     private(set) var loaded = false
     private(set) var dirty = false
     /// Why the file could not be read or saved.
     private(set) var problem: String?
     /// The file changed on disk while there were unsaved edits.
     private(set) var changedOnDisk = false
+    /// Another program moved, renamed or deleted the file: its text is only
+    /// here until it is saved again (`overwrite()`).
+    private(set) var missing = false
+    /// What the editor says of a missing file: why it couldn't be saved
+    /// again, once that was tried.
+    var missingNotice: String {
+        if failedSave, let problem { return problem }
+        return "“\(name)” was moved, renamed or deleted outside Ganymede. Its text is still here."
+    }
     @ObservationIgnored private var lastModified: String?
     /// A read or write is under way; another waits for the next try.
     @ObservationIgnored private var busy = false
@@ -43,7 +113,6 @@ final class EditorDocument {
     @ObservationIgnored private let errorMessage: @MainActor (Error) -> String
     #if os(macOS)
     @ObservationIgnored private(set) weak var window: NSWindow?
-    @ObservationIgnored weak var textView: NSTextView?
     /// Background tabs stay attached to `window` for quit tracking while only
     /// the active tab drives `window.isDocumentEdited` and `window.representedURL` (#904).
     @ObservationIgnored var isActiveInWindow = true {
@@ -74,7 +143,9 @@ final class EditorDocument {
         path.split(separator: "/").last.map(String.init) ?? path
     }
 
-    var language: TextLanguage? { TextLanguage(fileName: name) }
+    private static let notShown = "The editor couldn’t show the file. Close it and open it again."
+
+    private static let keptStopping = "The editor stopped several times while showing this file."
 
     private var client: TextFileClient? {
         request.endpoint(local: local()).map { TextFileClient(endpoint: $0, path: path) }
@@ -88,11 +159,129 @@ final class EditorDocument {
         return "Ganymede's server is not running."
     }
 
-    /// The view's text changed.
+    /// Takes `page` as the one the text is edited in; it asks for the text
+    /// with `pageReady()`.
+    func attach(page: EditorPage) {
+        self.page = page
+    }
+
+    /// Tears the page down, as the tab or screen that showed the file closes.
+    func close() {
+        page?.close()
+        page = nil
+    }
+
+    /// The page is ready for a text: at first, and again after its process
+    /// ended. It gets the last text the document has, and edits stay unsaved.
+    func pageReady() {
+        guard loaded else { return }
+        if held < edits {
+            problem = "The editor stopped and was started again. What you typed just before may be missing."
+            failedSave = true
+        } else if problem == Self.notShown {
+            problem = nil
+        }
+        showText()
+    }
+
+    /// The page's process ended several times in a short while, so it isn't
+    /// loaded again until the person asks.
+    func pageStopped() {
+        stopped = true
+        problem = Self.keptStopping
+        failedSave = false
+    }
+
+    /// A read or save went well: nothing to report but a stopped page.
+    private func clearProblem() {
+        problem = stopped ? Self.keptStopping : nil
+        failedSave = false
+    }
+
+    /// The page's text was edited; the text follows.
+    func edited(generation: Int, revision: Int) {
+        guard generation == pageGeneration, revision > held else { return }
+        edits = max(edits, revision)
+        markDirty()
+    }
+
+    /// The page's text, sent after an edit or asked for.
+    func received(_ sent: EditorPageText) {
+        guard sent.generation == pageGeneration, sent.revision > held else { return }
+        held = sent.revision
+        edits = max(edits, sent.revision)
+        text = sent.text
+        markDirty()
+    }
+
+    /// An edit that made the text `text`, as `edited` and `received` do in
+    /// one step; tests use it in place of a page.
     func edited(_ text: String) {
         self.text = text
+        edits += 1
+        held = edits
+        markDirty()
+    }
+
+    /// Forgets the edits, for Don't Save: nothing the page still sends
+    /// marks the file edited again.
+    func discardEdits() {
+        pageGeneration = nextGeneration()
+        dirty = false
+        syncWindow()
+    }
+
+    private func markDirty() {
         if !dirty { dirty = true }
         syncWindow()
+    }
+
+    private func content(generation: Int, unlessEditedAfter: Int? = nil) -> EditorPageContent {
+        EditorPageContent(
+            text: text, name: name, readOnly: false, generation: generation,
+            unlessEditedAfter: unlessEditedAfter)
+    }
+
+    private func nextGeneration() -> Int {
+        lastGeneration += 1
+        return lastGeneration
+    }
+
+    /// Gives the page `text`, whatever it holds.
+    private func showText() {
+        pageGeneration = nextGeneration()
+        edits = 0
+        held = 0
+        page?.show(content(generation: pageGeneration)) { [weak self] shown in
+            // The page kept its old text, whose edits no longer count. One
+            // whose process ended starts again and is given the text then.
+            guard shown == nil, let self, self.page?.ready == true else { return }
+            self.problem = Self.notShown
+        }
+    }
+
+    /// Asks for the page's text without waiting, as a tab moves windows.
+    func takeTextInBackground() {
+        Task { await takePageText() }
+    }
+
+    /// Asks the page for its text and takes it; false when it didn't answer
+    /// within `pageTimeout`.
+    @discardableResult
+    private func takePageText() async -> Bool {
+        guard let page else { return false }
+        let timeout = pageTimeout
+        return await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            page.currentText { [weak self] sent in
+                if let sent { self?.received(sent) }
+                once.resume(sent != nil)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                once.resume(false)
+            }
+        }
     }
 
     /// Updates the file's path after a rename in the sidebar while keeping
@@ -102,6 +291,8 @@ final class EditorDocument {
         guard next != request else { return }
         request = next
         changes += 1
+        missing = false
+        page?.setName(name)
         syncWindow()
     }
 
@@ -110,9 +301,16 @@ final class EditorDocument {
         await read(keepingEdits: false)
     }
 
-    /// Repeats what failed: the save, or the read.
+    /// Repeats what failed: the page, the save, or the read.
     func retry() async {
-        if failedSave {
+        if stopped {
+            // A save that failed meanwhile has taken the bar, and Try Again
+            // is for both.
+            stopped = false
+            problem = nil
+            if failedSave { await save() }
+            page?.reload()
+        } else if failedSave {
             await save()
         } else {
             await read(keepingEdits: true)
@@ -136,8 +334,12 @@ final class EditorDocument {
                 changedOnDisk = true
                 return
             }
-            take(snapshot)
-            problem = nil
+            if keepingEdits, loaded, page != nil {
+                guard await takeUnlessEdited(snapshot) else { return }
+            } else {
+                take(snapshot)
+            }
+            clearProblem()
         } catch {
             problem = errorMessage(error)
             failedSave = false
@@ -158,7 +360,7 @@ final class EditorDocument {
     }
 
     private func write(checking: Bool) async -> Bool {
-        guard dirty else { return true }
+        guard dirty || missing else { return true }
         guard let client else {
             problem = unavailable
             failedSave = true
@@ -167,7 +369,13 @@ final class EditorDocument {
         guard !busy else { return false }
         busy = true
         defer { busy = false }
+        // The page has the newest text. If it doesn't answer, the last text
+        // it sent is saved, and the file stays edited if that is older.
+        let savingGeneration = pageGeneration
+        let answered = await takePageText()
+        let older = !answered && held < edits
         let saving = text
+        let savingRevision = held
         do {
             if checking, let lastModified {
                 // jupyter_server ignores `last_modified` on a save, so look first.
@@ -181,15 +389,28 @@ final class EditorDocument {
             lastModified = snapshot.lastModified
             changes += 1
             changedOnDisk = false
-            problem = nil
+            missing = false
+            if older {
+                problem = "The editor didn’t answer, so the last text it sent was saved. "
+                    + "What you typed after that isn’t in the file."
+                failedSave = true
+                return false
+            }
+            // The page started again while the file was written: what it
+            // held after `saving` is gone, and `pageReady` has said so.
+            guard pageGeneration == savingGeneration else { return false }
+            clearProblem()
             // Edits made while saving stay unsaved.
-            if text == saving {
+            if edits == savingRevision || (held == edits && text.utf8.elementsEqual(saving.utf8)) {
                 dirty = false
                 syncWindow()
             }
             return !dirty
         } catch let failure as TextFileClient.Failure where failure.conflict {
             changedOnDisk = true
+            return false
+        } catch let failure as TextFileClient.Failure where checking && failure.fileGone {
+            missing = true
             return false
         } catch {
             problem = "The file could not be saved: " + errorMessage(error)
@@ -205,9 +426,19 @@ final class EditorDocument {
         // A save may start or finish while the metadata is read; then the
         // answer may predate it.
         let before = changes
-        guard let current = try? await client.read(content: false),
-              !busy, changes == before, current.lastModified != lastModified
-        else { return }
+        let current: TextFileClient.Snapshot
+        do {
+            current = try await client.read(content: false)
+        } catch {
+            if !busy, changes == before, (error as? TextFileClient.Failure)?.fileGone == true { missing = true }
+            return
+        }
+        guard !busy, changes == before else { return }
+        if missing {
+            missing = false
+            clearProblem()
+        }
+        guard current.lastModified != lastModified else { return }
         if dirty {
             changedOnDisk = true
         } else {
@@ -217,14 +448,64 @@ final class EditorDocument {
     }
 
     private func take(_ snapshot: TextFileClient.Snapshot) {
+        apply(snapshot)
+        showText()
+    }
+
+    private func apply(_ snapshot: TextFileClient.Snapshot) {
         text = snapshot.text ?? ""
         lastModified = snapshot.lastModified
         changes += 1
         dirty = false
         changedOnDisk = false
+        missing = false
         loaded = true
         generation += 1
         syncWindow()
+    }
+
+    /// Takes a text read unasked, unless the page was edited since the text
+    /// it last sent: typing may have started while the file was read. The
+    /// document changes in the page's reply itself, so no message of the
+    /// page's can come between. False when the page refused, or didn't answer
+    /// within `pageTimeout`; its late answer still counts.
+    private func takeUnlessEdited(_ snapshot: TextFileClient.Snapshot) async -> Bool {
+        guard let page else { return false }
+        let before = pageGeneration
+        let seen = changes
+        let next = nextGeneration()
+        let timeout = pageTimeout
+        var fresh = content(generation: next, unlessEditedAfter: held)
+        fresh.text = snapshot.text ?? ""
+        return await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                once.resume(false)
+            }
+            page.show(fresh) { [weak self] shown in
+                // No answer: the next poll reads the file again.
+                guard let self, let shown else { return once.resume(false) }
+                // Something came between, such as a save, another read or the
+                // page starting again. A page that took this text and no
+                // later one gets the document's.
+                guard self.pageGeneration == before, self.changes == seen else {
+                    if shown.accepted, next > self.pageGeneration { self.showText() }
+                    return once.resume(false)
+                }
+                if shown.accepted {
+                    self.pageGeneration = next
+                    self.edits = 0
+                    self.held = 0
+                    self.apply(snapshot)
+                } else {
+                    self.edits = max(self.edits, shown.revision)
+                    self.markDirty()
+                    self.changedOnDisk = true
+                }
+                once.resume(shown.accepted)
+            }
+        }
     }
 
     #if os(macOS)
@@ -278,7 +559,7 @@ final class EditorDocument {
                 case .alertFirstButtonReturn:
                     if await self.save() { window.close() }
                 case .alertThirdButtonReturn:
-                    self.dirty = false
+                    self.discardEdits()
                     window.close()
                 default:
                     break
@@ -289,6 +570,17 @@ final class EditorDocument {
 
     static var hasUnsaved: Bool {
         all.allObjects.contains { $0.dirty && $0.window?.isVisible == true }
+    }
+
+    /// Saves every one, also after one that can't be saved; the first of
+    /// those, or nil.
+    static func saveAll(_ documents: [EditorDocument]) async -> EditorDocument? {
+        var failed: EditorDocument?
+        for document in documents {
+            let saved = await document.save()
+            if !saved, failed == nil { failed = document }
+        }
+        return failed
     }
 
     /// Before the app quits: true to quit. Asks once for every file with
@@ -303,17 +595,12 @@ final class EditorDocument {
                 save: "Save All")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            for document in unsaved {
-                let saved = await document.save()
-                if !saved {
-                    if let window = document.window {
-                        WorkspaceTabs.select(editorDocument: document, in: window)
-                        window.makeKeyAndOrderFront(nil)
-                    }
-                    return false
-                }
+            guard let failed = await saveAll(unsaved) else { return true }
+            if let window = failed.window {
+                WorkspaceTabs.select(editorDocument: failed, in: window)
+                window.makeKeyAndOrderFront(nil)
             }
-            return true
+            return false
         case .alertThirdButtonReturn:
             return true
         default:
@@ -336,6 +623,21 @@ final class EditorDocument {
     #else
     private func syncWindow() {}
     #endif
+}
+
+/// Resumes a continuation once, whichever answer comes first.
+@MainActor
+private final class ResumeOnce {
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Bool) {
+        continuation?.resume(returning: value)
+        continuation = nil
+    }
 }
 
 #if os(macOS)

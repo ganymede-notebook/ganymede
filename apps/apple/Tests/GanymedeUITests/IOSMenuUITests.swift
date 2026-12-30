@@ -108,7 +108,7 @@ final class IOSMenuUITests: GanymedeUITestCase {
         if !row.isHittable { sidebar.swipeDown() }
         row.tap()
 
-        let editor = app.textViews["editor-text-view"].firstMatch
+        let editor = editorText
         waitFor(editor, timeout: 15)
         editor.tap()
         // Typing first shows the editor is the first responder.
@@ -116,7 +116,7 @@ final class IOSMenuUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { (editor.value as? String ?? "").contains("delta") })
 
         // The find bar's field: a search field, or a text field that says
-        // Find or Search, whichever UIFindInteraction draws. Not the
+        // Find or Search, as the editor's find panel draws it. Not the
         // sidebar's Find tab field (`find-field`), which the page's own
         // find command shows.
         let textFieldFind = app.textFields.matching(NSPredicate(
@@ -137,6 +137,56 @@ final class IOSMenuUITests: GanymedeUITestCase {
         }
         XCTAssertTrue(shown, "Cell › Find… in a text editor tab showed no find bar; menu log: \(log)")
     }
+
+    /// Edit › Undo and Redo in a text file (#1502) go through the editor's own
+    /// history: it makes the new line for Return itself, which WebKit's undo
+    /// doesn't know. The file on disk is what tells: the tree's value for the
+    /// editor can stop at a highlighted bracket.
+    func testIPadUndoAndRedoInATextFileFollowTheEditor() throws {
+        try XCTSkipUnless(isPad, "iPad-only menu test")
+
+        try writeNotebook(relativePath: "menu-undo.ipynb", cells: [codeCell("console.log('menu-undo');")])
+        let file = try writeTextFile(relativePath: "undo-me.txt", contents: "alpha")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "menu-undo.ipynb")
+        waitForNotebookOpen(timeout: 35)
+
+        let sidebar = app.collectionViews["navigator-sidebar"]
+        waitFor(sidebar, timeout: 15)
+        let row = sidebar.buttons
+            .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "undo-me.txt", "undo-me.txt,"))
+            .firstMatch
+        waitFor(row, timeout: 15)
+        if !row.isHittable { sidebar.swipeDown() }
+        row.tap()
+
+        let editor = editorText
+        waitFor(editor, timeout: 15)
+        func saved(_ what: String, _ matches: @escaping (String) -> Bool) {
+            let save = element("editor-save-button")
+            XCTAssertTrue(waitUntil(timeout: 10) { save.isEnabled }, "\(what): nothing to save")
+            save.tap()
+            XCTAssertTrue(waitUntil(timeout: 15) { matches(self.text(of: file)) }, "\(what): \(text(of: file).debugDescription)")
+        }
+        XCTAssertTrue(waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("alpha") })
+        // `editor.tap()` lands on the first letter. Below the only line the
+        // cursor goes to the end of the text.
+        let below = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        below.tap()
+        waitFor(app.keyboards.firstMatch, timeout: 10)
+        app.typeText("\n")
+        saved("Return") { $0 == "alpha\n" }
+
+        below.tap()
+        try menuBarItem("Undo", in: "Edit").tap()
+        saved("Edit › Undo") { $0 == "alpha" }
+
+        below.tap()
+        try menuBarItem("Redo", in: "Edit").tap()
+        saved("Edit › Redo") { $0 == "alpha\n" }
+    }
+
+    private func text(of url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
 
     private var springboard: XCUIApplication {
         XCUIApplication(bundleIdentifier: "com.apple.springboard")

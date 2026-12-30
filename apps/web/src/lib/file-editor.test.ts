@@ -12,6 +12,7 @@ import {
   detectIndent,
   joinUndo,
   languageForFile,
+  selectsAll,
   type FileEditor,
 } from './file-editor';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
@@ -329,6 +330,40 @@ describe('keys and settings', () => {
     expect(searchPanelOpen(view.state)).toBe(true);
   });
 
+  it('takes the cursor from the tap that gives it the focus, and from no later one', () => {
+    const { view, content } = editor('alpha\nbeta');
+    const cursorAt = (offset: number) =>
+      document
+        .getSelection()!
+        .collapse(content.querySelectorAll('.cm-line')[1]!.firstChild, offset);
+    const focused = vi.spyOn(view, 'hasFocus', 'get');
+    const tap = (offset: number, hadFocus: boolean) => {
+      focused.mockReturnValue(hadFocus);
+      content.dispatchEvent(
+        Object.assign(new Event('touchstart', { bubbles: true }), {
+          touches: [{}],
+          targetTouches: [{}],
+        }),
+      );
+      cursorAt(offset);
+      content.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return view.state.selection.main.head;
+    };
+    expect(tap(4, false)).toBe(10);
+    view.dispatch({ selection: { anchor: 2 } });
+    expect(tap(1, true)).toBe(2);
+  });
+
+  it('takes what is typed in the find and replace fields as it is', () => {
+    const { view, file } = editor('foo');
+    file.find();
+    for (const name of ['search', 'replace']) {
+      const field = view.dom.querySelector(`input[name="${name}"]`)!;
+      expect(field.getAttribute('autocapitalize')).toBe('off');
+      expect(field.getAttribute('autocorrect')).toBe('off');
+    }
+  });
+
   it('finds next and previous with the focus in the find field', () => {
     const { view, file } = editor('foo foo foo');
     file.find();
@@ -349,6 +384,15 @@ describe('keys and settings', () => {
       expect(event().defaultPrevented).toBe(true);
       expect(at()).toBe(from);
     }
+  });
+
+  it('redoes with Shift where the key comes as a small z', () => {
+    const { view, content, type } = editor('');
+    type('one');
+    press(content, 'z', { ctrlKey: true });
+    expect(view.state.doc.toString()).toBe('');
+    press(content, 'z', { ctrlKey: true, shiftKey: true });
+    expect(view.state.doc.toString()).toBe('one');
   });
 
   it('finds next and previous in the text, and undoes, on their keys', () => {
@@ -460,6 +504,27 @@ it('still joins a late change to its undo after a new version', () => {
   });
   undo(view);
   expect(view.state.doc.toString()).toBe('c\nd\n');
+});
+
+describe('Select All from a menu', () => {
+  const shown = { from: 100, to: 200 };
+
+  it('takes the lines in the page for the whole file', () => {
+    expect(selectsAll({ from: 100, to: 200 }, shown, 1000)).toBe(true);
+    // With the line breaks beside them.
+    expect(selectsAll({ from: 99, to: 201 }, shown, 1000)).toBe(true);
+    expect(selectsAll({ from: 0, to: 201 }, shown, 1000)).toBe(true);
+    expect(selectsAll({ from: 100, to: 1000 }, shown, 1000)).toBe(true);
+  });
+
+  it('leaves a smaller selection, a cursor and the whole file', () => {
+    expect(selectsAll({ from: 120, to: 200 }, shown, 1000)).toBe(false);
+    expect(selectsAll({ from: 100, to: 180 }, shown, 1000)).toBe(false);
+    expect(selectsAll({ from: 100, to: 100 }, shown, 1000)).toBe(false);
+    expect(selectsAll({ from: 0, to: 1000 }, shown, 1000)).toBe(false);
+    // Every line is in the page: what is selected is what was meant.
+    expect(selectsAll({ from: 1, to: 1000 }, { from: 0, to: 1000 }, 1000)).toBe(false);
+  });
 });
 
 // HTML and CSS inside a file's code (#1517): the editor with Toggle Comment

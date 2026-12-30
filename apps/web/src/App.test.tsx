@@ -48,6 +48,7 @@ import { handOff, handedOff, pendingHandoffs, shownHandoff } from './lib/rename'
 import { SERVER_TIMEOUT_MS } from './lib/server-request';
 import { NoGrantsRoute } from './lib/host-grants';
 import { resetUpdateNoticeForTests, UPDATE_NOTICE_KEY } from './lib/update-notice';
+import { resetWrapCodeForTests, setWrapCodeEnabled } from './lib/wrap-code';
 import { saveAgentSettings, DEFAULT_SETTINGS } from '@ganymede-ui/agent/settings';
 import type { AgentSnapshot, EditDecision, PendingEdit } from '@ganymede-ui/agent/types';
 import type { AgentSessionHandle } from './lib/agent-runtime';
@@ -2155,6 +2156,45 @@ describe('App', () => {
     await waitFor(() => expect(states.at(-1)).toMatchObject({ editingCell: true }));
     act(() => mocks.onController!({ ...base, path: 'Io.ipynb', editingCell: false }));
     await waitFor(() => expect(states.at(-1)).toMatchObject({ editingCell: false }));
+    vi.unstubAllGlobals();
+  });
+
+  it('tells the app the Wrap Code switch, for its text editor (ganymede#1502)', async () => {
+    const states: Record<string, unknown>[] = [];
+    vi.stubGlobal('webkit', {
+      messageHandlers: { state: { postMessage: (s: Record<string, unknown>) => states.push(s) } },
+    });
+    mocks.controller = {
+      status: 'idle',
+      dirty: false,
+      save: vi.fn(async () => true),
+      hostWants: () => [],
+      name: 'Io.ipynb',
+      path: 'Io.ipynb',
+      trusted: true,
+      recordedParams: () => '{}',
+    };
+    const fake = fakeServices({ '': [{ name: 'Io.ipynb', type: 'notebook' }] });
+    mocks.connect.mockResolvedValue(fakeBackend(fake.services));
+    history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
+    render(<App />);
+    await notebookReady();
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: false }));
+    await act(async () => {
+      await window.ganymede!.command('toggle-wrap-code');
+    });
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: true }));
+    act(() => setWrapCodeEnabled(false));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ wrapCode: false, emmetTab: true }));
+    await act(async () => {
+      await window.ganymede!.command('toggle-emmet-tab');
+    });
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: false }));
+    // Switched back in another window.
+    localStorage.clear();
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: null })));
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ emmetTab: true }));
+    resetWrapCodeForTests();
     vi.unstubAllGlobals();
   });
 

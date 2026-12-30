@@ -486,30 +486,41 @@ the item is disabled in Zen mode while **Hide status bar in Zen mode** is on.
 
 ## Text files
 
-Other files in the sidebar (not notebooks, and not the [data files](#data-files) below) open in a text editor window:
-the system text view with syntax highlighting for Python, JavaScript,
-TypeScript, JSON, Markdown, shell, YAML and TOML, line numbers,
-auto-indent, and paired brackets and quotes. ⌘S saves. When the file
-changes on disk the editor reloads it, or, with unsaved edits, asks which
-version to keep.
-
 > [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
+> **Unreleased.** The shared editor, in the apps and in a browser, is
+> available only from a build of `main` (HEAD). The latest release's apps
+> edit files in the system text view, which wraps every line and doesn't
+> highlight HTML or CSS, and its browser app has no editor.
 
+Other files in the sidebar (not notebooks, and not the [data files](#data-files) below) open in a text editor window.
 In a browser there is no window for it, so the file opens in an editor in
 the notebook's place (on their own server, or its mount of a connected
-machine, the apps keep their own). It highlights by the file's
-name as cells do, HTML and CSS included, with line numbers, folding, find
-and replace, undo, several cursors, and indentation read from the file. Tab
-indents, or expands an [Emmet abbreviation](apps-code.md#emmet-abbreviations)
-in HTML, CSS and JSX; Escape then Tab leaves the editor. **Save** (or ⌘S, Ctrl+S) writes
-the file with the line endings and byte order mark it had. A file that
-changes on disk reloads, or, with unsaved edits, asks which version to keep.
+machine, the apps open their window). The apps and the browser use the same
+editor. It highlights by the file's name as cells do, HTML and CSS included,
+with line numbers, folding, find and replace (⌘F or Ctrl+F, next and
+previous with ⌘G and ⇧⌘G), undo, several cursors, paired brackets and quotes,
+and indentation read from the file. Tab indents, or expands an
+[Emmet abbreviation](apps-code.md#emmet-abbreviations) in HTML, CSS and JSX;
+Escape then Tab leaves the editor. Markdown and
+plain text always wrap; code follows the cells' **Wrap Code** switch.
+**Save** (or ⌘S, Ctrl+S) writes the file with the line endings and byte order
+mark it had. A file that changes on disk reloads, or, with unsaved edits,
+asks which version to keep.
+
+In the apps the text, cursor and undo stay as you switch tabs or move a tab
+to another window. A save asks the editor for its text first; if the editor
+doesn't answer, the last text it sent is saved, the file stays marked as
+edited and the editor says that later typing isn't in it. If the system ends
+the editor's process, it starts again with the last text the app had, still
+marked as edited, without its cursor and undo. After three such ends within a
+minute it stays stopped, and **Try Again** above the text starts it. If
+another program moves, renames or deletes the file, the editor says so and
+keeps the text; **Save It Here Again** writes it to the old place.
+
+The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file
 and switching server ask first: **Save**, **Don't Save** or **Cancel**. A
 save that fails keeps the file open and says why. Closing the page asks too.
-Markdown and plain text always wrap; code follows Wrap Code.
 With language servers on the Ganymede server, the editor also shows problems,
 completes, explains and formats
 ([language servers in text files](apps-code.md#language-servers-in-text-files)).

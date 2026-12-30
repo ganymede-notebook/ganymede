@@ -435,9 +435,14 @@ final class WorkspaceTabController {
         /// The window drops the tab, which is never shown again.
         @MainActor
         func retireResources() {
-            if case .page(let tab) = payload {
+            switch payload {
+            case .page(let tab):
                 tab.page.isRetired = true
                 tab.retireWebView()
+            case .editor(let tab):
+                tab.document.close()
+            case .terminal, .reference:
+                break
             }
         }
     }

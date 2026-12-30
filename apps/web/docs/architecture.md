@@ -523,8 +523,8 @@ system setting (`theme.ts`), and `src/styles/jupyter.css` overrides some of
 them so the notebook matches the shell. Restyling through those variables
 works; changing Lumino's layout does not, so the notebook scrolls itself.
 
-A text file takes the notebook's place in three pieces, so that the apps'
-own windows can use the first one later:
+A text file takes the notebook's place in three pieces, the first of which
+the apps' own windows use too:
 
 - [`src/lib/file-editor.ts`](../src/lib/file-editor.ts): a CodeMirror editor
   with no React and no backend. It takes text and gives text back, keeping
@@ -555,8 +555,10 @@ extensions aren't used: they take one server for an editor.
 
 The pane and the editor load on demand. The apps have their own editor
 windows: on the app's own server, or its mount of a connected machine, the
-sidebar and Open as Text go to those instead. On a server connected by
-address, and on the in-browser backend, the page's editor opens.
+sidebar and Open as Text go to those instead. Those windows show
+`file-editor.ts` too, in a page of its own, `file.html`
+(see [Apple apps](#apple-apps)). On a server connected by address, and on the
+in-browser backend, the page's editor opens.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
@@ -942,17 +944,31 @@ full-screen cover on iPhone. `EditorDocument` reads and saves the file with
 its `last_modified` every few seconds: a change on disk reloads the file,
 or, with unsaved edits, shows a bar to keep either version. A save sends
 `last_modified`, which Ganymede checks (409 on a conflict), and checks it
-first itself, since `jupyter_server` doesn't. The text view is the
-system's (`CodeTextView`, TextKit 1), so find, undo, input methods,
-dictation and accessibility come with it. [Neon](https://github.com/ChimeHQ/Neon)
-highlights it with tree-sitter grammars (`Highlighting`), coloring capture
-names with system colors that follow light and dark. `CodeEditing` is
-the typing help, as plain functions on the text that both platforms'
-delegates call: Return keeps the indent and adds a level after an opener,
-brackets and quotes pair, and backspace deletes an empty pair. The indent
-is the file's own (tabs, or 2 or 4 spaces), else the language's.
-`LineNumbers` draws the line numbers: an `NSRulerView` on the Mac, a
-gutter inside the text view on iOS.
+first itself, since `jupyter_server` doesn't.
+
+The text is edited in `file.html` (`src/file.ts`, `src/lib/file-page.ts`),
+which holds `file-editor.ts` and nothing else. `FileEditorPage` loads it from
+the app bundle under the `ganymede-file` scheme, in a web view with no
+persistent storage, and refuses any other navigation; the page's content
+security policy allows only the bundle. So the editor has no server, cookie or
+token: the app gives it the text, the name, the code font, theme and Wrap Code
+switch, and it posts that the text was edited (at once) and the text (within
+300 ms). The web view belongs to the `EditorDocument`, and a
+`FileEditorContainer` takes it on screen, so tab switches and moves between
+windows keep cursor and undo.
+
+Each text the app gives the page has a number (`generation`), and each edit
+the page makes to it a count (`revision`). The app ignores messages about an
+earlier text. A save asks the page for its text and waits two seconds for it.
+A reload from disk that the person didn't ask for names the last revision the
+app holds, and the page refuses it if it was edited since, which becomes a
+conflict.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+`Highlighting` (tree-sitter grammars) colors the built-in agent's code blocks.
 
 ## Tests
 

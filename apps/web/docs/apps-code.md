@@ -208,9 +208,9 @@ lands on text it wasn't made for.
 > **Unreleased.** A rename is of the name the cursor was on when you asked,
 > wherever the cursor is by the time the new name is entered. If a cell
 > changes in between, a cell the rename would change is locked, or the
-> notebook can no longer be edited, nothing is renamed and a notice says so. The latest release renames what the
-> cells say by then, locked ones included, and drops the rename without a
-> notice if the cursor moved.
+> notebook can no longer be edited, nothing is renamed and a notice says so.
+> The latest release renames what the cells say by then, locked ones included,
+> and drops the rename without a notice if the cursor moved.
 
 ### With a language server
 
@@ -449,7 +449,7 @@ Embedded HTML is highlighted as an HTML file is: `<style>` and `style`
 attributes as CSS, `<script>` as JavaScript. The HTML and CSS around a
 `${…}` or `{…}` read as if a name stood there, except where the hole is
 alone on its line and could be a whole CSS declaration (a mixin). A tag
-you type inside closes itself, and in the browser's file editor Toggle
+you type inside closes itself, and in a text file Toggle
 Comment comments in the embedded language. It comments whole lines, so
 it leaves alone a line that starts inside the embedded text and holds the
 quote that closes the string: the comment would take the quote in. With
@@ -470,9 +470,8 @@ and press Tab: `ul>li.item*3` writes the list, `m10` writes `margin: 10px;`
 and `df` writes `display: flex;`. The cursor lands in the first place to
 type, Tab goes to the next, Shift+Tab goes back and Esc leaves those places.
 One undo gives the abbreviation back. It needs no language server and no
-kernel, in code cells and in [text files](#language-servers-in-text-files)
-opened in the browser. In the expanded source view Tab moves the focus, and
-Emmet is not there.
+kernel, in code cells and in text files, in the browser and in the apps. In
+the expanded source view Tab moves the focus, and Emmet is not there.
 
 Tab expands:
 
@@ -512,6 +511,8 @@ each line). Wrap takes HTML and JSX whose two ends are in the same element
 and the same string, so it doesn't split an element or take code with it,
 and otherwise says to select whole elements. Neither has a key until you
 give it one. **Expand Emmet Abbreviations with Tab**, on unless you turn it off, is there too.
+It covers text files; in the apps' own text editor, which has no palette,
+the two commands are not available.
 
 Inside a string the result is written for that string: the other quote for
 attributes, braces doubled in an f-string, `${` and backticks escaped in a

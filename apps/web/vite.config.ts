@@ -29,8 +29,15 @@ process.env.VITE_RELEASE ??= release();
 // The build's HTML pages. kernel.html is the Apple apps' hidden kernel web
 // view (#99); in the apps no worker controls it (#557), but in a browser on
 // the same origin the notebook page's worker does. reference.html is the
-// offline cell API reference (#423).
-const PAGES = { main: 'index.html', kernel: 'kernel.html', reference: 'reference.html' };
+// offline cell API reference (#423). file.html is the apps' text editor
+// (ganymede#1502), which they load from their bundle; the browser app never
+// opens it. Its name here names its own chunk, which the precache leaves out.
+const PAGES = {
+  main: 'index.html',
+  kernel: 'kernel.html',
+  reference: 'reference.html',
+  appfile: 'file.html',
+};
 
 // Where `npm run dev` proxies /api to. Start Ganymede with
 // `ganymede serve --port 8888 --token <token>`.
@@ -191,6 +198,9 @@ const config: UserConfig = {
           'fonts/**',
           'kernel-typescript/**',
           'pyodide/**',
+          // The apps' text editor (ganymede#1502): no browser opens it.
+          'file.html',
+          'assets/appfile-*',
         ],
         runtimeCaching: [
           {

@@ -20,7 +20,7 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
 
         openSidebarItem("draft.txt")
 
-        let editor = app.textViews["editor-text-view"].firstMatch
+        let editor = editorText
         waitFor(editor, timeout: 15)
         editor.tap()
         editor.typeText("\nEDITED_IN_STACK")
@@ -65,6 +65,63 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         element("bottom-panel-hide").tap()
         waitUntil(timeout: 5) { !panel.isHittable }
         XCTAssertFalse(app.keyboards.firstMatch.exists && app.keyboards.firstMatch.isHittable)
+    }
+
+    /// A tap puts the cursor where it is, and one below the text at its end,
+    /// as in any text view (#1502).
+    func testIPadTapsInATextFilePlaceTheCursor() throws {
+        try XCTSkipUnless(isPad, "iPad-only text file test")
+
+        try writeNotebook(relativePath: "tap-host.ipynb", cells: [codeCell("console.log('tap-host');")])
+        let file = try writeTextFile(relativePath: "tap-me.txt", contents: "alpha\nbeta")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "tap-host.ipynb")
+        waitForNotebookOpen(timeout: 35)
+        waitFor(element("sidebar-tab-files"), timeout: 10)
+        openSidebarItem("tap-me.txt")
+
+        let editor = editorText
+        waitFor(editor, timeout: 15)
+        XCTAssertTrue(waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("beta") })
+        let below = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        below.tap()
+        waitFor(app.keyboards.firstMatch, timeout: 10)
+        app.typeText("1")
+        below.tap()
+        app.typeText("2")
+        // Right of the first line's text.
+        editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 16)).tap()
+        app.typeText("3")
+
+        element("editor-save-button").tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { (try? String(contentsOf: file, encoding: .utf8)) == "alpha3\nbeta12" },
+            "on disk: \(((try? String(contentsOf: file, encoding: .utf8)) ?? "").debugDescription)")
+    }
+
+    /// The keyboard goes with the tab it typed in: typing went on in the
+    /// hidden file.
+    func testIPadKeyboardLeavesWithItsTextFile() throws {
+        try XCTSkipUnless(isPad, "iPad-only text file test")
+
+        try writeNotebook(relativePath: "leave-host.ipynb", cells: [codeCell("console.log('leave-host');")])
+        _ = try writeTextFile(relativePath: "first.txt", contents: "first")
+        _ = try writeTextFile(relativePath: "second.txt", contents: "second")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "leave-host.ipynb")
+        waitForNotebookOpen(timeout: 35)
+        waitFor(element("sidebar-tab-files"), timeout: 10)
+        openSidebarItem("first.txt")
+        let editor = editorText
+        waitFor(editor, timeout: 15)
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        waitFor(app.keyboards.firstMatch, timeout: 10)
+
+        openSidebarItem("second.txt")
+
+        XCTAssertTrue(
+            waitUntil(timeout: 10) { !self.app.keyboards.firstMatch.exists || !self.app.keyboards.firstMatch.isHittable },
+            "the keyboard still types in the hidden file")
     }
 
     func testIPadInspectorVariablesAndFillScreen() throws {
@@ -352,10 +409,11 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         launchApp()
         waitFor(element("navigator-sidebar"), timeout: 25)
 
-        // Rapidly switch across text files & notebooks to stress line-number gutter lifecycle (#517).
+        // Rapidly switch across text files & notebooks, opening and closing the
+        // editor's page under typing (#517, #1502).
         for _ in 0..<2 {
             openSidebarItem("gutter1.txt")
-            let editor = app.textViews["editor-text-view"].firstMatch
+            let editor = editorText
             waitFor(editor, timeout: 15)
             editor.tap()
             editor.typeText("x")

@@ -267,7 +267,7 @@ final class MacMachineKernelsAndFilesUITests: MacMachineUITestCase {
 
         expandFolder(showing: "notes.md")
         sidebarRow("notes.md", in: element("folder-sidebar")).click()
-        let editor = element("editor-text-view")
+        let editor = editorText
         waitFor(editor, timeout: 20)
         XCTAssertTrue(waitUntil(timeout: 10) { (editor.value as? String)?.contains("first line") == true },
                       "The editor shows the machine's file")
@@ -285,7 +285,8 @@ final class MacMachineKernelsAndFilesUITests: MacMachineUITestCase {
         waitFor(openAsText, timeout: 25)
         openAsText.click()
         XCTAssertTrue(waitUntil(timeout: 20) {
-            self.elements("editor-text-view").allElementsBoundByIndex.contains {
+            self.elements("editor-text-view")
+                .descendants(matching: .textView).allElementsBoundByIndex.contains {
                 ($0.value as? String)?.hasPrefix("a,b") == true
             }
         }, "Open as Text opens the machine's data file in the editor")

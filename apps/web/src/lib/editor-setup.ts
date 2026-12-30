@@ -45,7 +45,8 @@ export function findEditorLanguage(mimeOrName?: string): IEditorLanguage | null 
   return editorLanguages.findByMIME(mimeOrName) ?? editorLanguages.findBest(mimeOrName, false);
 }
 
-function historyActionForKeydown(event: KeyboardEvent): 'undo' | 'redo' | undefined {
+/** Undo or redo, when `event` is one of their keys. */
+export function historyActionForKeydown(event: KeyboardEvent): 'undo' | 'redo' | undefined {
   if (event.isComposing || event.altKey) return undefined;
   const mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!mod) return undefined;

@@ -8,6 +8,19 @@ import { Facet } from '@codemirror/state';
 const KEY = 'ganymede-ui:emmet-tab';
 /** The switch for this page when local storage can't hold it. */
 let fallback: boolean | undefined;
+const listeners = new Set<() => void>();
+const changed = () => [...listeners].forEach(listener => listener());
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key === KEY || e.key === null) changed();
+  });
+}
+
+/** Calls `listener` whenever the switch changes, in this window or another. */
+export function subscribeEmmetTab(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
 
 export function emmetTabEnabled(): boolean {
   try {
@@ -26,6 +39,7 @@ export function setEmmetTabEnabled(on: boolean): void {
     // Private mode: for this page only.
     fallback = on;
   }
+  changed();
 }
 
 /** For tests: forget a switch kept only in this page. */

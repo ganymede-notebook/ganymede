@@ -21,7 +21,7 @@ packages:
   swift-nio:
     url: https://github.com/apple/swift-nio
     exactVersion: 2.104.0
-  # The text editor's highlighting (#122): Neon (BSD-3) on tree-sitter
+  # The highlighting of the agent's code blocks (#122): Neon (BSD-3) on tree-sitter
   # (MIT). Neon's main branch is not tagged, so it is pinned to a commit.
   # Neon asks for SwiftTreeSitter's main branch, and SwiftPM refuses a
   # second, different requirement on the same package, so it follows main.
@@ -875,9 +875,8 @@ targets:
       # The request that names the file's place (#855).
       - path: Sources/Ganymede/Editor/EditorRequest.swift
       - path: Sources/Ganymede/Editor/EditorDocument.swift
-      - path: Sources/Ganymede/Editor/CodeEditing.swift
-      # The line-number ruler (#661).
-      - path: Sources/Ganymede/Editor/LineNumbers.swift
+      # The text editor's web view (#1502).
+      - path: Sources/Ganymede/Editor/FileEditorPage.swift
       - path: Sources/Ganymede/FileStack.swift
       - path: Sources/Ganymede/CrashScrub.swift
       - path: Sources/Ganymede/NotebookActions.swift
@@ -1080,9 +1079,8 @@ targets:
       # The request that names the file's place (#855).
       - path: Sources/Ganymede/Editor/EditorRequest.swift
       - path: Sources/Ganymede/Editor/EditorDocument.swift
-      - path: Sources/Ganymede/Editor/CodeEditing.swift
-      # The line-number gutter (#524).
-      - path: Sources/Ganymede/Editor/LineNumbers.swift
+      # The text editor's web view (#1502).
+      - path: Sources/Ganymede/Editor/FileEditorPage.swift
       - path: Sources/Ganymede/FileStack.swift
       - path: Sources/Ganymede/NotebookIndex.swift
       - path: Sources/Ganymede/HostDefaults.swift

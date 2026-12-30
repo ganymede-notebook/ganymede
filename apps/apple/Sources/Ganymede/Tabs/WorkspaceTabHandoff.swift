@@ -111,6 +111,8 @@ final class WorkspaceTabHandoff {
             }
         }
 
+        // As in `transferSession`: the new window's edited dot is right.
+        session.editorTab?.document.takeTextInBackground()
         guard let detached = sourceController.detachSession(sessionID) else { return false }
         openWindow(
             sessions: [detached],
@@ -175,6 +177,9 @@ final class WorkspaceTabHandoff {
             }
         }
 
+        // The page moves with the document; asking for its text now brings
+        // the edited dot and the prompts of the new window up to date.
+        session.editorTab?.document.takeTextInBackground()
         guard let detached = sourceController.detachSession(sessionID) else { return false }
         targetController.adoptSession(detached, at: targetIndex)
         if willEmptySource, let sourceWindow {
@@ -234,6 +239,7 @@ final class WorkspaceTabHandoff {
                         continue
                     }
                 }
+                session.editorTab?.document.takeTextInBackground()
                 if let detached = source.controller.detachSession(id) {
                     targetController.insert(detached, at: nil)
                 }

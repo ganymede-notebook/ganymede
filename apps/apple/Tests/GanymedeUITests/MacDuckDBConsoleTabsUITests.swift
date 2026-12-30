@@ -280,7 +280,7 @@ final class MacDuckDBConsoleTabsUITests: MacMachineUITestCase {
             found = self.app.textViews.allElementsBoundByIndex
                 .first { ($0.value as? String ?? "").hasPrefix("moon,radius") }
             return found != nil
-        }, "The file opens in the native editor")
+        }, "The file opens in the text editor")
         let editor = try XCTUnwrap(found)
         editor.click()
         key(.downArrow, .command)
@@ -296,7 +296,11 @@ final class MacDuckDBConsoleTabsUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 20) { self.text(self.inFolder("rows.ipynb")) != nil },
                       "rows.ipynb is written beside the file")
         // It opens in the data file's tab, titled by its heading, "rows.csv".
-        XCTAssertTrue(waitUntil(timeout: 20) { self.hasText("Loaded into DuckDB as", in: self.selectedWebView()) },
+        // In any web view: the text editor's (#1502), in a hidden tab, can
+        // read as hittable, so selectedWebView() may be that one.
+        XCTAssertTrue(waitUntil(timeout: 20) {
+            self.app.webViews.allElementsBoundByIndex.contains { self.hasText("Loaded into DuckDB as", in: $0) }
+        },
                       "The notebook opens: \(tabs())")
     }
 

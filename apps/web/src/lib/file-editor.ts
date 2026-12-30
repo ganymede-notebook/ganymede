@@ -12,7 +12,16 @@
  * only, so each `\r` stays in its line (and shows as a control character).
  */
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  redo,
+  redoDepth,
+  undo,
+  undoDepth,
+} from '@codemirror/commands';
 import {
   bracketMatching,
   foldGutter,
@@ -27,12 +36,14 @@ import {
   openSearchPanel,
   search,
   searchKeymap,
+  searchPanelOpen,
 } from '@codemirror/search';
 import {
   Annotation,
   Compartment,
   EditorSelection,
   EditorState,
+  Prec,
   Text,
   Transaction,
   type Extension,
@@ -51,7 +62,7 @@ import {
   rectangularSelection,
 } from '@codemirror/view';
 import { jupyterTheme } from '@jupyterlab/codemirror';
-import { editorLanguages } from './editor-setup';
+import { editorLanguages, historyActionForKeydown } from './editor-setup';
 import { emmetKeys } from './emmet/tab';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
 import { matches } from './shortcuts';
@@ -67,6 +78,8 @@ export type FileEditorOptions = {
   onEdit?(): void;
   /** The save key was pressed in the editor. */
   onSave?(): void;
+  /** Whether undo and redo have something to do, told when that changes. */
+  onHistory?(canUndo: boolean, canRedo: boolean): void;
 };
 
 export type FileEditor = {
@@ -84,6 +97,14 @@ export type FileEditor = {
   focus(): void;
   /** Opens find and replace. */
   find(): void;
+  findNext(): void;
+  findPrevious(): void;
+  undo(): void;
+  redo(): void;
+  /** Scrolls the cursor into view, after the space for the editor changed. */
+  revealCursor(): void;
+  /** Measures again, after a change CSS made that the editor can't see. */
+  measure(): void;
   dispose(): void;
 };
 
@@ -248,6 +269,19 @@ function findKey(view: EditorView, event: KeyboardEvent): boolean {
   return true;
 }
 
+/** Before `historyKeymap`, which takes Shift-Command-Z for undo on an iPhone. */
+const historyKeys = Prec.high(
+  EditorView.domEventHandlers({
+    keydown: (event, view) => {
+      const step = historyActionForKeydown(event);
+      if (!step) return false;
+      event.preventDefault();
+      (step === 'undo' ? undo : redo)(view);
+      return true;
+    },
+  }),
+);
+
 /** The find keys of the shortcuts table, so a rebinding applies here too. */
 function tableKeys(onSave: (() => void) | undefined): Extension {
   return EditorView.domEventHandlers({
@@ -274,6 +308,69 @@ const wrapsProse = (name: string): Extension =>
 /** Mod-F and Mod-G come from the shortcuts table (`tableKeys`, `findKey`). */
 const SEARCH_KEYS = searchKeymap.filter(k => !['Mod-f', 'Mod-g'].includes(k.key ?? ''));
 
+/**
+ * What Select All from a menu selected: only the lines in the page, for a
+ * file longer than those. CodeMirror takes that for the whole file in Chrome
+ * and on iOS, and by the same rule this does in WebKit on a Mac, where the
+ * menu's command reaches the page and not a key.
+ */
+export function selectsAll(
+  { from, to }: { from: number; to: number },
+  shown: { from: number; to: number },
+  length: number,
+): boolean {
+  if (from === to || (from === 0 && to === length)) return false;
+  if (shown.from === 0 && shown.to === length) return false;
+  const starts = from === 0 || from === shown.from || from === shown.from - 1;
+  const ends = to === length || to === shown.to || to === shown.to + 1;
+  return starts && ends;
+}
+
+const wholeSelectAll = EditorView.updateListener.of(({ view, transactions, selectionSet }) => {
+  if (!selectionSet || transactions.at(-1)?.annotation(Transaction.userEvent) !== 'select') return;
+  const { doc, selection } = view.state;
+  if (!selectsAll(selection.main, view.viewport, doc.length)) return;
+  view.dispatch({ selection: { anchor: 0, head: doc.length }, userEvent: 'select' });
+});
+
+/** The find panel's fields take what is typed: a Mac capitalized its first letter. */
+const plainFindFields = EditorView.updateListener.of(({ view, state, startState }) => {
+  if (!searchPanelOpen(state) || searchPanelOpen(startState)) return;
+  for (const field of view.dom.querySelectorAll(
+    '.cm-search input[main-field], .cm-search input[name=replace]',
+  )) {
+    field.setAttribute('autocapitalize', 'off');
+    field.setAttribute('autocorrect', 'off');
+    field.setAttribute('spellcheck', 'false');
+  }
+});
+
+/**
+ * The tap that gives the editor the focus on iOS. WebKit has put the cursor
+ * where the tap was by the time of its click, but CodeMirror hears of that in
+ * a later event. When its update for the new focus comes first, on a page
+ * that is slow just then, it puts its own cursor back: the start of the file.
+ * So take WebKit's cursor at the click. Later taps aren't touched.
+ */
+function firstTap(): Extension {
+  let focusing = false;
+  return EditorView.domEventObservers({
+    touchstart: (_event, view) => {
+      focusing = !view.hasFocus;
+    },
+    click: (_event, view) => {
+      if (!focusing) return;
+      focusing = false;
+      const at = document.getSelection();
+      if (!at?.isCollapsed || !at.focusNode || !view.contentDOM.contains(at.focusNode)) return;
+      const head = view.posAtDOM(at.focusNode, at.focusOffset);
+      const { main } = view.state.selection;
+      if (main.empty && main.head === head) return;
+      view.dispatch({ selection: { anchor: head }, userEvent: 'select.pointer' });
+    },
+  });
+}
+
 export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
   let name = options.name;
   let format = parse(options.text);
@@ -299,6 +396,14 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
   ];
   const separating = () => (format.mixed ? EditorState.lineSeparator.of('\n') : []);
   const indented = (text: string) => indentUnit.of(detectIndent(text, name));
+  let told = '';
+  const tellHistory = (state: EditorState) => {
+    const canUndo = undoDepth(state) > 0;
+    const canRedo = redoDepth(state) > 0;
+    if (told === `${canUndo} ${canRedo}`) return;
+    told = `${canUndo} ${canRedo}`;
+    options.onHistory?.(canUndo, canRedo);
+  };
 
   const view = new EditorView({
     parent,
@@ -326,6 +431,8 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         jupyterTheme,
         wrapCode(),
         emmetKeys(),
+        firstTap(),
+        historyKeys,
         prose.of(wrapsProse(name)),
         tableKeys(options.onSave),
         // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).
@@ -345,8 +452,11 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         label.of(labelled()),
         readOnly.of(locked(!!options.readOnly)),
         separator.of(separating()),
+        wholeSelectAll,
+        plainFindFields,
         EditorView.updateListener.of(update => {
           if (update.docChanged && !replacing) options.onEdit?.();
+          tellHistory(update.state);
         }),
       ],
     }),
@@ -424,6 +534,13 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
     },
     focus: () => view.focus(),
     find: () => void openSearchPanel(view),
+    findNext: () => void findNext(view),
+    findPrevious: () => void findPrevious(view),
+    undo: () => void undo(view),
+    redo: () => void redo(view),
+    revealCursor: () =>
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) }),
+    measure: () => view.requestMeasure(),
     dispose() {
       disposed = true;
       view.destroy();

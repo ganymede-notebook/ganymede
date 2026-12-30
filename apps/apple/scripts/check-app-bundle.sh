@@ -26,7 +26,7 @@ require_glob_file() {
   fail "$msg"
 }
 
-# Bundled web UI, offline cell API reference (#423), kernel host, and offline
+# Bundled web UI, offline cell API reference (#423), text editor (#1502), kernel host, and offline
 # Pyodide runtime (#292, #1068). Shared between macOS (Contents/Resources/web)
 # and flat iOS (web) bundles so both stay in sync.
 check_web_bundle() {
@@ -34,6 +34,7 @@ check_web_bundle() {
   local web=$app/$rel
   [[ -f "$web/index.html" ]] || fail "$rel/index.html is missing"
   [[ -f "$web/reference.html" ]] || fail "$rel/reference.html is missing"
+  [[ -f "$web/file.html" ]] || fail "$rel/file.html is missing"
   [[ -f "$web/reference-index.json" ]] || fail "$rel/reference-index.json is missing"
   [[ -f "$web/kernel.html" ]] || fail "$rel/kernel.html is missing"
   shopt -s nullglob

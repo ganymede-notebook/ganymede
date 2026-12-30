@@ -1,0 +1,15 @@
+/* file.html, the Apple apps' text editor: the editor fills the web view
+ * (`.file-editor` in app.css styles it). */
+html,
+body.file-body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--window-bg);
+}
+
+#file-root.file-editor {
+  height: 100%;
+  border-top: 0;
+  --jp-mirror-editor-number-color: var(--editor-number);
+}

@@ -627,3 +627,30 @@ struct CodeFontSizeCommands: View {
             .userMenuKey("menu:code-font-actual-size", fixed: IPadMenuShortcut.codeFontActualSize)
     }
 }
+
+/// Calls `changed` on the main queue when the code font setting changes,
+/// until the returned observer is released. A change that leaves the code
+/// font alone (the Markdown font and size, the agent text size) reaches only
+/// observers with `pages`.
+@MainActor
+func observeCodeFont(pages: Bool = false, _ changed: @escaping @MainActor () -> Void) -> CodeFontObserver {
+    CodeFontObserver(NotificationCenter.default.addObserver(forName: .codeFontChanged, object: nil, queue: .main) { note in
+        let codeUnchanged = note.userInfo?[CodeFont.codeUnchangedKey] as? Bool ?? false
+        if codeUnchanged && !pages { return }
+        Task { @MainActor in changed() }
+    })
+}
+
+/// A `.codeFontChanged` observer that unregisters itself when released:
+/// block observers otherwise stay registered after their view has gone.
+final class CodeFontObserver {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(token)
+    }
+}
