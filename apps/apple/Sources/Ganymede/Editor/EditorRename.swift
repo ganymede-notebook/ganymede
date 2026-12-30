@@ -47,10 +47,15 @@ private struct EditorRenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Rename “\(rename.from)” to “\(rename.to)” in \(count)?")
-                .font(.headline)
+            // All of it scrolls: large text can fill the sheet.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
+                    Text("Rename “\(rename.from)” to “\(rename.to)” in \(count)?")
+                        .font(.headline)
+                    Text("The files are saved now. Undo covers only the file you are editing.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
                     ForEach(rename.files, id: \.path) { file in
                         HStack(alignment: .firstTextBaseline) {
                             Text(file.path)
@@ -62,9 +67,6 @@ private struct EditorRenameSheet: View {
                     }
                 }
             }
-            Text("The files are saved now. Undo covers only the file you are editing.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { answer(false) }

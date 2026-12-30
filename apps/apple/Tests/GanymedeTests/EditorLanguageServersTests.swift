@@ -431,7 +431,14 @@ final class EditorLanguageServersTests: XCTestCase {
             })()
             """) as? String == "moon:2"
         }
-        document.edited("moon = 5\n")
+        // Edited in the page: it counts its edits, which `edited(_:)` would put out of step.
+        _ = try await page.webView.evaluateJavaScript("""
+        document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true, cancelable: true })); ''
+        """)
+        try await waitUntil("the edit is heard") { document.dirty }
+        page.command("undo")
+        try await waitUntil("the edit is undone") { page.canRedo }
         await document.save()
         try await waitUntil("the save is told") { heard().contains("textDocument/didSave a.py") }
 
@@ -465,7 +472,7 @@ final class EditorLanguageServersTests: XCTestCase {
         try await waitUntil("the new name is asked for") {
             try await page.webView.evaluateJavaScript("""
             (() => {
-              const input = document.querySelector('.cm-editor input');
+              const input = document.querySelector('.rename-prompt input');
               if (!input) return false;
               input.value = 'luna';
               input.form.requestSubmit();
@@ -481,7 +488,7 @@ final class EditorLanguageServersTests: XCTestCase {
         try await waitUntil("the rename is told") { document.notice != nil }
         XCTAssertEqual(document.notice, "Renamed in 2 files.")
         XCTAssertFalse(document.dirty)
-        for (name, text) in [("a.py", "luna = 5\n"), ("b.py", "luna = 6 # there\n")] {
+        for (name, text) in [("a.py", "luna = 4\n"), ("b.py", "luna = 6 # there\n")] {
             XCTAssertEqual(try String(contentsOf: files.appendingPathComponent(name), encoding: .utf8), text)
         }
 
