@@ -307,7 +307,7 @@ struct LanguageServersSection: View {
                     .accessibilityLabel("Refresh language servers")
             }
         } footer: {
-            Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a server added here once it is opened again. They are kept in ganymede.toml. You can add others or change them there. A server that is running reads the file when it restarts, or at the next Add or Remove here.")
+            Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a server added here once it is opened again. They are kept in ganymede.toml. You can edit that file too: Ganymede’s servers read it when they restart, or at the next Add or Remove.")
         }
         .onAppear { settings.refresh() }
         .confirmationDialog(
