@@ -9,6 +9,8 @@ struct ConfiguredLanguageServer: Identifiable, Equatable {
     let title: String
     let argv: [String]
     let languages: [String]
+    /// The table is the one Add writes, so removing it loses nothing.
+    let isStandard: Bool
 
     var id: String { name }
     /// `argv = []` turns a server off without removing its table.
@@ -22,11 +24,13 @@ struct ConfiguredLanguageServer: Identifiable, Equatable {
         return tables.compactMap { name, value in
             guard let table = value as? [String: Any] else { return nil }
             let title = table["display_name"] as? String ?? ""
+            let known = KnownLanguageServer.all.first { $0.name == name }?.table
             return ConfiguredLanguageServer(
                 name: name,
                 title: title.isEmpty ? name : title,
                 argv: table["argv"] as? [String] ?? [],
-                languages: table["languages"] as? [String] ?? [])
+                languages: table["languages"] as? [String] ?? [],
+                isStandard: known.map { NSDictionary(dictionary: $0).isEqual(to: table) } ?? false)
         }
         .sorted { ($0.title.lowercased(), $0.name) < ($1.title.lowercased(), $1.name) }
     }
@@ -195,6 +199,8 @@ struct LanguageServersSection: View {
     /// couldn't restart.
     var restartNote: String?
     var restartError: String?
+    /// The server whose removal is asked about.
+    @State private var removing: ConfiguredLanguageServer?
 
     var body: some View {
         Section {
@@ -213,14 +219,18 @@ struct LanguageServersSection: View {
             }
             if !settings.missing.isEmpty {
                 DisclosureGroup("Not on This Mac") {
-                    ForEach(settings.missing) { server in
-                        HStack {
-                            names(server.title, server.install, monospaced: true)
-                            Spacer()
-                            Button("Copy") { copyToPasteboard(server.install) }
-                                .accessibilityLabel("Copy the command that installs \(server.title)")
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(settings.missing) { server in
+                            HStack {
+                                names(server.title, server.install, monospaced: true)
+                                Spacer()
+                                Button("Copy") { copyToPasteboard(server.install) }
+                                    .accessibilityLabel("Copy the command that installs \(server.title)")
+                            }
                         }
                     }
+                    .padding(.leading, 12)
+                    .padding(.vertical, 4)
                 }
             }
             if let error = settings.error {
@@ -252,6 +262,16 @@ struct LanguageServersSection: View {
             Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a change once it is opened again. They are kept in ganymede.toml, where you can add others.")
         }
         .onAppear { settings.refresh() }
+        .confirmationDialog(
+            "Remove \(removing?.title ?? "")?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            presenting: removing
+        ) { server in
+            Button("Remove", role: .destructive) { settings.remove(server) }
+                .accessibilityIdentifier("language-server-remove-confirm")
+        } message: { server in
+            Text("Its settings in ganymede.toml, [language_servers.\(server.name)], were written outside this window. Add can’t bring them back.")
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             settings.refresh()
         }
@@ -268,7 +288,9 @@ struct LanguageServersSection: View {
                 }
             }
             Spacer()
-            Button("Remove") { settings.remove(server) }
+            Button("Remove") {
+                if server.isStandard { settings.remove(server) } else { removing = server }
+            }
                 .accessibilityLabel("Remove \(server.title)")
                 .accessibilityIdentifier("language-server-remove-\(server.name)")
         }

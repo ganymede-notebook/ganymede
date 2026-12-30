@@ -106,6 +106,8 @@ final class LanguageServerSettingsTests: XCTestCase {
         XCTAssertEqual(settings.configured[1].argv, ["ruff", "server"])
         XCTAssertEqual(settings.configured[1].languages, ["python"])
         XCTAssertTrue(settings.available.isEmpty)
+        // Removing asks first unless Add would bring back the same table.
+        XCTAssertEqual(settings.configured.map(\.isStandard), [false, true])
 
         settings.remove(settings.configured[1])
         XCTAssertEqual(applied, 2)
@@ -131,6 +133,7 @@ final class LanguageServerSettingsTests: XCTestCase {
         XCTAssertEqual(text, mine)
         XCTAssertEqual(applied, 0)
         XCTAssertEqual(settings.configured.first?.argv, ["ruff", "server", "--preview"])
+        XCTAssertEqual(settings.configured.first?.isStandard, false)
     }
 
     func testSaysWhyTheFileCannotBeReadAndWritesNothing() throws {

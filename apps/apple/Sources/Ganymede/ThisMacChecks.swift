@@ -1115,7 +1115,7 @@ enum StaleServerPrompt {
         case .kernelProvidersOff:
             "Restart the background server to offer the in-app kernels?"
         case .settingsChanged:
-            "Restart the background server to use the new MCP settings?"
+            "Restart the background server to use the new settings?"
         }
     }
     static let restartButton = "Restart Now"

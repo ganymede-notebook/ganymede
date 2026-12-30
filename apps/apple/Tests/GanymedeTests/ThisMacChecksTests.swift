@@ -2536,7 +2536,7 @@ final class ThisMacChecksTests: XCTestCase {
         let stale = settingsServer(started: nil)
         XCTAssertEqual(
             StaleServerPrompt.title(for: stale),
-            "Restart the background server to use the new MCP settings?")
+            "Restart the background server to use the new settings?")
         XCTAssertEqual(
             StaleServerPrompt.message(for: stale, .endsTerminals(1)),
             "The background server still uses earlier settings. 1 terminal is open on it; "

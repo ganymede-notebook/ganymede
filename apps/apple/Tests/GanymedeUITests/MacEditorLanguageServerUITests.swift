@@ -142,7 +142,16 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         }, "The server is listed: \(settings.debugDescription)")
         XCTAssertTrue(settings.staticTexts.matching(
             NSPredicate(format: "value CONTAINS 'no-such-moons isn’t on this Mac'")).firstMatch.exists)
+        // Written by hand, so it asks first.
         remove.click()
+        let confirm = settings.sheets.firstMatch.buttons["language-server-remove-confirm"].firstMatch
+        waitFor(confirm, timeout: 10)
+        settings.sheets.firstMatch.buttons["Cancel"].firstMatch.click()
+        waitForDisappear(confirm)
+        XCTAssertTrue(text(inFolder("state/config/ganymede.toml"))?.contains("moons") == true)
+        remove.click()
+        waitFor(confirm, timeout: 10)
+        confirm.click()
         XCTAssertTrue(waitUntil(timeout: 10) {
             guard let toml = self.text(self.inFolder("state/config/ganymede.toml")) else { return false }
             return !toml.contains("moons")

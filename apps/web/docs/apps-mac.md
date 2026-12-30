@@ -282,8 +282,8 @@ Settings > Remotes.
   (TypeScript, Pyright, Ruff, HTML, CSS, Rust and Go) have an Add button; for
   the others, Not on This Mac has the command that installs each. Install one,
   come back to Ganymede, and it can be added. Add and Remove change only that
-  server's table in the file, where you can also add others or change a
-  command. The app's own server takes the change with its kernels running, and
+  server's table in the file, and Remove asks first when the table isn't the
+  one Add writes. You can also add others or change a command in the file. The app's own server takes the change with its kernels running, and
   the background server restarts, keeping its kernels where it can. Text files
   and notebooks that are open use the change once they are opened again.
 
