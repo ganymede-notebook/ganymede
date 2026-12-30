@@ -93,6 +93,12 @@ final class EditorDocument {
     /// Another program moved, renamed or deleted the file: its text is only
     /// here until it is saved again (`overwrite()`).
     private(set) var missing = false
+    /// What the editor says of a missing file: why it couldn't be saved
+    /// again, once that was tried.
+    var missingNotice: String {
+        if failedSave, let problem { return problem }
+        return "“\(name)” was moved, renamed or deleted outside Ganymede. Its text is still here."
+    }
     @ObservationIgnored private var lastModified: String?
     /// A read or write is under way; another waits for the next try.
     @ObservationIgnored private var busy = false

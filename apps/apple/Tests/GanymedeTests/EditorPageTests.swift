@@ -244,7 +244,8 @@ final class EditorPageTests: XCTestCase {
         document.pageStopped()
         let away = file.deletingLastPathComponent().appendingPathExtension("away")
         try FileManager.default.moveItem(at: file.deletingLastPathComponent(), to: away)
-        let failed = await document.save()
+        // Save It Here Again, while its folder is gone too.
+        let failed = await document.overwrite()
         XCTAssertFalse(failed)
         XCTAssertTrue(document.problem?.contains("could not be saved") == true, document.problem ?? "nil")
         try FileManager.default.moveItem(at: away, to: file.deletingLastPathComponent())
@@ -318,6 +319,9 @@ final class EditorPageTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         await document.checkForChanges()
         XCTAssertTrue(document.missing)
+        document.pageStopped()
+        XCTAssertTrue(document.missingNotice.contains("outside Ganymede"), "not the stopped page's notice")
+        await document.retry()
 
         try writeOnDisk("theirs\n")
         await document.checkForChanges()

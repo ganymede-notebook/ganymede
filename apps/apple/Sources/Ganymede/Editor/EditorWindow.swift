@@ -73,8 +73,7 @@ struct EditorWindow: View {
                     Button("Save Mine") { Task { await document.overwrite() } }
                 }
             } else if document.missing {
-                bar(document.problem
-                    ?? "“\(document.name)” was moved, renamed or deleted outside Ganymede. Its text is still here.") {
+                bar(document.missingNotice) {
                     Button("Save It Here Again") { Task { await document.overwrite() } }
                 }
             } else if document.loaded, let problem = document.problem {
