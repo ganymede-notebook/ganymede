@@ -518,10 +518,18 @@ struct IPadRestorableTabSet: Codable, Equatable {
 
     var tabs: [SavedTab]
     var selectedIndex: Int
+    /// The scene that saved the set, and how many times it had saved by then
+    /// (#1563), so a scene can tell its own saved value from a newer copy of
+    /// it that the app kept (`IPadSceneStart.fresher`). Nil from older
+    /// builds, and in a snapshot that isn't being saved.
+    var scene: String?
+    var revision: Int?
 
-    init(tabs: [SavedTab], selectedIndex: Int) {
+    init(tabs: [SavedTab], selectedIndex: Int, scene: String? = nil, revision: Int? = nil) {
         self.tabs = tabs
         self.selectedIndex = selectedIndex
+        self.scene = scene
+        self.revision = revision
     }
 
     var clampedSelectedIndex: Int {
@@ -529,8 +537,12 @@ struct IPadRestorableTabSet: Codable, Equatable {
         return max(0, min(selectedIndex, tabs.count - 1))
     }
 
+    /// Keys are sorted, so the same tabs encode to the same string and
+    /// `onChange` sees a change only when there is one.
     func encoded() -> String {
-        guard !tabs.isEmpty, let data = try? JSONEncoder().encode(self) else { return "" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard !tabs.isEmpty, let data = try? encoder.encode(self) else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -543,7 +555,25 @@ struct IPadRestorableTabSet: Codable, Equatable {
     init?(saved: String) {
         guard let restored: LenientTabRestoration.Restored<SavedTab> =
                 LenientTabRestoration.decode(saved) else { return nil }
-        self = IPadRestorableTabSet(tabs: restored.tabs, selectedIndex: restored.selectedIndex)
+        let stamp = try? JSONDecoder().decode(Stamp.self, from: Data(saved.utf8))
+        self = IPadRestorableTabSet(
+            tabs: restored.tabs, selectedIndex: restored.selectedIndex,
+            scene: stamp?.scene, revision: stamp?.revision)
+    }
+
+    /// `scene` and `revision`, each read on its own: one that is missing or
+    /// of another type is nil, and the tabs are restored all the same.
+    private struct Stamp: Decodable {
+        var scene: String?
+        var revision: Int?
+
+        private enum CodingKeys: String, CodingKey { case scene, revision }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            scene = try? values.decode(String.self, forKey: .scene)
+            revision = try? values.decode(Int.self, forKey: .revision)
+        }
     }
 }
 

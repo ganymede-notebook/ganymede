@@ -44,7 +44,8 @@ struct LastOpen {
 
 extension IPadRestorableTabSet {
     /// The set without what a page reports as it loads (titles, language,
-    /// view): what is left changes only when the tabs do.
+    /// view) and without who saved it when: what is left changes only when
+    /// the tabs do.
     var withoutPageDetails: IPadRestorableTabSet {
         IPadRestorableTabSet(
             tabs: tabs.map { tab in
@@ -60,7 +61,10 @@ extension IPadRestorableTabSet {
 
 /// How one iPad scene starts: which saved tabs it takes, and whether its own
 /// may still arrive. `@SceneStorage` can be empty at `onAppear` and fill in
-/// some hundred milliseconds later.
+/// some hundred milliseconds later. It can also be old: iPadOS writes it out
+/// only now and then, so after the app ends abruptly it may hold less than the
+/// app's own copy (#1563). Each saved value therefore names its scene and
+/// counts its saves (`stamped`), and the newer of one scene's two wins.
 struct IPadSceneStart {
     /// This process's claim on the last used window's tabs. The first
     /// notebook scene to start takes it. The claim stays held while iPadOS
@@ -83,6 +87,14 @@ struct IPadSceneStart {
 
     @MainActor static var claim = Claim()
 
+    /// Names this scene in what it saves: the one its saved tabs name, else a
+    /// new one.
+    private(set) var sceneID = UUID().uuidString
+
+    /// How many times the scene's tabs have been saved. A count and not a
+    /// date, so a changed clock doesn't matter.
+    private(set) var revision = 0
+
     /// Whether this scene has held more than start tabs.
     private(set) var used = false
 
@@ -94,14 +106,46 @@ struct IPadSceneStart {
     /// written over.
     var isProvisional: Bool { untouched != nil }
 
-    /// The tabs a scene restores at its first appear: its own, else the
-    /// app's last ones, when no other notebook scene holds the claim.
+    /// Takes up the scene's saved value `own`, and the app's copy `last`:
+    /// the scene goes on under `own`'s name, and counts on from the higher of
+    /// the two when both are its own.
+    mutating func identify(own: String, last: String) {
+        let own = IPadRestorableTabSet(saved: own)
+        if let scene = own?.scene { sceneID = scene }
+        let copy = IPadRestorableTabSet(saved: last)
+        revision = max(own?.revision ?? 0, copy?.scene == sceneID ? copy?.revision ?? 0 : 0)
+    }
+
+    /// The scene's saved value `own`, or the app's copy `last` when the same
+    /// scene saved it later: `own` wasn't written out before the app ended.
+    static func fresher(own: String, last: String) -> String {
+        guard let mine = IPadRestorableTabSet(saved: own),
+              let copy = IPadRestorableTabSet(saved: last),
+              let scene = mine.scene, copy.scene == scene,
+              let count = mine.revision, let later = copy.revision, later > count
+        else { return own }
+        return last
+    }
+
+    /// `snapshot` as the scene saves it, one save further on when it
+    /// `changed`. What holds no tabs is returned as it is.
+    mutating func stamped(_ snapshot: String, changed: Bool) -> String {
+        guard var set = IPadRestorableTabSet(saved: snapshot) else { return snapshot }
+        if changed { revision += 1 }
+        set.scene = sceneID
+        set.revision = revision
+        return set.encoded()
+    }
+
+    /// The tabs a scene restores at its first appear: its own, or the app's
+    /// newer copy of them, else the app's last ones, when no other notebook
+    /// scene holds the claim.
     static func tabs(own: String, last: String, claim: inout Claim, open: Set<String>) -> String? {
         let held = claim.isHeld(open: open)
         // The scenes it was held by are gone: this one's claim is new.
         if !held { claim.scenes = [] }
         claim.taken = true
-        if !own.isEmpty { return own }
+        if !own.isEmpty { return fresher(own: own, last: last) }
         return held || last.isEmpty ? nil : last
     }
 
@@ -109,10 +153,13 @@ struct IPadSceneStart {
     /// leave it: only the scene in front writes it (`active`), and a scene
     /// that has only ever shown start tabs never does, so a blank window
     /// doesn't erase the kept tabs. One whose tabs were all closed writes
-    /// that there are none.
+    /// that there are none. A provisional scene doesn't either: its saved
+    /// value, which may still arrive, is compared with the copy, so the copy
+    /// keeps its name and count. Such a scene shows only what the copy holds,
+    /// or start tabs.
     mutating func appCopy(of snapshot: String, active: Bool) -> String? {
         if !Self.holdsNothing(snapshot) { used = true }
-        return active && used ? snapshot : nil
+        return active && used && !isProvisional ? snapshot : nil
     }
 
     private static func holdsNothing(_ snapshot: String) -> Bool {
@@ -141,21 +188,27 @@ struct IPadSceneStart {
     /// What to do with saved tabs that arrive late.
     enum Arrival: Equatable {
         case ignore
-        case restore
+        /// Show these saved tabs.
+        case restore(String)
         /// Keep what the scene shows, and save it as the scene's own.
         case keepShown
     }
 
     /// The scene's saved value changed from outside, to `saved`, while it
-    /// shows `snapshot`. Only a provisional scene whose tabs nobody has
-    /// changed takes it, and not when `used`: restoring would discard a page
-    /// the person used or has unsaved edits in.
-    mutating func arrived(_ saved: String, showing snapshot: String, used: Bool) -> Arrival {
+    /// shows `snapshot` and the app's copy is `last`. Only a provisional
+    /// scene whose tabs nobody has changed takes it, or the newer copy of it,
+    /// and not when `used`: restoring would discard a page the person used or
+    /// has unsaved edits in. Tabs it already shows aren't loaded again.
+    mutating func arrived(
+        _ saved: String, last: String, showing snapshot: String, used: Bool
+    ) -> Arrival {
         guard let untouched, IPadRestorableTabSet(saved: saved) != nil,
               Self.shape(snapshot) == untouched
         else { return .ignore }
         self.untouched = nil
-        return used ? .keepShown : .restore
+        identify(own: saved, last: last)
+        let chosen = Self.fresher(own: saved, last: last)
+        return used || Self.shape(chosen) == Self.shape(snapshot) ? .keepShown : .restore(chosen)
     }
 
     /// The scene is leaving the screen: what was saved of it has arrived by
