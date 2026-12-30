@@ -139,12 +139,14 @@ final class IOSMenuUITests: GanymedeUITestCase {
     }
 
     /// Edit › Undo and Redo in a text file (#1502) go through the editor's own
-    /// history: it closes a bracket itself, which WebKit's undo doesn't know.
+    /// history: it makes the new line for Return itself, which WebKit's undo
+    /// doesn't know. The file on disk is what tells: the tree's value for the
+    /// editor can stop at a highlighted bracket.
     func testIPadUndoAndRedoInATextFileFollowTheEditor() throws {
         try XCTSkipUnless(isPad, "iPad-only menu test")
 
         try writeNotebook(relativePath: "menu-undo.ipynb", cells: [codeCell("console.log('menu-undo');")])
-        _ = try writeTextFile(relativePath: "undo-me.txt", contents: "alpha")
+        let file = try writeTextFile(relativePath: "undo-me.txt", contents: "alpha")
         XCUIDevice.shared.orientation = .landscapeLeft
         launchApp(openPath: "menu-undo.ipynb")
         waitForNotebookOpen(timeout: 35)
@@ -160,18 +162,28 @@ final class IOSMenuUITests: GanymedeUITestCase {
 
         let editor = editorText
         waitFor(editor, timeout: 15)
-        let value = { editor.value as? String ?? "" }
+        func saved(_ what: String, _ matches: @escaping (String) -> Bool) {
+            let save = element("editor-save-button")
+            XCTAssertTrue(waitUntil(timeout: 10) { save.isEnabled }, "\(what): nothing to save")
+            save.tap()
+            XCTAssertTrue(waitUntil(timeout: 15) { matches(self.text(of: file)) }, "\(what): \(text(of: file).debugDescription)")
+        }
         editor.tap()
-        editor.typeText("(")
-        XCTAssertTrue(waitUntil(timeout: 5) { value().contains("()") }, "the editor closes the bracket: \(value())")
+        editor.typeText("\n")
+        saved("Return") { !$0.isEmpty && $0 != "alpha" }
+        let edited = text(of: file)
+        print("UNDO-PROBE after Return: \(edited.debugDescription)")
 
+        editor.tap()
         try menuBarItem("Undo", in: "Edit").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !value().contains("(") }, "Edit › Undo left \(value())")
-        XCTAssertTrue(value().contains("alpha"))
+        saved("Edit › Undo") { $0 == "alpha" }
 
+        editor.tap()
         try menuBarItem("Redo", in: "Edit").tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { value().contains("()") }, "Edit › Redo left \(value())")
+        saved("Edit › Redo") { $0 == edited }
     }
+
+    private func text(of url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
 
     private var springboard: XCUIApplication {
         XCUIApplication(bundleIdentifier: "com.apple.springboard")
