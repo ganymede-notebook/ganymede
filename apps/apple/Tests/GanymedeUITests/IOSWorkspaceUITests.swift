@@ -67,6 +67,38 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists && app.keyboards.firstMatch.isHittable)
     }
 
+    /// A tap puts the cursor where it is, and one below the text at its end,
+    /// as in any text view (#1502).
+    func testIPadTapsInATextFilePlaceTheCursor() throws {
+        try XCTSkipUnless(isPad, "iPad-only text file test")
+
+        try writeNotebook(relativePath: "tap-host.ipynb", cells: [codeCell("console.log('tap-host');")])
+        let file = try writeTextFile(relativePath: "tap-me.txt", contents: "alpha\nbeta")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "tap-host.ipynb")
+        waitForNotebookOpen(timeout: 35)
+        waitFor(element("sidebar-tab-files"), timeout: 10)
+        openSidebarItem("tap-me.txt")
+
+        let editor = editorText
+        waitFor(editor, timeout: 15)
+        XCTAssertTrue(waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("beta") })
+        let below = editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        below.tap()
+        waitFor(app.keyboards.firstMatch, timeout: 10)
+        app.typeText("1")
+        below.tap()
+        app.typeText("2")
+        // Right of the first line's text.
+        editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: 16)).tap()
+        app.typeText("3")
+
+        element("editor-save-button").tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { (try? String(contentsOf: file, encoding: .utf8)) == "alpha3\nbeta12" },
+            "on disk: \(((try? String(contentsOf: file, encoding: .utf8)) ?? "").debugDescription)")
+    }
+
     func testIPadInspectorVariablesAndFillScreen() throws {
         try XCTSkipUnless(isPad, "iPad-only inspector test")
 
