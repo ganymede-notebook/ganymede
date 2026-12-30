@@ -107,12 +107,13 @@ enum EditorSwitch: String, CaseIterable {
 
 /// The editor page of one document (#1502): a web view of the bundled
 /// `file.html`, which holds the text and nothing else. It has the bundle's
-/// files and no server: no cookies, no token, no storage that lasts.
+/// files and no server: no cookies, no token, and it stores nothing.
 @MainActor
 final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     static let scheme = "ganymede-file"
     static let pageURL = URL(string: "\(scheme)://app/file.html")!
     static let handlerName = "ganymedeFile"
+    static let store = UUID(uuidString: "C1B0E7D4-3A62-4F19-8E5D-7B9A20C46F13")!
 
     let webView: FileEditorWebView
     private weak var document: EditorDocument?
@@ -162,7 +163,11 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         self.themeStore = themeStore ?? .shared
         self.defaults = defaults ?? UITestHarness.defaults
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        // Its own store, without the notebook pages' login cookie. Not a
+        // `.nonPersistent()` one: WebKit fetches the system's lists of
+        // trackers before such a store's first page, which held it up for
+        // over a minute in the simulator.
+        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.store)
         // A tab behind another is in no window, where WebKit suspends a page
         // by default: a save there still needs the page's text.
         config.preferences.inactiveSchedulingPolicy = .none
@@ -450,6 +455,18 @@ final class FileEditorContainer: NSView, NSMenuItemValidation {
             if let old = oldValue?.webView, old.superview === self { old.removeFromSuperview() }
             if window != nil { adopt() }
         }
+    }
+
+    /// True while its tab isn't selected: the tab host's
+    /// `accessibilityHidden` doesn't reach the web view in here.
+    var hidesFromAccessibility = false
+
+    override func isAccessibilityHidden() -> Bool {
+        hidesFromAccessibility || super.isAccessibilityHidden()
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        hidesFromAccessibility ? [] : super.accessibilityChildren()
     }
 
     override func viewDidMoveToWindow() {

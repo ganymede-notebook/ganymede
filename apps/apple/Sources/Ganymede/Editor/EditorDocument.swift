@@ -90,6 +90,9 @@ final class EditorDocument {
     private(set) var problem: String?
     /// The file changed on disk while there were unsaved edits.
     private(set) var changedOnDisk = false
+    /// Another program moved, renamed or deleted the file: its text is only
+    /// here until it is saved again (`overwrite()`).
+    private(set) var missing = false
     @ObservationIgnored private var lastModified: String?
     /// A read or write is under way; another waits for the next try.
     @ObservationIgnored private var busy = false
@@ -282,6 +285,7 @@ final class EditorDocument {
         guard next != request else { return }
         request = next
         changes += 1
+        missing = false
         page?.setName(name)
         syncWindow()
     }
@@ -350,7 +354,7 @@ final class EditorDocument {
     }
 
     private func write(checking: Bool) async -> Bool {
-        guard dirty else { return true }
+        guard dirty || missing else { return true }
         guard let client else {
             problem = unavailable
             failedSave = true
@@ -379,6 +383,7 @@ final class EditorDocument {
             lastModified = snapshot.lastModified
             changes += 1
             changedOnDisk = false
+            missing = false
             if older {
                 problem = "The editor didn’t answer, so the last text it sent was saved. "
                     + "What you typed after that isn’t in the file."
@@ -398,6 +403,9 @@ final class EditorDocument {
         } catch let failure as TextFileClient.Failure where failure.conflict {
             changedOnDisk = true
             return false
+        } catch let failure as TextFileClient.Failure where checking && failure.fileGone {
+            missing = true
+            return false
         } catch {
             problem = "The file could not be saved: " + errorMessage(error)
             failedSave = true
@@ -412,9 +420,19 @@ final class EditorDocument {
         // A save may start or finish while the metadata is read; then the
         // answer may predate it.
         let before = changes
-        guard let current = try? await client.read(content: false),
-              !busy, changes == before, current.lastModified != lastModified
-        else { return }
+        let current: TextFileClient.Snapshot
+        do {
+            current = try await client.read(content: false)
+        } catch {
+            if !busy, changes == before, (error as? TextFileClient.Failure)?.fileGone == true { missing = true }
+            return
+        }
+        guard !busy, changes == before else { return }
+        if missing {
+            missing = false
+            clearProblem()
+        }
+        guard current.lastModified != lastModified else { return }
         if dirty {
             changedOnDisk = true
         } else {
@@ -434,6 +452,7 @@ final class EditorDocument {
         changes += 1
         dirty = false
         changedOnDisk = false
+        missing = false
         loaded = true
         generation += 1
         syncWindow()
@@ -547,6 +566,17 @@ final class EditorDocument {
         all.allObjects.contains { $0.dirty && $0.window?.isVisible == true }
     }
 
+    /// Saves every one, also after one that can't be saved; the first of
+    /// those, or nil.
+    static func saveAll(_ documents: [EditorDocument]) async -> EditorDocument? {
+        var failed: EditorDocument?
+        for document in documents {
+            let saved = await document.save()
+            if !saved, failed == nil { failed = document }
+        }
+        return failed
+    }
+
     /// Before the app quits: true to quit. Asks once for every file with
     /// unsaved edits.
     static func confirmQuit() async -> Bool {
@@ -559,17 +589,12 @@ final class EditorDocument {
                 save: "Save All")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            for document in unsaved {
-                let saved = await document.save()
-                if !saved {
-                    if let window = document.window {
-                        WorkspaceTabs.select(editorDocument: document, in: window)
-                        window.makeKeyAndOrderFront(nil)
-                    }
-                    return false
-                }
+            guard let failed = await saveAll(unsaved) else { return true }
+            if let window = failed.window {
+                WorkspaceTabs.select(editorDocument: failed, in: window)
+                window.makeKeyAndOrderFront(nil)
             }
-            return true
+            return false
         case .alertThirdButtonReturn:
             return true
         default:

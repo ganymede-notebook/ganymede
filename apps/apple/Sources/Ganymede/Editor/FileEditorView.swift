@@ -4,6 +4,8 @@ import SwiftUI
 #if os(macOS)
 struct FileEditorView: NSViewRepresentable {
     let document: EditorDocument
+    /// True while its tab isn't selected.
+    var hidesFromAccessibility = false
 
     func makeNSView(context: Context) -> FileEditorContainer {
         let container = FileEditorContainer()
@@ -14,6 +16,7 @@ struct FileEditorView: NSViewRepresentable {
     func updateNSView(_ container: FileEditorContainer, context: Context) {
         container.page = document.filePage()
         container.adoptIfFree()
+        container.hidesFromAccessibility = hidesFromAccessibility
     }
 }
 #else

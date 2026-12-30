@@ -15,8 +15,16 @@ Things that are easy to get wrong:
 - The web view is the document's, not the SwiftUI view's. A container takes
   it when it comes on screen, and an update takes it back only if no
   container on screen has it.
-- The editor's page has no storage that lasts, so it can't read the cells'
+- The editor's page has a data store of its own, so it can't read the cells'
   Wrap Code switch: the notebook page tells the app in its `state` message,
   and only a change counts, or a page never switched would turn wrap off.
 - Emmet's Tab switch starts on, so there a page's first word counts only
   when it is off.
+- That store isn't `.nonPersistent()`: before the first page of one, WebKit
+  asks the system for its lists of trackers (`Failed to request query
+  parameters from WebPrivacy` in the log), and on GitHub's simulators the page
+  wasn't ready after a minute.
+- A `WKWebView` in no window is suspended by default, so a hidden tab's page
+  sets `inactiveSchedulingPolicy = .none`.
+- SwiftUI's `accessibilityHidden` doesn't reach the web view inside a
+  representable: the container answers for it, on the Mac as on iPad.

@@ -513,7 +513,9 @@ doesn't answer, the last text it sent is saved, the file stays marked as
 edited and the editor says that later typing isn't in it. If the system ends
 the editor's process, it starts again with the last text the app had, still
 marked as edited, without its cursor and undo. After three such ends within a
-minute it stays stopped, and **Try Again** above the text starts it.
+minute it stays stopped, and **Try Again** above the text starts it. If
+another program moves, renames or deletes the file, the editor says so and
+keeps the text; **Save It Here Again** writes it to the old place.
 
 The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file

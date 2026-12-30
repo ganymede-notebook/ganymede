@@ -330,6 +330,16 @@ describe('keys and settings', () => {
     expect(searchPanelOpen(view.state)).toBe(true);
   });
 
+  it('takes what is typed in the find and replace fields as it is', () => {
+    const { view, file } = editor('foo');
+    file.find();
+    for (const name of ['search', 'replace']) {
+      const field = view.dom.querySelector(`input[name="${name}"]`)!;
+      expect(field.getAttribute('autocapitalize')).toBe('off');
+      expect(field.getAttribute('autocorrect')).toBe('off');
+    }
+  });
+
   it('finds next and previous with the focus in the find field', () => {
     const { view, file } = editor('foo foo foo');
     file.find();

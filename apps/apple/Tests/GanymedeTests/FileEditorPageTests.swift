@@ -94,27 +94,57 @@ final class FileEditorPageTests: XCTestCase {
         return (document, page)
     }
 
+    private struct TimedOut: Error, CustomStringConvertible {
+        let what: String
+        var description: String { "timed out: \(what)" }
+    }
+
+    // WebKit's processes can take over 20 s to start on GitHub's Macs.
+    private static let limit: Duration = .seconds(60)
+
     private func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throws {
-        // WebKit's processes can take over 20 s to start on GitHub's Macs.
-        let deadline = ContinuousClock.now + .seconds(60)
+        let deadline = ContinuousClock.now + Self.limit
         while try await !condition() {
-            guard ContinuousClock.now < deadline else { return XCTFail("timed out: \(what)") }
+            guard ContinuousClock.now < deadline else { throw TimedOut(what: what) }
             try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// What `start` hands its callback, or an error once `limit` has passed: a
+    /// page that has stopped answering must not hold the tests for minutes.
+    private func answer<Value: Sendable>(
+        _ what: String, _ start: (@escaping @MainActor (Result<Value, any Error>) -> Void) -> Void
+    ) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            var waiting: CheckedContinuation<Value, any Error>? = continuation
+            let finish: @MainActor (Result<Value, any Error>) -> Void = { result in
+                waiting?.resume(with: result)
+                waiting = nil
+            }
+            start(finish)
+            Task { @MainActor in
+                try? await Task.sleep(for: Self.limit)
+                finish(.failure(TimedOut(what: what)))
+            }
         }
     }
 
     /// `script`'s value as a string, so that no answer is null.
     private func ask(_ page: FileEditorPage, _ script: String) async throws -> String {
-        try await page.webView.evaluateJavaScript("String(\(script))") as? String ?? ""
+        try await answer("the page answers \(script)") { finish in
+            page.webView.evaluateJavaScript("String(\(script))") { value, error in
+                finish(error.map { .failure($0) } ?? .success(value as? String ?? ""))
+            }
+        }
     }
 
     private func calls(_ page: FileEditorPage) async throws -> [String] {
         try await ask(page, "calls.join('|')").split(separator: "|").map(String.init)
     }
 
-    private func text(_ page: FileEditorPage) async -> String? {
-        await withCheckedContinuation { continuation in
-            page.currentText { continuation.resume(returning: $0?.text) }
+    private func text(_ page: FileEditorPage) async throws -> String? {
+        try await answer("the page gives its text") { finish in
+            page.currentText { finish(.success($0?.text)) }
         }
     }
 
@@ -132,7 +162,7 @@ final class FileEditorPageTests: XCTestCase {
         try await waitUntil("the page is ready again") { page.ready }
         let marker = try await ask(page, "window.marker")
         XCTAssertEqual(marker, "undefined", "the page loaded again")
-        let shown = await text(page)
+        let shown = try await text(page)
         XCTAssertEqual(shown, "start\r\nend\r\ntyped")
         XCTAssertTrue(document.dirty)
     }
@@ -153,7 +183,7 @@ final class FileEditorPageTests: XCTestCase {
         page.reloadIfNeeded()
         try await waitUntil("the page is ready again") { page.ready }
         XCTAssertFalse(page.needsReload)
-        let shown = await text(page)
+        let shown = try await text(page)
         XCTAssertEqual(shown, "start\r\nend\r\n")
     }
 
@@ -182,7 +212,7 @@ final class FileEditorPageTests: XCTestCase {
 
         XCTAssertNil(document.problem)
         try await waitUntil("the page is ready again") { page.ready }
-        let shown = await text(page)
+        let shown = try await text(page)
         XCTAssertEqual(shown, "theirs\n")
     }
 
@@ -361,6 +391,19 @@ final class FileEditorPageTests: XCTestCase {
         return container
     }
 
+    #if os(macOS)
+    func testAHiddenTabsPageIsOutOfTheAccessibilityTree() {
+        let container = container(unloadedPage())
+        let window = window(showing: container)
+        XCTAssertFalse(container.isAccessibilityHidden())
+
+        container.hidesFromAccessibility = true
+        XCTAssertTrue(container.isAccessibilityHidden())
+        XCTAssertEqual(container.accessibilityChildren()?.count, 0)
+        withExtendedLifetime(window) {}
+    }
+    #endif
+
     func testAContainerTakesThePageAsItComesOnScreen() {
         let page = unloadedPage()
         let first = container(page)
@@ -534,7 +577,7 @@ final class FileEditorPageTests: XCTestCase {
             try await self.ask(page, "document.querySelector('.cm-content')?.innerText").contains("start")
         }
         XCTAssertNil(document.problem)
-        let first = await text(page)
+        let first = try await text(page)
         XCTAssertEqual(first, "start\r\nend\r\n")
         XCTAssertFalse(document.dirty)
 
@@ -550,7 +593,7 @@ final class FileEditorPageTests: XCTestCase {
 
         page.command("undo")
         try await waitUntil("the page can redo") { page.canRedo }
-        let undone = await text(page)
+        let undone = try await text(page)
         XCTAssertEqual(undone, "start\r\nend\r\n")
     }
 

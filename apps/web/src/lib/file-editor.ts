@@ -36,6 +36,7 @@ import {
   openSearchPanel,
   search,
   searchKeymap,
+  searchPanelOpen,
 } from '@codemirror/search';
 import {
   Annotation,
@@ -318,6 +319,18 @@ const wholeSelectAll = EditorView.updateListener.of(({ view, transactions, selec
   view.dispatch({ selection: { anchor: 0, head: doc.length }, userEvent: 'select' });
 });
 
+/** The find panel's fields take what is typed: a Mac capitalized its first letter. */
+const plainFindFields = EditorView.updateListener.of(({ view, state, startState }) => {
+  if (!searchPanelOpen(state) || searchPanelOpen(startState)) return;
+  for (const field of view.dom.querySelectorAll(
+    '.cm-search input[main-field], .cm-search input[name=replace]',
+  )) {
+    field.setAttribute('autocapitalize', 'off');
+    field.setAttribute('autocorrect', 'off');
+    field.setAttribute('spellcheck', 'false');
+  }
+});
+
 export function createFileEditor(parent: HTMLElement, options: FileEditorOptions): FileEditor {
   let name = options.name;
   let format = parse(options.text);
@@ -398,6 +411,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         readOnly.of(locked(!!options.readOnly)),
         separator.of(separating()),
         wholeSelectAll,
+        plainFindFields,
         EditorView.updateListener.of(update => {
           if (update.docChanged && !replacing) options.onEdit?.();
           tellHistory(update.state);

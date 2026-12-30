@@ -6,6 +6,9 @@ import SwiftUI
 /// to do when there are.
 struct EditorWindow: View {
     @State private var document: EditorDocument
+    /// True while the tab holding it isn't selected: its page is then out of
+    /// the accessibility tree (#1227).
+    var hidesFromAccessibility = false
     #if os(macOS)
     private let ownWindow: Bool
     #endif
@@ -16,9 +19,6 @@ struct EditorWindow: View {
     /// True when hosted inside an iPad tab in `IPadTabHost`, where the tab
     /// strip and shared iPad toolbar own navigation title, Save, and Close.
     var embeddedInTab = false
-    /// True while the iPad tab holding it isn't selected: its page is then
-    /// out of the accessibility tree (#1227).
-    var hidesFromAccessibility = false
     @State private var confirmingClose = false
     #endif
 
@@ -28,9 +28,10 @@ struct EditorWindow: View {
         self.ownWindow = ownWindow
     }
 
-    init(document: EditorDocument, ownWindow: Bool = true) {
+    init(document: EditorDocument, ownWindow: Bool = true, hidesFromAccessibility: Bool = false) {
         _document = State(initialValue: document)
         self.ownWindow = ownWindow
+        self.hidesFromAccessibility = hidesFromAccessibility
     }
     #else
     init(request: EditorRequest, embeddedInTab: Bool = false, onClose: (() -> Void)? = nil) {
@@ -71,17 +72,18 @@ struct EditorWindow: View {
                     Button("Use the File on Disk") { Task { await document.load() } }
                     Button("Save Mine") { Task { await document.overwrite() } }
                 }
+            } else if document.missing {
+                bar(document.problem
+                    ?? "“\(document.name)” was moved, renamed or deleted outside Ganymede. Its text is still here.") {
+                    Button("Save It Here Again") { Task { await document.overwrite() } }
+                }
             } else if document.loaded, let problem = document.problem {
                 bar(problem) {
                     Button("Try Again") { Task { await document.retry() } }
                 }
             }
             if document.loaded {
-                #if os(iOS)
                 FileEditorView(document: document, hidesFromAccessibility: hidesFromAccessibility)
-                #else
-                FileEditorView(document: document)
-                #endif
             } else if let problem = document.problem {
                 VStack(spacing: 12) {
                     Text(problem)

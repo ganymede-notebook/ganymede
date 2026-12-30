@@ -15,6 +15,9 @@ struct TextFileClient: Sendable {
         /// The server refused a save because the file changed on disk
         /// since `lastModified` (Ganymede answers 409).
         var conflict = false
+        /// The file isn't there. A machine that isn't mounted is a 404 too
+        /// (#855), and says nothing about its file.
+        var fileGone: Bool { status == 404 && !message.hasPrefix("No machine ") }
         var errorDescription: String? { message }
     }
 

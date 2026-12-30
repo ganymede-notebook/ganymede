@@ -292,6 +292,65 @@ final class EditorPageTests: XCTestCase {
         XCTAssertEqual(try onDisk(), "start\nsent ")
     }
 
+    func testAFileMovedByAnotherProgramSaysSoAndIsSavedHereAgain() async throws {
+        let (document, page) = try await opened()
+        page.type("typed")
+        let moved = file.deletingLastPathComponent().appendingPathComponent("moved.txt")
+        try FileManager.default.moveItem(at: file, to: moved)
+
+        await document.checkForChanges()
+        XCTAssertTrue(document.missing)
+        let saved = await document.save()
+        XCTAssertFalse(saved, "Save doesn't make the file again unasked")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(document.problem)
+
+        let again = await document.overwrite()
+        XCTAssertTrue(again)
+        XCTAssertFalse(document.missing)
+        XCTAssertFalse(document.dirty)
+        XCTAssertEqual(try onDisk(), "start\ntyped")
+        XCTAssertEqual(try String(contentsOf: moved, encoding: .utf8), "start\n")
+    }
+
+    func testAFileThatIsBackIsNoLongerMissing() async throws {
+        let (document, _) = try await opened()
+        try FileManager.default.removeItem(at: file)
+        await document.checkForChanges()
+        XCTAssertTrue(document.missing)
+
+        try writeOnDisk("theirs\n")
+        await document.checkForChanges()
+        XCTAssertFalse(document.missing)
+        XCTAssertEqual(document.text, "theirs\n")
+    }
+
+    func testAMachineThatIsNotMountedDoesNotMakeItsFileMissing() {
+        XCTAssertTrue(TextFileClient.Failure(message: "The file no longer exists.", status: 404).fileGone)
+        XCTAssertFalse(TextFileClient.Failure(message: "No machine \"m\" is mounted", status: 404).fileGone)
+        XCTAssertFalse(TextFileClient.Failure(message: "The file changed on disk.", status: 409).fileGone)
+    }
+
+    #if os(macOS)
+    func testSaveAllSavesTheOthersWhenOneFails() async throws {
+        let (gone, page) = try await opened()
+        page.type("typed")
+        let other = file.deletingLastPathComponent().appendingPathComponent("other.txt")
+        try "other\n".write(to: other, atomically: true, encoding: .utf8)
+        let endpoint = try XCTUnwrap(ServerEndpoint(serverURL: host.url))
+        let second = EditorDocument(EditorRequest(path: "other.txt"), local: { endpoint })
+        await second.load()
+        second.edited("other typed\n")
+        try FileManager.default.removeItem(at: file)
+
+        let failed = await EditorDocument.saveAll([gone, second])
+
+        XCTAssertIdentical(failed, gone)
+        XCTAssertFalse(second.dirty)
+        XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "other typed\n")
+    }
+    #endif
+
     func testDiscardedEditsStayDiscarded() async throws {
         let (document, page) = try await opened()
         page.type("unwanted")
@@ -391,6 +450,8 @@ final class EditorPageTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "EditorPageTests-\(UUID().uuidString)"))
         let page = FileEditorPage(document: document, root: root, defaults: defaults)
         document.attach(page: page)
+        // A hidden tab is in no window, and a save there needs its text.
+        XCTAssertEqual(page.webView.configuration.preferences.inactiveSchedulingPolicy, .none)
         defer { document.close() }
         try await waitUntil("the page is ready") { page.ready }
 
