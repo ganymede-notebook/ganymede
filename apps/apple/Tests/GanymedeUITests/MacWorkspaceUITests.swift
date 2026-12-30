@@ -158,6 +158,36 @@ final class MacWorkspaceUITests: GanymedeUITestCase {
         XCTAssertTrue(element("status-bar-version").waitForExistence(timeout: 10))
     }
 
+    /// A long title gives way to the kernel's chip and the groups instead of
+    /// pushing them into the toolbar's overflow menu (#1561).
+    func testALongTitleLeavesTheKernelChipAndRunInTheToolbar() throws {
+        let name = "a-notebook-with-a-very-long-file-name-that-cannot-fit-beside.ipynb"
+        try writeNotebook(
+            relativePath: name,
+            cells: [codeCell("1")],
+            kernelName: "python-not-installed",
+            kernelDisplayName: "Python 3"
+        )
+
+        launchApp(openPath: name, windowSize: "1000x700")
+        let title = element("notebook-title")
+        waitFor(title, timeout: 30)
+        setSidebarVisible(true)
+
+        // The chip is at its widest once it says the kernel is missing.
+        let kernelChip = element("kernel-chip")
+        XCTAssertTrue(
+            waitUntil(timeout: 30) { kernelChip.exists && kernelChip.label.contains("not installed") },
+            "No kernel chip asking for a kernel in the toolbar")
+        waitFor(element("run-button"), timeout: 10)
+        waitFor(element("share-menu"), timeout: 10)
+        waitFor(element("more-menu"), timeout: 10)
+
+        // Cut: narrower than the 320 points a wide window gives it.
+        XCTAssertLessThan(title.frame.width, 300)
+        XCTAssertLessThanOrEqual(title.frame.maxX, kernelChip.frame.minX)
+    }
+
     func testOpeningSecondNotebookViaLaunchOrOpenCommandOpensInWindowTab() throws {
         let first = try writeNotebook(relativePath: "first.ipynb", cells: [codeCell("console.log('first-doc');")])
         let second = try writeNotebook(relativePath: "second.ipynb", cells: [codeCell("console.log('second-doc');")])

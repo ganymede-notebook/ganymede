@@ -767,6 +767,8 @@ targets:
       - path: Sources/Ganymede/Terminal/JupyterTerminalTransport.swift
       - path: Sources/Ganymede/WindowTarget.swift
       - path: Sources/Ganymede/HeaderStatus.swift
+      # The Mac toolbar title's width (#1561).
+      - path: Sources/Ganymede/ToolbarTitleWidth.swift
       - path: Sources/Ganymede/StatusBarState.swift
       - path: Sources/Ganymede/UITestHarness.swift
       # Keeping windows on Quit (#1224).

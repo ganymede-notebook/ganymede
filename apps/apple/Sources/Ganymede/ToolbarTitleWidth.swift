@@ -1,0 +1,70 @@
+#if os(macOS)
+import AppKit
+
+/// The most width the Mac toolbar's notebook title may take (#1561). The
+/// title gives way first: an item that doesn't fit beside it goes into the
+/// toolbar's overflow menu, the kernel's chip and Run with it.
+enum ToolbarTitleWidth {
+    // Measured on macOS 26 from the frames a UI test reads.
+
+    /// The gap after the sidebar.
+    static let leading: CGFloat = 4
+    /// The window buttons and the sidebar button, with no sidebar.
+    static let leadingWithoutSidebar: CGFloat = 148
+    /// Run's capsule (124), Share, More and Inspector's (119), the gaps
+    /// before and after them (20), and 4 to spare.
+    static let controls: CGFloat = 267
+    /// Trust, Access, Unmute or the update button; the journal picker (172
+    /// and its gaps) is 4.
+    static let extraWidth: CGFloat = 48
+    /// The room around the title's words in its item.
+    static let titlePadding: CGFloat = 24
+    /// The title keeps this much, however narrow the window.
+    static let narrowest: CGFloat = 80
+    /// The title never takes more than this.
+    static let widest: CGFloat = 320
+    /// A detail column wider than this counts as this: the title is at
+    /// `widest` there with every extra and a chip of up to 700 points, so
+    /// resizing a wide window doesn't draw the toolbar again.
+    static let widestDetail: CGFloat = 1850
+
+    /// The widest state word, whose width the chip's state part holds: a
+    /// chip that grows with "Running" and shrinks to "Idle" would shift
+    /// every item after it (#867). "Connecting" is wider than "Restarting"
+    /// (69.7pt against 62.1pt in the system font at 13pt).
+    static let widestState = "Connecting"
+
+    /// The chip's mark, spacings, chevron and button padding.
+    private static let chipFurniture: CGFloat = 65
+
+    /// The title's cap. `detailWidth` is the detail column's, 0 or less
+    /// before it is measured; `extras` counts the items that come and go,
+    /// in `extraWidth`s.
+    static func most(detailWidth: CGFloat, sidebarShown: Bool, chipWidth: CGFloat, extras: Int) -> CGFloat {
+        guard detailWidth > 0 else { return widest }
+        let room = detailWidth
+            - (sidebarShown ? leading : leadingWithoutSidebar)
+            - chipWidth
+            - controls
+            - CGFloat(extras) * extraWidth
+            - titlePadding
+        return min(max(room, narrowest), widest)
+    }
+
+    /// The chip's first words. A console has a kernel but no status line
+    /// (`HeaderStatus.make` is for notebooks), so its chip names the kernel
+    /// alone.
+    static func chipLead(header: HeaderStatus?, kernelName: String?) -> String {
+        header?.chipLead ?? kernelName ?? "Kernel"
+    }
+
+    /// The kernel chip's width: its words, with the widest state where it
+    /// has one, so the title keeps its width as the state changes.
+    static func chipWidth(header: HeaderStatus?, kernelName: String?) -> CGFloat {
+        var words = chipLead(header: header, kernelName: kernelName)
+        if header?.chipState != nil { words += " · " + widestState }
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        return ceil((words as NSString).size(withAttributes: [.font: font]).width) + chipFurniture
+    }
+}
+#endif
