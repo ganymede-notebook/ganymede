@@ -4,9 +4,7 @@
  * it stays as the places in other files are gone to one by one.
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { Backend } from '../lib/backends';
 import type { FoundReferences, ReferencePlace } from '../lib/lsp/file-load';
-import { readTextFile } from '../lib/text-document';
 
 /** How many of the other files are read for their lines, and how many at once. */
 export const MAX_FILES_READ = 50;
@@ -48,8 +46,8 @@ function heading({ name, files }: FoundReferences): string {
 }
 
 type Props = {
-  /** The backend that was asked: its files are read. */
-  backend: Backend;
+  /** The text of a file on the server that was asked. */
+  read(path: string): Promise<string>;
   found: FoundReferences;
   /** What has been read for this list, and where more of it goes. */
   lines: ReadLines;
@@ -63,7 +61,7 @@ type Props = {
 };
 
 export function ReferencesPanel(props: Props) {
-  const { backend, found, lines: read, chosen, takeFocus, onChoose, onClose } = props;
+  const { found, lines: read, chosen, takeFocus, onChoose, onClose } = props;
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   // As the page has them now: a file is read once for a list.
@@ -84,8 +82,8 @@ export function ReferencesPanel(props: Props) {
       for (let file = queue.shift(); live && file; file = queue.shift()) {
         const { path, places } = file;
         // Kept though the panel is gone by then: the read is done.
-        const lines = await readTextFile(backend, path).then(
-          ({ text }) => excerpts(text, places),
+        const lines = await page.current.read(path).then(
+          text => excerpts(text, places),
           // Its line numbers alone.
           () => [],
         );
@@ -96,7 +94,7 @@ export function ReferencesPanel(props: Props) {
     return () => {
       live = false;
     };
-  }, [backend, found]);
+  }, [found]);
 
   const keys = found.files.flatMap(f => f.places.map(p => `${f.path}:${p.line}:${p.character}`));
   /** The one place Tab reaches. */

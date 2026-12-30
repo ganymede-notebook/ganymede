@@ -256,12 +256,21 @@ test('asks the app about language servers, and loads their client only for a fil
       window.__ganymedeFile!.socket({ id, type: 'message', data: JSON.stringify(message) });
     const answers: Record<string, unknown> = {
       initialize: {
-        capabilities: { textDocumentSync: 1, hoverProvider: true, definitionProvider: true },
+        capabilities: {
+          textDocumentSync: 1,
+          hoverProvider: true,
+          definitionProvider: true,
+          referencesProvider: true,
+        },
       },
       'textDocument/hover': {
         contents: { kind: 'markdown', value: '**Four** moons\n\n```python\nmoon: int\n```' },
       },
       'textDocument/definition': { uri: 'file:///root/lib/m.py', range },
+      'textDocument/references': ['src/a.py', 'lib/m.py'].map(path => ({
+        uri: `file:///root/${path}`,
+        range,
+      })),
     };
     const postMessage = (question: Question): Promise<unknown> => {
       asked.push(question);
@@ -274,6 +283,7 @@ test('asks the app about language servers, and loads their client only for a fil
         });
       }
       if (ask === 'list') return Promise.resolve([{ name: 'pyproject.toml', type: 'file' }]);
+      if (ask === 'read') return Promise.resolve('moon = 4  # full\n');
       if (ask === 'connect') {
         setTimeout(() => window.__ganymedeFile!.socket({ id, type: 'open' }));
       }
@@ -333,6 +343,23 @@ test('asks the app about language servers, and loads their client only for a fil
   await expect
     .poll(() => told(page))
     .toContainEqual({ type: 'open', path: 'lib/m.py', line: 0, character: 0 });
+
+  // The list of references (#1573), under an editor that makes room for it.
+  const list = () => scripts.filter(url => /file-references/.test(url)).length;
+  expect(list()).toBe(0);
+  const height = () => page.locator('#file-root').evaluate(e => e.clientHeight);
+  const before = await height();
+  await page.keyboard.press('Shift+F12');
+  const panel = page.getByRole('region', { name: '2 references to moon in 2 files' });
+  await expect(panel).toContainText('moon = 4 # full');
+  expect(list()).toBeGreaterThan(0);
+  expect(await height()).toBeLessThan(before);
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('button.reference').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.cm-content')).toBeFocused();
+  expect(await height()).toBe(before);
   expect(await page.evaluate(() => (window as unknown as Told).violations)).toEqual([]);
   expect(errors).toEqual([]);
 });

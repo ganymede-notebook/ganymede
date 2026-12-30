@@ -3,6 +3,7 @@
 import '../test/notebook-env';
 import { forEachDiagnostic } from '@codemirror/lint';
 import { EditorView } from '@codemirror/view';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../test/fake-language-server';
 import { createFilePage, type FileMessage, type FilePage } from './file-page';
@@ -39,6 +40,7 @@ function start(languages = ['typescript']) {
     if (ask === 'status') {
       return Promise.resolve({ rootUri: 'file:///root', specs: { one: { languages } } });
     }
+    if (ask === 'read') return Promise.resolve('\n\n\na moon\n');
     if (ask === 'connect') queueMicrotask(() => servers.event({ id: question.id, type: 'open' }));
     if (ask === 'send') {
       const message = JSON.parse(question.data) as Message;
@@ -155,36 +157,72 @@ describe('the file page with language servers', () => {
     );
   });
 
-  it('says how often a name is used, and refuses a rename that reaches other files', async () => {
+  const uses = [
+    { uri: 'file:///root/src/a.ts', range: range(0, 0, 4) },
+    { uri: 'file:///root/lib/m.ts', range: range(3, 2, 6) },
+  ];
+  /** Asks for the uses of the name at the cursor, and gives their list. */
+  const listed = async (t: ReturnType<typeof start>, name: string) => {
+    t.press('F12', { shiftKey: true });
+    return screen.findByRole('region', { name });
+  };
+
+  it('lists where a name is used under the editor, with lines the app reads', async () => {
     const t = start();
-    const uses = [
-      { uri: 'file:///root/src/a.ts', range: range(0, 0, 4) },
-      { uri: 'file:///root/lib/m.ts', range: range(3, 2, 6) },
+    t.answers['textDocument/references'] = [
+      ...uses,
+      // Outside the server's folder: counted, as its file can't be opened.
+      { uri: 'file:///elsewhere/m.ts', range: range(0, 0, 4) },
     ];
+    t.set('src/a.ts');
+    await t.opened();
+    const list = await listed(t, '2 references to moon in 2 files');
+    expect(list).toHaveTextContent('1 more in files that aren’t opened from here');
+    const [here, there] = within(list).getAllByRole('button', { name: /^Line/ });
+    await waitFor(() => expect(there).toHaveTextContent('a moon'));
+    expect(t.asked).toContainEqual({ ask: 'read', path: 'lib/m.ts' });
+    expect(t.asked).not.toContainEqual({ ask: 'read', path: 'src/a.ts' });
+
+    fireEvent.click(there!);
+    expect(t.posted.at(-1)).toEqual({ type: 'open', path: 'lib/m.ts', line: 3, character: 2 });
+    expect(there).toHaveAttribute('aria-current', 'true');
+    t.view().dispatch({ selection: { anchor: 5 } });
+    fireEvent.click(here!);
+    expect(t.view().state.selection.main.head).toBe(0);
+    expect(t.view().hasFocus).toBe(true);
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Close references' }));
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(document.querySelector('.file-references')).toBeNull();
+  });
+
+  it('has one list, gone once the file moves or the page goes', async () => {
+    const t = start();
     t.answers['textDocument/references'] = uses;
     t.set('src/a.ts');
     await t.opened();
-    t.press('F12', { shiftKey: true });
-    await vi.waitFor(() =>
-      expect(t.posted).toContainEqual({
-        type: 'notice',
-        message: '“moon” is used 2 times in 2 files.',
-      }),
-    );
+    await listed(t, '2 references to moon in 2 files');
+    t.answers['textDocument/references'] = uses.slice(0, 1);
+    await listed(t, '1 reference to moon in 1 file');
+    expect(screen.getAllByRole('region')).toHaveLength(1);
+    // The same path again, as a save gives it, leaves the list.
+    t.page.setName('a.ts', 'src/a.ts');
+    expect(screen.getAllByRole('region')).toHaveLength(1);
+    t.page.setName('b.ts', 'src/b.ts');
+    expect(screen.queryByRole('region')).toBeNull();
 
-    // One outside the server's folder counts, though its file can't be opened.
     t.answers['textDocument/references'] = [
-      ...uses,
-      { uri: 'file:///elsewhere/m.ts', range: range(0, 0, 4) },
+      { uri: 'file:///root/src/b.ts', range: range(0, 0, 4) },
     ];
-    t.press('F12', { shiftKey: true });
-    await vi.waitFor(() =>
-      expect(t.posted).toContainEqual({
-        type: 'notice',
-        message: '“moon” is used 3 times in 2 files.',
-      }),
-    );
+    await listed(t, '1 reference to moon in 1 file');
+    t.page.dispose();
+    expect(document.querySelector('.file-references')).toBeNull();
+  });
 
+  it('refuses a rename that reaches other files', async () => {
+    const t = start();
+    t.set('src/a.ts');
+    await t.opened();
     t.answers['textDocument/prepareRename'] = range(0, 0, 4);
     t.answers['textDocument/rename'] = {
       changes: Object.fromEntries(uses.map(u => [u.uri, [{ range: u.range, newText: 'io' }]])),

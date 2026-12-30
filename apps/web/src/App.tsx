@@ -2892,7 +2892,10 @@ export function App() {
                   <Suspense fallback={null}>
                     <LazyReferencesPanel
                       key={references.id}
-                      backend={backend}
+                      read={async path => {
+                        const { readTextFile } = await import('./lib/text-document');
+                        return (await readTextFile(backend, path)).text;
+                      }}
                       found={references.found}
                       lines={references.lines}
                       onRead={(path, read) => keepLines(references.id, path, read)}

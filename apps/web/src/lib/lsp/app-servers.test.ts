@@ -38,6 +38,14 @@ describe('the servers through the app', () => {
     await expect(start(refuse).servers.list('src')).rejects.toThrow('refused');
   });
 
+  it('reads a file’s text, and nothing else for it', async () => {
+    const { servers, asked } = start(() => 'moon = 4\n');
+    expect(await servers.read('src/a.py')).toBe('moon = 4\n');
+    expect(asked).toEqual([{ ask: 'read', path: 'src/a.py' }]);
+    await expect(start(() => null).servers.read('a')).rejects.toThrow();
+    await expect(start(refuse).servers.read('a')).rejects.toThrow('refused');
+  });
+
   it('carries each socket’s messages apart', () => {
     const { servers, asked } = start();
     const one = servers.source.open('ruff');

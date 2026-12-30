@@ -11,7 +11,7 @@
  */
 import { createFileEditor, showPosition, type FileEditor } from './file-editor';
 import type { AppServers } from './lsp/app-servers';
-import { attachFileLanguage, type FileLanguage } from './lsp/file-load';
+import { attachFileLanguage, type FileLanguage, type FoundReferences } from './lsp/file-load';
 import type { Position } from './lsp/notebook-document';
 
 /** How long after an edit the page sends the text, at the most. */
@@ -74,6 +74,10 @@ export function createFilePage(
 ): FilePage {
   let editor: FileEditor | undefined;
   let language: FileLanguage | undefined;
+  /** Where the file is, as last said. */
+  let at: string | undefined;
+  /** Takes the list of a name's uses away; set while there is one. */
+  let closeReferences: (() => void) | undefined;
   let generation = 0;
   let revision = 0;
   /** The app has been told of an edit since it last had the text. */
@@ -130,21 +134,55 @@ export function createFilePage(
 
   const notice = (message: string) => post({ type: 'notice', message });
 
+  /** Lists where a name is used under the editor (#1573), in place of an earlier list. */
+  const listReferences = (found: FoundReferences | undefined) => {
+    closeReferences?.();
+    if (!found || !servers) return;
+    const { read } = servers;
+    const panel = document.createElement('div');
+    panel.className = 'file-references';
+    parent.after(panel);
+    let hide: (() => void) | undefined;
+    const close = () => {
+      closeReferences = undefined;
+      hide?.();
+      panel.remove();
+    };
+    closeReferences = close;
+    import('./file-references').then(
+      ({ showReferences }) => {
+        if (closeReferences !== close) return;
+        hide = showReferences(panel, found, {
+          read,
+          choose: (path, { line, character }) => {
+            if (path !== found.path) return post({ type: 'open', path, line, character });
+            showPosition(editor!.view, { line, character });
+            editor!.focus();
+          },
+          close: () => {
+            close();
+            editor?.focus();
+          },
+        });
+      },
+      (e: unknown) => {
+        console.error(e);
+        if (closeReferences === close) close();
+      },
+    );
+  };
+
   /** The file's language servers (#1570), which the app reaches for the page. */
   const setPath = (path: string | undefined) => {
     if (!editor || !servers || path === undefined) return;
+    // The list names the file by where it was.
+    if (path !== at) closeReferences?.();
+    at = path;
     if (language) return language.setPath(path);
     language = attachFileLanguage(editor.view, path, servers.source, {
       notify: notice,
       open: (to, { line, character }) => post({ type: 'open', path: to, line, character }),
-      // The app has nowhere to list them, so it says how many there are.
-      references: found => {
-        if (!found) return;
-        const uses = found.files.reduce((n, f) => n + f.places.length, 0) + found.elsewhere;
-        const name = found.name ? `“${found.name}”` : 'This name';
-        const where = found.files.length > 1 ? ` in ${found.files.length} files` : '';
-        notice(`${name} is used ${uses === 1 ? 'once' : `${uses} times`}${where}.`);
-      },
+      references: listReferences,
       renameFiles: ({ oldName, files }) => {
         const others = files.length === 1 ? 'another file' : `${files.length} other files`;
         notice(
@@ -210,6 +248,7 @@ export function createFilePage(
     editor: () => editor,
     dispose() {
       stopTimer();
+      closeReferences?.();
       parent.removeEventListener('focusin', tellHistory);
       parent.removeEventListener('focusout', tellHistory);
       language?.dispose();

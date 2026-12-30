@@ -15,6 +15,8 @@ export type AppQuestion =
   | { ask: 'status' }
   /** The names and types in a folder, by contents path. */
   | { ask: 'list'; path: string }
+  /** The text of a file, by contents path. */
+  | { ask: 'read'; path: string }
   /** Open a socket to `lsp/ws/{server}`, to be called `id`. */
   | { ask: 'connect'; id: number; server: string }
   | { ask: 'send'; id: number; data: string }
@@ -31,6 +33,8 @@ export type SocketEvent =
 export interface AppServers {
   source: ServerSource;
   list: ListFolder;
+  /** A file's text; rejected for one that can't be read as text. */
+  read(path: string): Promise<string>;
   /** The app says what happened to a socket. */
   event(event: SocketEvent): void;
 }
@@ -90,6 +94,11 @@ export function createAppServers(ask: AskApp): AppServers {
     list: async path => {
       const entries = await ask({ ask: 'list', path });
       return Array.isArray(entries) ? (entries as unknown[]).filter(isEntry) : [];
+    },
+    read: async path => {
+      const text = await ask({ ask: 'read', path });
+      if (typeof text !== 'string') throw new Error('The app gave no text.');
+      return text;
     },
     event(event) {
       const socket = sockets.get(event.id);

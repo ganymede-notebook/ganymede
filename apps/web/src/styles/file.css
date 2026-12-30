@@ -8,8 +8,28 @@ body.file-body {
   background: var(--window-bg);
 }
 
-#file-root.file-editor {
+#file-page {
+  display: flex;
+  flex-direction: column;
   height: 100%;
+}
+
+#file-root.file-editor {
+  flex: 1;
+  min-height: 0;
   border-top: 0;
   --jp-mirror-editor-number-color: var(--editor-number);
+}
+
+/* The uses of a name (`lib/file-references.ts`). */
+.file-references {
+  display: flex;
+  flex: none;
+  max-height: 40%;
+}
+
+.file-references > .references {
+  flex: 1;
+  min-width: 0;
+  max-height: none;
 }

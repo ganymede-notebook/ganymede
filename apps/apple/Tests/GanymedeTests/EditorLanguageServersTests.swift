@@ -43,6 +43,8 @@ final class EditorLanguageServersTests: XCTestCase {
     func testReadsThePagesQuestions() {
         XCTAssertEqual(LanguageServerQuestion(body: ["ask": "status"]), .status)
         XCTAssertEqual(LanguageServerQuestion(body: ["ask": "list", "path": "src"]), .list(path: "src"))
+        XCTAssertEqual(LanguageServerQuestion(body: ["ask": "read", "path": "a.py"]), .read(path: "a.py"))
+        XCTAssertNil(LanguageServerQuestion(body: ["ask": "read"]))
         XCTAssertEqual(
             LanguageServerQuestion(body: ["ask": "connect", "id": 1, "server": "ruff"]),
             .connect(id: 1, server: "ruff"))
@@ -78,6 +80,25 @@ final class EditorLanguageServersTests: XCTestCase {
             do {
                 _ = try await servers.list(path)
                 XCTFail("listed \(path)")
+            } catch is EditorLanguageServers.Refusal {
+                // As it should.
+            }
+        }
+    }
+
+    func testReadsATextFileInTheServersFolderOnly() async throws {
+        let endpoint = try serve()
+        let servers = EditorLanguageServers { endpoint }
+        let text = try await servers.read("a.py")
+        XCTAssertEqual(text, "moon = 4\n")
+        try FileManager.default.createDirectory(
+            at: files.appendingPathComponent("folder"), withIntermediateDirectories: false)
+        try Data(count: (10 << 20) + 1).write(to: files.appendingPathComponent("large.txt"))
+        try Data([0xFF, 0xFE, 0x00]).write(to: files.appendingPathComponent("bytes.bin"))
+        for path in ["", "../files/a.py", "folder/../a.py", "/a.py", "folder", "large.txt", "bytes.bin", "none.py"] {
+            do {
+                _ = try await servers.read(path)
+                XCTFail("read \(path)")
             } catch is EditorLanguageServers.Refusal {
                 // As it should.
             }
@@ -124,12 +145,15 @@ final class EditorLanguageServersTests: XCTestCase {
       my ($method) = $body =~ /"method":"([^"]*)"/;
       note("$method " . ($uri =~ m{([^/]*)$})[0]);
       if ($body =~ /"method":"initialize"/) {
-        say_(qq("id":$id,"result":{"capabilities":{"textDocumentSync":1,"definitionProvider":true}}));
+        say_(qq("id":$id,"result":{"capabilities":{"textDocumentSync":1,"definitionProvider":true,"referencesProvider":true}}));
       } elsif ($body =~ m{"method":"textDocument/didOpen"}) {
         say_(qq("method":"textDocument/publishDiagnostics","params":{"uri":"$uri","diagnostics":[{$range,"severity":1,"message":"No such moon"}]}));
       } elsif ($body =~ m{"method":"textDocument/definition"}) {
         $uri =~ s/a\.py$/b.py/;
         say_(qq("id":$id,"result":{"uri":"$uri",$range}));
+      } elsif ($body =~ m{"method":"textDocument/references"}) {
+        my $there = $uri =~ s/a\.py$/b.py/r;
+        say_(qq("id":$id,"result":[{"uri":"$uri",$range},{"uri":"$there",$range}]));
       } elsif (defined $id) {
         say_(qq("id":$id,"result":null));
       }
@@ -254,6 +278,18 @@ final class EditorLanguageServersTests: XCTestCase {
         XCTAssertEqual(
             document.takeJump(),
             EditorJump(request: EditorRequest(path: "b.py"), position: EditorPosition(line: 0, character: 0)))
+
+        // The list of references reads the other file through the app.
+        try "moon = 6 # there\n".write(to: files.appendingPathComponent("b.py"), atomically: true, encoding: .utf8)
+        _ = try await page.webView.evaluateJavaScript("""
+        document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'F12', code: 'F12', keyCode: 123, shiftKey: true, bubbles: true, cancelable: true })); ''
+        """)
+        try await waitUntil("the references show") {
+            (try await page.webView.evaluateJavaScript(
+                "document.querySelector('.references-list')?.textContent ?? ''") as? String)?
+                .contains("moon = 6 # there") == true
+        }
 
         try FileManager.default.moveItem(
             at: files.appendingPathComponent("a.py"), to: files.appendingPathComponent("c.py"))
