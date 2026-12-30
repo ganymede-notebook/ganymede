@@ -242,7 +242,7 @@ mime_types = ["text/x-python", "text/x-ipython"]
 | `languages`, `mime_types` | What the frontend matches a document against to pick a server. cdp-kernel's notebooks are `application/typescript` (since cdp-kernel 0.8.0). |
 | `display_name` | Shown in JupyterLab. |
 | `env` | Added to the server's environment. `$VAR` and `${VAR}` are replaced from Ganymede's environment. |
-| `requires_documents_on_disk` | Default `true`: notebooks are written to `.virtual_documents/` under the root dir before the server sees them, for servers that read files themselves. Set `false` for servers that work from memory. |
+| `requires_documents_on_disk` | Default `true`: notebooks are written to `.virtual_documents/` under the root dir before the server sees them, for servers that read files themselves. Set `false` for servers that work from memory. The apps name their document at the notebook's own path instead: the servers' document is never written there (the app saves the notebook there). |
 
 Other `jupyter-lsp` keys (`workspace_configuration`, `config_schema`,
 `urls`, ...) are passed to the frontend as they are. A server starts when
@@ -284,6 +284,59 @@ then keeps that text: diagnostics follow it, to the editors that have it,
 until another tab edits, and a request from the other tab still being
 answered may come back against it.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, which passes each editor's change of workspace
+> folders on as it is and has no `workspaceFolders` in `/lsp/status`.
+
+Editors share the server's workspace folders too. It hears of a folder
+(`workspace/didChangeWorkspaceFolders`) when the first editor adds it, and of
+its removal when the last editor that added it removes it or disconnects, so
+two tabs on one project don't add it twice or take it from each other. When
+the server asks for `workspace/workspaceFolders`, Ganymede answers with every
+folder held. Folders an editor names in `initialize` count as added by it,
+and Ganymede tells the server that its client takes folders
+(`capabilities.workspace.workspaceFolders`) whether or not the first editor
+said so, as JupyterLab doesn't.
+
+Around each change of the server's folders, Ganymede closes every document
+the server has open and opens it again, with the same text and version:
+pyright otherwise answers nothing about a document that was open across the
+change. Editors see nothing of this but the server's diagnostics, cleared and
+sent again.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release, which watches no files for a server: pyright hears of a
+> change another program makes only when it is restarted.
+
+Ganymede watches files for a server that asks, so a `git checkout` or a save
+by another program changes its answers without a restart. It tells the server
+in `initialize` that its client watches
+(`workspace.didChangeWatchedFiles.dynamicRegistration`, without relative
+patterns), answers its `client/registerCapability` for
+`workspace/didChangeWatchedFiles` itself, and sends it the changes that match
+its patterns, collected until 100 ms pass without one, a second at most. A
+file renamed onto, as many editors save, is told as created (as changed to a
+pattern that takes only changes). A server that registers nothing
+(`typescript-language-server`, which watches by itself) costs nothing.
+
+What is watched is the editors' workspace folders, those below the root dir,
+and the root dir itself unless it is a whole filesystem or drive. A `rootUri`
+alone isn't watched, so a server no editor gave a folder, as JupyterLab's,
+hears of nothing. A folder that isn't there yet, or is deleted and made
+again, is looked for every two seconds, and the files then in it are told.
+
+Symlinks aren't followed, and nothing is told from below a folder named
+`.git`, `.hg`, `.svn`, `node_modules`, `.venv`, `venv`, `__pycache__`,
+`.mypy_cache`, `.ruff_cache`, `.pytest_cache`, `.ipynb_checkpoints`,
+`.virtual_documents`, `target`, `dist` or `build`, unless that is itself a
+workspace folder. On Linux each directory takes an inotify watch, at most
+5,000 a server
+([Known gaps](known-gaps.md#frontends)). If events are lost,
+when more happen at once than can be queued, the folders are walked and the
+files changed meanwhile are told. macOS, Windows and Linux only.
+
 `typescript-language-server` needs TypeScript 5: TypeScript 7 has no
 `tsserver.js`. For TypeScript notebooks on cdp-kernel (0.8.0 and later,
 which reports `application/typescript`), `jupyterlab-lsp` 5.3 attaches
@@ -299,8 +352,10 @@ A client other than JupyterLab can use the same two endpoints.
 `/lsp/status` also has `rootUri`, the root dir's `file://` URI, and
 `virtualDocumentsUri`, that of `.virtual_documents/` under it, to build
 document URIs from; a stock Jupyter server or an older Ganymede reports
-neither, so handle their absence. A server's process is shared, so
-Ganymede answers a client's `shutdown` itself and forwards neither it nor
+neither, so handle their absence. `workspaceFolders: true` there says that
+editors share the server's folders as above; without it, don't name any,
+since one editor's removal would take the folder from all. A server's process
+is shared, so Ganymede answers a client's `shutdown` itself and forwards neither it nor
 `exit`; the process stops when the last client's socket closes. Both
 endpoints are forwarded to a
 [connected machine](embedding.md#connected-machines) below

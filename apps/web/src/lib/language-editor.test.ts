@@ -59,7 +59,7 @@ let rendermime: ReturnType<typeof createRendermime>;
 let editing: { dispose(): void } | undefined;
 const notify = vi.fn<(message: string) => void>();
 
-async function start(options: FakeOptions | null = {}) {
+async function start(options: FakeOptions | null = {}, canEdit?: () => boolean) {
   const k = options && fakeLanguageKernel(LANGUAGE_TARGET, options);
   const owner = {};
   session = {
@@ -76,7 +76,7 @@ async function start(options: FakeOptions | null = {}) {
   document.body.append(holder);
   Widget.attach(notebook, holder);
   notebook.activeCellIndex = 2;
-  features = attachLanguageFeatures(notebook, session, notify);
+  features = attachLanguageFeatures(notebook, session, notify, undefined, canEdit);
   await settle();
   // In edit mode, as when a key is pressed in the cell: Lumino's own focus
   // moves for the mode change are done before the test acts.
@@ -394,6 +394,15 @@ describe('definition and rename keys', () => {
       expect.objectContaining({ op: 'rename', newName: 'plus', cell: 1, cursor: 1 }),
     ]);
     expect(cell(2).model.sharedModel.getSource()).toBe('plus');
+  });
+
+  it('renames nothing when the notebook can’t be edited by then', async () => {
+    const answer = () => ({ edits: [{ cell: 1, start: 0, end: 3, text: 'plus' }] });
+    await start({ answer }, () => false);
+    view(2).dispatch({ selection: { anchor: 1 } });
+    expect(await features.service.rename('plus')).toBe(false);
+    expect(cell(2).model.sharedModel.getSource()).toBe('add');
+    expect(notify).toHaveBeenCalledWith('Nothing was renamed: the notebook can’t be edited now.');
   });
 
   it('F2 then Escape asks the kernel nothing', async () => {

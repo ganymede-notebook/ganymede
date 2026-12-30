@@ -63,10 +63,15 @@ language is used, and their marks show together: add `ruff`
 (`argv = ["ruff", "server"]`) for its lint rules. Hover a mark for the
 message, the server's name and its code. The servers read the code cells
 as one document, in order, so a name one cell defines is known in the
-next, whether or not it has run. IPython syntax (`%magic`, `!command`,
-`%%cell` magics, `name?`), top-level `await` and a value on a cell's last
-line aren't reported. A lint rule about a file's layout, such as ruff's
-import sorting (`I001`), can still flag a place where two cells meet.
+next, whether or not it has run. The servers take that document to be at
+the notebook's own path, so an import of a module beside the notebook
+resolves. The servers' document is never written there (the app saves the
+notebook there). A notebook's project is found and its settings apply as [a
+text file's do](#language-servers-in-text-files). IPython syntax (`%magic`,
+`!command`, `%%cell` magics, `name?`), top-level `await` and a value on a
+cell's last line aren't reported. A lint rule about a file's layout, such
+as ruff's import sorting (`I001`), can still flag a place where two cells
+meet.
 
 **Show or Hide Type Errors** hides these marks too. The connections stay,
 so [hover, signature help, go to definition and
@@ -86,10 +91,8 @@ What isn't available:
 - An older Ganymede, or a stock Jupyter server: nothing is shown.
 - A cell indented as a whole, which IPython dedents before running it,
   gets the server's indentation errors.
-- With pyright, a module beside a notebook in a subfolder isn't found:
-  the document pyright reads is under `.virtual_documents/`, not in that
-  folder. A `pyrightconfig.json` doesn't help, as pyright doesn't read one
-  from these connections.
+- A server that reads a document from disk, not from what the app sends it,
+  reads the notebook's JSON.
 
 ## Completion from language servers
 
@@ -204,8 +207,8 @@ lands on text it wasn't made for.
 > [!NOTE]
 > **Unreleased.** A rename is of the name the cursor was on when you asked,
 > wherever the cursor is by the time the new name is entered. If a cell
-> changes in between, or a cell the rename would change is locked, nothing
-> is renamed and a notice says so. The latest release renames what the
+> changes in between, a cell the rename would change is locked, or the
+> notebook can no longer be edited, nothing is renamed and a notice says so. The latest release renames what the
 > cells say by then, locked ones included, and drops the rename without a
 > notice if the cursor moved.
 
@@ -224,16 +227,21 @@ menus and the built-in agent's definition lookup are the same as above.
   it, such as its type and documentation. Markdown is sanitized as in a
   Markdown cell. Cells the kernel serves have no hover.
 - **Signature help.** As above, with the server's signature.
-- **Go to definition.** Goes to the cell that declares the name. For a
-  name declared in another file, such as a library's, a message names the
-  file and its folder, such as `math/__init__.pyi`. A name that IPython
+- **Go to definition.** Goes to the cell that declares the name. A name
+  declared in another file under the server's folder, such as a module
+  beside the notebook, opens that file at the place. A message names a file
+  outside the folder, in a hidden folder or in a notebook, with its folder,
+  such as `math/__init__.pyi`. A name that IPython
   syntax declares (`%%capture out`) puts the cursor at the start of that
   line.
 - **Rename symbol.** Renames in every cell, as one change per cell. If the
   rename would also change a file outside the notebook, create, move or
   delete a file, cross from one cell into the next, or change IPython
-  syntax, nothing changes and a message says why. A server's refusal is
-  shown.
+  syntax, nothing changes and a message says why. So too for a name defined
+  in another file, such as one imported from a module or from the standard
+  library: without a project pyright would rename it in the notebook only.
+  The name an `as` gives an import is the notebook's own, and is renamed. A
+  server's refusal is shown.
 
 IPython syntax is not read, so it has no hover, and a name in it can't be
 renamed; the statement in `%time f(x)` is read as Python. A rename also
@@ -284,6 +292,18 @@ argv = ["vscode-css-language-server", "--stdio"]
 languages = ["css", "scss"]
 ```
 
+- **The file's project** is named to the servers that take workspace folders,
+  so pyright, for one, reads its settings and finds references in files that
+  aren't open. It is the nearest folder, the file's own or one above it up to
+  the server's folder, with a `pyproject.toml`, `pyrightconfig.json`,
+  `setup.py` or `setup.cfg` (Python), a `tsconfig.json`, `jsconfig.json` or
+  `package.json` (TypeScript and JavaScript), a `Cargo.toml` (Rust) or a
+  `go.mod` (Go). The nearest wins, so in a repository of several packages the
+  project is the package. `/` and a drive's root are never named, and a file of
+  another language has no project. A notebook's is found the same way, by
+  its kernel's language. A project file made while the file is open counts
+  once it is opened again or renamed. A connected machine running an older
+  Ganymede is told no project.
 - **Problems** are underlined as you type, from every server. **Show or Hide
   Type Errors** hides them.
 - **Completion** lists as you type a name or a character a server asks on,
@@ -292,7 +312,8 @@ languages = ["css", "scss"]
   line. Typing a number asks nothing. While you type a name, the list opens
   only when something in it starts with what you've typed (Tab also finds
   names by letters further on), and Enter starts a new line where the
-  highlighted item is already typed out and brings no import. A character
+  highlighted item is already typed out and brings no import, or none that
+  the server has sent yet (Tab brings that one too). A character
   asks only the servers that list it, and is named to them. Every server is
   asked otherwise, and one that hasn't answered within 3 seconds is left
   out. The documentation of the highlighted item shows beside the
@@ -312,8 +333,50 @@ languages = ["css", "scss"]
   at the place, asking about unsaved edits first. A message names a file
   outside the folder, and neither a notebook nor anything hidden (a `.venv`,
   say) is opened this way.
-- **A rename changes this file only.** When it would change others too,
-  nothing changes and a message says how many.
+- **A rename that reaches other files** asks first: it lists the files, this
+  one first, with the number of changes in each. **Rename** saves all of them
+  at once, this file's other unsaved edits included; **Cancel** (or `Esc`)
+  changes nothing. Undo in the editor covers only this file. Before asking,
+  the language server is told to read the other files again, so one changed
+  on disk since is renamed from its new text, and every one is read and
+  checked. The whole rename is refused, naming the file, when a place to
+  rename doesn't read the old name (the file changed again, or unsaved edits
+  in another tab moved or altered it), when a file is read-only, outside the
+  server's folder, hidden or a notebook, when the server would create, move
+  or delete a file, when more than 200 other files would change, or when the
+  server keeps naming further files. A Python rename is also refused when the
+  name is defined in a file the rename would leave as it is (as with an
+  imported name in a file with no project; the name an `as` gives an import is
+  renamed), and when a notebook open in another tab or window uses the name. A
+  notebook that isn't open isn't looked at, so its uses keep the old name.
+  Unsaved edits elsewhere that leave the renamed places as they are don't stop
+  it: that editor then says the file changed on disk, and keeps its edits
+  until you choose. This file is saved first; if it can't be, no other file is
+  written (if the server doesn't answer that save, the change stays in the
+  editor, as the file may have been written). The others are written one at a
+  time, stopping at the first that fails, and a message names the files
+  changed and those not. Reloading or closing the page while they are written
+  asks first. Line endings, a byte order mark and a missing final newline stay
+  as they were. An open References list is closed. A rename within the file is
+  made as before, unsaved and without asking. A rename waits for the search
+  for the file's project first, as Find References does.
+- **Find References**, `⇧F12` (Shift+F12) or in the Command Palette, lists
+  where the name at the cursor is used, its declaration included, under the
+  editor: by file, this one first, each place with its line. The first server
+  by name that has an answer is used, and finding them in files that aren't
+  open takes the file's project (above). Choosing a place goes there, in this
+  file or another, which opens as a definition does. The list stays as files
+  change, with the lines and places as they were when it was made, until
+  `Esc`, its Close button or another search; a notebook hides it, and it
+  follows a file or folder renamed or moved here. The arrow keys, `Home` and
+  `End` move in it and `Enter` chooses; from the editor, `Esc` then `Tab`
+  reaches its Close button, and `Tab` again the list. A new list takes the
+  focus unless you have gone elsewhere meanwhile. A server still starting is
+  waited for, as is the search for the file's project (two seconds at most).
+  When a server didn't answer and no other found anything, the message says
+  so rather than that there are no references. Places outside the server's folder, in
+  hidden folders or in notebooks are counted, not listed. Lines are shown for
+  this file and the first 50 others.
 - **Format File**, in the Command Palette and on its
   [key](shortcuts.md), formats the selection, or else the whole file, with
   the file's indentation, as one step of undo, leaving the cursor with its
@@ -321,13 +384,12 @@ languages = ["css", "scss"]
   its line and column instead. The first server by name that can does it.
 
 The servers read what is in the editor, saved or not, and are told of saves,
-renames and closing. A file that is read-only gets problems, hover and go to
-definition only. A connected machine's file uses that machine's servers.
+renames and closing. A file that is read-only gets problems, hover, go to
+definition and find references only. A connected machine's file uses that machine's servers.
 Nothing connects, and nothing changes, for a file no server matches, on the
 in-browser backend, in multi-root mode, or on an older Ganymede or a stock
 Jupyter server. The text editors of the Mac, iPad and iPhone apps don't ask
-language servers. References, renames across files and workspace folders
-aren't available.
+language servers.
 
 ## TypeScript in the in-app kernel
 

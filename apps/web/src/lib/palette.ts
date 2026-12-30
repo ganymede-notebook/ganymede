@@ -43,7 +43,13 @@ export type PaletteContext = {
    * A text file open in the editor (#1488): Save, Download and Close are its, and
    * what its language servers can do (#1513).
    */
-  file?: { readOnly: boolean; definition?: boolean; rename?: boolean; format?: boolean };
+  file?: {
+    readOnly: boolean;
+    definition?: boolean;
+    references?: boolean;
+    rename?: boolean;
+    format?: boolean;
+  };
   /** The folder new notebooks go in ('' for the root). */
   folder: string;
   /** The kernels a notebook can switch to. */
@@ -109,6 +115,7 @@ const LEFT_OUT = new Set([
   'command-palette',
   'save',
   'format-file',
+  'find-references',
   'show-shortcuts',
   // Listed below, one of them with a prompt, and the two with their state.
   'go-to-definition',
@@ -294,6 +301,10 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
       disabled: context.file ? !context.file.rename : !editCells,
       prompt: 'New name',
     }),
+    // A text file's alone (#1541).
+    ...(context.file
+      ? [app('find-references', 'Find References', 'File', { disabled: !context.file.references })]
+      : []),
     // Only where a language server can (#1513).
     ...(context.file?.format
       ? [app('format-file', 'Format File', 'File', { disabled: context.file.readOnly })]

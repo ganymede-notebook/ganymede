@@ -38,6 +38,7 @@ import { attachTypeErrors, type TypeErrorsHandle } from '../lib/type-errors';
 import { appFollowsKeyboard } from '../lib/on-screen-keyboard';
 import { attachLanguageFeatures, type LanguageFeatures } from '../lib/language-editor';
 import { attachLanguageServers } from '../lib/lsp/load';
+import type { Position } from '../lib/lsp/notebook-document';
 import { installTableOutput } from '../lib/table-output';
 import { CellMenu } from './CellMenu';
 import {
@@ -441,6 +442,8 @@ type Props = {
   onLoadError?(failed: boolean): void;
   /** The file at `from` was renamed to `to`: open it there, if it is still the one open. */
   onRenamed?(from: string, to: string): void;
+  /** Open a file at a position: a definition a language server found in it. */
+  onOpenAt?(path: string, position: Position): void;
 };
 
 const basename = (p: string) => p.split('/').pop() ?? p;
@@ -653,6 +656,7 @@ export function NotebookPane({
   onController,
   onLoadError,
   onRenamed,
+  onOpenAt,
 }: Props) {
   // A page for a connected machine (#701).
   const onMachine = backend.config.kind === 'ganymede' && !!backend.config.machine;
@@ -662,6 +666,8 @@ export function NotebookPane({
   onLoadErrorRef.current = onLoadError;
   const onRenamedRef = useRef(onRenamed);
   onRenamedRef.current = onRenamed;
+  const onOpenAtRef = useRef(onOpenAt);
+  onOpenAtRef.current = onOpenAt;
   const onResolveEditRef = useRef(onResolveEdit);
   onResolveEditRef.current = onResolveEdit;
   const { services } = backend;
@@ -1199,6 +1205,7 @@ export function NotebookPane({
         session,
         (message, info) => setNotice({ kind: info ? 'info' : 'failed', message, actions: [] }),
         () => lsp.servers?.backend(),
+        () => !cantEditNow(),
       );
       const outputLabels = attachOutputLabels(notebook, {
         runs: runStatus,
@@ -1235,7 +1242,13 @@ export function NotebookPane({
           ? (services.contents?.serverSettings ?? services.serverSettings)
           : undefined;
       const languageServers = serverSettings
-        ? attachLanguageServers(notebook, serverSettings, () => saver.path)
+        ? attachLanguageServers(notebook, serverSettings, () => saver.path, {
+            list: async folder => {
+              const { content } = await services.contents.get(folder, { content: true });
+              return content as { name: string; type: string }[];
+            },
+            open: (to, position) => onOpenAtRef.current?.(to, position),
+          })
         : undefined;
       lsp.servers = languageServers;
       const onKey = (e: KeyboardEvent) => {

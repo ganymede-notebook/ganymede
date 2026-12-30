@@ -38,7 +38,8 @@ and the ⋯ menu's Cell Type changes a cell's type with the mouse.
 every command in the tables below that works outside a cell editor, plus
 Go to Definition and Rename Symbol… (the `F12` and `F2` of a code cell,
 [described here](apps-code.md#signatures-definitions-and-renames)), Format File
-(for a text file whose language server can format), New
+(for a text file whose language server can format), Find References (in a
+text file), New
 Notebook, Save, Rename…, Download, Publish as Web Page…, Export as
 Markdown, Export as Script, Trust, Run All, Run with Parameters…, Clear
 All Outputs, Interrupt, Restart, a Change Kernel entry for each kernel,
@@ -51,8 +52,15 @@ palette in the Shortcuts sheet. In the Mac app the menu's `⇧⌘P` stays as
 it is when you rebind it.
 
 > [!NOTE]
-> **Unreleased.** Format File is available only from a build of `main`
-> (HEAD), not in the latest release.
+> **Unreleased.** Format File and Find References are available only from
+> a build of `main` (HEAD), not in the latest release.
+
+Expand Abbreviation, Wrap with Abbreviation… and Expand Emmet Abbreviations
+with Tab are [Emmet's](apps-code.md#emmet-abbreviations).
+
+> [!NOTE]
+> **Unreleased.** Emmet is available only from a build of `main` (HEAD),
+> not in the latest release.
 
 Expand Abbreviation, Wrap with Abbreviation… and Expand Emmet Abbreviations
 with Tab are [Emmet's](apps-code.md#emmet-abbreviations).
@@ -169,8 +177,8 @@ or JSX, in a text file or a code cell, `Tab` expands it.
 
 With a [language server](apps-code.md#language-servers-in-text-files) for the
 file, `⌘`-click / `Ctrl`-click and `F12` go to the definition, `F2` renames,
-`⌥⇧F` / `Alt+Shift+F` formats the file or the selection, and `Tab` after some
-text completes it.
+`⇧F12` / `Shift+F12` lists the references, `⌥⇧F` / `Alt+Shift+F` formats the
+file or the selection, and `Tab` after some text completes it.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
@@ -298,19 +306,20 @@ origin across launches, so changes there last.
 
 ### App
 
-| Action           | Mac   | Windows, Linux |
-| ---------------- | ----- | -------------- |
-| Save             | `⌘S`  | `Ctrl+S`       |
-| Format File      | `⌥⇧F` | `Alt+Shift+F`  |
-| Command palette  | `⌘⇧P` | `Ctrl+Shift+P` |
-| Toggle Sidebar   | `⌃⌥S` | `Ctrl+Alt+S`   |
-| Toggle Inspector | `⌃⌥0` | `Ctrl+Alt+0`   |
+| Action           | Mac    | Windows, Linux |
+| ---------------- | ------ | -------------- |
+| Save             | `⌘S`   | `Ctrl+S`       |
+| Format File      | `⌥⇧F`  | `Alt+Shift+F`  |
+| Find References  | `⇧F12` | `Shift+F12`    |
+| Command palette  | `⌘⇧P`  | `Ctrl+Shift+P` |
+| Toggle Sidebar   | `⌃⌥S`  | `Ctrl+Alt+S`   |
+| Toggle Inspector | `⌃⌥0`  | `Ctrl+Alt+0`   |
 
 <!-- shortcuts:end -->
 
 > [!NOTE]
-> **Unreleased.** Format File is available only from a build of `main`
-> (HEAD), not in the latest release.
+> **Unreleased.** Format File and Find References are available only from
+> a build of `main` (HEAD), not in the latest release.
 
 Show keyboard shortcuts in command mode is `H` or `⇧/` (`?`); `⇧/` steps
 aside when you already gave it to another command. On the iPad these don't

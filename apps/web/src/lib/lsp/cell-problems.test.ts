@@ -9,6 +9,7 @@ import type { Contents } from '@jupyterlab/services';
 import type { IDisposable } from '@lumino/disposable';
 import { Signal } from '@lumino/signaling';
 import { FakeSocket, diagnostic, fakeSettings } from '../../test/fake-language-server';
+import { PROJECT_WAIT_MS } from './project';
 import type { LanguageServerStatus } from './status';
 
 /** Listeners on the type errors switch now. */
@@ -44,7 +45,6 @@ const { attachLanguageServers } = await import('./load');
 
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   servers: [
     { name: 'pyright', languages: ['python'], mimeTypes: [] },
     { name: 'rls', languages: ['r'], mimeTypes: [] },
@@ -52,7 +52,10 @@ const STATUS: LanguageServerStatus = {
     { name: 'tsls', languages: ['typescript'], mimeTypes: [] },
   ],
 };
-const URI = 'file:///root/.virtual_documents/my%20notes/a.ipynb';
+const URI = 'file:///root/my%20notes/a.ipynb';
+
+/** No folder has a project file, and nothing is opened. */
+const HOST = { list: () => Promise.resolve([]), open: () => {} };
 
 const code = (id: string, source: string): nbformat.ICell => ({
   cell_type: 'code',
@@ -85,7 +88,7 @@ function open(cells: nbformat.ICell[], language = 'python') {
 }
 
 const attach = () => {
-  attached = attachCellProblems(notebook, fakeSettings(), STATUS, () => path);
+  attached = attachCellProblems(notebook, fakeSettings(), STATUS, () => path, HOST);
 };
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -354,7 +357,7 @@ describe('attachCellProblems', () => {
     const pyright = FakeSocket.of('pyright');
     expect(pyright.of('textDocument/didClose')[0].textDocument.uri).toBe(URI);
     expect(pyright.of('textDocument/didOpen')[1].textDocument).toMatchObject({
-      uri: 'file:///root/.virtual_documents/b.ipynb',
+      uri: 'file:///root/b.ipynb',
       text: 'xy\n',
     });
   });
@@ -511,6 +514,7 @@ describe('attachCellProblems', () => {
       fakeSettings(),
       { ...STATUS, servers: [{ name: 'byMime', languages: [], mimeTypes: ['text/x-foo'] }] },
       () => path,
+      HOST,
     );
     notebook.model!.setMetadata('language_info', { name: 'foo', mimetype: 'text/x-foo' });
     expect(live().map(s => s.url.split('?')[0])).toEqual(['ws://test.invalid/lsp/ws/byMime']);
@@ -603,6 +607,129 @@ describe('attachCellProblems', () => {
   });
 });
 
+describe('the notebook’s project', () => {
+  const TAKES = {
+    textDocumentSync: 1,
+    hoverProvider: true,
+    workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
+  };
+  const FOLDERS = 'workspace/didChangeWorkspaceFolders';
+  const folders = (socket: FakeSocket) =>
+    socket.of(FOLDERS).map(p => (p as { event: { added: { uri: string }[] } }).event.added[0]?.uri);
+
+  /** A listing each call of which waits to be answered. */
+  function listing() {
+    const asked: { path: string; answer(...names: string[]): void }[] = [];
+    const list = (at: string) =>
+      new Promise<{ name: string; type: string }[]>(resolve =>
+        asked.push({
+          path: at,
+          answer: (...names) => resolve(names.map(name => ({ name, type: 'file' }))),
+        }),
+      );
+    return { asked, list };
+  }
+
+  /** A notebook whose pyright is ready and whose listing isn't. */
+  async function waiting(workspaceFolders = true, language = 'python') {
+    open([code('a', 'x = 1')], language);
+    const { asked, list } = listing();
+    const problems = attachCellProblems(
+      notebook,
+      fakeSettings(),
+      { ...STATUS, workspaceFolders, servers: [STATUS.servers[0]!] },
+      () => path,
+      { ...HOST, list },
+    );
+    attached = problems;
+    const pyright = FakeSocket.of('pyright');
+    pyright.start({ result: { capabilities: TAKES } });
+    await flush();
+    return { pyright, asked, problems };
+  }
+
+  it('is found from the notebook’s folder and named before the document', async () => {
+    const { pyright, asked } = await waiting();
+    type(0, 'x = 2');
+    // Past the pause after an edit: that alone shows nothing.
+    await pause();
+    expect(pyright.methods()).toEqual(['initialize', 'initialized']);
+    expect(asked.map(a => a.path)).toEqual(['my notes']);
+    asked[0]!.answer('pyproject.toml');
+    await flush();
+    expect(pyright.methods()).toEqual([
+      'initialize',
+      'initialized',
+      FOLDERS,
+      'textDocument/didOpen',
+    ]);
+    expect(folders(pyright)).toEqual(['file:///root/my%20notes']);
+    expect(pyright.of('textDocument/didOpen')[0].textDocument.uri).toBe(URI);
+  });
+
+  it('isn’t looked for where folders can’t be named', async () => {
+    const { pyright, asked } = await waiting(false);
+    expect(asked).toEqual([]);
+    expect(pyright.of('textDocument/didOpen')).toHaveLength(1);
+  });
+
+  it('is waited for two seconds, and named when it comes after', async () => {
+    const { pyright, asked } = await waiting();
+    await vi.advanceTimersByTimeAsync(PROJECT_WAIT_MS - 1);
+    expect(pyright.of('textDocument/didOpen')).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pyright.of('textDocument/didOpen')).toHaveLength(1);
+    asked[0]!.answer('setup.py');
+    await flush();
+    expect(pyright.methods().at(-1)).toBe(FOLDERS);
+  });
+
+  it('isn’t waited for by a question', async () => {
+    const { pyright, problems } = await waiting();
+    const hover = problems.backend.hover!({
+      cells: [{ id: 'a', source: 'x = 1' }],
+      cell: 0,
+      cursor: 0,
+    });
+    await flush();
+    expect(pyright.methods().slice(2)).toEqual(['textDocument/didOpen', 'textDocument/hover']);
+    pyright.answer('textDocument/hover', null);
+    await hover;
+    // The wait is over: an edit is sent as usual.
+    type(0, 'x = 2');
+    await pause();
+    expect(pyright.of('textDocument/didChange')).toHaveLength(1);
+  });
+
+  it('is looked for again when the notebook moves, under its new name', async () => {
+    const { pyright, asked } = await waiting();
+    asked[0]!.answer('pyproject.toml');
+    await flush();
+    path = 'moved/b.ipynb';
+    type(0, 'x = 2');
+    await pause();
+    expect(asked[1]!.path).toBe('moved');
+    expect(pyright.of('textDocument/didClose')[0].textDocument.uri).toBe(URI);
+    expect(pyright.of('textDocument/didOpen')).toHaveLength(1);
+    asked[1]!.answer('pyproject.toml');
+    await flush();
+    expect(folders(pyright)).toEqual(['file:///root/my%20notes', 'file:///root/moved']);
+    expect(pyright.of('textDocument/didOpen')[1].textDocument.uri).toBe(
+      'file:///root/moved/b.ipynb',
+    );
+  });
+
+  it('is dropped with the notebook’s servers', async () => {
+    const { pyright, asked } = await waiting();
+    attached!.dispose();
+    asked[0]!.answer();
+    await vi.advanceTimersByTimeAsync(PROJECT_WAIT_MS);
+    // Its folder's parent isn't listed, and nothing is sent.
+    expect(asked).toHaveLength(1);
+    expect(pyright.methods()).toEqual(['initialize', 'initialized']);
+  });
+});
+
 describe('attachLanguageServers', () => {
   const answering = (body: unknown, status = 200) =>
     fakeSettings({
@@ -620,14 +747,14 @@ describe('attachLanguageServers', () => {
 
   it('connects once the server says what it has', async () => {
     open(CELLS());
-    attached = attachLanguageServers(notebook, answering(BODY), () => path);
+    attached = attachLanguageServers(notebook, answering(BODY), () => path, HOST);
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
   });
 
   it('does nothing without servers, or once disposed', async () => {
     open(CELLS());
-    others.push(attachLanguageServers(notebook, answering({}, 404), () => path));
-    attached = attachLanguageServers(notebook, answering(BODY), () => path);
+    others.push(attachLanguageServers(notebook, answering({}, 404), () => path, HOST));
+    attached = attachLanguageServers(notebook, answering(BODY), () => path, HOST);
     attached.dispose();
     await settle();
     expect(FakeSocket.all).toEqual([]);

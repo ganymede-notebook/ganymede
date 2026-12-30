@@ -428,6 +428,16 @@ describe('keys for the palette’s commands (#1169)', () => {
     expect(keysFor('format-file')).toEqual([['Alt Shift F']]);
   });
 
+  it('has Find References on Shift-F12, its default given up like Format File’s (#1541)', () => {
+    expect(keysFor('find-references')).toEqual([['Shift F12']]);
+    setKeys('palette:run-all', [['Shift F12']]);
+    try {
+      expect(keysFor('find-references')).toEqual([]);
+    } finally {
+      resetKeys();
+    }
+  });
+
   it('drops the notebook’s `?` default when the person gave it to another command row (#1170)', () => {
     expect(keysFor('show-shortcuts')).toEqual([['H'], ['Shift /']]);
     setKeys('edit-mode', [['Enter'], ['Shift /']]);

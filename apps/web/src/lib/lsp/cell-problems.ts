@@ -8,6 +8,10 @@
  *
  * The servers read the code cells as one document
  * (`notebook-document.ts`), so a name from one cell is known in the next.
+ * It is named at the notebook's own path (#1552), though the file there is
+ * the notebook's JSON: the open text is what a server reads, and nothing is
+ * written. So imports of modules beside the notebook resolve, and its
+ * project is named as a text file's is (`project.ts`).
  */
 import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import type { Cell } from '@jupyterlab/cells';
@@ -26,9 +30,19 @@ import { ADAPTERS } from './adapters';
 import { LanguageServerConnection } from './connection';
 import type { LanguageBackend, Query } from '../language-service';
 import { createServerBackend, type Shown } from './features';
+import { fileUri, pathUnder, unopened } from './file-uri';
 import { NotebookDocument, type Position } from './notebook-document';
+import { type ListFolder, projectSearch } from './project';
 import { type LanguageServerStatus, serversFor } from './status';
-import { documentUri, textChange } from './workspace';
+import { textChange } from './workspace';
+
+/** What the page does for a notebook's servers. */
+export interface NotebookHost {
+  /** What is in a folder where the notebook is, to find its project. */
+  list: ListFolder;
+  /** Open the file at `path` under the server's root, and show the position. */
+  open(path: string, position: Position): void;
+}
 
 const SEVERITIES = ['error', 'warning', 'info', 'hint'] as const;
 
@@ -94,6 +108,7 @@ export function attachCellProblems(
   settings: ServerConnection.ISettings,
   status: LanguageServerStatus,
   path: () => string,
+  host: NotebookHost,
   delay = TYPE_ERRORS_DELAY_MS,
 ): IDisposable & { backend: LanguageBackend } {
   const model = notebook.model!;
@@ -112,6 +127,10 @@ export function attachCellProblems(
   let shown: Shown | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  /** The notebook's path when its project was last looked for. */
+  let at = path();
+  /** The search for that project, which the document waits for. */
+  const project = projectSearch(() => sync());
 
   const cellOf = (id: string): Cell | undefined =>
     notebook.isDisposed ? undefined : notebook.widgets.find(w => w.model.id === id);
@@ -169,7 +188,7 @@ export function attachCellProblems(
   };
 
   const read = (cells: Query['cells']): Shown => ({
-    uri: documentUri(status.virtualDocumentsUri, path()),
+    uri: fileUri(status.rootUri, path()),
     document: new NotebookDocument(cells, ADAPTERS.get(language)),
   });
 
@@ -181,11 +200,32 @@ export function attachCellProblems(
     return cells;
   };
 
+  /** Find the project the notebook is in, and tell the servers. */
+  const locate = () => {
+    at = path();
+    project.stop();
+    if (!connections.size) return;
+    const searching = project.start(at, language, status, host.list, uri => {
+      for (const connection of connections.values()) connection.setFolder(uri);
+    });
+    // The old name's document is gone, whatever the search finds.
+    if (searching && shown && shown.uri !== fileUri(status.rootUri, at)) {
+      for (const connection of connections.values()) connection.hide();
+      shown = undefined;
+    }
+  };
+
+  /** A notebook renamed or moved may be in another project. */
+  const follow = () => {
+    if (path() !== at) locate();
+  };
+
   const sync = () => {
     clearTimeout(timer);
     timer = undefined;
     if (disposed || model.isDisposed || !connections.size) return;
-    give(read(codeCells()));
+    follow();
+    if (!project.held) give(read(codeCells()));
   };
 
   const backend = createServerBackend({
@@ -193,6 +233,8 @@ export function attachCellProblems(
     // Now, without waiting for the pause after an edit.
     show(cells) {
       if (disposed || !connections.size) return null;
+      // Asked for something: better answered without the project than not.
+      project.unhold();
       const next = read(cells);
       const same =
         shown?.uri === next.uri &&
@@ -205,6 +247,12 @@ export function attachCellProblems(
       // Given again, the same text would set the marks again.
       if (!same) give(next);
       return shown!;
+    },
+    // A definition in a module opens it, as from a text file.
+    opens(target) {
+      const to = pathUnder(status.rootUri, target.uri);
+      if (to === null || unopened(to)) return undefined;
+      return () => host.open(to, { line: target.line, character: target.character });
     },
   });
 
@@ -247,6 +295,7 @@ export function attachCellProblems(
         }),
       );
     }
+    locate();
     sync();
   };
 
@@ -297,6 +346,7 @@ export function attachCellProblems(
     },
     dispose() {
       if (disposed) return;
+      project.stop();
       disconnect();
       disposed = true;
       unswitch();

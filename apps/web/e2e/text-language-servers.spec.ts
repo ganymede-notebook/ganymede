@@ -10,7 +10,7 @@ import { CONFIG_FILE, GANYMEDE_BIN, GANYMEDE_URL, KERNEL, LSP_LOG, ROOT_DIR, TOK
 import { openWithToken, removeFromServer, sidebarItem } from './helpers';
 import { startMountProxy } from './mount-proxy';
 
-const NAMES = ['lsp.tsx', 'lsp-other.tsx', 'lsp.py', 'lsp.html', 'lsp.txt'];
+const NAMES = ['lsp.tsx', 'lsp-other.tsx', 'lsp.py', 'lsp.html', 'lsp.txt', 'lsp-locked.tsx'];
 const OTHER = 'one\nconst lspother = 1\n';
 
 const at = (name: string) => join(ROOT_DIR, name);
@@ -89,13 +89,15 @@ async function command(page: Page, name: RegExp) {
   await page.getByRole('dialog').getByRole('option', { name }).click();
 }
 
+const PROJECT = 'lsp-project';
+
 test.beforeEach(() => {
   rmSync(LSP_LOG, { force: true });
   writeFileSync(at('lsp-other.tsx'), OTHER);
 });
 
 test.afterEach(async () => {
-  await removeFromServer(...NAMES);
+  await removeFromServer(...NAMES, PROJECT);
 });
 
 test('marks from every server as you type, hidden with the type errors switch', async ({
@@ -213,15 +215,165 @@ test('a definition far down another file is scrolled to', async ({ page }) => {
   await expect(page.locator('.file-editor .cm-line', { hasText: /^line 500$/ })).toBeInViewport();
 });
 
-test('a rename that would change another file changes nothing and says so', async ({ page }) => {
+test('references in two files are listed, gone to one by one, and left with Escape', async ({
+  page,
+}) => {
+  await open(page, 'x = lspother\n');
+  await click(page, 0, 'lspother');
+  await page.keyboard.press('Shift+F12');
+  const panel = page.getByRole('region', { name: '2 references to lspother in 2 files' });
+  const places = panel.getByRole('list').getByRole('button');
+  await expect(places).toHaveText(['Line 1 x = lspother', 'Line 2 const lspother = 1']);
+  await expect(places.first()).toBeFocused();
+  // Under the editor, not over it.
+  const box = (await panel.boundingBox())!;
+  const above = (await page.locator('.file-editor').boundingBox())!;
+  expect(above.y + above.height).toBeLessThanOrEqual(box.y + 1);
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(editor(page, 'lsp-other.tsx')).toBeVisible();
+  await expect(places.nth(1)).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.type('at_');
+  await expect(lines(page).nth(1)).toHaveText('const at_lspother = 1');
+
+  // The list stays, and goes back, asking about that edit first.
+  await places.first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor(page)).toBeVisible();
+  await page.keyboard.type('back_');
+  await expect(lines(page).nth(0)).toHaveText('x = back_lspother');
+
+  await places.first().focus();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+});
+
+test('a read-only file lists references by its key, and Escape comes back to it', async ({
+  page,
+}) => {
+  writeFileSync(at('lsp-locked.tsx'), 'x = lspother\n');
+  chmodSync(at('lsp-locked.tsx'), 0o444);
+  await openWithToken(page);
+  await sidebarItem(page, 'lsp-locked.tsx').click();
+  await expect(page.locator('.text-pane')).toContainText('Read-only');
+  await expect.poll(() => methods('lsp-locked.tsx')).toContain('didOpen');
+  const content = page.locator('.file-editor .cm-content');
+  await click(page, 0, 'lspother');
+  await expect(content).toBeFocused();
+  await page.keyboard.type('typed');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await expect(lines(page).nth(0)).toHaveText('x = lspother');
+
+  await click(page, 0, 'lspother');
+  await page.keyboard.press('Shift+F12');
+  const panel = page.getByRole('region', { name: '2 references to lspother in 2 files' });
+  await expect(panel.getByRole('list').getByRole('button').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(content).toBeFocused();
+  // Tab leaves it, as it can't indent.
+  await page.keyboard.press('Tab');
+  await expect(content).not.toBeFocused();
+});
+
+test('a rename across two files asks, saves both, and reads a changed file again', async ({
+  page,
+}) => {
+  const other = '\uFEFFuse(lspshared)\r\nlast(lspshared)';
+  writeFileSync(at('lsp-other.tsx'), other);
+  await open(page, 'lspshared = 1\n');
+  const rename = async (to: string) => {
+    await page.keyboard.press('F2');
+    await page.locator('.rename-prompt input').fill(to);
+    await page.keyboard.press('Enter');
+  };
+  const sheet = page.getByRole('dialog', { name: 'Rename lspshared to both in 2 files?' });
+
+  await click(page, 0, 'lspshared');
+  await rename('both');
+  await expect(sheet.getByRole('listitem')).toHaveText([
+    'lsp.tsx1 change',
+    'lsp-other.tsx2 changes',
+  ]);
+  await expect(sheet.getByRole('button', { name: 'Rename' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+  await expect(lines(page).nth(0)).toHaveText('lspshared = 1');
+  expect(read('lsp.tsx')).toBe('lspshared = 1\n');
+  expect(read('lsp-other.tsx')).toBe(other);
+
+  // A use added on disk after the server read the file is renamed too.
+  writeFileSync(at('lsp-other.tsx'), `${other}\r\nmore(lspshared)`);
+  await click(page, 0, 'lspshared');
+  await page.keyboard.press('Shift+F12');
+  await expect(page.getByRole('region', { name: /references to lspshared/ })).toBeVisible();
+  // Not a click: the mouse rests on the name, whose hover may cover it by now.
+  await editor(page).focus();
+  await rename('both');
+  await expect(sheet.getByRole('listitem')).toHaveText([
+    'lsp.tsx1 change',
+    'lsp-other.tsx3 changes',
+  ]);
+  await sheet.getByRole('button', { name: 'Rename' }).click();
+  await expect(notice(page)).toHaveText(/^Renamed in 2 files\./);
+  await expect(page.getByRole('region', { name: /references to lspshared/ })).toHaveCount(0);
+  await expect(lines(page).nth(0)).toHaveText('both = 1');
+  expect(read('lsp.tsx')).toBe('both = 1\n');
+  expect(read('lsp-other.tsx')).toBe('\uFEFFuse(both)\r\nlast(both)\r\nmore(both)');
+  // Undo covers this file.
+  await editor(page).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(lines(page).nth(0)).toHaveText('lspshared = 1');
+  expect(read('lsp-other.tsx')).toContain('use(both)');
+});
+
+test('another tab with a renamed file open and unedited shows the change', async ({
+  page,
+  context,
+}) => {
+  writeFileSync(at('lsp-other.tsx'), 'use(lspshared)\n');
+  const second = await context.newPage();
+  await open(second, 'use(lspshared)\n', 'lsp-other.tsx');
   await open(page, 'lspshared = 1\n');
   await click(page, 0, 'lspshared');
   await page.keyboard.press('F2');
-  await page.locator('.rename-prompt input').fill('alone');
+  await page.locator('.rename-prompt input').fill('both');
   await page.keyboard.press('Enter');
-  await expect(notice(page)).toContainText('it would also change another file');
-  await expect(lines(page).nth(0)).toHaveText('lspshared = 1');
-  expect(read('lsp-other.tsx')).toBe(OTHER);
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+  await expect(notice(page)).toContainText('Renamed in 2 files.');
+  await second.bringToFront();
+  await second.evaluate(() => void window.dispatchEvent(new Event('focus')));
+  await expect(lines(second).nth(0)).toHaveText('use(both)');
+});
+
+test('a rename is refused when unsaved edits in another tab move a renamed place', async ({
+  page,
+  context,
+}) => {
+  writeFileSync(at('lsp-other.tsx'), 'use(lspshared)\n');
+  const second = await context.newPage();
+  await open(second, 'use(lspshared)\n', 'lsp-other.tsx');
+  await click(second, 0, 'use');
+  await second.keyboard.press('Home');
+  await second.keyboard.type('new ');
+  await expect.poll(() => told('lsp-other.tsx').at(-1)!.text).toBe('new use(lspshared)\n');
+  await open(page, 'lspshared = 1\n');
+  await click(page, 0, 'lspshared');
+  await page.keyboard.press('F2');
+  await page.locator('.rename-prompt input').fill('both');
+  await page.keyboard.press('Enter');
+  await expect(notice(page)).toContainText(
+    'Can’t rename: lsp-other.tsx isn’t as the language server read it',
+  );
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(read('lsp.tsx')).toBe('lspshared = 1\n');
+  expect(read('lsp-other.tsx')).toBe('use(lspshared)\n');
+  // Nothing unsaved is left behind for the next test.
+  await second.keyboard.press('ControlOrMeta+z');
 });
 
 test('formats the file or the selection as one change, the cursor staying', async ({ page }) => {
@@ -287,6 +439,21 @@ test('the server has the editor’s text, and hears of saves and closing', async
   await expect
     .poll(() => sent.filter(m => m.includes('textDocument/didClose') && m.includes('/lsp.py')))
     .toHaveLength(1);
+});
+
+test('a file in a project is read with the project’s settings', async ({ page }) => {
+  mkdirSync(at(`${PROJECT}/pkg`), { recursive: true });
+  writeFileSync(at(`${PROJECT}/pyproject.toml`), 'forbid = "lspproject"\n');
+  writeFileSync(at(`${PROJECT}/pkg/mod.py`), 'x = lspproject\n');
+  // The same text outside the project.
+  await open(page, 'x = lspproject + lspbad\n', 'lsp.py');
+  await expect(marks(page)).toHaveText(['lspbad']);
+
+  await sidebarItem(page, PROJECT).click();
+  await sidebarItem(page, 'pkg').click();
+  await sidebarItem(page, 'mod.py').click();
+  await expect(editor(page, 'mod.py')).toBeVisible();
+  await expect(marks(page)).toHaveText(['lspproject']);
 });
 
 test('a read-only file has marks and hover only', async ({ page }) => {

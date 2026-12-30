@@ -1,6 +1,7 @@
 /**
  * A text file's editor on its language servers (#1513): marks, completion,
- * hover, signature help, go to definition, rename and formatting, over the
+ * hover, signature help, go to definition, find references, rename and
+ * formatting, over the
  * same connections (`connection.ts`) and requests (`features.ts`) as a
  * notebook's cells. The file is a document of one part whose text is the
  * editor's, under its own URI, so positions are the editor's.
@@ -23,7 +24,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
-import { isolateHistory } from '@codemirror/commands';
+import { isolateHistory, undo } from '@codemirror/commands';
 import { getIndentUnit, indentUnit } from '@codemirror/language';
 import { setDiagnostics } from '@codemirror/lint';
 import {
@@ -48,13 +49,22 @@ import { matches } from '../shortcuts';
 import { TYPE_ERRORS_DELAY_MS, onTypeErrorsSwitch, typeErrorsEnabled } from '../type-errors';
 import { cellDiagnostics, moved, type Marks } from './cell-problems';
 import { LanguageServerConnection } from './connection';
-import { createServerBackend, type Shown } from './features';
-import { fileServers, languageId, type FileHost, type FileLanguage } from './file-load';
-import { fileUri, pathUnder } from './file-uri';
+import { createServerBackend, fileAndFolder, type Shown } from './features';
+import {
+  fileServers,
+  languageId,
+  type FileHost,
+  type FileLanguage,
+  type ProjectRename,
+  type ReferencePlace,
+} from './file-load';
+import { fileUri, pathUnder, unopened } from './file-uri';
 import { keepReturns, minimalChanges, sameLineAndColumn } from './minimal-edits';
 import { NotebookDocument, type Position } from './notebook-document';
+import { projectSearch } from './project';
 import { codeMirrorSnippet } from './snippet';
 import type { LanguageServerStatus } from './status';
+import { decodedUri, sameUri } from './workspace';
 
 /** How long a server has to complete; the others' items wait for it. */
 export const FILE_COMPLETION_TIMEOUT_MS = 3000;
@@ -159,6 +169,8 @@ export function attachFileServers(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let prompt: { cancel(): void } | undefined;
   let disposed = false;
+  /** The search for the file’s project, which the document waits for. */
+  const project = projectSearch(() => sync());
   /** Changes made since each completion whose import is still awaited. */
   const trackers = new Set<{ changes: ChangeSet }>();
 
@@ -186,7 +198,7 @@ export function attachFileServers(
 
   /** Have the servers read `source` now, unless they have it. */
   const show = (source: string): Shown | null => {
-    if (disposed || !connections.size) return null;
+    if (disposed || project.held || !connections.size) return null;
     if (shown?.uri !== fileUri(status.rootUri, at) || shown.document.text !== source) {
       give(new NotebookDocument([{ id: PART, source }], undefined, { file: true }));
     }
@@ -200,12 +212,18 @@ export function attachFileServers(
   };
 
   const backend = createServerBackend(
-    { connections: () => [...connections.values()], show: cells => show(cells[0]!.source) },
+    {
+      connections: () => [...connections.values()],
+      // Asked for something: better answered without the project than not.
+      show: cells => {
+        project.unhold();
+        return show(cells[0]!.source);
+      },
+    },
     LANGUAGE_TIMEOUT_MS,
     {
       completionTimeout: FILE_COMPLETION_TIMEOUT_MS,
-      others: count =>
-        `it would also change ${count === 1 ? 'another file' : `${count} other files`}.`,
+      language: () => language,
     },
   );
 
@@ -547,8 +565,7 @@ export function attachFileServers(
       host.notify(`Defined in ${answer.outside}, outside the server’s folder.`, true);
       return false;
     }
-    // The contents API serves nothing hidden (a `.venv`, the virtual documents).
-    if (to.split('/').some(part => part.startsWith('.')) || /\.ipynb$/i.test(to)) {
+    if (unopened(to)) {
       host.notify(`Defined in ${to}, which isn’t opened from here.`, true);
       return false;
     }
@@ -556,13 +573,108 @@ export function attachFileServers(
     return true;
   };
 
+  /**
+   * Wait for the servers on their first connection until one offers
+   * `provider`, within the usual time limit; false when it ran out.
+   */
+  const started = async (provider: string): Promise<boolean> => {
+    const pending = [...connections.values()].flatMap(c => c.starting ?? []);
+    if (offering(provider).length || !pending.length) return true;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const inTime = await new Promise<boolean>(resolve => {
+      limit = setTimeout(() => resolve(false), LANGUAGE_TIMEOUT_MS);
+      const each = pending.map(async one => {
+        await one;
+        if (offering(provider).length) resolve(true);
+      });
+      const done = () => resolve(true);
+      Promise.all(each).then(done, done);
+    });
+    clearTimeout(limit);
+    return inTime;
+  };
+
+  /** Searches asked for, so that only the last one answers. */
+  let searches = 0;
+
+  const references = async () => {
+    const search = ++searches;
+    const { doc, selection } = view.state;
+    const path = at;
+    const query = queryAt(selection.main.head);
+    const { source } = query.cells[0]!;
+    host.references(undefined);
+    /** Whether to say nothing, or that the file is no longer the one asked about. */
+    const stale = () => {
+      if (disposed || search !== searches) return true;
+      if (view.state.doc === doc && at === path) return false;
+      host.notify('The file changed while looking for references, so none are listed.');
+      return true;
+    };
+    const [inTime] = await Promise.all([started('referencesProvider'), project.locating]);
+    // Before asking: a server mustn't be shown the older text.
+    if (stale()) return false;
+    const answer = inTime ? await backend.references(query) : 'unanswered';
+    if (stale()) return false;
+    if (typeof answer === 'string' || 'error' in answer) {
+      if (answer === 'unable') host.notify('No language server here can find references.');
+      else if (answer === 'none') host.notify('No references found.', true);
+      else {
+        const why = answer === 'unanswered' ? 'the language server didn’t answer.' : answer.error;
+        host.notify(`Couldn’t find references: ${why}`);
+      }
+      return false;
+    }
+    const here = fileUri(status.rootUri, path);
+    const files = new Map<string, ReferencePlace[]>();
+    let elsewhere = 0;
+    for (const { uri, ...place } of answer.places) {
+      const to = sameUri(uri, here) ? path : pathUnder(status.rootUri, uri);
+      // The file asked about is open, whatever it is named.
+      if (to === null || (to !== path && unopened(to))) elsewhere++;
+      else if (files.has(to)) files.get(to)!.push(place);
+      else files.set(to, [place]);
+    }
+    let name = wordAt(source, query.cursor);
+    const own = files.get(path)?.[0];
+    if (!name && own) {
+      const line = source.split('\n')[own.line] ?? '';
+      const to = own.end.line === own.line ? own.end.character : line.length;
+      name = line.slice(own.character, to);
+    }
+    if (!files.size) {
+      const what = `${elsewhere} ${elsewhere === 1 ? 'reference' : 'references'}`;
+      const where = elsewhere === 1 ? 'in a file that isn’t' : 'all in files that aren’t';
+      host.notify(`${what}${name && ` to ${name}`}, ${where} opened from here.`, true);
+      return false;
+    }
+    host.references({
+      name,
+      path,
+      source,
+      files: [...files].map(([to, places]) => ({ path: to, places })),
+      elsewhere,
+    });
+    return true;
+  };
+
   const rename = async (newName?: string) => {
     if (view.state.readOnly) return false;
     const { doc, selection } = view.state;
+    const path = at;
     const query = queryAt(selection.main.head);
     const unanswered = 'Nothing was renamed: the language service didn’t answer.';
     const changed = 'The file changed while renaming, so nothing was renamed.';
     let current = wordAt(query.cells[0]!.source, query.cursor);
+    if (project.locating) {
+      await project.locating;
+      if (disposed) return false;
+      // Before asking: a server mustn't be shown the older text.
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return false;
+      }
+    }
     const prepared = await backend.prepareRename!(query);
     if (disposed) return false;
     if (prepared === 'unanswered') {
@@ -593,32 +705,129 @@ export function attachFileServers(
       host.notify(changed);
       return false;
     }
-    const answer = await backend.rename({ ...query, newName: name });
-    if (disposed) return false;
-    if (answer === 'unanswered') {
-      host.notify(unanswered);
-      return false;
+    /** The servers' edits for the new name; null once the person is told why not. */
+    const ask = async () => {
+      const answer = await backend.rename({ ...query, newName: name });
+      if (disposed) return null;
+      if (answer === 'unanswered') {
+        host.notify(unanswered);
+        return null;
+      }
+      // A language server's backend always says something.
+      if (answer?.kind !== 'edits') {
+        host.notify(`Can’t rename: ${answer?.message}`);
+        return null;
+      }
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return null;
+      }
+      return answer;
+    };
+    let answer = await ask();
+    if (!answer) return false;
+    // A server that watches nothing (pyright) may have planned another file
+    // from text since changed on disk, missing uses in it: it is told to
+    // read the files again, and asked again.
+    const told = new Set<string>();
+    for (let round = 0; ; round++) {
+      const unread: string[] = (answer.files ?? [])
+        .map(f => f.uri)
+        .filter(uri => !told.has(decodedUri(uri)));
+      if (!unread.length) break;
+      // The third answer still names a new one.
+      if (round === 2) {
+        host.notify('Nothing was renamed: the files keep changing.');
+        return false;
+      }
+      for (const uri of unread) told.add(decodedUri(uri));
+      for (const connection of connections.values()) connection.changedOnDisk(unread);
+      answer = await ask();
+      if (!answer) return false;
     }
-    // A language server's backend always says something.
-    if (answer?.kind !== 'edits') {
-      host.notify(`Can’t rename: ${answer?.message}`);
-      return false;
+    if (!answer.edits.length && !answer.files) return false;
+    // pyright's rename passes over an open notebook (#1552), though its
+    // references find the uses there.
+    if (language === 'python') {
+      const uses = await backend.references(query);
+      if (disposed) return false;
+      if (view.state.doc !== doc) {
+        host.notify(changed);
+        return false;
+      }
+      // Without them it isn't known that no notebook has one.
+      if (uses === 'unanswered' || (typeof uses === 'object' && 'error' in uses)) {
+        host.notify(unanswered);
+        return false;
+      }
+      const notebook = (typeof uses === 'string' ? [] : uses.places)
+        .map(place => pathUnder(status.rootUri, place.uri))
+        .find(to => to !== null && to !== at && /\.ipynb$/i.test(to));
+      if (notebook) {
+        host.notify(`Can’t rename: ${notebook} uses it too, and would be left with the old name.`);
+        return false;
+      }
     }
-    if (view.state.doc !== doc) {
-      host.notify(changed);
-      return false;
-    }
-    if (!answer.edits.length) return false;
+    // After the last wait: a read-only editor takes the edit all the same.
     if (view.state.readOnly) {
       host.notify('Nothing was renamed: the file is read-only now.');
       return false;
     }
-    view.dispatch({
-      changes: answer.edits.map(e => ({ from: e.from, to: e.to, insert: e.text })),
-      annotations: isolateHistory.of('full'),
-      userEvent: 'input.rename',
+    const changes = answer.edits.map(e => ({ from: e.from, to: e.to, insert: e.text }));
+    const apply = () => {
+      view.dispatch({
+        changes,
+        annotations: isolateHistory.of('full'),
+        userEvent: 'input.rename',
+      });
+    };
+    if (!answer.files) {
+      apply();
+      return true;
+    }
+    const files: ProjectRename['files'] = [];
+    for (const { uri, edits } of answer.files) {
+      const to = pathUnder(status.rootUri, uri);
+      const refused =
+        to === null
+          ? `${fileAndFolder(uri)}, which is outside the server’s folder.`
+          : unopened(to)
+            ? `${to}, which isn’t opened from here.`
+            : // Under another spelling, its edits would be made apart.
+              to === path || files.some(f => f.path === to)
+              ? `${to} under two names.`
+              : null;
+      if (refused) {
+        host.notify(`Can’t rename: it would also change ${refused}`);
+        return false;
+      }
+      files.push({ path: to!, edits });
+    }
+    return host.renameFiles({
+      oldName: current,
+      newName: name,
+      path,
+      here: changes.length,
+      files,
+      current: () => !disposed && view.state.doc === doc && at === path,
+      wrote: paths => {
+        const uris = paths.map(to => fileUri(status.rootUri, to));
+        for (const connection of connections.values()) connection.changedOnDisk(uris);
+      },
+      apply: () => {
+        if (!changes.length) return () => false;
+        const set = view.state.changes(changes);
+        const back = set.invert(view.state.doc);
+        apply();
+        const applied = view.state.doc;
+        return () => {
+          if (disposed || view.state.doc !== applied) return false;
+          // Undo refuses a read-only editor.
+          if (!undo(view)) view.dispatch({ changes: back });
+          return true;
+        };
+      },
     });
-    return true;
   };
 
   /** The ready servers that may offer `provider`, in name order. */
@@ -662,6 +871,7 @@ export function attachFileServers(
     const { from, to, empty } = selection.main;
     const provider = empty ? 'documentFormattingProvider' : 'documentRangeFormattingProvider';
     const asked = offering(provider);
+    if (asked.length) project.unhold();
     const now = asked.length ? sync() : null;
     if (!now) {
       const what = empty ? 'this file' : 'a selection';
@@ -742,14 +952,22 @@ export function attachFileServers(
       },
       host.rendermime,
     ),
-    // The shortcuts table's key, so a rebinding applies.
+    // The shortcuts table's keys, so a rebinding applies.
     Prec.highest(
       EditorView.domEventHandlers({
         keydown: event => {
-          if (!connections.size || !matches(event, 'format-file')) return false;
-          event.preventDefault();
-          format().catch((e: unknown) => console.warn(`Couldn’t format:`, e));
-          return true;
+          if (!connections.size) return false;
+          if (matches(event, 'format-file')) {
+            event.preventDefault();
+            format().catch((e: unknown) => console.warn(`Couldn’t format:`, e));
+            return true;
+          }
+          if (matches(event, 'find-references')) {
+            event.preventDefault();
+            references().catch((e: unknown) => console.warn(`Couldn’t find references:`, e));
+            return true;
+          }
+          return false;
         },
       }),
     ),
@@ -760,6 +978,20 @@ export function attachFileServers(
       timer = setTimeout(sync, delay);
     }),
   ];
+
+  /** Find the project the file is in (#1538), and tell the servers. */
+  const locate = () => {
+    project.stop();
+    if (!connections.size) return;
+    const searching = project.start(at, language, status, host.list, uri => {
+      for (const connection of connections.values()) connection.setFolder(uri);
+    });
+    // The old name's document is gone, whatever the search finds.
+    if (searching && shown && shown.uri !== fileUri(status.rootUri, at)) {
+      for (const connection of connections.values()) connection.hide();
+      shown = undefined;
+    }
+  };
 
   const disconnect = () => {
     clearTimeout(timer);
@@ -801,6 +1033,7 @@ export function attachFileServers(
         view.dispatch({ effects: StateEffect.appendConfig.of(extension) });
       }
     }
+    locate();
     sync();
   };
 
@@ -819,6 +1052,7 @@ export function attachFileServers(
     },
     can(feature) {
       if (feature === 'definition') return backend.offers!('definition');
+      if (feature === 'references') return !!offering('referencesProvider').length;
       if (view.state.readOnly) return false;
       if (feature === 'rename') return backend.offers!('rename');
       return (
@@ -827,11 +1061,13 @@ export function attachFileServers(
       );
     },
     goToDefinition,
+    references,
     rename,
     format,
     dispose() {
       if (disposed) return;
       prompt?.cancel();
+      project.stop();
       disconnect();
       disposed = true;
       unswitch();

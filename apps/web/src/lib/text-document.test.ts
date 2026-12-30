@@ -716,3 +716,24 @@ describe('a connected machine’s file', () => {
     expect(asked).toEqual([`GET ${at} (look)`, `GET ${at}`, `GET ${at} (look)`, `PUT ${at}`]);
   });
 });
+
+describe('a save nothing answers', () => {
+  it('may still land, until the next save', async () => {
+    const made = textFiles({ 'a.py': 'a' });
+    const doc = new TextDocument(
+      fakeBackend({ contents: made.contents } as unknown as ServiceManager.IManager),
+      'a.py',
+    );
+    await doc.load();
+    made.contents.save.mockImplementationOnce(() => new Promise(() => {}));
+    doc.edited(() => 'b');
+    vi.useFakeTimers();
+    const saving = doc.save();
+    await vi.advanceTimersByTimeAsync(SAVE_TIMEOUT_MS);
+    expect(await saving).toBe(false);
+    expect(doc.lastSave).toBe('unsure');
+    vi.useRealTimers();
+    expect(await doc.save()).toBe(true);
+    expect(doc.lastSave).toBe('written');
+  });
+});

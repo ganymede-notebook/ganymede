@@ -13,10 +13,14 @@
 //! answered with its result. Notifications from the server go to every client,
 //! diagnostics about an open document only to those whose text it is; a
 //! response goes only to the client whose request it answers, and a request
-//! from the server is asked of one client (see `router.rs`). The server
+//! from the server is asked of one client (see `router.rs`, which also
+//! keeps the workspace folders clients share; the open documents are
+//! reopened around a change of them). The server
 //! gets one copy of each open document however many clients edit it (see
 //! `documents.rs`), and notebook documents are also written to disk for
-//! servers that read files (see [`shadow`]).
+//! servers that read files (see [`shadow`]). A server that asks to hear of
+//! files changed on disk is told of those in its clients' folders (see
+//! `watch.rs`).
 //!
 //! Because the process is shared, one client can't end it: the relay
 //! answers a client's `shutdown` itself, and forwards neither `shutdown`
@@ -39,14 +43,16 @@
 
 mod documents;
 pub mod framing;
+mod glob;
 mod router;
 pub mod shadow;
+mod watch;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::mpsc;
 
 /// The spec format version `jupyter-lsp` 2.x reports.
@@ -204,12 +210,14 @@ impl LspManager {
                 !spec.argv.is_empty()
             })
             .map(|(name, spec)| {
-                let s = Arc::new(Session {
+                let s = Arc::new_cyclic(|me| Session {
                     name: name.clone(),
                     spec,
                     state: Mutex::new(State::default()),
                     documents: tokio::sync::Mutex::new((0, documents::Documents::default())),
                     processes: tokio::sync::watch::channel(0).0,
+                    root_dir: config.root_dir.clone(),
+                    me: me.clone(),
                 });
                 (name, s)
             })
@@ -234,10 +242,12 @@ impl LspManager {
     }
 
     /// `GET /lsp/status`: `{"version", "sessions", "specs", "rootUri",
-    /// "virtualDocumentsUri"}`. The first three are `jupyter-lsp`'s. The
-    /// URIs are those the lab page config has, for a client that doesn't
-    /// load that page: the root's `file://` URI, and that of
-    /// [`VIRTUAL_DOCUMENTS_DIR`] under it.
+    /// "virtualDocumentsUri", "workspaceFolders"}`. The first three are
+    /// `jupyter-lsp`'s. The URIs are those the lab page config has, for a
+    /// client that doesn't load that page: the root's `file://` URI, and
+    /// that of [`VIRTUAL_DOCUMENTS_DIR`] under it. `workspaceFolders` says
+    /// the relay shares folders between clients, so one may name them: a
+    /// connected machine can run a release that passes them straight on.
     pub fn status(&self) -> Value {
         let sessions: Map<String, Value> = self
             .sessions
@@ -255,6 +265,7 @@ impl LspManager {
             "specs": specs,
             "rootUri": file_uri(&self.root_dir),
             "virtualDocumentsUri": virtual_documents_uri(&self.root_dir),
+            "workspaceFolders": true,
         })
     }
 
@@ -357,6 +368,10 @@ struct Session {
     documents: tokio::sync::Mutex<(u64, documents::Documents)>,
     /// Processes not yet ended and reaped, stopped ones included.
     processes: tokio::sync::watch::Sender<usize>,
+    /// The contents root, under which alone folders are watched.
+    root_dir: PathBuf,
+    /// Itself, for the file watcher's thread.
+    me: Weak<Session>,
 }
 
 #[derive(Default)]
@@ -370,6 +385,9 @@ struct State {
     next_client: u64,
     /// Request ids between the clients and this process.
     router: router::Router,
+    /// The watches on the workspace folders, while the server has
+    /// registered for file changes.
+    watching: Option<watch::Watching>,
     last_handler_message_at: Option<String>,
     last_server_message_at: Option<String>,
 }
@@ -384,19 +402,59 @@ impl State {
         }
     }
 
-    /// Queues what the handshake has to send, in its order.
-    fn flush(&mut self) {
+    /// Queues `message` for the server, if it is running.
+    fn tell_server(&self, message: String) {
+        if let Some(r) = &self.running {
+            if r.to_server.send(message).is_err() {
+                tracing::debug!("language server gone before the relay's message");
+            }
+        }
+    }
+
+    /// Queues what the relay has to send of its own, in its order. `docs`
+    /// is held by the caller, so no document message comes between a change
+    /// of folders and the reopening around it.
+    fn flush(&mut self, session: &Session, docs: &(u64, documents::Documents)) {
         for out in self.router.take_outbox() {
             match out {
-                router::Out::Server(message) => {
-                    if let Some(r) = &self.running {
-                        if r.to_server.send(message).is_err() {
-                            tracing::debug!("language server gone before the handshake ended");
-                        }
+                router::Out::Server(message) => self.tell_server(message),
+                router::Out::Folders(message) => {
+                    // A table of another process has nothing open in this one.
+                    let (close, open) = if docs.0 == self.generation {
+                        docs.1.reopening()
+                    } else {
+                        Default::default()
+                    };
+                    for m in close {
+                        self.tell_server(m.to_string());
+                    }
+                    self.tell_server(message);
+                    for m in open {
+                        self.tell_server(m.to_string());
                     }
                 }
                 router::Out::Client(client, message) => self.send(client, message),
+                router::Out::Watch(folders) => self.watch(session, folders),
             }
+        }
+    }
+
+    /// Watches `folders` for the running process; none ends the watches.
+    fn watch(&mut self, session: &Session, folders: Vec<String>) {
+        if folders.is_empty() || self.running.is_none() {
+            self.watching = None;
+            return;
+        }
+        if self.watching.is_none() {
+            let (me, generation) = (session.me.clone(), self.generation);
+            self.watching = watch::Watching::start(session.root_dir.clone(), move |changes| {
+                if let Some(session) = me.upgrade() {
+                    session.files_changed(generation, &changes);
+                }
+            });
+        }
+        if let Some(watching) = &self.watching {
+            watching.folders(folders);
         }
     }
 }
@@ -423,10 +481,11 @@ impl Session {
             .then(|| serde_json::from_str::<Value>(&message).ok())
             .flatten()
             .filter(|v| v.get("method").and_then(Value::as_str) == Some(METHOD));
+        // Documents before state, as everywhere. Held while sending, so a
+        // client catching up gets no older diagnostics after these, and for
+        // the handshake's end, which may change the server's folders.
+        let mut docs = self.documents.lock().await;
         if let Some(parsed) = parsed {
-            // Documents before state, as everywhere. Held while sending, so
-            // a client catching up gets no older diagnostics after these.
-            let mut docs = self.documents.lock().await;
             if docs.0 == generation {
                 let mut st = self.state.lock().unwrap();
                 if st.generation != generation {
@@ -442,12 +501,12 @@ impl Session {
                 }
             }
         }
-        self.route(generation, message);
+        self.route(&docs, generation, message);
     }
 
     /// A notification to every client, a response to the client that asked,
     /// a request to one client.
-    fn route(&self, generation: u64, message: String) {
+    fn route(&self, docs: &(u64, documents::Documents), generation: u64, message: String) {
         let mut st = self.state.lock().unwrap();
         // A process being ended still talks: not to its successor's clients.
         if st.generation != generation {
@@ -456,7 +515,7 @@ impl Session {
         st.last_server_message_at = Some(now_iso());
         let ids: Vec<u64> = st.clients.keys().copied().collect();
         let route = st.router.server_message(&message, &ids);
-        st.flush();
+        st.flush(self, docs);
         match route {
             router::Route::All => {
                 let message: Arc<str> = message.into();
@@ -464,6 +523,38 @@ impl Session {
             }
             router::Route::To(client, message) => st.send(client, message),
             router::Route::Nowhere => {}
+        }
+    }
+
+    /// Tells the server process `generation` of the changes it asked for.
+    /// Matched without the lock, which every client's messages wait on.
+    fn files_changed(&self, generation: u64, changes: &[watch::Change]) {
+        let registrations = self.state.lock().unwrap().router.registrations();
+        let Some(registrations) = registrations else {
+            return;
+        };
+        let wanted: Vec<Value> = changes
+            .iter()
+            .filter_map(|change| {
+                let kind = registrations.tell(change)? as u8;
+                Some(json!({"uri": change.uri, "type": kind}))
+            })
+            .collect();
+        let st = self.state.lock().unwrap();
+        if st.generation != generation {
+            return;
+        }
+        for message in watch::notifications(&wanted) {
+            st.tell_server(message);
+        }
+    }
+
+    /// The server hears of the folders only the departed client `id` had.
+    fn leave_folders(&self, docs: &(u64, documents::Documents), generation: u64, id: u64) {
+        let mut st = self.state.lock().unwrap();
+        if st.generation == generation {
+            st.router.leave_folders(id);
+            st.flush(self, docs);
         }
     }
 
@@ -475,6 +566,7 @@ impl Session {
             return;
         }
         st.running = None;
+        st.watching = None;
         st.status = Status::Stopped;
         st.clients.clear();
         st.router.restart();
@@ -488,6 +580,7 @@ impl Session {
             st.status = Status::Stopped;
             tracing::info!(server = %self.name, "language server stopped");
         }
+        st.watching = None;
         st.clients.clear();
         st.router.restart();
     }
@@ -500,6 +593,7 @@ impl Session {
             st.send(client, message);
         }
         if st.clients.is_empty() {
+            st.watching = None;
             if let Some(r) = st.running.take() {
                 r.kill();
                 st.status = Status::Stopped;
@@ -544,6 +638,7 @@ impl LspClient {
         }
         let is_document = method.is_some_and(|m| m.starts_with("textDocument/did"));
         let is_initialized = method == Some("initialized");
+        let is_folders = method == Some(router::FOLDERS_CHANGED);
         // Document notifications (`didOpen`, `didChange`, `didClose`)
         // go through the document table, by their method rather than by
         // text another message may also contain (#356); requests go
@@ -551,18 +646,19 @@ impl LspClient {
         let Some(value) = value.filter(|_| is_document) else {
             // A request about a document waits for the document lock, so
             // the requester's text (when the server has another tab's)
-            // goes first and no other tab's change comes between.
-            let _docs = if documents::may_name_document(&message) {
+            // goes first and no other tab's change comes between. So does
+            // a change of folders, which reopens the documents.
+            let docs = if documents::may_name_document(&message) {
                 self.resync_for_request(&message).await
             } else {
-                None
+                self.session.documents.lock().await
             };
             let mut st = self.session.state.lock().unwrap();
             st.last_handler_message_at = Some(now_iso());
-            let routed = message.contains("\"id\"") || is_initialized;
+            let routed = message.contains("\"id\"") || is_initialized || is_folders;
             let message = if routed && st.generation == self.generation {
                 let message = st.router.client_message(self.id, message);
-                st.flush();
+                st.flush(&self.session, &docs);
                 message
             } else {
                 Some(message)
@@ -639,8 +735,10 @@ impl LspClient {
     async fn resync_for_request(
         &self,
         message: &str,
-    ) -> Option<tokio::sync::MutexGuard<'_, (u64, documents::Documents)>> {
-        let value = serde_json::from_str::<Value>(message).ok()?;
+    ) -> tokio::sync::MutexGuard<'_, (u64, documents::Documents)> {
+        let Ok(value) = serde_json::from_str::<Value>(message) else {
+            return self.session.documents.lock().await;
+        };
         // The mark on a resolve's item, read from this parse of the
         // message: the router takes it off its own copy as it rewrites
         // the request for the server.
@@ -652,7 +750,7 @@ impl LspClient {
         };
         let mut docs = self.session.documents.lock().await;
         if docs.0 != self.generation {
-            return None;
+            return docs;
         }
         if let Some((change, uri)) =
             docs.1
@@ -663,7 +761,7 @@ impl LspClient {
             }
             let _ = self.to_server.send(change.to_string());
         }
-        Some(docs)
+        docs
     }
 
     /// The next message from the server; `None` once the server has
@@ -677,24 +775,25 @@ impl Drop for LspClient {
     fn drop(&mut self) {
         // Close what only this client had open, so the server doesn't
         // keep it and a later `didOpen` isn't a second one, and give the
-        // server another client's text where it had this one's. Moot when
-        // this was the last client: the server stops below.
+        // server another client's text where it had this one's. Then give
+        // up its folders, which reopens what is still open. Moot when this
+        // was the last client: the server stops below.
         let (session, id, generation) = (self.session.clone(), self.id, self.generation);
         let (to_server, shadow) = (self.to_server.clone(), self.shadow.clone());
         self.runtime.spawn(async move {
             let mut docs = session.documents.lock().await;
-            if docs.0 != generation {
-                return;
-            }
-            let (send, changed) = docs.1.disconnect(id);
-            if let Some(shadow) = &shadow {
-                for uri in &changed {
-                    write_shadow(&session.name, shadow, uri, docs.1.text(uri)).await;
+            if docs.0 == generation {
+                let (send, changed) = docs.1.disconnect(id);
+                if let Some(shadow) = &shadow {
+                    for uri in &changed {
+                        write_shadow(&session.name, shadow, uri, docs.1.text(uri)).await;
+                    }
+                }
+                for m in send {
+                    let _ = to_server.send(m.to_string());
                 }
             }
-            for m in send {
-                let _ = to_server.send(m.to_string());
-            }
+            session.leave_folders(&docs, generation, id);
         });
         self.session.disconnect(self.id);
     }
@@ -1101,5 +1200,131 @@ mod iso_tests {
         ] {
             assert_eq!(iso_micros_offset(at(nanos)), want, "nanos {nanos}");
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod watch_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A session of a server running `argv`, with one client, its handshake
+    /// done if `ready`, and registered for every file.
+    fn session(argv: &[&str], ready: bool) -> (LspManager, LspClient, tempfile::TempDir) {
+        let root = tempfile::tempdir().unwrap();
+        let spec = LanguageServerSpec {
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        };
+        let manager = LspManager::new(LspConfig {
+            servers: BTreeMap::from([("s".to_string(), spec)]),
+            root_dir: root.path().into(),
+        });
+        let client = manager.connect("s").unwrap();
+        {
+            let mut st = client.session.state.lock().unwrap();
+            let params = json!({"rootUri": file_uri(root.path())});
+            let initialize = json!({"id": 1, "method": "initialize", "params": params});
+            let ours = st.router.client_message(client.id, initialize.to_string());
+            let ours: Value = serde_json::from_str(&ours.unwrap()).unwrap();
+            if ready {
+                let answer = json!({"id": ours["id"], "result": {}}).to_string();
+                st.router.server_message(&answer, &[client.id]);
+            }
+            let register = json!({"id": 9, "method": "client/registerCapability", "params":
+                {"registrations": [{"id": "w", "method": watch::METHOD,
+                    "registerOptions": {"watchers": [{"globPattern": "**"}]}}]}});
+            st.router
+                .server_message(&register.to_string(), &[client.id]);
+            st.router.take_outbox();
+        }
+        (manager, client, root)
+    }
+
+    fn change(name: &str) -> watch::Change {
+        watch::Change {
+            uri: name.into(),
+            kind: watch::ChangeType::Changed,
+            or: None,
+            relative: vec![name.into()],
+            absolute: vec![],
+        }
+    }
+
+    /// The next thing `cat` sends back of what it was told.
+    async fn heard(c: &mut LspClient) -> String {
+        let message = tokio::time::timeout(Duration::from_secs(10), c.recv()).await;
+        message.unwrap().unwrap().to_string()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn changes_go_to_the_process_watched_for_once_it_is_ready() {
+        let (_m, mut c, _root) = session(&["cat"], true);
+        c.session
+            .files_changed(c.generation + 1, &[change("stale")]);
+        c.session.files_changed(c.generation, &[change("fresh")]);
+        let got = heard(&mut c).await;
+        assert!(got.contains("fresh"), "{got}");
+
+        let (_m, mut c, _root) = session(&["cat"], false);
+        c.session.files_changed(c.generation, &[change("early")]);
+        c.send(r#"{"method":"ping"}"#.into()).await;
+        let got = heard(&mut c).await;
+        assert!(got.contains("ping"), "{got}");
+    }
+
+    /// Waits for a watcher's thread to end.
+    async fn ended(alive: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while alive() {
+            assert!(std::time::Instant::now() < deadline, "still watching");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Starts `c`'s session watching its root, and says how to see it end.
+    fn watching(c: &LspClient, root: &std::path::Path) -> impl Fn() -> bool {
+        let mut st = c.session.state.lock().unwrap();
+        st.watch(&c.session, vec![file_uri(root)]);
+        st.watching.as_ref().expect("a watcher").alive()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn no_process_has_no_watcher() {
+        let (m, c, root) = session(&["cat"], true);
+        m.shutdown_all();
+        let watching = {
+            let mut st = c.session.state.lock().unwrap();
+            st.watch(&c.session, vec![file_uri(root.path())]);
+            st.watching.is_some()
+        };
+        // Asserted unlocked: dropping the client locks too.
+        assert!(!watching);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn the_watcher_ends_with_the_process_and_the_last_client() {
+        // Stopped, then started again.
+        let (m, c, root) = session(&["cat"], true);
+        let alive = watching(&c, root.path());
+        assert!(alive());
+        m.shutdown_all();
+        ended(alive).await;
+        let again = m.connect("s").unwrap();
+        assert!(again.session.state.lock().unwrap().watching.is_none());
+
+        // The last client leaves.
+        let alive = watching(&again, root.path());
+        drop(again);
+        ended(alive).await;
+
+        // The process exits by itself.
+        let (_m, c, root) = session(&["sh", "-c", "read line"], true);
+        let alive = watching(&c, root.path());
+        c.send("{}".into()).await;
+        ended(alive).await;
     }
 }

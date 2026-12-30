@@ -325,6 +325,20 @@ describe('paletteEntries', () => {
     expect(find('Rename Symbol…')!.keys).toBe('F2');
   });
 
+  it('offers Find References in a text file, where a server can (#1541)', () => {
+    expect(find('Find References')).toBeUndefined();
+    const file = { ...CONTEXT, file: { readOnly: true, references: true } };
+    expect(find('Find References', file)).toMatchObject({
+      id: 'find-references',
+      group: 'File',
+      keys: 'Shift+F12',
+      disabled: false,
+    });
+    expect(find('Find References', { ...CONTEXT, file: { readOnly: false } })?.disabled).toBe(true);
+    // Once: the shortcuts table's row isn't listed beside it.
+    expect(paletteEntries(file).filter(e => e.label === 'Find References')).toHaveLength(1);
+  });
+
   it('offers the live Markdown preview switch as the page command that runs it (#672)', () => {
     expect(find('Show or Hide Live Markdown Preview')).toMatchObject({
       id: 'toggle-live-markdown',

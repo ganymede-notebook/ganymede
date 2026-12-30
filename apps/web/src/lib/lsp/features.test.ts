@@ -23,17 +23,18 @@ const { EditorView } = await import('@codemirror/view');
 const { createAgentLanguageService } = await import('../agent-language');
 const { resetTypeErrorsForTests, setTypeErrorsEnabled } = await import('../type-errors');
 const { attachCellProblems } = await import('./cell-problems');
-const { hoverContents, toSignatureHelp } = await import('./features');
+const { createServerBackend, hoverContents, toReferences, toRenameEdits, toSignatureHelp } =
+  await import('./features');
+const { NotebookDocument } = await import('./notebook-document');
 
 const STATUS: LanguageServerStatus = {
   rootUri: 'file:///root',
-  virtualDocumentsUri: 'file:///root/.virtual_documents',
   servers: [
     { name: 'pyright', languages: ['python'], mimeTypes: [] },
     { name: 'ruff', languages: ['python'], mimeTypes: [] },
   ],
 };
-const URI = 'file:///root/.virtual_documents/a%20b.ipynb';
+const URI = 'file:///root/a%20b.ipynb';
 const ALL = {
   textDocumentSync: 2,
   hoverProvider: true,
@@ -104,7 +105,11 @@ async function setup(
   cells = CELLS,
 ) {
   open(cells);
-  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path);
+  const opened = vi.fn();
+  const problems = attachCellProblems(notebook, fakeSettings(), STATUS, () => path, {
+    list: () => Promise.resolve([]),
+    open: opened,
+  });
   const session = fakeSession();
   const notify = vi.fn();
   const askName = vi.fn(async () => null as string | null);
@@ -126,6 +131,7 @@ async function setup(
     problems,
     session,
     notify,
+    opened,
     askName,
     pyright: FakeSocket.of('pyright'),
     ruff: FakeSocket.of('ruff'),
@@ -503,6 +509,26 @@ describe('go to definition', () => {
     expect(view(0).state.sliceDoc(7, 11)).toBe('math');
   });
 
+  it('opens a module under the server’s folder', async () => {
+    const { went, notify, opened } = await go({
+      uri: 'file:///root/pkg/my%20moons.py',
+      range: range(3, 4, 9),
+    });
+    expect(went).toBe(true);
+    expect(opened).toHaveBeenCalledWith('pkg/my moons.py', { line: 3, character: 4 });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a notebook', 'file:///root/other.ipynb'],
+    ['a hidden file', 'file:///root/.venv/lib/six.py'],
+  ])('doesn’t open %s', async (_, uri) => {
+    const { went, notify, opened } = await go({ uri, range: range(0, 0, 1) });
+    expect(went).toBe(false);
+    expect(opened).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalled();
+  });
+
   it('names a file outside the notebook', async () => {
     const { went, notify } = await go([
       { uri: 'file:///lib/typeshed/stdlib/pathlib.pyi', range: range(1, 0, 4) },
@@ -620,6 +646,15 @@ describe('go to definition', () => {
 });
 
 describe('rename', () => {
+  /** Answer what a rename asks before it is applied: where the name is defined. */
+  const defined = async (t: { pyright: FakeSocket; ruff: FakeSocket }, result: unknown = null) => {
+    await flush();
+    for (const socket of [t.pyright, t.ruff]) {
+      if (socket.asked('textDocument/definition').length) {
+        socket.answer('textDocument/definition', result);
+      }
+    }
+  };
   const edit = (r: object, newText = 'sum_') => ({ range: r, newText });
   const changes = (uri: string, edits: unknown[]) => ({ changes: { [uri]: edits } });
   const go = async (result: unknown, cells = CELLS) => {
@@ -629,6 +664,7 @@ describe('rename', () => {
     await flush();
     t.pyright.answer('textDocument/rename', result);
     t.ruff.answer('textDocument/rename', null);
+    await defined(t);
     return { ...t, done: await done };
   };
 
@@ -742,6 +778,7 @@ describe('rename', () => {
         TOTAL.map(r => edit(r)),
       ),
     );
+    await defined(t);
     expect(await done).toBe(true);
   });
 
@@ -795,6 +832,7 @@ describe('rename', () => {
         changes(URI, [edit(range(0, 0, 4), 'size'), edit(range(1, 0, 4), 'size')]),
       );
       t.ruff.answer('textDocument/rename', null);
+      await defined(t);
       return { ...t, done: await done };
     };
 
@@ -845,7 +883,121 @@ describe('rename', () => {
       await flush();
       t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 0, 4), 't')]));
       t.ruff.answer('textDocument/rename', null);
+      await defined(t);
       expect(await done).toBe(true);
+    });
+  });
+
+  // pyright, with no project, renames an imported name in the notebook alone.
+  describe('the name’s definition', () => {
+    const MOONS = 'file:///root/pkg/moons.py';
+    /** Rename the last `comet` of `source`, the server changing each of `spots`. */
+    const renaming = async (source: string, spots: object[], ...after: string[]) => {
+      const cells = [source, ...after].map((text, i) => code(`c${i}`, text));
+      const t = await setup(undefined, cells);
+      select(0, source.length);
+      const done = t.service.rename('moon');
+      await flush();
+      t.pyright.answer(
+        'textDocument/rename',
+        changes(
+          URI,
+          spots.map(r => edit(r, 'moon')),
+        ),
+      );
+      t.ruff.answer('textDocument/rename', null);
+      await flush();
+      return { ...t, done };
+    };
+    const imported = () =>
+      renaming('from moons import comet\ncomet', [range(0, 18, 23), range(1, 0, 5)]);
+
+    it.each([
+      ['a module’s', MOONS, 'moons.py'],
+      ['the standard library’s', 'file:///lib/os/__init__.pyi', '__init__.pyi'],
+    ])('leaves %s name alone', async (_, uri, name) => {
+      const t = await imported();
+      await defined(t, [{ uri, range: range(0, 0, 5) }]);
+      expect(await t.done).toBe(false);
+      expect(t.notify).toHaveBeenCalledWith(
+        `Can’t rename: it would also change ${name}, which is outside this notebook.`,
+      );
+      expect(text(0)).toBe('from moons import comet\ncomet');
+    });
+
+    it.each([
+      ['in the notebook', [{ uri: URI, range: range(0, 18, 23) }]],
+      ['nowhere to be found', []],
+    ])('renames a name defined %s', async (_, result) => {
+      const t = await imported();
+      await defined(t, result);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import moon\nmoon');
+    });
+
+    /** Every `comet` in `source`, as the server would change it. */
+    const all = (source: string) =>
+      source
+        .split('\n')
+        .flatMap((line, n) =>
+          [...line.matchAll(/\bcomet\b/g)].map(m => range(n, m.index, m.index + 5)),
+        );
+
+    it.each([
+      'from moons import plume as comet\ncomet',
+      'import moons as comet\ncomet',
+      'import os; from moons import (\n  a, # (two)\n  plume as comet,\n)\ncomet',
+      'from moons import a, \\\n  plume as \\\n  comet\ncomet',
+      'from moons import plume as comet\nimport os\ncomet',
+      '# C:\\dir\\\nfrom moons import plume as comet\ncomet',
+      'from moons import plume as comet\nraise e \\\n  from comet',
+      'if True:\n  from moons import plume as comet\nwith open("f") as comet:\n  comet',
+    ])('renames the name an import gives, whatever it stands for: %j', async source => {
+      const t = await renaming(source, all(source));
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe(source.replaceAll('comet', 'moon'));
+    });
+
+    it('reads a cell’s edits against its own imports', async () => {
+      const source = 'from moons import plume as comet';
+      const next = 'import oss.pathx.abcdefghi; comet';
+      const at = next.indexOf('comet');
+      const t = await renaming(source, [...all(source), range(2, at, at + 5)], next);
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import plume as moon');
+      expect(text(1)).toBe('import oss.pathx.abcdefghi; moon');
+    });
+
+    it.each([
+      '# C:\\dir\\\nfrom moons import comet\nfrom rings import plume as comet\ncomet',
+      'from moons import comet\nwith open("f") as comet:\n  comet',
+      'from moons import (\n  a, # (two)\n  comet,\n)\nwith open("f") as comet:\n  comet',
+      'from moons import comet\nfrom rings import plume as comet\ncomet',
+      'with open("f") as comet:\n  comet',
+    ])('leaves a name that an `as` elsewhere gives too: %j', async source => {
+      const t = await renaming(source, all(source));
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(false);
+      expect(text(0)).toBe(source);
+    });
+
+    it.each([
+      ['an error', async (s: FakeSocket) => s.fail('textDocument/definition', 'Busy.')],
+      ['no answer', async () => void (await vi.advanceTimersByTimeAsync(LANGUAGE_TIMEOUT_MS))],
+    ])('renames nothing on %s about it', async (_, answer) => {
+      const t = await imported();
+      await answer(t.pyright);
+      // ruff is asked too, and has nothing to say.
+      if (t.ruff.asked('textDocument/definition').length) {
+        t.ruff.answer('textDocument/definition', null);
+      }
+      expect(await t.done).toBe(false);
+      expect(t.notify).toHaveBeenCalledWith(
+        'Nothing was renamed: the language service didn’t answer.',
+      );
+      expect(text(0)).toBe('from moons import comet\ncomet');
     });
   });
 
@@ -965,6 +1117,7 @@ describe('rename', () => {
           TOTAL.map(r => edit(r)),
         ),
       );
+      await defined(t);
       expect(await done).toBe(true);
     },
   );
@@ -992,6 +1145,7 @@ describe('rename', () => {
     await flush();
     Object.defineProperty(cell(0), 'editor', { get: () => null });
     t.pyright.answer('textDocument/rename', changes(URI, [edit(range(0, 7, 11), 'm')]));
+    await defined(t);
     expect(await done).toBe(true);
     expect(text(0)).toBe('import m');
   });
@@ -1026,7 +1180,7 @@ describe('the document a question is about', () => {
     path = 'b.ipynb';
     ignore(service.hover(cell(0), 8));
     await flush();
-    const uri = 'file:///root/.virtual_documents/b.ipynb';
+    const uri = 'file:///root/b.ipynb';
     expect(asked(pyright)[0]).toMatchObject({ textDocument: { uri } });
     expect(pyright.of('textDocument/didOpen').at(-1).textDocument.uri).toBe(uri);
   });
@@ -1118,5 +1272,194 @@ describe('hoverDom', () => {
     const { dom } = hoverDom({ markdown: false, text: hostile, from: 0, to: 0 }, rendermime());
     expect(dom.textContent).toBe(hostile);
     expect(dom.querySelector('img, strong, script')).toBeNull();
+  });
+});
+
+describe('references (#1541)', () => {
+  const here = 'file:///root/b%20.py';
+  const at = (uri: string, line: number, character: number) => ({
+    uri,
+    range: { start: { line, character }, end: { line, character: character + 2 } },
+  });
+  const place = (uri: string, line: number, character: number) => ({
+    uri,
+    line,
+    character,
+    end: { line, character: character + 2 },
+  });
+
+  it('gives each place once, the asked file first, then by file and position', () => {
+    const raw = [
+      at('file:///root/c.py', 0, 0),
+      at('file:///root/a.py', 2, 0),
+      at('file:///root/a.py', 1, 4),
+      at('file:///root/a.py', 1, 1),
+      at('file:///root/b .py', 3, 0),
+      at(here, 3, 0),
+      at('file:///root/a.py', 1, 1),
+    ];
+    expect(toReferences(here, raw)).toEqual([
+      place(here, 3, 0),
+      place('file:///root/a.py', 1, 1),
+      place('file:///root/a.py', 1, 4),
+      place('file:///root/a.py', 2, 0),
+      place('file:///root/c.py', 0, 0),
+    ]);
+  });
+
+  it('leaves out what isn’t a place, and is null when nothing is one', () => {
+    const range = (a: object, b: object) => ({ uri: here, range: { start: a, end: b } });
+    const zero = { line: 0, character: 0 };
+    const bad = [
+      null,
+      'x',
+      { uri: 1, range: at(here, 0, 0).range },
+      { uri: here },
+      range(zero, { line: 0 }),
+      range({ line: -1, character: 0 }, zero),
+      range({ line: 0, character: 1.5 }, { line: 0, character: 2 }),
+      range({ line: 1, character: 0 }, zero),
+      range({ line: 0, character: 3 }, { line: 0, character: 2 }),
+    ];
+    expect(toReferences(here, bad)).toBeNull();
+    expect(toReferences(here, null)).toBeNull();
+    expect(toReferences(here, [])).toBeNull();
+    expect(toReferences(here, [...bad, at(here, 0, 0)])).toEqual([place(here, 0, 0)]);
+  });
+
+  type Reply =
+    { kind: 'result'; result: unknown } | { kind: 'error'; code: number; message: string };
+
+  function backend(...servers: { provides?: boolean | null; reply?: Reply }[]) {
+    const request = vi.fn();
+    const connections = servers.map(({ provides = true, reply }) => ({
+      ready: true,
+      provides: () => provides,
+      request: async (...args: unknown[]) => {
+        request(...args);
+        return reply ?? null;
+      },
+    }));
+    const document = new NotebookDocument([{ id: 'file', source: 'ab' }], undefined, {
+      file: true,
+    });
+    const made = createServerBackend({
+      connections: () => connections as never,
+      show: () => ({ uri: here, document }),
+    });
+    const ask = () =>
+      made.references({ cells: [{ id: 'file', source: 'ab' }], cell: 0, cursor: 1 });
+    return { ask, request };
+  }
+  const result = (result: unknown): Reply => ({ kind: 'result', result });
+  const failed = (message: string, code = -32000): Reply => ({ kind: 'error', code, message });
+
+  it('asks with the declaration, and takes the first server with a place', async () => {
+    const { ask, request } = backend(
+      { reply: result([]) },
+      { reply: result([at(here, 0, 0)]) },
+      { reply: result([at(here, 1, 0)]) },
+    );
+    expect(await ask()).toEqual({ places: [place(here, 0, 0)] });
+    expect(request.mock.calls[0]!.slice(0, 2)).toEqual([
+      'textDocument/references',
+      {
+        textDocument: { uri: here },
+        position: { line: 0, character: 1 },
+        context: { includeDeclaration: true },
+      },
+    ]);
+  });
+
+  it('says whether no server can, none answered, one failed or nothing was found', async () => {
+    expect(await backend().ask()).toBe('unable');
+    expect(await backend({ provides: false }).ask()).toBe('unable');
+    expect(await backend({ reply: failed('no', -32601) }).ask()).toBe('unable');
+    expect(await backend({}).ask()).toBe('unanswered');
+    expect(await backend({ reply: result(null) }).ask()).toBe('none');
+    // One that didn't answer may have had places.
+    expect(await backend({ reply: result(null) }, {}).ask()).toBe('unanswered');
+    expect(await backend({ reply: failed('broke') }).ask()).toEqual({ error: 'broke' });
+  });
+});
+
+describe('a text file’s rename in other files (#1542)', () => {
+  const URI = 'file:///r/a.py';
+  const OTHER = 'file:///r/b%20b.py';
+  const shown = {
+    uri: URI,
+    document: new NotebookDocument([{ id: 'file', source: 'a = 1\n' }], undefined, { file: true }),
+  };
+  const range = (line: number, from: number, to: number) => ({
+    start: { line, character: from },
+    end: { line, character: to },
+  });
+  const edit = (line: number, from: number, to = from + 1) => ({
+    range: range(line, from, to),
+    newText: 'bee',
+  });
+  const read = (raw: unknown) => toRenameEdits(shown, raw, false, true);
+  const here = [edit(0, 0)];
+
+  it('gives the other files’ edits as they are, in order, beside this file’s', () => {
+    expect(read({ changes: { [URI]: here, [OTHER]: [edit(7, 2), edit(3, 1)] } })).toEqual({
+      kind: 'edits',
+      edits: [{ cell: 0, from: 0, to: 1, text: 'bee' }],
+      files: [
+        {
+          uri: OTHER,
+          edits: [
+            { ...range(3, 1, 2), text: 'bee' },
+            { ...range(7, 2, 3), text: 'bee' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('gives no files for a rename within the file', () => {
+    expect(read({ changes: { [URI]: here } })).not.toHaveProperty('files');
+  });
+
+  it('takes a change to other files alone', () => {
+    expect(read({ changes: { [OTHER]: [edit(0, 0)] } })).toMatchObject({ edits: [] });
+  });
+
+  it('merges a file listed twice', () => {
+    const documentChanges = [
+      { textDocument: { uri: OTHER }, edits: [edit(1, 0)] },
+      { textDocument: { uri: 'file:///r/b b.py' }, edits: [edit(0, 0)] },
+    ];
+    expect(read({ documentChanges })).toMatchObject({
+      files: [{ uri: OTHER, edits: [{ start: { line: 0 } }, { start: { line: 1 } }] }],
+    });
+  });
+
+  it('refuses edits that overlap', () => {
+    expect(read({ changes: { [OTHER]: [edit(0, 0, 3), edit(0, 2)] } })).toEqual({
+      kind: 'error',
+      message: 'two of its changes to b b.py overlap.',
+    });
+  });
+
+  it.each([
+    ['not a list', {}],
+    ['not an edit', [1]],
+    ['no new text', [{ range: range(0, 0, 1) }]],
+    ['no range', [{ newText: 'x' }]],
+    ['a line before the file', [edit(-1, 0)]],
+    ['a column before the line', [edit(0, -1)]],
+    ['no whole number', [edit(0.5, 0)]],
+    ['an end before its start', [edit(0, 3, 1)]],
+  ])('takes nothing from %s', (_, list) => {
+    expect(read({ changes: { [URI]: here, [OTHER]: list } })).toBeNull();
+  });
+
+  it('refuses a file operation', () => {
+    const documentChanges = [{ kind: 'create', uri: OTHER }];
+    expect(read({ documentChanges })).toEqual({
+      kind: 'error',
+      message: 'it would create the file b b.py.',
+    });
   });
 });

@@ -260,9 +260,7 @@ struct WorkspaceTabStrip: View {
         )
         .overlay(alignment: .leading) {
             if let x = localDropX {
-                Capsule()
-                    .fill(palette.accentFillColor)
-                    .frame(width: 2.5, height: metrics.stripHeight - metrics.length(10))
+                TabDropIndicator(color: palette.accentFillColor, metrics: metrics)
                     .offset(x: max(2, min(x - 1.25, max(2, stripSize.width - 4.5))))
                     .allowsHitTesting(false)
             }
@@ -398,6 +396,18 @@ struct WorkspaceTabStrip: View {
             : NSFont.systemFont(ofSize: size, weight: weight)
         let width = (title as NSString).size(withAttributes: [.font: font]).width
         return ceil(width)
+    }
+}
+
+/// The line where a dragged tab would drop.
+struct TabDropIndicator: View {
+    let color: Color
+    let metrics: TabStripLayout.Metrics
+
+    var body: some View {
+        Capsule()
+            .fill(color)
+            .frame(width: 2.5, height: metrics.stripHeight - metrics.length(10))
     }
 }
 

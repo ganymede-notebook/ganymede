@@ -11,7 +11,7 @@ import type { Backend } from './backends';
 import { megabytes, modelBytes } from './data-read';
 import { downloadFile } from './download';
 import { messageOf } from './problems';
-import { SAVE_TIMEOUT_MS, status } from './saver';
+import { isSaveUnconfirmed, SAVE_TIMEOUT_MS, status } from './saver';
 
 /** Files over this are refused: the whole text is held, and saved whole. */
 export const MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024;
@@ -76,9 +76,19 @@ function textOf(model: Contents.IModel): string {
   }
 }
 
-class Timeout extends Error {}
+export class Timeout extends Error {}
 
-function within<T>(promise: Promise<T>, what: string): Promise<T> {
+/**
+ * Whether a save that failed with `e`, once sent, may still have reached the
+ * disk: nothing answered, or a connected machine's server (502, 504) got no
+ * answer to pass on. A refusal by the server itself is definite.
+ */
+export function saveUnsure(e: unknown): boolean {
+  return e instanceof Timeout || isSaveUnconfirmed(e) || status(e) === 502;
+}
+
+/** `promise`, or a `Timeout` that says what the server didn't answer. */
+export function within<T>(promise: Promise<T>, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -87,6 +97,38 @@ function within<T>(promise: Promise<T>, what: string): Promise<T> {
     );
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** The file without its content; undefined when it is gone. */
+export async function statFile(
+  { contents }: Backend['services'],
+  path: string,
+): Promise<Contents.IModel | undefined> {
+  try {
+    return await within(contents.get(path, { content: false }), 'the save');
+  } catch (e) {
+    if (status(e) !== 404) throw e;
+    return undefined;
+  }
+}
+
+/**
+ * Writes a text file as the editor saves one. With `lastModified`, Ganymede
+ * refuses (409) to save over a newer file; jupyter_server and the in-browser
+ * backend ignore it, so look first (`statFile`).
+ */
+export function saveTextFile(
+  { contents }: Backend['services'],
+  path: string,
+  content: string,
+  lastModified?: string,
+): Promise<Contents.IModel> {
+  return contents.save(path, {
+    type: 'file',
+    format: 'text',
+    content,
+    ...(lastModified ? { last_modified: lastModified } : {}),
+  });
 }
 
 export class TextDocument {
@@ -100,6 +142,8 @@ export class TextDocument {
   private lastModified?: string;
   /** Bumped by each edit, to spot edits made while a save is in flight. */
   private edits = 0;
+  /** What that was for the text last written, or that may have been. */
+  private saved?: number;
   /** Bumped by each load, save and move, so a poll answered before one is ignored. */
   private changes = 0;
   private writes = 0;
@@ -143,6 +187,12 @@ export class TextDocument {
   get dirty(): boolean {
     return this.state.dirty;
   }
+
+  /**
+   * What the last save came to. `unsure` when nothing says whether it reached
+   * the disk: it wasn't answered in time, or the connection was lost.
+   */
+  lastSave: 'written' | 'unsure' | 'nothing' = 'nothing';
 
   /** As the notebook's controller has it; a timed-out save here stays `dirty`. */
   readonly saveUnconfirmed = false;
@@ -323,30 +373,28 @@ export class TextDocument {
   }
 
   private async write(checking: boolean): Promise<boolean> {
-    if (!this.state.dirty) return true;
+    if (!this.state.dirty) {
+      // Discarded before this save's turn, not written by the one before it.
+      if (this.saved !== this.edits) this.lastSave = 'nothing';
+      return true;
+    }
     if (this.state.readOnly) {
       this.failedSave = true;
       this.set({ problem: 'The file could not be saved: it is read-only.' });
       return false;
     }
-    const { contents } = this.backend.services;
+    const { services } = this.backend;
     const path = this.path;
     const edits = this.edits;
     const content = this.text();
     const write = ++this.writes;
+    this.lastSave = 'nothing';
     this.set({ saving: true });
     try {
       // A deleted file is written again only while it is still gone.
       const gone = !checking && this.state.conflict === 'deleted';
       if (checking || gone) {
-        // jupyter_server and the in-browser backend ignore `last_modified` on
-        // a save, so look first.
-        let current: Contents.IModel | undefined;
-        try {
-          current = await within(contents.get(path, { content: false }), 'the save');
-        } catch (e) {
-          if (status(e) !== 404) throw e;
-        }
+        const current = await statFile(services, path);
         if (!current && checking) {
           this.set({ conflict: 'deleted', problem: undefined });
           return false;
@@ -358,15 +406,16 @@ export class TextDocument {
         // Deleted or closed while it looked: writing would bring it back.
         if (this.discarded) return true;
       }
-      const request = contents.save(path, {
-        type: 'file',
-        format: 'text',
+      const request = saveTextFile(
+        services,
+        path,
         content,
-        // Ganymede refuses (409) a save over a newer file.
-        ...(checking && this.lastModified ? { last_modified: this.lastModified } : {}),
-      });
+        checking ? this.lastModified : undefined,
+      );
       const done = (saved: Contents.IModel) => {
         this.lastModified = saved.last_modified;
+        this.lastSave = 'written';
+        this.saved = edits;
         this.changes++;
         this.set({
           conflict: undefined,
@@ -379,6 +428,10 @@ export class TextDocument {
       try {
         done(await within(request, 'the save'));
       } catch (e) {
+        if (saveUnsure(e)) {
+          this.lastSave = 'unsure';
+          this.saved = edits;
+        }
         // A write that lands after all is our own, not a change on disk.
         if (e instanceof Timeout) {
           request.then(

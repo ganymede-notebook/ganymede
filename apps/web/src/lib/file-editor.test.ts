@@ -12,6 +12,7 @@ import {
   detectIndent,
   joinUndo,
   languageForFile,
+  selectsAll,
   type FileEditor,
 } from './file-editor';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
@@ -417,8 +418,11 @@ describe('keys and settings', () => {
     const { file, view } = editor('a', 'a.txt', { readOnly: true });
     expect(view.state.readOnly).toBe(true);
     expect(view.contentDOM.getAttribute('contenteditable')).toBe('false');
+    // Focusable all the same, for its keys.
+    expect(view.contentDOM.getAttribute('tabindex')).toBe('0');
     file.setReadOnly(false);
     expect(view.state.readOnly).toBe(false);
+    expect(view.contentDOM.hasAttribute('tabindex')).toBe(false);
   });
 
   it('wraps lines with the cells’ switch', () => {
@@ -461,6 +465,27 @@ it('still joins a late change to its undo after a new version', () => {
 
 // HTML and CSS inside a file's code (#1517): the editor with Toggle Comment
 // and closing brackets, which the cells don't have.
+describe('Select All from a menu', () => {
+  const shown = { from: 100, to: 200 };
+
+  it('takes the lines in the page for the whole file', () => {
+    expect(selectsAll({ from: 100, to: 200 }, shown, 1000)).toBe(true);
+    // With the line breaks beside them.
+    expect(selectsAll({ from: 99, to: 201 }, shown, 1000)).toBe(true);
+    expect(selectsAll({ from: 0, to: 201 }, shown, 1000)).toBe(true);
+    expect(selectsAll({ from: 100, to: 1000 }, shown, 1000)).toBe(true);
+  });
+
+  it('leaves a smaller selection, a cursor and the whole file', () => {
+    expect(selectsAll({ from: 120, to: 200 }, shown, 1000)).toBe(false);
+    expect(selectsAll({ from: 100, to: 180 }, shown, 1000)).toBe(false);
+    expect(selectsAll({ from: 100, to: 100 }, shown, 1000)).toBe(false);
+    expect(selectsAll({ from: 0, to: 1000 }, shown, 1000)).toBe(false);
+    // Every line is in the page: what is selected is what was meant.
+    expect(selectsAll({ from: 1, to: 1000 }, { from: 0, to: 1000 }, 1000)).toBe(false);
+  });
+});
+
 describe('HTML embedded in a file', () => {
   /** The editor on `marked`, its language loaded, the cursor at the `|`. */
   async function at(name: string, marked: string) {

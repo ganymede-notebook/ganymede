@@ -8,7 +8,7 @@ import { LSPClient, type Transport } from '@codemirror/lsp-client';
 import { URLExt } from '@jupyterlab/coreutils';
 import type { ServerConnection } from '@jupyterlab/services';
 import { parseJson } from '../parse-json';
-import { NotebookWorkspace, sameUri } from './workspace';
+import { NotebookWorkspace, decodedUri, sameUri } from './workspace';
 
 /** How long a server gets to start: a cold pyright takes seconds. */
 export const INITIALIZE_TIMEOUT_MS = 20_000;
@@ -90,14 +90,27 @@ interface Session {
   unknown?: boolean;
   /** Requests out, each to be told the connection went. */
   pending: Set<() => void>;
+  /** The workspace folder this server was last told of. */
+  folder: string | null;
   /** The `initialize` request's id, until it is answered. */
   initialize?: unknown;
   receive?: (message: string) => void;
 }
 
+/** Whether the server says it takes workspace folders, and changes to them. */
+function takesFolders(session: Session): boolean {
+  const capabilities = session.client!.serverCapabilities as {
+    workspace?: { workspaceFolders?: { supported?: unknown; changeNotifications?: unknown } };
+  } | null;
+  const folders = capabilities?.workspace?.workspaceFolders;
+  return folders?.supported === true && !!folders.changeNotifications;
+}
+
 export class LanguageServerConnection<T> {
   private session: Session | undefined;
   private shown: ShownDocument<T> | undefined;
+  /** The workspace folder the server should have. */
+  private folder: string | null = null;
   /** The server's last answer about the text shown. */
   private diagnostics: unknown[] | undefined;
   private delay = RECONNECT_MS;
@@ -123,6 +136,41 @@ export class LanguageServerConnection<T> {
       this.options.onDiagnostics(document.snapshot, this.diagnostics);
     }
     this.send();
+  }
+
+  /**
+   * The project the document is in, as a workspace folder's URI, told to a
+   * server that takes them before it reads the document. Only for a relay
+   * that shares folders between clients (`lsp/status`'s `workspaceFolders`):
+   * it reopens the documents around a change, and removes a client's folders
+   * as its socket closes, so no removal is sent on `dispose`.
+   */
+  setFolder(uri: string | null): void {
+    this.folder = uri;
+    this.send();
+  }
+
+  /**
+   * Files were written outside the editor. A server told of no watching
+   * (pyright, for one) reads them again only when told.
+   */
+  changedOnDisk(uris: string[]): void {
+    if (!this.session?.ready || !uris.length) return;
+    this.session.client!.notification('workspace/didChangeWatchedFiles', {
+      // 2: changed.
+      changes: uris.map(uri => ({ uri, type: 2 })),
+    });
+  }
+
+  /**
+   * Close the document until `show` is next called. In turn with the other
+   * notifications, for a connection that stays.
+   */
+  hide(): void {
+    this.shown = undefined;
+    this.diagnostics = undefined;
+    const uri = this.session?.workspace?.drop();
+    if (this.session?.ready && uri !== undefined) this.session.client!.didClose(uri);
   }
 
   /**
@@ -257,9 +305,23 @@ export class LanguageServerConnection<T> {
 
   private send(): void {
     const { session, shown } = this;
-    if (session?.ready && shown) {
-      session.workspace!.show(shown.uri, shown.languageId, shown.text);
-    }
+    if (!session?.ready) return;
+    this.sendFolder(session);
+    if (shown) session.workspace!.show(shown.uri, shown.languageId, shown.text);
+  }
+
+  /**
+   * Change the server's folder. Ahead of the document `send` then opens,
+   * since both go through the client's notifications, which keep their order.
+   */
+  private sendFolder(session: Session): void {
+    const { folder } = this;
+    if (session.folder === folder || !takesFolders(session)) return;
+    const named = (uri: string | null) =>
+      uri === null ? [] : [{ uri, name: decodedUri(uri).split('/').filter(Boolean).at(-1) ?? '/' }];
+    const event = { added: named(folder), removed: named(session.folder) };
+    session.folder = folder;
+    session.client!.notification('workspace/didChangeWorkspaceFolders', { event });
   }
 
   private connect(): void {
@@ -273,7 +335,13 @@ export class LanguageServerConnection<T> {
       this.retry();
       return;
     }
-    const session: Session = { socket, ready: false, since: 0, pending: new Set() };
+    const session: Session = {
+      socket,
+      ready: false,
+      since: 0,
+      folder: null,
+      pending: new Set(),
+    };
     this.session = session;
     socket.onopen = () => this.start(session);
     socket.onmessage = event => this.receive(session, event.data);
@@ -326,11 +394,12 @@ export class LanguageServerConnection<T> {
             textDocument: {
               publishDiagnostics: { versionSupport: true },
               definition: { linkSupport: true },
+              references: {},
               rename: { prepareSupport: true },
               rangeFormatting: {},
               synchronization: { didSave: true },
             },
-            workspace: { workspaceEdit: { documentChanges: true } },
+            workspace: { workspaceEdit: { documentChanges: true }, workspaceFolders: true },
           },
         },
       ],
