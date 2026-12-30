@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use tokio::sync::mpsc;
 
 /// The spec format version `jupyter-lsp` 2.x reports.
@@ -215,7 +215,10 @@ impl LspManager {
     /// whose spec is the same goes on with its process and clients. One that
     /// changed or is gone is stopped, which ends its clients.
     pub fn set_servers(&self, servers: BTreeMap<String, LanguageServerSpec>) {
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self
+            .sessions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut before = std::mem::take(&mut *sessions);
         for (name, spec) in servers {
             if spec.argv.is_empty() {
@@ -247,7 +250,12 @@ impl LspManager {
     }
 
     fn sessions(&self) -> Vec<Arc<Session>> {
-        self.sessions.read().unwrap().values().cloned().collect()
+        self.sessions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// Whether this platform can start language servers at all.
@@ -257,7 +265,10 @@ impl LspManager {
 
     /// Whether any server is configured.
     pub fn is_empty(&self) -> bool {
-        self.sessions.read().unwrap().is_empty()
+        self.sessions
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
     }
 
     /// `GET /lsp/status`: `{"version", "sessions", "specs", "rootUri",
@@ -294,7 +305,7 @@ impl LspManager {
     /// clean up when it's dropped.
     pub fn connect(&self, name: &str) -> Result<LspClient> {
         // Held until it has started: `set_servers` then stops it if it goes.
-        let sessions = self.sessions.read().unwrap();
+        let sessions = self.sessions.read().unwrap_or_else(PoisonError::into_inner);
         let session = sessions
             .get(name)
             .cloned()

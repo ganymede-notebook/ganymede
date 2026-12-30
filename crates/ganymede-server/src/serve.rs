@@ -1559,8 +1559,9 @@ pub async fn run_with(
         }
     };
     if let (Some(slot), Some(lsp)) = (&startup.lsp, &lsp) {
-        // Its first and only value: a slot is one server's.
-        let _ = slot.set(lsp.clone());
+        if slot.set(lsp.clone()).is_err() {
+            tracing::warn!("another server filled this language server slot");
+        }
     }
     if !cfg.language_servers.is_empty() && !LspManager::supported() {
         tracing::warn!("language servers are configured but cannot run on this platform");
