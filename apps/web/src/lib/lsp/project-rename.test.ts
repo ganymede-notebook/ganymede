@@ -569,6 +569,79 @@ describe('the whole rename', () => {
     );
   });
 
+  it('nor when it was saved before, and discarded while its save waited', async () => {
+    const s = await setUp();
+    s.document.edited(() => 'plume()\n');
+    expect(await s.document.save()).toBe(true);
+    s.contents.save.mockClear();
+    // Something of the file's under way, which the rename's save waits for.
+    s.host.writing.mockImplementationOnce(() => {
+      s.document
+        .move('main.py', async () => {
+          await new Promise(resolve => setTimeout(resolve, 5));
+          s.document.discard();
+        })
+        .catch((e: unknown) => expect.unreachable(String(e)));
+    });
+    expect(await renameAcross(s.host, s.plan())).toBe(false);
+    expect(s.contents.save).not.toHaveBeenCalled();
+    expect(s.read('main.py')).toBe('plume()\n');
+  });
+
+  it('nor when a save under way wrote the text from before the change', async () => {
+    const s = await setUp();
+    const save = s.contents.save.getMockImplementation()!;
+    let release = () => {};
+    s.contents.save.mockImplementationOnce(async (path, body) => {
+      await new Promise<void>(resolve => (release = resolve));
+      return save(path, body);
+    });
+    s.document.edited(() => 'mine()\n');
+    const first = s.document.save();
+    s.document.onSaved = () => s.document.discard();
+    s.host.writing.mockImplementationOnce(() => void setTimeout(() => release(), 5));
+    expect(await renameAcross(s.host, s.plan())).toBe(false);
+    await first;
+    expect(s.read('main.py')).toBe('mine()\n');
+    expect(s.read('lib.py')).toBe('plume = 1\n');
+  });
+
+  it('says it may have changed when a save under way of the change got no answer', async () => {
+    const s = await setUp();
+    const write = s.contents.save.getMockImplementation()!;
+    s.contents.save.mockImplementationOnce(async (path, body) => {
+      await write(path, body);
+      throw LOST[0]![1]();
+    });
+    const save = s.document.save.bind(s.document);
+    vi.spyOn(s.document, 'save').mockImplementationOnce(async () => {
+      const first = save().then(() => s.document.discard());
+      const second = save();
+      await first;
+      return second;
+    });
+    expect(await renameAcross(s.host, s.plan())).toBe(false);
+    expect(s.read('main.py')).toBe('spew()\n');
+    expect(s.read('lib.py')).toBe('plume = 1\n');
+    expect(s.revert).not.toHaveBeenCalled();
+    expect(s.host.notify.mock.calls[0]![0]).toContain('main.py may have changed on disk');
+  });
+
+  it('counts this file when a save under way wrote the change', async () => {
+    const s = await setUp();
+    const save = s.document.save.bind(s.document);
+    // As an autosave, just ahead of the rename's own.
+    vi.spyOn(s.document, 'save').mockImplementationOnce(async () => {
+      const first = save();
+      const second = save();
+      await first;
+      return second;
+    });
+    expect(await renameAcross(s.host, s.plan())).toBe(true);
+    expect(s.contents.save.mock.calls.map(c => c[0])).toEqual(['main.py', 'lib.py']);
+    expect(s.host.notify).toHaveBeenCalledWith('Renamed in 2 files.', true);
+  });
+
   it.each([
     [
       'read-only',

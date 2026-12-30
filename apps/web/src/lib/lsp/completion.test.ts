@@ -109,6 +109,12 @@ describe('toCompletions', () => {
     expect(replaces(one(item, ask(`${source}|`)))).toEqual(expected);
   });
 
+  it('starts at a word longer than the text first read near the cursor', () => {
+    const name = 'moon_'.repeat(20);
+    const at = ask(`x = ${name.slice(0, 90)}|`);
+    expect(replaces(one({ label: name }, at))).toEqual([4, 94, name, name]);
+  });
+
   it('reads a null editRange as none', () => {
     expect(replaces(one({ label: 'sqrt' }, about(), { editRange: null }))).toEqual([
       5,

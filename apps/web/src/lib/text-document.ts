@@ -142,6 +142,8 @@ export class TextDocument {
   private lastModified?: string;
   /** Bumped by each edit, to spot edits made while a save is in flight. */
   private edits = 0;
+  /** What that was for the text last written, or that may have been. */
+  private saved?: number;
   /** Bumped by each load, save and move, so a poll answered before one is ignored. */
   private changes = 0;
   private writes = 0;
@@ -371,7 +373,11 @@ export class TextDocument {
   }
 
   private async write(checking: boolean): Promise<boolean> {
-    if (!this.state.dirty) return true;
+    if (!this.state.dirty) {
+      // Discarded before this save's turn, not written by the one before it.
+      if (this.saved !== this.edits) this.lastSave = 'nothing';
+      return true;
+    }
     if (this.state.readOnly) {
       this.failedSave = true;
       this.set({ problem: 'The file could not be saved: it is read-only.' });
@@ -409,6 +415,7 @@ export class TextDocument {
       const done = (saved: Contents.IModel) => {
         this.lastModified = saved.last_modified;
         this.lastSave = 'written';
+        this.saved = edits;
         this.changes++;
         this.set({
           conflict: undefined,
@@ -421,7 +428,10 @@ export class TextDocument {
       try {
         done(await within(request, 'the save'));
       } catch (e) {
-        if (saveUnsure(e)) this.lastSave = 'unsure';
+        if (saveUnsure(e)) {
+          this.lastSave = 'unsure';
+          this.saved = edits;
+        }
         // A write that lands after all is our own, not a change on disk.
         if (e instanceof Timeout) {
           request.then(

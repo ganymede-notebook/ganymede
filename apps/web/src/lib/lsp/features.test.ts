@@ -892,8 +892,9 @@ describe('rename', () => {
   describe('the name’s definition', () => {
     const MOONS = 'file:///root/pkg/moons.py';
     /** Rename the last `comet` of `source`, the server changing each of `spots`. */
-    const renaming = async (source: string, spots: object[]) => {
-      const t = await setup(undefined, [code('a', source)]);
+    const renaming = async (source: string, spots: object[], ...after: string[]) => {
+      const cells = [source, ...after].map((text, i) => code(`c${i}`, text));
+      const t = await setup(undefined, cells);
       select(0, source.length);
       const done = t.service.rename('moon');
       await flush();
@@ -947,12 +948,25 @@ describe('rename', () => {
       'import moons as comet\ncomet',
       'import os; from moons import (\n  a, # (two)\n  plume as comet,\n)\ncomet',
       'from moons import a, \\\n  plume as \\\n  comet\ncomet',
+      'from moons import plume as comet\nimport os\ncomet',
+      'from moons import plume as comet\nraise e \\\n  from comet',
       'if True:\n  from moons import plume as comet\nwith open("f") as comet:\n  comet',
     ])('renames the name an import gives, whatever it stands for: %j', async source => {
       const t = await renaming(source, all(source));
       await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
       expect(await t.done).toBe(true);
       expect(text(0)).toBe(source.replaceAll('comet', 'moon'));
+    });
+
+    it('reads a cell’s edits against its own imports', async () => {
+      const source = 'from moons import plume as comet';
+      const next = 'import oss.pathx.abcdefghi; comet';
+      const at = next.indexOf('comet');
+      const t = await renaming(source, [...all(source), range(2, at, at + 5)], next);
+      await defined(t, [{ uri: MOONS, range: range(0, 4, 9) }]);
+      expect(await t.done).toBe(true);
+      expect(text(0)).toBe('from moons import plume as moon');
+      expect(text(1)).toBe('import oss.pathx.abcdefghi; moon');
     });
 
     it.each([

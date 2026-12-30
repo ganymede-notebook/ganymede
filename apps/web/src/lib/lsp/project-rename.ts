@@ -247,8 +247,8 @@ export async function renameAcross(host: RenameHost, rename: ProjectRename): Pro
     host.writing(rename.path);
     const revert = rename.apply();
     // A document discarded while saving, as when its machine is removed,
-    // answers yes without writing.
-    if (!(await document.save()) || document.lastSave === 'nothing') {
+    // answers yes without writing, or for a write that got no answer.
+    if (!(await document.save()) || document.lastSave !== 'written') {
       const { conflict, problem: failed } = document.snapshot();
       host.close();
       if (document.lastSave === 'unsure') {

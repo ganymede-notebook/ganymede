@@ -312,7 +312,8 @@ languages = ["css", "scss"]
   line. Typing a number asks nothing. While you type a name, the list opens
   only when something in it starts with what you've typed (Tab also finds
   names by letters further on), and Enter starts a new line where the
-  highlighted item is already typed out and brings no import. A character
+  highlighted item is already typed out and brings no import, or none that
+  the server has sent yet (Tab brings that one too). A character
   asks only the servers that list it, and is named to them. Every server is
   asked otherwise, and one that hasn't answered within 3 seconds is left
   out. The documentation of the highlighted item shows beside the
