@@ -115,9 +115,9 @@ test('loads nothing from anywhere else', async ({ page }) => {
   await set(page, { text: '' });
   const refused = await page.evaluate(async () => {
     const image = new Image();
-    image.src = 'http://example.invalid/io.png';
+    image.src = 'https://example.invalid/io.png';
     const script = document.createElement('script');
-    script.src = 'http://example.invalid/io.js';
+    script.src = 'https://example.invalid/io.js';
     document.body.append(image, script);
     // Refused, as the test expects: the violation it raises is what's asserted.
     await fetch('/index.html').catch(() => {
