@@ -43,23 +43,37 @@ private struct EditorRenameSheet: View {
     let rename: EditorRename
     let answer: (Bool) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var count: String { rename.files.count == 1 ? "1 file" : "\(rename.files.count) files" }
+
+    /// `name` with a break allowed anywhere: a long one is split with a hyphen
+    /// otherwise, which reads as part of it.
+    private static func breakable(_ name: String) -> String {
+        name.map(String.init).joined(separator: "\u{200B}")
+    }
+
+    private func title(_ shown: (String) -> String) -> String {
+        "Rename “\(shown(rename.from))” to “\(shown(rename.to))” in \(count)?"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // All of it scrolls: large text can fill the sheet.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    Text("Rename “\(rename.from)” to “\(rename.to)” in \(count)?")
+                    Text(title(Self.breakable))
                         .font(.headline)
+                        .accessibilityLabel(title { $0 })
                     Text("The files are saved now. Undo covers only the file you are editing.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 6)
                     ForEach(rename.files, id: \.path) { file in
                         HStack(alignment: .firstTextBaseline) {
-                            Text(file.path)
+                            Text(Self.breakable(file.path))
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityLabel(file.path)
                             Text(file.places == 1 ? "1 change" : "\(file.places) changes")
                                 .foregroundStyle(.secondary)
                         }
@@ -81,7 +95,8 @@ private struct EditorRenameSheet: View {
         #if os(macOS)
         .frame(width: 460, height: 320)
         #else
-        .presentationDetents([.medium, .large])
+        // At half height the largest text leaves the files out of sight.
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         #endif
     }
 }
