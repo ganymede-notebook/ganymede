@@ -76,6 +76,10 @@ final class FileEditorPageTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    // macOS only, like the other tests that load a page: on the iOS simulator
+    // these tests run in no app, where a web view may never load it.
+    // `IOSWorkspaceUITests` opens the editor in the app.
+    #if os(macOS)
     /// A document in its web view, once the page is ready.
     private func opened(
         root: URL? = nil, themeStore: ThemeStore? = nil
@@ -272,6 +276,7 @@ final class FileEditorPageTests: XCTestCase {
             return calls.contains("wrap true") && calls.contains("emmet false")
         }
     }
+    #endif
 
     func testANotebookPagesStateSetsBothSwitches() {
         func state(wrap: Bool, emmet: Bool) -> PageState {
@@ -297,6 +302,7 @@ final class FileEditorPageTests: XCTestCase {
         XCTAssertTrue(EditorSwitch.emmetTab.isOn(in: defaults))
     }
 
+    #if os(macOS)
     /// From the message a notebook page sends to what a text file's page is
     /// told: both switches, by the names the page gives them.
     func testANotebookPagesMessageReachesTheEditor() async throws {
@@ -351,6 +357,7 @@ final class FileEditorPageTests: XCTestCase {
             outside, ["https://ganymede-notebook.com/docs/", "https://ganymede-notebook.com/docs/blank"])
         XCTAssertEqual(page.webView.url, FileEditorPage.pageURL)
     }
+    #endif
 
     // MARK: The container
 
@@ -559,6 +566,7 @@ final class FileEditorPageTests: XCTestCase {
     }
     #endif
 
+    #if os(macOS)
     // MARK: The built page
 
     /// The editor as the app bundles it.
@@ -598,4 +606,5 @@ final class FileEditorPageTests: XCTestCase {
     }
 
     private func unwrap(_ text: String?) throws -> String { try XCTUnwrap(text) }
+    #endif
 }

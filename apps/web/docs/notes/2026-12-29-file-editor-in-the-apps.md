@@ -20,10 +20,10 @@ Things that are easy to get wrong:
   and only a change counts, or a page never switched would turn wrap off.
 - Emmet's Tab switch starts on, so there a page's first word counts only
   when it is off.
-- That store isn't `.nonPersistent()`: before the first page of one, WebKit
-  asks the system for its lists of trackers (`Failed to request query
-parameters from WebPrivacy` in the log), and on GitHub's simulators the page
-  wasn't ready after a minute.
+- Unit tests that load a page run on macOS only. On the iOS simulator they run
+  in no app, and on GitHub's Macs WebKit's processes stopped answering there
+  for minutes. Longer waits, `inactiveSchedulingPolicy` and another data store
+  didn't help. `IOSWorkspaceUITests` opens the editor in the app instead.
 - A `WKWebView` in no window is suspended by default, so a hidden tab's page
   sets `inactiveSchedulingPolicy = .none`.
 - SwiftUI's `accessibilityHidden` doesn't reach the web view inside a

@@ -163,10 +163,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         self.themeStore = themeStore ?? .shared
         self.defaults = defaults ?? UITestHarness.defaults
         let config = WKWebViewConfiguration()
-        // Its own store, without the notebook pages' login cookie. Not a
-        // `.nonPersistent()` one: WebKit fetches the system's lists of
-        // trackers before such a store's first page, which held it up for
-        // over a minute in the simulator.
+        // Its own store, as the kernel page has one, without the notebook
+        // pages' login cookie.
         config.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.store)
         // A tab behind another is in no window, where WebKit suspends a page
         // by default: a save there still needs the page's text.

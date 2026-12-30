@@ -425,8 +425,10 @@ final class EditorPageTests: XCTestCase {
         XCTAssertNil(document.problem)
     }
 
+    #if os(macOS)
     /// The real web view, with a small page standing in for `file.html`: the
-    /// bundle's scheme, the messages and the calls.
+    /// bundle's scheme, the messages and the calls. macOS only: on the iOS
+    /// simulator these tests run in no app, where a web view may never load it.
     func testTheWebViewShowsTellsAndGivesItsText() async throws {
         let root = directory.appendingPathComponent("editor")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -466,6 +468,7 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(saved)
         XCTAssertEqual(try onDisk(), "start\ntyped")
     }
+    #endif
 
     private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
         // WebKit's processes can take over 20 s to start on GitHub's Macs.
