@@ -327,9 +327,18 @@ describe('the file page with language servers', () => {
     const told = app(t);
     let yes!: (answer: boolean) => void;
     told.yes = () => new Promise(resolve => (yes = resolve));
+    // Typing between the rename and its saves would leave the file unsaved.
+    const locked: boolean[] = [];
+    const { write } = told;
+    const writes = write.getMockImplementation()!;
+    write.mockImplementation((text, lastModified) => {
+      locked.push(t.view().state.readOnly);
+      return writes(text, lastModified);
+    });
     told.save.mockImplementation(() => {
       expect(t.view().state.doc.toString()).toBe('io()\n');
       expect(told.write).not.toHaveBeenCalled();
+      locked.push(t.view().state.readOnly);
       return { saved: true, unsure: false };
     });
     t.set('src/a.ts');
@@ -349,6 +358,7 @@ describe('the file page with language servers', () => {
     await noticed(t, 'Renamed in 2 files.');
     expect(told.write.mock.calls).toEqual([['\r\n\n\na io é\n', '1']]);
     expect(told.save).toHaveBeenCalledOnce();
+    expect(locked).toEqual([true, true]);
     await vi.waitFor(() => expect(told.over).toBe(1));
     expect(t.view().state.readOnly).toBe(false);
   });
@@ -428,6 +438,18 @@ describe('the file page with language servers', () => {
     await rename(t);
     await noticed(t, message);
     expect(t.view().state.doc.toString()).toBe('io()\n');
+  });
+
+  it('takes the list of references away once other files are renamed', async () => {
+    const t = start();
+    app(t);
+    t.answers['textDocument/references'] = uses;
+    t.set('src/a.ts');
+    await t.opened();
+    await listed(t, '2 references to moon in 2 files');
+    await rename(t);
+    await noticed(t, 'Renamed in 2 files.');
+    expect(document.querySelector('.file-references')).toBeNull();
   });
 
   it('makes one rename at a time', async () => {

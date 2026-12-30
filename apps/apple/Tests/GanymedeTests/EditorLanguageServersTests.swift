@@ -257,6 +257,33 @@ final class EditorLanguageServersTests: XCTestCase {
         XCTAssertNil(came.problem)
     }
 
+    func testSaysWhenNothingTellsWhetherThePagesFileWasSaved() async throws {
+        URLProtocol.registerClass(LostSaves.self)
+        defer { URLProtocol.unregisterClass(LostSaves.self) }
+        LostSaves.look = .model
+        let endpoint = try XCTUnwrap(ServerEndpoint(string: "http://\(LostSaves.host)", token: ""))
+        let document = EditorDocument(EditorRequest(path: "a.py"), local: { endpoint })
+        documents.append(document)
+        await document.load()
+        XCTAssertTrue(document.loaded, document.problem ?? "")
+        document.edited("luna = 4\n")
+
+        for (look, save, unsure) in [
+            (LostSaves.Answer.model, LostSaves.Answer.lost, true),
+            (.model, .status(504), true),
+            (.model, .status(403), false),
+            // Never sent: the look before it failed.
+            (.lost, .model, false),
+        ] {
+            LostSaves.look = look
+            LostSaves.save = save
+            let came = await document.saveRenamed()
+            XCTAssertEqual(came["saved"] as? Bool, false, "\(look), \(save)")
+            XCTAssertEqual(came["unsure"] as? Bool, unsure, "\(look), \(save)")
+            XCTAssertNotNil(came["problem"], "\(look), \(save)")
+        }
+    }
+
     func testTellsAnUnansweredSaveFromARefusedOne() {
         for status in [0, 408, 502, 504] {
             XCTAssertTrue(TextFileClient.Failure(message: "", status: status).unanswered, "\(status)")
@@ -512,4 +539,38 @@ final class EditorLanguageServersTests: XCTestCase {
         XCTAssertEqual(page.servers.openSockets, 0)
     }
     #endif
+}
+
+/// A server of one text file that answers a look at it and a save as told.
+private final class LostSaves: URLProtocol {
+    enum Answer {
+        case model, lost
+        case status(Int)
+    }
+
+    static let host = "lost-saves.test"
+    nonisolated(unsafe) static var look = Answer.model
+    nonisolated(unsafe) static var save = Answer.model
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let status: Int
+        switch request.httpMethod == "PUT" ? Self.save : Self.look {
+        case .lost:
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        case .model: status = 200
+        case .status(let code): status = code
+        }
+        let model = #"{"format": "text", "content": "moon = 4\n", "last_modified": "2026-01-01T00:00:00Z"}"#
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((status == 200 ? model : "{}").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
