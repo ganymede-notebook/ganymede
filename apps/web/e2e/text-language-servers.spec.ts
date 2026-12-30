@@ -285,15 +285,15 @@ test('a rename across two files asks, saves both, and reads a changed file again
   const other = '\uFEFFuse(lspshared)\r\nlast(lspshared)';
   writeFileSync(at('lsp-other.tsx'), other);
   await open(page, 'lspshared = 1\n');
-  const rename = async (from: string, to: string) => {
-    await click(page, 0, from);
+  const rename = async (to: string) => {
     await page.keyboard.press('F2');
     await page.locator('.rename-prompt input').fill(to);
     await page.keyboard.press('Enter');
   };
   const sheet = page.getByRole('dialog', { name: 'Rename lspshared to both in 2 files?' });
 
-  await rename('lspshared', 'both');
+  await click(page, 0, 'lspshared');
+  await rename('both');
   await expect(sheet.getByRole('listitem')).toHaveText([
     'lsp.tsx1 change',
     'lsp-other.tsx2 changes',
@@ -311,7 +311,9 @@ test('a rename across two files asks, saves both, and reads a changed file again
   await click(page, 0, 'lspshared');
   await page.keyboard.press('Shift+F12');
   await expect(page.getByRole('region', { name: /references to lspshared/ })).toBeVisible();
-  await rename('lspshared', 'both');
+  // Not a click: the mouse rests on the name, whose hover may cover it by now.
+  await editor(page).focus();
+  await rename('both');
   await expect(sheet.getByRole('listitem')).toHaveText([
     'lsp.tsx1 change',
     'lsp-other.tsx3 changes',
