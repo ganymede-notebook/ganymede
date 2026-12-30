@@ -117,6 +117,21 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(document.problem?.contains("didn’t answer") == true, document.problem ?? "nil")
     }
 
+    /// An older text went to the disk, which may hold what is being renamed.
+    func testARenamesSaveOfAnOlderTextIsUnsure() async throws {
+        let (document, page) = try await opened()
+        document.pageTimeout = .milliseconds(50)
+        page.type("sent ", send: true)
+        page.type("unsent")
+        page.answers = false
+
+        let came = await document.saveRenamed()
+
+        XCTAssertEqual(came["saved"] as? Bool, false)
+        XCTAssertEqual(came["unsure"] as? Bool, true)
+        XCTAssertEqual(try onDisk(), "start\nsent ")
+    }
+
     func testAPageThatDoesNotAnswerWithNothingNewerSavesCleanly() async throws {
         let (document, page) = try await opened()
         document.pageTimeout = .milliseconds(50)

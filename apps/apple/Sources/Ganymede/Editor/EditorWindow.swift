@@ -112,6 +112,7 @@ struct EditorWindow: View {
             }
         }
         .editorJumps(of: document, follow: follow)
+        .editorRename(of: document)
         #if os(macOS)
         .task {
             // A document shown before keeps its edits; the poll below

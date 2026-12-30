@@ -22,6 +22,7 @@ subprocess = ["ganymede-server/subprocess"]
 gateway = ["ganymede-server/gateway"]
 
 [dependencies]
+ganymede-lsp = { path = "../ganymede-lsp" }
 ganymede-server = { path = "../ganymede-server", default-features = false }
 ganymede-api = { path = "../ganymede-api", default-features = false }
 ganymede-kernel-host = { path = "../ganymede-kernel-host", default-features = false }
