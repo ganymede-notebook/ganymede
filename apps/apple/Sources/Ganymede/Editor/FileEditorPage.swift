@@ -163,6 +163,9 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         self.defaults = defaults ?? UITestHarness.defaults
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // A tab behind another is in no window, where WebKit suspends a page
+        // by default: a save there still needs the page's text.
+        config.preferences.inactiveSchedulingPolicy = .none
         config.setURLSchemeHandler(
             APIReferenceSchemeHandler(root: root, scheme: Self.scheme), forURLScheme: Self.scheme)
         webView = FileEditorWebView(frame: .zero, configuration: config)

@@ -403,7 +403,8 @@ final class EditorPageTests: XCTestCase {
     }
 
     private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(20)
+        // WebKit's processes can take over 20 s to start on GitHub's Macs.
+        let deadline = ContinuousClock.now + .seconds(60)
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("timed out: \(what)") }
             try await Task.sleep(for: .milliseconds(20))
