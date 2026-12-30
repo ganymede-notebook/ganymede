@@ -245,14 +245,14 @@ final class EditorLanguageServersTests: XCTestCase {
         await document.save()
         try await waitUntil("the save is told") { heard().contains("textDocument/didSave a.py") }
 
-        var asked: EditorRequest?
-        document.openFile = { request, _ in asked = request }
         _ = try await page.webView.evaluateJavaScript("""
         document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {
           key: 'F12', code: 'F12', keyCode: 123, bubbles: true, cancelable: true })); ''
         """)
-        try await waitUntil("the definition's file is asked for") { asked != nil }
-        XCTAssertEqual(asked, EditorRequest(path: "b.py"))
+        try await waitUntil("the definition's file is asked for") { document.jump != nil }
+        XCTAssertEqual(
+            document.takeJump(),
+            EditorJump(request: EditorRequest(path: "b.py"), position: EditorPosition(line: 0, character: 0)))
 
         try FileManager.default.moveItem(
             at: files.appendingPathComponent("a.py"), to: files.appendingPathComponent("c.py"))

@@ -1481,10 +1481,7 @@ struct ContentView: View {
         NavigationStack {
             EditorWindow(
                 request: request,
-                openFile: { next, position in
-                    EditorDocument.willShow(next, at: position)
-                    editing = next
-                },
+                openFile: { editing = $0.request },
                 onClose: { editing = nil }
             )
             .id(request)

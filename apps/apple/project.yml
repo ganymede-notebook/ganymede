@@ -877,6 +877,7 @@ targets:
       - path: Sources/Ganymede/Editor/EditorDocument.swift
       # The text editor's web view (#1502).
       - path: Sources/Ganymede/Editor/FileEditorPage.swift
+      - path: Sources/Ganymede/Editor/FileEditorView.swift
       - path: Sources/Ganymede/Editor/EditorLanguageServers.swift
       - path: Sources/Ganymede/FileStack.swift
       - path: Sources/Ganymede/CrashScrub.swift
@@ -1082,6 +1083,7 @@ targets:
       - path: Sources/Ganymede/Editor/EditorDocument.swift
       # The text editor's web view (#1502).
       - path: Sources/Ganymede/Editor/FileEditorPage.swift
+      - path: Sources/Ganymede/Editor/FileEditorView.swift
       - path: Sources/Ganymede/Editor/EditorLanguageServers.swift
       - path: Sources/Ganymede/FileStack.swift
       - path: Sources/Ganymede/NotebookIndex.swift

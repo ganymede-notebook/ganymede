@@ -1,3 +1,4 @@
+import SwiftUI
 import WebKit
 import XCTest
 
@@ -594,25 +595,25 @@ final class EditorPageTests: XCTestCase {
         try writeOther()
         let place = EditorPosition(line: 0, character: 3)
         var asked: [EditorRequest] = []
-        document.openFile = { request, position in
-            asked.append(request)
-            EditorDocument.willShow(request, at: position)
-        }
 
         // One not open yet, which the app then makes a document for.
         document.open("other.txt", at: place)
+        EditorDocument.show(try XCTUnwrap(document.takeJump())) { asked.append($0) }
+        XCTAssertNil(document.takeJump())
         XCTAssertEqual(asked, [EditorRequest(path: "other.txt")])
         let (other, otherPage) = try await editor(of: "other.txt")
         XCTAssertEqual(otherPage.place, place)
 
         // One that is open.
-        EditorDocument.willShow(EditorRequest(path: "notes.txt"), at: place)
+        other.open("notes.txt", at: place)
+        EditorDocument.show(try XCTUnwrap(other.takeJump())) { asked.append($0) }
+        XCTAssertEqual(asked.last, EditorRequest(path: "notes.txt"))
         XCTAssertEqual(page.place, place)
 
         // One whose screen went is open no more.
         other.leave()
         let next = EditorPosition(line: 0, character: 1)
-        EditorDocument.willShow(EditorRequest(path: "other.txt"), at: next)
+        EditorDocument.show(EditorJump(request: EditorRequest(path: "other.txt"), position: next)) { _ in }
         XCTAssertEqual(otherPage.place, place)
         let (_, again) = try await editor(of: "other.txt")
         XCTAssertEqual(again.place, next)
@@ -642,18 +643,20 @@ final class EditorPageTests: XCTestCase {
     func testAnotherFileTakesTheScreenOnlyOnceThisOneIsSaved() async throws {
         let (document, page) = try await opened()
         var shown = 0
-        await document.giveWay { shown += 1 }
+        // A file that isn't there: only whether it is opened counts here.
+        let jump = EditorJump(request: EditorRequest(path: "next.txt"), position: EditorPosition(line: 0, character: 0))
+        await document.giveWay(to: jump) { _ in shown += 1 }
         XCTAssertEqual(shown, 1, "nothing to save")
         XCTAssertEqual(page.disconnects, 1)
 
         page.type("typed")
-        await document.giveWay { shown += 1 }
+        await document.giveWay(to: jump) { _ in shown += 1 }
         XCTAssertEqual(shown, 2)
         XCTAssertEqual(try onDisk(), page.text)
 
         page.type(" more")
         try writeOnDisk("theirs\n")
-        await document.giveWay { shown += 1 }
+        await document.giveWay(to: jump) { _ in shown += 1 }
         XCTAssertEqual(shown, 2, "the file changed on disk, so the edits aren't saved")
         XCTAssertTrue(document.changedOnDisk)
         XCTAssertTrue(document.dirty)
@@ -667,19 +670,89 @@ final class EditorPageTests: XCTestCase {
         XCTAssertTrue(document.missing)
         XCTAssertFalse(document.dirty)
         var shown = false
-        await document.giveWay { shown = true }
+        await document.giveWay(
+            to: EditorJump(request: EditorRequest(path: "next.txt"), position: EditorPosition(line: 0, character: 0))
+        ) { _ in shown = true }
         XCTAssertFalse(shown)
         XCTAssertTrue(document.missing)
     }
 
     func testAMachinesDefinitionIsOnThatMachine() {
         let document = EditorDocument(EditorRequest(path: "a.py", machine: "m1"), local: { nil })
-        var asked: EditorRequest?
-        document.openFile = { request, _ in asked = request }
         document.open("lib/b.py", at: EditorPosition(line: 0, character: 0))
-        XCTAssertEqual(asked, EditorRequest(path: "lib/b.py", machine: "m1"))
+        XCTAssertEqual(document.takeJump()?.request, EditorRequest(path: "lib/b.py", machine: "m1"))
     }
+
+    #if os(macOS)
+    /// Shows `document` in a window as the app's views do.
+    private func hosted(_ document: EditorDocument, follow: @escaping (EditorJump) -> Void) -> NSWindow {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 320, height: 240), styleMask: [.titled], backing: .buffered,
+            defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: HostedEditor(document: document, follow: follow))
+        window.layoutIfNeeded()
+        return window
+    }
+
+    private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("timed out: \(what)") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func testTheViewOpensADefinitionAndKeepsNoDocumentOnceItIsGone() async throws {
+        weak var gone: EditorDocument?
+        weak var page: FileEditorPage?
+        var followed: [EditorJump] = []
+        do {
+            let document = EditorDocument(EditorRequest(path: "a.txt"), local: { nil })
+            gone = document
+            page = document.filePage()
+            let window = hosted(document) { followed.append($0) }
+            document.open("b.txt", at: EditorPosition(line: 2, character: 1))
+            try await waitUntil("the definition is followed") { !followed.isEmpty }
+            window.contentView = nil
+        }
+        XCTAssertEqual(
+            followed, [EditorJump(request: EditorRequest(path: "b.txt"), position: EditorPosition(line: 2, character: 1))])
+        try await waitUntil("the document and its page are freed") { gone == nil && page == nil }
+    }
+
+    func testAWindowOfOneFileEndsItsConnectionsAsItCloses() async throws {
+        let (document, page) = try await opened()
+        let windows = (0..<2).map { _ in
+            NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 320, height: 240), styleMask: [.titled, .closable],
+                backing: .buffered, defer: true)
+        }
+        for window in windows { window.isReleasedWhenClosed = false }
+        document.attach(to: windows[0])
+        windows[1].close()
+        XCTAssertEqual(page.disconnects, 0)
+        windows[0].close()
+        XCTAssertEqual(page.disconnects, 1)
+    }
+    #endif
 }
+
+#if os(macOS)
+/// Keeps its document as `EditorWindow` does, and follows jumps with a method
+/// of its own.
+private struct HostedEditor: View {
+    @State var document: EditorDocument
+    let follow: (EditorJump) -> Void
+
+    var body: some View {
+        FileEditorView(document: document)
+            .editorJumps(of: document, follow: go)
+    }
+
+    private func go(_ jump: EditorJump) { follow(jump) }
+}
+#endif
 
 /// Holds a text and counts its edits as `file.html` does.
 @MainActor

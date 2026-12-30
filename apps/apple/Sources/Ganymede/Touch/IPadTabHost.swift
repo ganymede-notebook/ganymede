@@ -76,9 +76,9 @@ struct IPadTabHost: View {
             let place = tab.place
             EditorWindow(
                 document: tab.document, embeddedInTab: true, hidesFromAccessibility: !isSelected,
-                openFile: { [weak tabStore] request, position in
-                    openFile(request.path, place)
-                    tabStore?.reveal(position, in: EditorRequest(path: request.path, place: place))
+                openFile: { [weak tabStore] jump in
+                    openFile(jump.request.path, place)
+                    tabStore?.reveal(jump.position, in: EditorRequest(path: jump.request.path, place: place))
                 })
         case .reference(let tab):
             // The bundled offline reference (#1160), the same viewer the Mac's

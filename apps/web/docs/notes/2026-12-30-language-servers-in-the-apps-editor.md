@@ -23,8 +23,11 @@ Things that are easy to get wrong:
   still holds, and the language server runs as long. The iPhone's screen and a
   Mac window of one file don't close their document, so they `leave()` it, and
   `EditorLanguageServers` cancels its sockets when it goes.
+- A document must not keep a closure of the view that shows it: the closure
+  holds the view, whose `@State` holds the document, and neither is freed. So
+  a definition's place waits in `EditorDocument.jump` for the view.
 - Each iPad window has its own editor of a file, so a definition's place goes
   to the tab of the window that asked (`IPadTabStore.reveal`). On the Mac a
-  file has one editor in all windows (`EditorDocument.willShow`).
+  file has one editor in all windows (`EditorDocument.show`).
 - The Mac's paths begin with a slash and the contents API's don't. The page
   gets the second, and a definition's path is written as the asking file's is.

@@ -22,7 +22,7 @@ struct EditorWindow: View {
     var embeddedInTab = false
     @State private var confirmingClose = false
     /// Shows another file, where a definition is (#1570).
-    private var openFile: ((EditorRequest, EditorPosition) -> Void)?
+    private var openFile: ((EditorJump) -> Void)?
     #endif
 
     #if os(macOS)
@@ -38,7 +38,7 @@ struct EditorWindow: View {
     }
     #else
     init(
-        request: EditorRequest, embeddedInTab: Bool = false, openFile: ((EditorRequest, EditorPosition) -> Void)? = nil,
+        request: EditorRequest, embeddedInTab: Bool = false, openFile: ((EditorJump) -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
         _document = State(initialValue: EditorDocument(request))
@@ -51,7 +51,7 @@ struct EditorWindow: View {
     /// tab switches.
     init(
         document: EditorDocument, embeddedInTab: Bool = false, hidesFromAccessibility: Bool = false,
-        openFile: ((EditorRequest, EditorPosition) -> Void)? = nil, onClose: (() -> Void)? = nil
+        openFile: ((EditorJump) -> Void)? = nil, onClose: (() -> Void)? = nil
     ) {
         _document = State(initialValue: document)
         self.openFile = openFile
@@ -111,7 +111,7 @@ struct EditorWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onAppear { document.openFile = showFile }
+        .editorJumps(of: document, follow: follow)
         #if os(macOS)
         .task {
             // A document shown before keeps its edits; the poll below
@@ -159,18 +159,19 @@ struct EditorWindow: View {
         #endif
     }
 
-    private func showFile(_ request: EditorRequest, at position: EditorPosition) {
+    private func follow(_ jump: EditorJump) {
         #if os(macOS)
-        EditorDocument.willShow(request, at: position)
-        WorkspaceTabs.openEditor(request, preferredWindow: document.window) { openWindow(value: $0) }
+        EditorDocument.show(jump) { request in
+            WorkspaceTabs.openEditor(request, preferredWindow: document.window) { openWindow(value: $0) }
+        }
         #else
         // A tab stays; the iPhone's screen shows the other file in this one's place.
         guard !embeddedInTab else {
-            openFile?(request, position)
+            openFile?(jump)
             return
         }
         Task {
-            await document.giveWay { openFile?(request, position) }
+            await document.giveWay(to: jump) { _ in openFile?(jump) }
         }
         #endif
     }
@@ -220,10 +221,6 @@ private struct OwnEditorWindow: ViewModifier {
                 .frame(minWidth: 480, minHeight: 320)
                 .background(WindowReader { document.attach(to: $0) })
                 .focusedSceneValue(\.editorDocument, document)
-                .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-                    guard let window = document.window, note.object as? NSWindow === window else { return }
-                    document.leave()
-                }
         } else {
             content
         }
