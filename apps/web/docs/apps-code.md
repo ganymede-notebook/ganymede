@@ -207,8 +207,8 @@ lands on text it wasn't made for.
 > [!NOTE]
 > **Unreleased.** A rename is of the name the cursor was on when you asked,
 > wherever the cursor is by the time the new name is entered. If a cell
-> changes in between, or a cell the rename would change is locked, nothing
-> is renamed and a notice says so. The latest release renames what the
+> changes in between, a cell the rename would change is locked, or the
+> notebook can no longer be edited, nothing is renamed and a notice says so. The latest release renames what the
 > cells say by then, locked ones included, and drops the rename without a
 > notice if the cursor moved.
 

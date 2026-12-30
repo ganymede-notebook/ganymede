@@ -949,6 +949,7 @@ describe('rename', () => {
       'import os; from moons import (\n  a, # (two)\n  plume as comet,\n)\ncomet',
       'from moons import a, \\\n  plume as \\\n  comet\ncomet',
       'from moons import plume as comet\nimport os\ncomet',
+      '# C:\\dir\\\nfrom moons import plume as comet\ncomet',
       'from moons import plume as comet\nraise e \\\n  from comet',
       'if True:\n  from moons import plume as comet\nwith open("f") as comet:\n  comet',
     ])('renames the name an import gives, whatever it stands for: %j', async source => {
@@ -970,6 +971,7 @@ describe('rename', () => {
     });
 
     it.each([
+      '# C:\\dir\\\nfrom moons import comet\nfrom rings import plume as comet\ncomet',
       'from moons import comet\nwith open("f") as comet:\n  comet',
       'from moons import (\n  a, # (two)\n  comet,\n)\nwith open("f") as comet:\n  comet',
       'from moons import comet\nfrom rings import plume as comet\ncomet',
