@@ -123,7 +123,7 @@ final class FileEditorPageTests: XCTestCase {
             }
             start(finish)
             Task { @MainActor in
-                try? await Task.sleep(for: Self.limit)
+                try? await Task.sleep(for: Self.limit) // allow-sleep: the limit itself
                 finish(.failure(TimedOut(what: what)))
             }
         }
