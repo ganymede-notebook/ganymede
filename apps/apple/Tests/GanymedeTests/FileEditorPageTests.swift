@@ -185,6 +185,30 @@ final class FileEditorPageTests: XCTestCase {
         XCTAssertEqual(shown, "theirs\n")
     }
 
+    func testStopsFarApartOrBeforeTryAgainDontCount() async throws {
+        let (document, page) = try await opened()
+        var now = ContinuousClock.now
+        page.now = { now }
+        func stop(after wait: Duration) async throws {
+            now += wait
+            page.webViewWebContentProcessDidTerminate(page.webView)
+            guard document.problem == nil else { return }
+            try await waitUntil("the page is ready again") { page.ready }
+        }
+        for _ in 0..<4 {
+            try await stop(after: .seconds(40))
+            XCTAssertNil(document.problem, "never three in a minute")
+        }
+
+        try await stop(after: .seconds(1))
+        XCTAssertNotNil(document.problem)
+
+        await document.retry()
+        try await waitUntil("the page is ready again") { page.ready }
+        try await stop(after: .seconds(1))
+        XCTAssertNil(document.problem, "Try Again starts the count over")
+    }
+
     // MARK: Settings
 
     func testALoadedPageTakesANewTheme() async throws {

@@ -134,6 +134,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     private var fontObserver: CodeFontObserver?
     private var switchObserver: ForegroundObserver?
     private var foregroundObserver: ForegroundObserver?
+    /// The time, for `endsWindow`; tests set it.
+    var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
     var openExternally: (URL) -> Void = { url in
         #if os(macOS)
         NSWorkspace.shared.open(url)
@@ -353,7 +355,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     /// document has. In the background that waits for the foreground.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
-        let now = ContinuousClock.now
+        let now = self.now()
         ends = ends.filter { now - $0 < Self.endsWindow } + [now]
         guard ends.count < Self.endsAllowed else {
             document?.pageStopped()

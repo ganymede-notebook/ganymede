@@ -213,6 +213,48 @@ final class EditorPageTests: XCTestCase {
 
         XCTAssertTrue(saved)
         XCTAssertEqual(try onDisk(), "start\nsent")
+
+        // The refusal comes after the save: it is no conflict any more.
+        page.release()
+        XCTAssertEqual(page.text, "start\nsent")
+        XCTAssertFalse(document.dirty)
+        XCTAssertFalse(document.changedOnDisk)
+    }
+
+    func testASaveOnAStoppedPageKeepsTryAgain() async throws {
+        let (document, page) = try await opened()
+        page.type("sent", send: true)
+        document.pageStopped()
+        let stopped = document.problem
+        XCTAssertNotNil(stopped)
+
+        let saved = await document.save()
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(document.problem, stopped)
+        XCTAssertEqual(page.reloads, 0)
+        await document.retry()
+        XCTAssertEqual(page.reloads, 1)
+        XCTAssertNil(document.problem)
+    }
+
+    func testTryAgainOnAStoppedPageRepeatsAFailedSaveToo() async throws {
+        let (document, page) = try await opened()
+        page.type("sent", send: true)
+        document.pageStopped()
+        let away = file.deletingLastPathComponent().appendingPathExtension("away")
+        try FileManager.default.moveItem(at: file.deletingLastPathComponent(), to: away)
+        let failed = await document.save()
+        XCTAssertFalse(failed)
+        XCTAssertTrue(document.problem?.contains("could not be saved") == true, document.problem ?? "nil")
+        try FileManager.default.moveItem(at: away, to: file.deletingLastPathComponent())
+
+        await document.retry()
+
+        XCTAssertEqual(page.reloads, 1)
+        XCTAssertFalse(document.dirty)
+        XCTAssertNil(document.problem)
+        XCTAssertEqual(try onDisk(), "start\nsent")
     }
 
     func testAPageStartedAgainGetsTheLastTextAndStaysEdited() async throws {

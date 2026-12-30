@@ -180,11 +180,13 @@ final class EditorDocument {
     func pageStopped() {
         stopped = true
         problem = Self.keptStopping
+        failedSave = false
     }
 
     /// A read or save went well: nothing to report but a stopped page.
     private func clearProblem() {
         problem = stopped ? Self.keptStopping : nil
+        failedSave = false
     }
 
     /// The page's text was edited; the text follows.
@@ -292,8 +294,11 @@ final class EditorDocument {
     /// Repeats what failed: the page, the save, or the read.
     func retry() async {
         if stopped {
+            // A save that failed meanwhile has taken the bar, and Try Again
+            // is for both.
             stopped = false
             problem = nil
+            if failedSave { await save() }
             page?.reload()
         } else if failedSave {
             await save()

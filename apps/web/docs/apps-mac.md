@@ -512,7 +512,8 @@ to another window. A save asks the editor for its text first; if the editor
 doesn't answer, the last text it sent is saved, the file stays marked as
 edited and the editor says that later typing isn't in it. If the system ends
 the editor's process, it starts again with the last text the app had, still
-marked as edited, without its cursor and undo.
+marked as edited, without its cursor and undo. After three such ends within a
+minute it stays stopped, and **Try Again** above the text starts it.
 
 The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file
