@@ -386,6 +386,15 @@ describe('keys and settings', () => {
     }
   });
 
+  it('redoes with Shift where the key comes as a small z', () => {
+    const { view, content, type } = editor('');
+    type('one');
+    press(content, 'z', { ctrlKey: true });
+    expect(view.state.doc.toString()).toBe('');
+    press(content, 'z', { ctrlKey: true, shiftKey: true });
+    expect(view.state.doc.toString()).toBe('one');
+  });
+
   it('finds next and previous in the text, and undoes, on their keys', () => {
     const { view, content, file, type } = editor('foo foo');
     file.find();

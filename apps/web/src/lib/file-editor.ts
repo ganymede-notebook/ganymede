@@ -43,6 +43,7 @@ import {
   Compartment,
   EditorSelection,
   EditorState,
+  Prec,
   Text,
   Transaction,
   type Extension,
@@ -61,7 +62,7 @@ import {
   rectangularSelection,
 } from '@codemirror/view';
 import { jupyterTheme } from '@jupyterlab/codemirror';
-import { editorLanguages } from './editor-setup';
+import { editorLanguages, historyActionForKeydown } from './editor-setup';
 import { emmetKeys } from './emmet/tab';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
 import { matches } from './shortcuts';
@@ -268,6 +269,19 @@ function findKey(view: EditorView, event: KeyboardEvent): boolean {
   return true;
 }
 
+/** Before `historyKeymap`, which takes Shift-Command-Z for undo on an iPhone. */
+const historyKeys = Prec.high(
+  EditorView.domEventHandlers({
+    keydown: (event, view) => {
+      const step = historyActionForKeydown(event);
+      if (!step) return false;
+      event.preventDefault();
+      (step === 'undo' ? undo : redo)(view);
+      return true;
+    },
+  }),
+);
+
 /** The find keys of the shortcuts table, so a rebinding applies here too. */
 function tableKeys(onSave: (() => void) | undefined): Extension {
   return EditorView.domEventHandlers({
@@ -418,6 +432,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         wrapCode(),
         emmetKeys(),
         firstTap(),
+        historyKeys,
         prose.of(wrapsProse(name)),
         tableKeys(options.onSave),
         // Tab indents; Escape then Tab leaves the editor (CodeMirror's own way).
