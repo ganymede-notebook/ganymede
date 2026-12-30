@@ -16,6 +16,8 @@ enum LanguageServerQuestion: Equatable {
     case status
     /// The names and types in a folder, to find the file's project.
     case list(path: String)
+    /// A file's text, for the lines in a list of references.
+    case read(path: String)
     /// Open a socket to a language server, which the page calls `id`.
     case connect(id: Int, server: String)
     case send(id: Int, data: String)
@@ -29,6 +31,9 @@ enum LanguageServerQuestion: Equatable {
         case "list":
             guard let path = body["path"] as? String else { return nil }
             self = .list(path: path)
+        case "read":
+            guard let path = body["path"] as? String else { return nil }
+            self = .read(path: path)
         case "connect":
             guard let id = body["id"] as? Int, let server = body["server"] as? String else { return nil }
             self = .connect(id: id, server: server)
@@ -82,6 +87,8 @@ final class EditorLanguageServers {
     var openSockets: Int { sockets.count }
     /// A completion list can pass URLSession's 1 MB.
     private static let longestMessage = 64 << 20
+    /// The longest file read for the page, as the browser app's editor has it.
+    private static let longestFile = 10 << 20
 
     init(endpoint: @escaping () -> ServerEndpoint?, session: URLSession = .shared) {
         self.endpoint = endpoint
@@ -97,7 +104,7 @@ final class EditorLanguageServers {
     /// Opens, sends on or closes a socket, at once; what is thrown refuses it.
     func act(on question: LanguageServerQuestion) throws {
         switch question {
-        case .status, .list:
+        case .status, .list, .read:
             break
         case .connect(let id, let server):
             try connect(id, to: server)
@@ -138,22 +145,44 @@ final class EditorLanguageServers {
 
     /// The names and types in the folder at `path`; '' is the server's root.
     func list(_ path: String) async throws -> Any {
-        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard path.isEmpty || !segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
-            throw Refusal(message: "That isn't a folder's path.")
-        }
-        var request = try reached().request(path.isEmpty ? "api/contents" : "api/contents/\(path)")
-        if let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            parts.queryItems = [
-                URLQueryItem(name: "type", value: "directory"), URLQueryItem(name: "content", value: "1"),
-            ]
-            request.url = parts.url
-        }
-        let entries = (try await json(request) as? [String: Any])?["content"] as? [[String: Any]] ?? []
+        guard path.isEmpty || Self.staysInside(path) else { throw Refusal(message: "That isn't a folder's path.") }
+        let folder = try await contents(path, ["type": "directory", "content": "1"])
+        let entries = folder["content"] as? [[String: Any]] ?? []
         return entries.compactMap { entry -> [String: String]? in
             guard let name = entry["name"] as? String, let type = entry["type"] as? String else { return nil }
             return ["name": name, "type": type]
         }
+    }
+
+    /// The text of the file at `path`.
+    func read(_ path: String) async throws -> String {
+        guard Self.staysInside(path) else { throw Refusal(message: "That isn't a file's path.") }
+        // Refused before the text is asked for, where the server says the size.
+        let file = try await contents(path, ["content": "0"])
+        guard file["type"] as? String != "directory" else { throw Refusal(message: "That is a folder.") }
+        if let size = file["size"] as? Int, size > Self.longestFile { throw Refusal(message: "The file is too large.") }
+        let whole = try await contents(path, ["type": "file", "format": "text", "content": "1"])
+        guard whole["format"] as? String == "text", let text = whole["content"] as? String else {
+            throw Refusal(message: "This is not a text file.")
+        }
+        return text
+    }
+
+    /// Whether no segment of `path` is empty or leaves its folder.
+    private static func staysInside(_ path: String) -> Bool {
+        !path.split(separator: "/", omittingEmptySubsequences: false)
+            .contains { $0.isEmpty || $0 == "." || $0 == ".." }
+    }
+
+    /// The contents API's model of `path`.
+    private func contents(_ path: String, _ query: [String: String]) async throws -> [String: Any] {
+        var request = try reached().request(path.isEmpty ? "api/contents" : "api/contents/\(path)")
+        if let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+            request.url = parts.url
+        }
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        return try await json(request) as? [String: Any] ?? [:]
     }
 
     private func connect(_ id: Int, to server: String) throws {
@@ -231,6 +260,8 @@ final class LanguageServerHandler: NSObject, WKScriptMessageHandlerWithReply {
             reply(replyHandler) { try await servers.status() }
         case .list(let path):
             reply(replyHandler) { try await servers.list(path) }
+        case .read(let path):
+            reply(replyHandler) { try await servers.read(path) }
         case .connect, .send, .close:
             do {
                 try servers.act(on: question)

@@ -400,8 +400,9 @@ there:
   browser's editor isn't changed here.
 - A definition in another file opens it in a tab, on iPhone in place of the
   file you are in, which is saved first.
-- Find References says how many times and in how many files a name is used,
-  and doesn't list them.
+- The list of references stays with the file it was asked in as another opens
+  in its own tab, and goes when its file is moved or renamed. On iPhone the
+  other file takes the screen, so the list goes too.
 - A rename that would change other files is refused.
 - What a server has to say shows in a bar above the text.
 

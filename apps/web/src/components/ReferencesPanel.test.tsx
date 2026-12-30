@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode, useState, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readTextFile } from '../lib/text-document';
 import type { FoundReferences } from '../lib/lsp/file-load';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
@@ -57,7 +58,7 @@ function show(
   const view = render(
     <StrictMode>
       <Kept
-        backend={backend}
+        read={path => readTextFile(backend, path).then(f => f.text)}
         found={found}
         chosen={chosen}
         takeFocus={takeFocus}
@@ -205,7 +206,7 @@ describe('ReferencesPanel', () => {
     const backend = fakeBackend({ contents: disk.contents } as unknown as ServiceManager.IManager);
     render(
       <Kept
-        backend={backend}
+        read={path => readTextFile(backend, path).then(f => f.text)}
         found={many(MAX_FILES_READ + 10)}
         takeFocus={() => false}
         onChoose={() => {}}
@@ -222,7 +223,7 @@ describe('ReferencesPanel', () => {
     const backend = fakeBackend({ contents: disk.contents } as unknown as ServiceManager.IManager);
     const view = render(
       <Kept
-        backend={backend}
+        read={path => readTextFile(backend, path).then(f => f.text)}
         found={many(20)}
         takeFocus={() => false}
         onChoose={() => {}}

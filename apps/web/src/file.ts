@@ -68,8 +68,9 @@ setWrapCodeEnabled(window.ganymedeWrapCode === true);
 setEmmetTabEnabled(window.ganymedeEmmetTab !== false);
 setTypeErrorsEnabled(window.ganymedeTypeErrors !== false);
 
-const root = document.getElementById('file-root')!;
-const page = createFilePage(root, post, servers);
+/** The editor, and the list of references under it. */
+const whole = document.getElementById('file-page')!;
+const page = createFilePage(document.getElementById('file-root')!, post, servers);
 
 const setCodeFont = window.ganymedeSetCodeFont;
 window.ganymedeSetCodeFont = value => {
@@ -97,8 +98,8 @@ const viewport = window.visualViewport;
 if (viewport) {
   let height = viewport.height;
   const fit = () => {
-    root.style.height = `${viewport.height}px`;
-    root.style.transform = viewport.offsetTop ? `translateY(${viewport.offsetTop}px)` : '';
+    whole.style.height = `${viewport.height}px`;
+    whole.style.transform = viewport.offsetTop ? `translateY(${viewport.offsetTop}px)` : '';
     if (viewport.height < height) page.editor()?.revealCursor();
     height = viewport.height;
   };
