@@ -9,10 +9,14 @@ struct ConfiguredLanguageServer: Identifiable, Equatable {
     let title: String
     let argv: [String]
     let languages: [String]
-    /// The table is the one Add writes, so removing it loses nothing.
-    let isStandard: Bool
+    /// The table as it was read.
+    let table: NSDictionary
 
     var id: String { name }
+    /// The table is the one Add writes, so removing it loses nothing.
+    var isStandard: Bool {
+        KnownLanguageServer.all.first { $0.name == name }.map { table.isEqual(to: $0.table) } ?? false
+    }
     /// `argv = []` turns a server off without removing its table.
     var isOff: Bool { argv.isEmpty }
     /// The program's name, whether it is given alone or with its folder.
@@ -24,13 +28,12 @@ struct ConfiguredLanguageServer: Identifiable, Equatable {
         return tables.compactMap { name, value in
             guard let table = value as? [String: Any] else { return nil }
             let title = table["display_name"] as? String ?? ""
-            let known = KnownLanguageServer.all.first { $0.name == name }?.table
             return ConfiguredLanguageServer(
                 name: name,
                 title: title.isEmpty ? name : title,
                 argv: table["argv"] as? [String] ?? [],
                 languages: table["languages"] as? [String] ?? [],
-                isStandard: known.map { NSDictionary(dictionary: $0).isEqual(to: table) } ?? false)
+                table: NSDictionary(dictionary: table))
         }
         .sorted { ($0.title.lowercased(), $0.name) < ($1.title.lowercased(), $1.name) }
     }
@@ -116,17 +119,21 @@ final class LanguageServerSettings {
 
     @ObservationIgnored private let store: any GanymedeConfigStore
     @ObservationIgnored private let path: () -> String
+    @ObservationIgnored private let toolchains: URL
     @ObservationIgnored private let apply: () -> Void
 
     /// `path` is the PATH programs are looked for on: the app's own, which it
     /// takes from the login shell (`LoginShell`), as its server does.
+    /// `toolchains` is rustup's folder of them.
     init(
         store: any GanymedeConfigStore,
         path: @escaping () -> String = { getenv("PATH").map { String(cString: $0) } ?? "" },
+        toolchains: URL = LanguageServerSettings.rustupToolchains,
         apply: @escaping () -> Void
     ) {
         self.store = store
         self.path = path
+        self.toolchains = toolchains
         self.apply = apply
     }
 
@@ -144,22 +151,27 @@ final class LanguageServerSettings {
     func add(_ server: KnownLanguageServer) {
         // Written since the list was read, by hand or by another program: that
         // one stays as it is.
-        write { config in
-            let tables = config["language_servers"] as? [String: Any]
-            return tables?[server.name] == nil ? server.table : nil
-        } name: { server.name }
+        write(server.name, server.table) { $0 == nil }
     }
 
+    /// The app's server took the last change or started with the file as it
+    /// is, or why it didn't take it.
     func applied(failure: String?) { applyError = failure }
 
-    func remove(_ server: ConfiguredLanguageServer) {
-        write { _ in NSNull() } name: { server.name }
+    /// Removes the table `server` was read from. One changed since stays, and
+    /// is returned as it is now, to be asked about.
+    func remove(_ server: ConfiguredLanguageServer) -> ConfiguredLanguageServer? {
+        write(server.name, NSNull()) { $0 == nil || $0 == server.table }
+        return error == nil ? configured.first { $0.name == server.name } : nil
     }
 
-    private func write(_ value: ([String: Any]) -> Any?, name: () -> String) {
+    /// Writes `value` for `name` when `allowed` takes the table there now.
+    private func write(_ name: String, _ value: Any, if allowed: (NSDictionary?) -> Bool) {
         do {
-            if let value = value(try store.read()) {
-                try store.set(["language_servers": [name(): value]])
+            let tables = try store.read()["language_servers"] as? [String: Any]
+            let now = (tables?[name] as? [String: Any]).map { NSDictionary(dictionary: $0) }
+            if allowed(now) {
+                try store.set(["language_servers": [name: value]])
                 apply()
             }
             refresh()
@@ -171,23 +183,52 @@ final class LanguageServerSettings {
     private func show(_ config: [String: Any]) {
         let folders = path().split(separator: ":").map(String.init)
         configured = ConfiguredLanguageServer.all(in: config)
-        notFound = Set(configured.filter { !$0.isOff && !Self.finds($0.argv[0], in: folders) }.map(\.name))
+        notFound = Set(configured.filter { !$0.isOff && !finds($0.argv[0], in: folders) }.map(\.name))
         let programs = Set(configured.map(\.program))
         let names = Set(configured.map(\.name))
         let others = KnownLanguageServer.all.filter { !names.contains($0.name) && !programs.contains($0.program) }
-        available = others.filter { Self.finds($0.program, in: folders) }
-        missing = others.filter { !Self.finds($0.program, in: folders) }
+        available = others.filter { finds($0.program, in: folders) }
+        missing = others.filter { !finds($0.program, in: folders) }
     }
 
     /// Whether `program` can be started: a path as it is, a name on `folders`.
-    private static func finds(_ program: String, in folders: [String]) -> Bool {
+    private func finds(_ program: String, in folders: [String]) -> Bool {
         let candidates = program.contains("/")
             ? [program] : folders.map { ($0 as NSString).appendingPathComponent(program) }
         return candidates.contains { path in
             var isFolder: ObjCBool = false
             return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
                 && !isFolder.boolValue && FileManager.default.isExecutableFile(atPath: path)
+                && (!Self.isRustupProxy(path) || toolchainsHave((program as NSString).lastPathComponent))
         }
+    }
+
+    /// rustup puts a `rust-analyzer` beside itself that only says the component
+    /// is missing until it is added. It is rustup's own file: a link to it, or
+    /// the same file under another name.
+    private static func isRustupProxy(_ path: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        guard url.lastPathComponent != "rustup" else { return false }
+        func file(_ url: URL) -> NSObjectProtocol? {
+            (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceIdentifierKey]))?
+                .fileResourceIdentifier
+        }
+        guard let it = file(url), let rustup = file(url.deletingLastPathComponent().appendingPathComponent("rustup"))
+        else { return false }
+        return it.isEqual(rustup)
+    }
+
+    private func toolchainsHave(_ program: String) -> Bool {
+        let all = try? FileManager.default.contentsOfDirectory(at: toolchains, includingPropertiesForKeys: nil)
+        return (all ?? []).contains {
+            FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("bin/\(program)").path)
+        }
+    }
+
+    nonisolated static var rustupToolchains: URL {
+        let home = ProcessInfo.processInfo.environment["RUSTUP_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rustup")
+        return home.appendingPathComponent("toolchains")
     }
 }
 
@@ -259,7 +300,7 @@ struct LanguageServersSection: View {
                     .accessibilityLabel("Refresh language servers")
             }
         } footer: {
-            Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a change once it is opened again. They are kept in ganymede.toml, where you can add others.")
+            Text("They add problems, completion, documentation and renames for text files and Python cells. Ganymede starts one when a file or notebook in its language opens, with your permissions. What is open now uses a server added here once it is opened again. They are kept in ganymede.toml. You can add others or change them there, and Ganymede uses that after it restarts.")
         }
         .onAppear { settings.refresh() }
         .confirmationDialog(
@@ -267,7 +308,7 @@ struct LanguageServersSection: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { server in
-            Button("Remove", role: .destructive) { settings.remove(server) }
+            Button("Remove", role: .destructive) { remove(server) }
                 .accessibilityIdentifier("language-server-remove-confirm")
         } message: { server in
             Text("Its settings in ganymede.toml, [language_servers.\(server.name)], were written outside this window. Add can’t bring them back.")
@@ -289,11 +330,17 @@ struct LanguageServersSection: View {
             }
             Spacer()
             Button("Remove") {
-                if server.isStandard { settings.remove(server) } else { removing = server }
+                if server.isStandard { remove(server) } else { removing = server }
             }
                 .accessibilityLabel("Remove \(server.title)")
                 .accessibilityIdentifier("language-server-remove-\(server.name)")
         }
+    }
+
+    private func remove(_ server: ConfiguredLanguageServer) {
+        guard let changed = settings.remove(server) else { return }
+        // Once the question that led here, if one did, has closed.
+        DispatchQueue.main.async { removing = changed }
     }
 
     private func detail(_ server: ConfiguredLanguageServer) -> String {

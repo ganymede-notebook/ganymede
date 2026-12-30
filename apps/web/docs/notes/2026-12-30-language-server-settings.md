@@ -17,4 +17,9 @@ removes one.
   what the server starts programs with. Which are running isn't shown: a window
   may be on either server, and only one of them could be asked from here without
   saying which.
+- rustup puts a `rust-analyzer` in its `bin` that fails until the component is
+  added, so a program that is rustup's own file counts only when a toolchain has
+  the real one.
+- Remove compares the table with the one it was shown for. A row can be out of
+  date, as Ganymede's own editor can change the file with Settings open.
 - Settings doesn't install anything. It gives the command to copy.

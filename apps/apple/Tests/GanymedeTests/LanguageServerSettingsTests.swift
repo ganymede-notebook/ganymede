@@ -36,6 +36,7 @@ final class LanguageServerSettingsTests: XCTestCase {
         let bin = bin.path
         let settings = LanguageServerSettings(
             store: SystemGanymedeConfigStore(directory: dir.path), path: { "/nowhere:\(bin)" },
+            toolchains: dir.appendingPathComponent("toolchains"),
             apply: { [weak self] in self?.applied += 1 })
         settings.refresh()
         return settings
@@ -109,7 +110,7 @@ final class LanguageServerSettingsTests: XCTestCase {
         // Removing asks first unless Add would bring back the same table.
         XCTAssertEqual(settings.configured.map(\.isStandard), [false, true])
 
-        settings.remove(settings.configured[1])
+        XCTAssertNil(settings.remove(settings.configured[1]))
         XCTAssertEqual(applied, 2)
         XCTAssertEqual(settings.configured.map(\.name), ["moons"])
         XCTAssertEqual(settings.available.map(\.name), ["ruff"])
@@ -134,6 +135,63 @@ final class LanguageServerSettingsTests: XCTestCase {
         XCTAssertEqual(applied, 0)
         XCTAssertEqual(settings.configured.first?.argv, ["ruff", "server", "--preview"])
         XCTAssertEqual(settings.configured.first?.isStandard, false)
+    }
+
+    func testRemoveLeavesATableChangedSinceTheListWasRead() throws {
+        try install("ruff")
+        let settings = settings()
+        settings.add(try XCTUnwrap(settings.available.first))
+        let shown = try XCTUnwrap(settings.configured.first)
+        XCTAssertTrue(shown.isStandard)
+        try write(text.replacingOccurrences(of: #""server""#, with: #""server", "--preview""#))
+        let mine = text
+        XCTAssertTrue(mine.contains("--preview"))
+
+        let changed = try XCTUnwrap(settings.remove(shown), "It is asked about as it is now")
+
+        XCTAssertEqual(text, mine)
+        XCTAssertEqual(applied, 1, "Only the Add")
+        XCTAssertEqual(changed.argv, ["ruff", "server", "--preview"])
+        XCTAssertFalse(changed.isStandard)
+        XCTAssertNil(settings.remove(changed))
+        XCTAssertFalse(text.contains("ruff"), text)
+    }
+
+    /// rustup's `rust-analyzer` is there, and runs only once the component is.
+    func testRustupsStandInIsNotTheProgram() throws {
+        try install("rustup")
+        let proxy = bin.appendingPathComponent("rust-analyzer")
+        let rustup = bin.appendingPathComponent("rustup")
+        for link in [
+            { try FileManager.default.createSymbolicLink(at: proxy, withDestinationURL: rustup) },
+            { try FileManager.default.linkItem(at: rustup, to: proxy) },
+        ] {
+            try link()
+            let settings = settings()
+            XCTAssertTrue(settings.missing.contains { $0.name == "rust-analyzer" })
+            XCTAssertFalse(settings.available.contains { $0.name == "rust-analyzer" })
+
+            let toolchain = dir.appendingPathComponent("toolchains/stable/bin")
+            try FileManager.default.createDirectory(at: toolchain, withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(
+                atPath: toolchain.appendingPathComponent("rust-analyzer").path, contents: Data(),
+                attributes: [.posixPermissions: 0o755]))
+            settings.refresh()
+            XCTAssertTrue(settings.available.contains { $0.name == "rust-analyzer" })
+            try FileManager.default.removeItem(at: dir.appendingPathComponent("toolchains"))
+            try FileManager.default.removeItem(at: proxy)
+        }
+        // One of its own beside rustup.
+        try install("rust-analyzer")
+        XCTAssertTrue(settings().available.contains { $0.name == "rust-analyzer" })
+    }
+
+    func testAFailureToTakeAChangeIsShownUntilAServerHasIt() {
+        let settings = settings()
+        settings.applied(failure: "no")
+        XCTAssertEqual(settings.applyError, "no")
+        settings.applied(failure: nil)
+        XCTAssertNil(settings.applyError)
     }
 
     func testSaysWhyTheFileCannotBeReadAndWritesNothing() throws {

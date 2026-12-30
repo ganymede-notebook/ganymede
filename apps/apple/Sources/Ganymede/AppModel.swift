@@ -565,6 +565,7 @@ final class AppModel {
                 // Before the page loads, so its first kernel list has it.
                 #if os(macOS)
                 AppKernels.shared.notebookRoot = serverRootFolder
+                languageServerSettings.applied(failure: nil)
                 #else
                 AppKernels.shared.notebookRoot = nil
                 AppKernels.shared.mountTable = mountTable
@@ -1593,7 +1594,7 @@ final class AppModel {
     private func languageServersChanged() {
         // After a start that is queued, which may have read the file before.
         enqueue { [self] in
-            guard let server else { return }
+            guard let server else { return languageServerSettings.applied(failure: nil) }
             let store = configStore
             let failure: String? = await withCheckedContinuation { done in
                 Self.serverQueue.async {

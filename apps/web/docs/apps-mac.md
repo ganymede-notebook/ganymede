@@ -283,9 +283,12 @@ Settings > Remotes.
   the others, Not on This Mac has the command that installs each. Install one,
   come back to Ganymede, and it can be added. Add and Remove change only that
   server's table in the file, and Remove asks first when the table isn't the
-  one Add writes. You can also add others or change a command in the file. The app's own server takes the change with its kernels running, and
-  the background server restarts, keeping its kernels where it can. Text files
-  and notebooks that are open use the change once they are opened again.
+  one Add writes. The app's own server takes either at once with its kernels
+  running, and the background server restarts, keeping its kernels where it
+  can. Text files and notebooks that are open use an added server once they
+  are opened again. You can also add others or change a command in the file by
+  hand. Settings lists that, but a server that is running reads the file only
+  when it restarts, or at the next Add or Remove.
 
   > **Unreleased.** Available only from a build of `main` (HEAD), not in the
   > latest release.
