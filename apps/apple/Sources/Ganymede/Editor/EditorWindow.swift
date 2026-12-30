@@ -22,7 +22,7 @@ struct EditorWindow: View {
     var embeddedInTab = false
     @State private var confirmingClose = false
     /// Shows another file, where a definition is (#1570).
-    private var openFile: ((EditorRequest) -> Void)?
+    private var openFile: ((EditorRequest, EditorPosition) -> Void)?
     #endif
 
     #if os(macOS)
@@ -38,7 +38,7 @@ struct EditorWindow: View {
     }
     #else
     init(
-        request: EditorRequest, embeddedInTab: Bool = false, openFile: ((EditorRequest) -> Void)? = nil,
+        request: EditorRequest, embeddedInTab: Bool = false, openFile: ((EditorRequest, EditorPosition) -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
         _document = State(initialValue: EditorDocument(request))
@@ -51,7 +51,7 @@ struct EditorWindow: View {
     /// tab switches.
     init(
         document: EditorDocument, embeddedInTab: Bool = false, hidesFromAccessibility: Bool = false,
-        openFile: ((EditorRequest) -> Void)? = nil, onClose: (() -> Void)? = nil
+        openFile: ((EditorRequest, EditorPosition) -> Void)? = nil, onClose: (() -> Void)? = nil
     ) {
         _document = State(initialValue: document)
         self.openFile = openFile
@@ -129,7 +129,7 @@ struct EditorWindow: View {
             enabled: !embeddedInTab,
             title: title,
             document: document,
-            onClose: onClose,
+            onClose: leave,
             confirmingClose: $confirmingClose
         ))
         .task {
@@ -151,29 +151,41 @@ struct EditorWindow: View {
         ) {
             Button("Save") {
                 Task {
-                    if await document.save() { onClose?() }
+                    if await document.save() { leave?() }
                 }
             }
-            Button("Don’t Save", role: .destructive) { onClose?() }
+            Button("Don’t Save", role: .destructive) { leave?() }
         }
         #endif
     }
 
-    private func showFile(_ request: EditorRequest) {
+    private func showFile(_ request: EditorRequest, at position: EditorPosition) {
         #if os(macOS)
+        EditorDocument.willShow(request, at: position)
         WorkspaceTabs.openEditor(request, preferredWindow: document.window) { openWindow(value: $0) }
         #else
-        // A tab stays; the iPhone's screen shows the other file in this one's
-        // place, so this one is saved first. The bar says why it couldn't be.
-        guard !embeddedInTab, document.dirty else {
-            openFile?(request)
+        // A tab stays; the iPhone's screen shows the other file in this one's place.
+        guard !embeddedInTab else {
+            openFile?(request, position)
             return
         }
         Task {
-            if await document.save() { openFile?(request) }
+            await document.giveWay { openFile?(request, position) }
         }
         #endif
     }
+
+    #if os(iOS)
+    /// Closes the iPhone's screen, and with it the file's connections.
+    private var leave: (() -> Void)? {
+        onClose.map { close in
+            {
+                document.leave()
+                close()
+            }
+        }
+    }
+    #endif
 
     private func bar<Buttons: View>(_ message: String, @ViewBuilder buttons: () -> Buttons) -> some View {
         HStack {
@@ -208,6 +220,10 @@ private struct OwnEditorWindow: ViewModifier {
                 .frame(minWidth: 480, minHeight: 320)
                 .background(WindowReader { document.attach(to: $0) })
                 .focusedSceneValue(\.editorDocument, document)
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+                    guard let window = document.window, note.object as? NSWindow === window else { return }
+                    document.leave()
+                }
         } else {
             content
         }

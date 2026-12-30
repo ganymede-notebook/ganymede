@@ -92,4 +92,12 @@ describe('the servers through the app', () => {
     await settled();
     expect(socket.onclose).toHaveBeenCalledOnce();
   });
+
+  it('tells once of a socket whose connect and send were both refused', async () => {
+    const socket = start(refuse).servers.source.open('ruff');
+    socket.onclose = vi.fn();
+    socket.send('x');
+    await settled();
+    expect(socket.onclose).toHaveBeenCalledOnce();
+  });
 });

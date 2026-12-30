@@ -325,6 +325,10 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         call("socket(event)", ["event": event.body])
     }
 
+    func disconnect() {
+        servers.closeAll()
+    }
+
     func close() {
         servers.closeAll()
         webView.configuration.userContentController.removeScriptMessageHandler(

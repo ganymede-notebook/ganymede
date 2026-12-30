@@ -990,6 +990,12 @@ final class IPadTabStore {
         return tab.id
     }
 
+    /// Shows `position` in this scene's tab of the file, once it has the
+    /// text (#1570). Another window's tab of it stays where it is.
+    func reveal(_ position: EditorPosition, in request: EditorRequest) {
+        allEditorTabs.first { $0.request == request }?.document.reveal(position)
+    }
+
     /// Opens the scene's API reference tab at `page`, scrolled to `anchor`,
     /// creating it the first time and reusing it after (#1160): picking
     /// another page or entry replaces what it shows rather than stacking

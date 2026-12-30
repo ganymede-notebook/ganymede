@@ -88,6 +88,12 @@ final class EditorLanguageServers {
         self.session = session
     }
 
+    /// URLSession keeps a socket it started until it is cancelled, and the
+    /// language server runs as long.
+    deinit {
+        for socket in sockets.values { socket.cancel(with: .goingAway, reason: nil) }
+    }
+
     /// Opens, sends on or closes a socket, at once; what is thrown refuses it.
     func act(on question: LanguageServerQuestion) throws {
         switch question {

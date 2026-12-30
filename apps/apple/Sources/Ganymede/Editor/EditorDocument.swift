@@ -50,6 +50,8 @@ protocol EditorPage: AnyObject {
     func saved()
     /// Puts the cursor at a place and shows it.
     func reveal(_ position: EditorPosition)
+    /// Ends the page's connections; it stays on screen as its screen closes.
+    func disconnect()
     /// Loads the page again, after it stopped too often to do so by itself.
     func reload()
     /// The document is closed: the page is torn down.
@@ -107,9 +109,9 @@ final class EditorDocument {
     }
     /// What a language server had to say (#1570), until it is dismissed.
     var notice: String?
-    /// Opens another file of this one's server; set by the view that shows
-    /// this document, which knows where a file opens.
-    @ObservationIgnored var openFile: ((EditorRequest) -> Void)?
+    /// Opens another file of this one's server at a place; set by the view
+    /// that shows this document, which knows where a file opens.
+    @ObservationIgnored var openFile: ((EditorRequest, EditorPosition) -> Void)?
     /// Where to put the cursor once the page has the text.
     @ObservationIgnored private var place: EditorPosition?
     /// Where to put it in a file about to be opened.
@@ -197,18 +199,38 @@ final class EditorDocument {
         page = nil
     }
 
+    /// The screen or window that showed the file goes, with an animation in
+    /// which the text still shows.
+    func leave() {
+        closed = true
+        page?.disconnect()
+    }
+
+    /// Lets another file take this one's screen, once this one is saved; its
+    /// text is nowhere else. The bar says why it couldn't be.
+    func giveWay(to next: () -> Void) async {
+        guard await save() else { return }
+        leave()
+        next()
+    }
+
     /// Opens the file a definition is in, which is on this one's server, at
-    /// `position`: in its own editor when it has one.
+    /// `position`.
     func open(_ path: String, at position: EditorPosition) {
         // As this file's own path is written, so an open file is found.
         let path = self.path.hasPrefix("/") ? "/" + path : path
-        let request = EditorRequest(path: path, machine: self.request.machine)
-        if let shown = Self.all.allObjects.first(where: { $0.request == request && !$0.closed }) {
+        openFile?(EditorRequest(path: path, machine: self.request.machine), position)
+    }
+
+    /// The file `request` is about to be shown, wherever it is open or else in
+    /// a new editor, and is to show `position`. Not for an iPad's windows,
+    /// which each have their own editor of a file (`IPadTabStore.reveal`).
+    static func willShow(_ request: EditorRequest, at position: EditorPosition) {
+        if let shown = all.allObjects.first(where: { $0.request == request && !$0.closed }) {
             shown.reveal(position)
         } else {
-            Self.expected = (request, position)
+            expected = (request, position)
         }
-        openFile?(request)
     }
 
     /// Puts the cursor at `position`, now or once the page has the text.

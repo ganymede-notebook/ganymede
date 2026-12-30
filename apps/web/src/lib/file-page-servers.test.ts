@@ -172,6 +172,19 @@ describe('the file page with language servers', () => {
       }),
     );
 
+    // One outside the server's folder counts, though its file can't be opened.
+    t.answers['textDocument/references'] = [
+      ...uses,
+      { uri: 'file:///elsewhere/m.ts', range: range(0, 0, 4) },
+    ];
+    t.press('F12', { shiftKey: true });
+    await vi.waitFor(() =>
+      expect(t.posted).toContainEqual({
+        type: 'notice',
+        message: '“moon” is used 3 times in 2 files.',
+      }),
+    );
+
     t.answers['textDocument/prepareRename'] = range(0, 0, 4);
     t.answers['textDocument/rename'] = {
       changes: Object.fromEntries(uses.map(u => [u.uri, [{ range: u.range, newText: 'io' }]])),

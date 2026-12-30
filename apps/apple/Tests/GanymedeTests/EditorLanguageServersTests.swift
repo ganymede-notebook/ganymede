@@ -97,9 +97,14 @@ final class EditorLanguageServersTests: XCTestCase {
     // a web view may never load in these tests there.
     #if os(macOS)
     /// A language server that marks the first four characters of any document
-    /// it is given, and says where `moon` is defined.
+    /// it is given, and says where `moon` is defined. It writes what it
+    /// hears, and its end, to the file it is started with.
     private static let script = #"""
     $| = 1;
+    my $log = shift;
+    sub note { open(my $f, '>>', $log); print $f shift() . "\n"; close $f; }
+    $SIG{TERM} = sub { exit };
+    END { note('end') }
     binmode STDIN; binmode STDOUT;
     sub say_ { my $b = '{"jsonrpc":"2.0",' . shift() . '}'; print "Content-Length: " . length($b) . "\r\n\r\n$b"; }
     my $range = '"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":4}}';
@@ -115,6 +120,8 @@ final class EditorLanguageServersTests: XCTestCase {
       read(STDIN, my $body, $length);
       my ($id) = $body =~ /"id":("[^"]*"|\d+)/;
       my ($uri) = $body =~ /"uri":"([^"]*)"/;
+      my ($method) = $body =~ /"method":"([^"]*)"/;
+      note("$method " . ($uri =~ m{([^/]*)$})[0]);
       if ($body =~ /"method":"initialize"/) {
         say_(qq("id":$id,"result":{"capabilities":{"textDocumentSync":1,"definitionProvider":true}}));
       } elsif ($body =~ m{"method":"textDocument/didOpen"}) {
@@ -132,8 +139,15 @@ final class EditorLanguageServersTests: XCTestCase {
         let script = directory.appendingPathComponent("server.pl")
         try Self.script.write(to: script, atomically: true, encoding: .utf8)
         return try serve([
-            "language_servers": ["moons": ["argv": ["/usr/bin/perl", script.path], "languages": ["python"]]],
+            "language_servers": ["moons": ["argv": ["/usr/bin/perl", script.path, log.path], "languages": ["python"]]],
         ])
+    }
+
+    private var log: URL { directory.appendingPathComponent("heard") }
+
+    /// What the language server heard, by method and file name.
+    private func heard() -> [String] {
+        ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
     private func waitUntil(_ what: String, _ condition: () async throws -> Bool) async throws {
@@ -167,6 +181,22 @@ final class EditorLanguageServersTests: XCTestCase {
         XCTAssertEqual(servers.openSockets, 0)
     }
 
+    func testAnEditorThatGoesWithoutBeingClosedLeavesItsServer() async throws {
+        let endpoint = try serveScript()
+        var servers: EditorLanguageServers? = EditorLanguageServers { endpoint }
+        weak var gone = servers
+        _ = try await servers?.status()
+        try servers?.act(on: .connect(id: 1, server: "moons"))
+        try servers?.act(on: .send(
+            id: 1, data: #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#))
+        try await waitUntil("the server hears") { !heard().isEmpty }
+        XCTAssertFalse(heard().contains("end"))
+
+        servers = nil
+        XCTAssertNil(gone)
+        try await waitUntil("the server ends with its last client") { heard().contains("end") }
+    }
+
     /// The editor as the app bundles it, over the bridge, to a real server.
     func testTheBuiltEditorShowsAServersMarksAndOpensADefinition() async throws {
         let built = URL(fileURLWithPath: #filePath)
@@ -195,14 +225,44 @@ final class EditorLanguageServersTests: XCTestCase {
                 "document.querySelector('.cm-lintRange-error')?.textContent ?? ''") as? String == "moon"
         }
 
+        // The app's calls reach the page, and through it the server.
+        document.reveal(EditorPosition(line: 0, character: 2))
+        try await waitUntil("the cursor is at the place") {
+            try await page.webView.evaluateJavaScript("""
+            (() => {
+              const s = getSelection();
+              return s.rangeCount ? s.anchorNode.textContent + ':' + s.anchorOffset : '';
+            })()
+            """) as? String == "moon:2"
+        }
+        document.edited("moon = 5\n")
+        await document.save()
+        try await waitUntil("the save is told") { heard().contains("textDocument/didSave a.py") }
+
         var asked: EditorRequest?
-        document.openFile = { asked = $0 }
+        document.openFile = { request, _ in asked = request }
         _ = try await page.webView.evaluateJavaScript("""
         document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {
           key: 'F12', code: 'F12', keyCode: 123, bubbles: true, cancelable: true })); ''
         """)
         try await waitUntil("the definition's file is asked for") { asked != nil }
         XCTAssertEqual(asked, EditorRequest(path: "b.py"))
+
+        try FileManager.default.moveItem(
+            at: files.appendingPathComponent("a.py"), to: files.appendingPathComponent("c.py"))
+        document.relocate(to: "c.py")
+        try await waitUntil("the new name is told") { heard().contains("textDocument/didOpen c.py") }
+
+        page.handle(["type": "notice", "message": "Found nothing."], isMainFrame: true)
+        XCTAssertEqual(document.notice, "Found nothing.")
+
+        // A page that ends leaves its server, and the next one has it again.
+        XCTAssertEqual(page.servers.openSockets, 1)
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        XCTAssertEqual(page.servers.openSockets, 0)
+        try await waitUntil("the next page connects") { page.servers.openSockets == 1 }
+        page.handle(["type": "ready"], isMainFrame: true)
+        XCTAssertEqual(page.servers.openSockets, 0, "a page that starts has no sockets yet")
 
         document.close()
         XCTAssertEqual(page.servers.openSockets, 0)

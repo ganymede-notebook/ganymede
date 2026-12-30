@@ -572,38 +572,110 @@ final class EditorPageTests: XCTestCase {
         XCTAssertEqual(page.place, EditorPosition(line: 0, character: 2))
     }
 
+    /// An editor of `path` with its page, as a view makes one.
+    private func editor(of path: String) async throws -> (EditorDocument, StandInPage) {
+        let endpoint = try XCTUnwrap(ServerEndpoint(serverURL: host.url))
+        let document = EditorDocument(EditorRequest(path: path), local: { endpoint })
+        await document.load()
+        let page = StandInPage(document)
+        document.attach(page: page)
+        document.pageReady()
+        return (document, page)
+    }
+
+    private func writeOther() throws {
+        try "other\n".write(
+            to: file.deletingLastPathComponent().appendingPathComponent("other.txt"),
+            atomically: true, encoding: .utf8)
+    }
+
     func testADefinitionOpensItsFileAtThePlace() async throws {
         let (document, page) = try await opened()
-        var asked: [EditorRequest] = []
-        document.openFile = { asked.append($0) }
+        try writeOther()
         let place = EditorPosition(line: 0, character: 3)
+        var asked: [EditorRequest] = []
+        document.openFile = { request, position in
+            asked.append(request)
+            EditorDocument.willShow(request, at: position)
+        }
 
         // One not open yet, which the app then makes a document for.
         document.open("other.txt", at: place)
         XCTAssertEqual(asked, [EditorRequest(path: "other.txt")])
-        try "other\n".write(
-            to: file.deletingLastPathComponent().appendingPathComponent("other.txt"),
-            atomically: true, encoding: .utf8)
-        let endpoint = try XCTUnwrap(ServerEndpoint(serverURL: host.url))
-        let other = EditorDocument(EditorRequest(path: "other.txt"), local: { endpoint })
-        await other.load()
-        let otherPage = StandInPage(other)
-        other.attach(page: otherPage)
-        other.pageReady()
+        let (other, otherPage) = try await editor(of: "other.txt")
         XCTAssertEqual(otherPage.place, place)
 
         // One that is open.
-        other.open("notes.txt", at: place)
+        EditorDocument.willShow(EditorRequest(path: "notes.txt"), at: place)
         XCTAssertEqual(page.place, place)
-        XCTAssertEqual(page.text, "start\n")
-        document.close()
-        other.close()
+
+        // One whose screen went is open no more.
+        other.leave()
+        let next = EditorPosition(line: 0, character: 1)
+        EditorDocument.willShow(EditorRequest(path: "other.txt"), at: next)
+        XCTAssertEqual(otherPage.place, place)
+        let (_, again) = try await editor(of: "other.txt")
+        XCTAssertEqual(again.place, next)
+    }
+
+    func testADefinitionStaysInTheIPadWindowThatAskedForIt() async throws {
+        let endpoint = try XCTUnwrap(ServerEndpoint(serverURL: host.url))
+        let request = EditorRequest(path: "notes.txt")
+        var pages: [StandInPage] = []
+        for _ in 0..<2 {
+            let store = IPadTabStore(editorDocumentFactory: { EditorDocument($0, local: { endpoint }) })
+            let id = store.openEditor(request: request)
+            // The first window has the file open, at its own place; in the
+            // second it opens for the definition.
+            if !pages.isEmpty { store.reveal(EditorPosition(line: 0, character: 3), in: request) }
+            let document = try XCTUnwrap(store.allEditorTabs.first { $0.id == id }).document
+            await document.load()
+            let page = StandInPage(document)
+            document.attach(page: page)
+            document.pageReady()
+            pages.append(page)
+        }
+        XCTAssertNil(pages[0].place)
+        XCTAssertEqual(pages[1].place, EditorPosition(line: 0, character: 3))
+    }
+
+    func testAnotherFileTakesTheScreenOnlyOnceThisOneIsSaved() async throws {
+        let (document, page) = try await opened()
+        var shown = 0
+        await document.giveWay { shown += 1 }
+        XCTAssertEqual(shown, 1, "nothing to save")
+        XCTAssertEqual(page.disconnects, 1)
+
+        page.type("typed")
+        await document.giveWay { shown += 1 }
+        XCTAssertEqual(shown, 2)
+        XCTAssertEqual(try onDisk(), page.text)
+
+        page.type(" more")
+        try writeOnDisk("theirs\n")
+        await document.giveWay { shown += 1 }
+        XCTAssertEqual(shown, 2, "the file changed on disk, so the edits aren't saved")
+        XCTAssertTrue(document.changedOnDisk)
+        XCTAssertTrue(document.dirty)
+        XCTAssertEqual(page.disconnects, 2)
+    }
+
+    func testAFileDeletedOutsideKeepsTheScreenThatHasItsText() async throws {
+        let (document, _) = try await opened()
+        try FileManager.default.removeItem(at: file)
+        await document.checkForChanges()
+        XCTAssertTrue(document.missing)
+        XCTAssertFalse(document.dirty)
+        var shown = false
+        await document.giveWay { shown = true }
+        XCTAssertFalse(shown)
+        XCTAssertTrue(document.missing)
     }
 
     func testAMachinesDefinitionIsOnThatMachine() {
         let document = EditorDocument(EditorRequest(path: "a.py", machine: "m1"), local: { nil })
         var asked: EditorRequest?
-        document.openFile = { asked = $0 }
+        document.openFile = { request, _ in asked = request }
         document.open("lib/b.py", at: EditorPosition(line: 0, character: 0))
         XCTAssertEqual(asked, EditorRequest(path: "lib/b.py", machine: "m1"))
     }
@@ -619,6 +691,7 @@ final class StandInPage: EditorPage {
     private(set) var name = ""
     private(set) var path = ""
     private(set) var saves = 0
+    private(set) var disconnects = 0
     private(set) var place: EditorPosition?
     private(set) var closed = false
     var ready = true
@@ -677,6 +750,8 @@ final class StandInPage: EditorPage {
     func saved() { saves += 1 }
 
     func reveal(_ position: EditorPosition) { place = position }
+
+    func disconnect() { disconnects += 1 }
 
     func reload() { reloads += 1 }
 

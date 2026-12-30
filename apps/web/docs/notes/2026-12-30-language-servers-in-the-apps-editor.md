@@ -19,5 +19,12 @@ Things that are easy to get wrong:
   and a completion list can be longer.
 - A page that loads again starts its socket ids over, so `ready` closes the
   earlier page's sockets, and a late message is checked against its task.
+- `URLSession` keeps a started socket until it is cancelled, whatever the app
+  still holds, and the language server runs as long. The iPhone's screen and a
+  Mac window of one file don't close their document, so they `leave()` it, and
+  `EditorLanguageServers` cancels its sockets when it goes.
+- Each iPad window has its own editor of a file, so a definition's place goes
+  to the tab of the window that asked (`IPadTabStore.reveal`). On the Mac a
+  file has one editor in all windows (`EditorDocument.willShow`).
 - The Mac's paths begin with a slash and the contents API's don't. The page
   gets the second, and a definition's path is written as the asking file's is.
