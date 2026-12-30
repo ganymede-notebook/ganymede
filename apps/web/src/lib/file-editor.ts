@@ -65,6 +65,7 @@ import { jupyterTheme } from '@jupyterlab/codemirror';
 import { editorLanguages, historyActionForKeydown } from './editor-setup';
 import { emmetKeys } from './emmet/tab';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
+import { lateIOSKeys } from './late-ios-keys';
 import { matches } from './shortcuts';
 import { toggleCommentBesideQuotes } from './toggle-comment';
 import { wrapCode } from './wrap-code';
@@ -443,6 +444,7 @@ export function createFileEditor(parent: HTMLElement, options: FileEditorOptions
         wrapCode(),
         emmetKeys(),
         firstTap(),
+        lateIOSKeys(),
         historyKeys,
         prose.of(wrapsProse(name)),
         tableKeys(options.onSave),

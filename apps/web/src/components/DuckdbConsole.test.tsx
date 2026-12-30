@@ -5,6 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBackend, fakeServices } from '../test/fakes';
 import type { ArrowResult } from '../lib/duckdb-console';
+import { lateIOSKeysPlugin } from '../lib/late-ios-keys';
 import { DuckdbConsole } from './DuckdbConsole';
 import {
   startConsole,
@@ -124,6 +125,13 @@ describe('DuckdbConsole', () => {
     // The input is empty again, and the statement is in the scrollback.
     expect(typed()).toBe('');
     expect(document.querySelector('.duck-sql')).toHaveTextContent('select * from moons');
+  });
+
+  it('has the late iOS key guard in its input (#1567)', async () => {
+    engineFor();
+    setup();
+    await waitFor(() => expect(screen.queryByText('Starting DuckDB…')).toBeNull());
+    expect(view().plugin(lateIOSKeysPlugin)).not.toBeNull();
   });
 
   it('highlights SQL in the scrollback and in the input (#708)', async () => {
