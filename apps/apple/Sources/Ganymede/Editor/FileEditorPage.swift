@@ -13,6 +13,10 @@ enum FilePageMessage: Equatable {
     case text(EditorPageText)
     case save
     case history(canUndo: Bool, canRedo: Bool)
+    /// Another file of the same server, where a definition is (#1570).
+    case open(path: String, at: EditorPosition)
+    /// What a language server's answer has to say to the person.
+    case notice(String)
 
     /// The message in `body` as WebKit hands it over; nil for anything else.
     init?(body: Any) {
@@ -33,6 +37,14 @@ enum FilePageMessage: Equatable {
             guard let canUndo = body["canUndo"] as? Bool, let canRedo = body["canRedo"] as? Bool
             else { return nil }
             self = .history(canUndo: canUndo, canRedo: canRedo)
+        case "open":
+            guard let path = body["path"] as? String,
+                  let line = body["line"] as? Int, let character = body["character"] as? Int
+            else { return nil }
+            self = .open(path: path, at: EditorPosition(line: line, character: character))
+        case "notice":
+            guard let message = body["message"] as? String else { return nil }
+            self = .notice(message)
         default:
             return nil
         }
@@ -56,16 +68,17 @@ extension Notification.Name {
     static let editorSwitchChanged = Notification.Name("GanymedeEditorSwitchChanged")
 }
 
-/// The cells' switches that text files follow too: Wrap Code (#1502) and
-/// Expand Emmet Abbreviations with Tab (#1526). The app's notebook page keeps
+/// The cells' switches that text files follow too: Wrap Code (#1502), Expand
+/// Emmet Abbreviations with Tab (#1526) and Show Type Errors (#1570). The app's notebook page keeps
 /// them and tells the app in its `state` message; the editor's page has no
 /// server, so no storage of the notebook page's.
 enum EditorSwitch: String, CaseIterable {
     case wrapCode = "editorWrapCode"
     case emmetTab = "editorEmmetTab"
+    case typeErrors = "editorTypeErrors"
 
     /// What it is until the person changes it.
-    private var untouched: Bool { self == .emmetTab }
+    private var untouched: Bool { self != .wrapCode }
 
     func isOn(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: rawValue) as? Bool ?? untouched
@@ -89,6 +102,7 @@ enum EditorSwitch: String, CaseIterable {
     ) {
         wrapCode.heard(state.wrapCode, previous: previous?.wrapCode, defaults: defaults, center: center)
         emmetTab.heard(state.emmetTab, previous: previous?.emmetTab, defaults: defaults, center: center)
+        typeErrors.heard(state.typeErrors, previous: previous?.typeErrors, defaults: defaults, center: center)
     }
 
     /// What the page reads as it loads.
@@ -101,21 +115,37 @@ enum EditorSwitch: String, CaseIterable {
         "\(pageScript(in: defaults)) window.__ganymedeFile?.\(setter)(\(isOn(in: defaults)));"
     }
 
-    private var global: String { self == .wrapCode ? "ganymedeWrapCode" : "ganymedeEmmetTab" }
-    private var setter: String { self == .wrapCode ? "setWrap" : "setEmmetTab" }
+    private var global: String {
+        switch self {
+        case .wrapCode: "ganymedeWrapCode"
+        case .emmetTab: "ganymedeEmmetTab"
+        case .typeErrors: "ganymedeTypeErrors"
+        }
+    }
+
+    private var setter: String {
+        switch self {
+        case .wrapCode: "setWrap"
+        case .emmetTab: "setEmmetTab"
+        case .typeErrors: "setTypeErrors"
+        }
+    }
 }
 
 /// The editor page of one document (#1502): a web view of the bundled
 /// `file.html`, which holds the text and nothing else. It has the bundle's
-/// files and no server: no cookies, no token, and it stores nothing.
+/// files and no server: no cookies, no token, and it stores nothing. What it
+/// needs of its file's language servers it asks the app (`EditorLanguageServers`).
 @MainActor
 final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     static let scheme = "ganymede-file"
     static let pageURL = URL(string: "\(scheme)://app/file.html")!
     static let handlerName = "ganymedeFile"
+    static let serverHandlerName = "ganymedeServer"
     static let store = UUID(uuidString: "C1B0E7D4-3A62-4F19-8E5D-7B9A20C46F13")!
 
     let webView: FileEditorWebView
+    let servers: EditorLanguageServers
     private weak var document: EditorDocument?
     private let themeStore: ThemeStore
     private let defaults: UserDefaults
@@ -172,7 +202,11 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         config.setURLSchemeHandler(
             APIReferenceSchemeHandler(root: root, scheme: Self.scheme), forURLScheme: Self.scheme)
         webView = FileEditorWebView(frame: .zero, configuration: config)
+        servers = EditorLanguageServers { [weak document] in document?.endpoint }
         super.init()
+        servers.tell = { [weak self] event in self?.heard(event) }
+        config.userContentController.addScriptMessageHandler(
+            LanguageServerHandler(servers), contentWorld: .page, name: Self.serverHandlerName)
         config.userContentController.add(FilePageHandler(self), name: Self.handlerName)
         webView.page = self
         webView.navigationDelegate = self
@@ -239,6 +273,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         var object: [String: Any] = [
             "text": content.text,
             "name": content.name,
+            "path": content.path,
             "readOnly": content.readOnly,
             "generation": content.generation,
         ]
@@ -267,14 +302,33 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         }
     }
 
-    func setName(_ name: String) {
+    func setName(_ name: String, path: String) {
+        call("setName(name, path)", ["name": name, "path": path])
+    }
+
+    func saved() {
+        call("saved()", [:])
+    }
+
+    func reveal(_ position: EditorPosition) {
+        call("reveal({ line, character })", ["line": position.line, "character": position.character])
+    }
+
+    /// Calls the page, in turn with the others, for no answer.
+    private func call(_ function: String, _ arguments: [String: Any]) {
         guard ready else { return }
         webView.callAsyncJavaScript(
-            "window.__ganymedeFile.setName(name)", arguments: ["name": name], in: nil, in: .page,
-            completionHandler: nil)
+            "window.__ganymedeFile.\(function)", arguments: arguments, in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func heard(_ event: LanguageSocketEvent) {
+        call("socket(event)", ["event": event.body])
     }
 
     func close() {
+        servers.closeAll()
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: Self.serverHandlerName, contentWorld: .page)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
         themeObserver = nil
         fontObserver = nil
@@ -318,6 +372,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         guard isMainFrame, let message = FilePageMessage(body: body), let document else { return }
         switch message {
         case .ready:
+            // A page before this one had its own.
+            servers.closeAll()
             ready = true
             canUndo = false
             canRedo = false
@@ -332,6 +388,10 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         case .history(let canUndo, let canRedo):
             self.canUndo = canUndo
             self.canRedo = canRedo
+        case .open(let path, let position):
+            document.open(path, at: position)
+        case .notice(let message):
+            document.notice = message
         }
     }
 
@@ -361,6 +421,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     /// document has. In the background that waits for the foreground.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
+        servers.closeAll()
         let now = self.now()
         ends = ends.filter { now - $0 < Self.endsWindow } + [now]
         guard ends.count < Self.endsAllowed else {

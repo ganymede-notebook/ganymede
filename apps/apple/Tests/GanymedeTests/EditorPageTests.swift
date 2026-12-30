@@ -491,6 +491,11 @@ final class EditorPageTests: XCTestCase {
         XCTAssertEqual(
             FilePageMessage(body: ["type": "history", "canUndo": true, "canRedo": false]),
             .history(canUndo: true, canRedo: false))
+        XCTAssertEqual(
+            FilePageMessage(body: ["type": "open", "path": "lib/m.py", "line": 3, "character": 2]),
+            .open(path: "lib/m.py", at: EditorPosition(line: 3, character: 2)))
+        XCTAssertEqual(FilePageMessage(body: ["type": "notice", "message": "a"]), .notice("a"))
+        XCTAssertNil(FilePageMessage(body: ["type": "open", "path": "lib/m.py"]))
         XCTAssertNil(FilePageMessage(body: ["type": "text", "generation": 2]))
         XCTAssertNil(FilePageMessage(body: ["type": "other"]))
         XCTAssertNil(FilePageMessage(body: "ready"))
@@ -527,6 +532,81 @@ final class EditorPageTests: XCTestCase {
             EditorSwitch.emmetTab.updateScript(in: defaults),
             "window.ganymedeEmmetTab = true; window.__ganymedeFile?.setEmmetTab(true);")
     }
+
+    func testTheEditorFollowsTheCellsTypeErrorsSwitchWhichStartsOn() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "EditorPageTests-\(UUID().uuidString)"))
+        XCTAssertTrue(EditorSwitch.typeErrors.isOn(in: defaults))
+        EditorSwitch.typeErrors.heard(false, previous: true, defaults: defaults, center: NotificationCenter())
+        XCTAssertEqual(
+            EditorSwitch.typeErrors.updateScript(in: defaults),
+            "window.ganymedeTypeErrors = false; window.__ganymedeFile?.setTypeErrors(false);")
+        XCTAssertTrue(EditorSwitch.emmetTab.isOn(in: defaults))
+    }
+
+    // MARK: Language servers (#1570)
+
+    func testThePageIsToldOfASaveAndTheFilesPath() async throws {
+        let (document, page) = try await opened()
+        XCTAssertEqual(page.path, "notes.txt")
+        XCTAssertEqual(page.saves, 0)
+        page.type("typed")
+        let saved = await document.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(page.saves, 1)
+
+        document.relocate(to: "/moved/notes.txt")
+        XCTAssertEqual(page.path, "moved/notes.txt", "as the contents API writes it")
+    }
+
+    func testAPlaceWaitsForThePageToHaveTheText() async throws {
+        let document = try await loadedDocument()
+        let page = StandInPage(document)
+        page.ready = false
+        document.attach(page: page)
+        document.reveal(EditorPosition(line: 0, character: 2))
+        XCTAssertNil(page.place)
+
+        page.ready = true
+        document.pageReady()
+
+        XCTAssertEqual(page.place, EditorPosition(line: 0, character: 2))
+    }
+
+    func testADefinitionOpensItsFileAtThePlace() async throws {
+        let (document, page) = try await opened()
+        var asked: [EditorRequest] = []
+        document.openFile = { asked.append($0) }
+        let place = EditorPosition(line: 0, character: 3)
+
+        // One not open yet, which the app then makes a document for.
+        document.open("other.txt", at: place)
+        XCTAssertEqual(asked, [EditorRequest(path: "other.txt")])
+        try "other\n".write(
+            to: file.deletingLastPathComponent().appendingPathComponent("other.txt"),
+            atomically: true, encoding: .utf8)
+        let endpoint = try XCTUnwrap(ServerEndpoint(serverURL: host.url))
+        let other = EditorDocument(EditorRequest(path: "other.txt"), local: { endpoint })
+        await other.load()
+        let otherPage = StandInPage(other)
+        other.attach(page: otherPage)
+        other.pageReady()
+        XCTAssertEqual(otherPage.place, place)
+
+        // One that is open.
+        other.open("notes.txt", at: place)
+        XCTAssertEqual(page.place, place)
+        XCTAssertEqual(page.text, "start\n")
+        document.close()
+        other.close()
+    }
+
+    func testAMachinesDefinitionIsOnThatMachine() {
+        let document = EditorDocument(EditorRequest(path: "a.py", machine: "m1"), local: { nil })
+        var asked: EditorRequest?
+        document.openFile = { asked = $0 }
+        document.open("lib/b.py", at: EditorPosition(line: 0, character: 0))
+        XCTAssertEqual(asked, EditorRequest(path: "lib/b.py", machine: "m1"))
+    }
 }
 
 /// Holds a text and counts its edits as `file.html` does.
@@ -537,6 +617,9 @@ final class StandInPage: EditorPage {
     private(set) var revision = 0
     private(set) var text = ""
     private(set) var name = ""
+    private(set) var path = ""
+    private(set) var saves = 0
+    private(set) var place: EditorPosition?
     private(set) var closed = false
     var ready = true
     /// False for a page whose editor fails to show a text.
@@ -568,6 +651,7 @@ final class StandInPage: EditorPage {
         revision = 0
         text = content.text
         name = content.name
+        path = content.path
         reply(EditorPageShown(accepted: true, revision: 0))
     }
 
@@ -585,7 +669,14 @@ final class StandInPage: EditorPage {
         for answer in held { answer() }
     }
 
-    func setName(_ name: String) { self.name = name }
+    func setName(_ name: String, path: String) {
+        self.name = name
+        self.path = path
+    }
+
+    func saved() { saves += 1 }
+
+    func reveal(_ position: EditorPosition) { place = position }
 
     func reload() { reloads += 1 }
 

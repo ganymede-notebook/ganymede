@@ -507,6 +507,10 @@ plain text always wrap; code follows the cells' **Wrap Code** switch.
 mark it had. A file that changes on disk reloads, or, with unsaved edits,
 asks which version to keep.
 
+With language servers on the file's Ganymede server, the editor also shows
+problems, completes, explains and formats
+([language servers in text files](apps-code.md#language-servers-in-text-files)).
+
 In the apps the text, cursor and undo stay as you switch tabs or move a tab
 to another window. A save asks the editor for its text first; if the editor
 doesn't answer, the last text it sent is saved, the file stays marked as
@@ -521,9 +525,6 @@ The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file
 and switching server ask first: **Save**, **Don't Save** or **Cancel**. A
 save that fails keeps the file open and says why. Closing the page asks too.
-With language servers on the Ganymede server, the editor also shows problems,
-completes, explains and formats
-([language servers in text files](apps-code.md#language-servers-in-text-files)).
 Duplicating the file, and renaming it to `.ipynb`, save it first. A file over 10 MB or one that isn't UTF-8 text
 says so and isn't opened, and a file the server won't let you write opens
 read-only. Files over a million characters open without highlighting.

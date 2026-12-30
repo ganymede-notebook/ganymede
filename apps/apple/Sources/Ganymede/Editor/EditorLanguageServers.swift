@@ -1,0 +1,250 @@
+import Foundation
+import WebKit
+
+/// A place in a text file as a language server counts it: from zero, in
+/// UTF-16 units.
+struct EditorPosition: Equatable, Sendable {
+    var line: Int
+    var character: Int
+}
+
+/// What `file.html` asks of the app for its file's language servers (#1570),
+/// as `apps/web/src/lib/lsp/app-servers.ts` sends it. The page has no server
+/// of its own, and this is all it can ask of one.
+enum LanguageServerQuestion: Equatable {
+    /// The body of `GET lsp/status`.
+    case status
+    /// The names and types in a folder, to find the file's project.
+    case list(path: String)
+    /// Open a socket to a language server, which the page calls `id`.
+    case connect(id: Int, server: String)
+    case send(id: Int, data: String)
+    case close(id: Int)
+
+    init?(body: Any) {
+        guard let body = body as? [String: Any], let ask = body["ask"] as? String else { return nil }
+        switch ask {
+        case "status":
+            self = .status
+        case "list":
+            guard let path = body["path"] as? String else { return nil }
+            self = .list(path: path)
+        case "connect":
+            guard let id = body["id"] as? Int, let server = body["server"] as? String else { return nil }
+            self = .connect(id: id, server: server)
+        case "send":
+            guard let id = body["id"] as? Int, let data = body["data"] as? String else { return nil }
+            self = .send(id: id, data: data)
+        case "close":
+            guard let id = body["id"] as? Int else { return nil }
+            self = .close(id: id)
+        default:
+            return nil
+        }
+    }
+}
+
+/// What the page is told of a socket it opened.
+enum LanguageSocketEvent: Equatable {
+    case open(id: Int)
+    case message(id: Int, data: String)
+    case close(id: Int)
+
+    /// As `window.__ganymedeFile.socket` takes it.
+    var body: [String: Any] {
+        switch self {
+        case .open(let id): ["id": id, "type": "open"]
+        case .message(let id, let data): ["id": id, "type": "message", "data": data]
+        case .close(let id): ["id": id, "type": "close"]
+        }
+    }
+}
+
+/// An editor page's way to the language servers of its document's server:
+/// this device's, or a connected machine's through the app's mount. The page
+/// never gets the address or the token.
+@MainActor
+final class EditorLanguageServers {
+    struct Refusal: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// Hears what the sockets bring, in order.
+    var tell: (LanguageSocketEvent) -> Void = { _ in }
+    /// Asked every time, so a restarted server's new address is picked up.
+    private let endpoint: () -> ServerEndpoint?
+    private let session: URLSession
+    /// The language servers `lsp/status` last named: the only ones a socket
+    /// is opened to.
+    private var names: Set<String> = []
+    private var sockets: [Int: URLSessionWebSocketTask] = [:]
+    var openSockets: Int { sockets.count }
+    /// A completion list can pass URLSession's 1 MB.
+    private static let longestMessage = 64 << 20
+
+    init(endpoint: @escaping () -> ServerEndpoint?, session: URLSession = .shared) {
+        self.endpoint = endpoint
+        self.session = session
+    }
+
+    /// Opens, sends on or closes a socket, at once; what is thrown refuses it.
+    func act(on question: LanguageServerQuestion) throws {
+        switch question {
+        case .status, .list:
+            break
+        case .connect(let id, let server):
+            try connect(id, to: server)
+        case .send(let id, let data):
+            guard let socket = sockets[id] else { throw Refusal(message: "This connection is closed.") }
+            socket.send(.string(data)) { _ in
+                // A failure also ends `receive`, which tells the page.
+            }
+        case .close(let id):
+            sockets.removeValue(forKey: id)?.cancel(with: .goingAway, reason: nil)
+        }
+    }
+
+    /// Ends every connection, as the page goes or loads again.
+    func closeAll() {
+        for socket in sockets.values { socket.cancel(with: .goingAway, reason: nil) }
+        sockets = [:]
+    }
+
+    private func reached() throws -> ServerEndpoint {
+        guard let endpoint = endpoint() else { throw Refusal(message: "The file's server isn't running.") }
+        return endpoint
+    }
+
+    private func json(_ request: URLRequest) async throws -> Any {
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Refusal(message: "The server answered HTTP \(status).") }
+        return try JSONSerialization.jsonObject(with: data)
+    }
+
+    /// The body of `lsp/status`.
+    func status() async throws -> Any {
+        let body = try await json(reached().request("lsp/status"))
+        names = Set(((body as? [String: Any])?["specs"] as? [String: Any] ?? [:]).keys)
+        return body
+    }
+
+    /// The names and types in the folder at `path`; '' is the server's root.
+    func list(_ path: String) async throws -> Any {
+        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard path.isEmpty || !segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
+            throw Refusal(message: "That isn't a folder's path.")
+        }
+        var request = try reached().request(path.isEmpty ? "api/contents" : "api/contents/\(path)")
+        if let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = [
+                URLQueryItem(name: "type", value: "directory"), URLQueryItem(name: "content", value: "1"),
+            ]
+            request.url = parts.url
+        }
+        let entries = (try await json(request) as? [String: Any])?["content"] as? [[String: Any]] ?? []
+        return entries.compactMap { entry -> [String: String]? in
+            guard let name = entry["name"] as? String, let type = entry["type"] as? String else { return nil }
+            return ["name": name, "type": type]
+        }
+    }
+
+    private func connect(_ id: Int, to server: String) throws {
+        guard names.contains(server), sockets[id] == nil, let request = Self.socketRequest(to: server, at: try reached())
+        else { throw Refusal(message: "There is no such language server.") }
+        let socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = Self.longestMessage
+        sockets[id] = socket
+        socket.resume()
+        // What is sent before the server answers waits in the task.
+        tell(.open(id: id))
+        receive(socket, id)
+    }
+
+    static func socketRequest(to server: String, at endpoint: ServerEndpoint) -> URLRequest? {
+        // A name is one segment, whatever is in it.
+        let plain = CharacterSet(charactersIn: "-._~").union(.alphanumerics)
+        guard server != ".", server != "..",
+              let name = server.addingPercentEncoding(withAllowedCharacters: plain),
+              var parts = URLComponents(url: endpoint.url("lsp/ws"), resolvingAgainstBaseURL: false)
+        else { return nil }
+        parts.percentEncodedPath += "/\(name)"
+        parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+        guard let url = parts.url else { return nil }
+        var request = URLRequest(url: url)
+        endpoint.authorize(&request)
+        return request
+    }
+
+    private func receive(_ socket: URLSessionWebSocketTask, _ id: Int) {
+        socket.receive { [weak self] result in
+            Task { @MainActor in self?.received(result, from: socket, id) }
+        }
+    }
+
+    private func received(
+        _ result: Result<URLSessionWebSocketTask.Message, any Error>, from socket: URLSessionWebSocketTask, _ id: Int
+    ) {
+        // Closed here, or the page's before it loaded again.
+        guard sockets[id] === socket else { return }
+        switch result {
+        case .success(let message):
+            if case .string(let data) = message { tell(.message(id: id, data: data)) }
+            receive(socket, id)
+        case .failure:
+            sockets[id] = nil
+            socket.cancel()
+            tell(.close(id: id))
+        }
+    }
+}
+
+/// The `ganymedeServer` handler, which answers each question; weak, since the
+/// content controller keeps its handlers.
+@MainActor
+final class LanguageServerHandler: NSObject, WKScriptMessageHandlerWithReply {
+    weak var servers: EditorLanguageServers?
+
+    init(_ servers: EditorLanguageServers) {
+        self.servers = servers
+    }
+
+    func userContentController(
+        _ controller: WKUserContentController,
+        didReceive message: WKScriptMessage,
+        replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
+    ) {
+        guard message.frameInfo.isMainFrame, let servers,
+              let question = LanguageServerQuestion(body: message.body)
+        else { return replyHandler(nil, "refused") }
+        // Sockets' questions are answered before the next message is taken,
+        // so what is sent keeps its order.
+        switch question {
+        case .status:
+            reply(replyHandler) { try await servers.status() }
+        case .list(let path):
+            reply(replyHandler) { try await servers.list(path) }
+        case .connect, .send, .close:
+            do {
+                try servers.act(on: question)
+                replyHandler(nil, nil)
+            } catch {
+                replyHandler(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    private func reply(
+        _ handler: @escaping @MainActor @Sendable (Any?, String?) -> Void,
+        with answer: @escaping @MainActor () async throws -> Any
+    ) {
+        Task { @MainActor in
+            do {
+                handler(try await answer(), nil)
+            } catch {
+                handler(nil, error.localizedDescription)
+            }
+        }
+    }
+}
