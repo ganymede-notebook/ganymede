@@ -168,11 +168,13 @@ final class IOSMenuUITests: GanymedeUITestCase {
             save.tap()
             XCTAssertTrue(waitUntil(timeout: 15) { matches(self.text(of: file)) }, "\(what): \(text(of: file).debugDescription)")
         }
+        XCTAssertTrue(waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("alpha") })
+        // The middle of the empty area below the only line: the cursor goes to
+        // the end of the text, once the keyboard is up.
         editor.tap()
-        editor.typeText("\n")
-        saved("Return") { !$0.isEmpty && $0 != "alpha" }
-        let edited = text(of: file)
-        print("UNDO-PROBE after Return: \(edited.debugDescription)")
+        waitFor(app.keyboards.firstMatch, timeout: 10)
+        app.typeText("\n")
+        saved("Return") { $0 == "alpha\n" }
 
         editor.tap()
         try menuBarItem("Undo", in: "Edit").tap()
@@ -180,7 +182,7 @@ final class IOSMenuUITests: GanymedeUITestCase {
 
         editor.tap()
         try menuBarItem("Redo", in: "Edit").tap()
-        saved("Edit › Redo") { $0 == edited }
+        saved("Edit › Redo") { $0 == "alpha\n" }
     }
 
     private func text(of url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
