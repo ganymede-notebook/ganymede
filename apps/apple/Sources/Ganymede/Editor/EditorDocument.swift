@@ -113,6 +113,9 @@ final class EditorDocument {
     /// document, which knows where a file opens, takes it (`editorJumps`). No
     /// closure of the view's is kept here: it would hold this document.
     private(set) var jump: EditorJump?
+    /// A rename in several files that waits for the person's answer (#1575).
+    private(set) var renaming: EditorRename?
+    @ObservationIgnored private var renameAnswer: CheckedContinuation<Bool, Never>?
     /// Where to put the cursor once the page has the text.
     @ObservationIgnored private var place: EditorPosition?
     /// Where to put it in a file about to be opened.
@@ -123,6 +126,9 @@ final class EditorDocument {
     @ObservationIgnored private var busy = false
     /// What `problem` came from, so Try Again repeats it.
     @ObservationIgnored private var failedSave = false
+    /// What the last save came to.
+    private enum LastSave { case nothing, written, unsure }
+    @ObservationIgnored private var lastSave = LastSave.nothing
     /// Counts saves and loads, so a poll answered before one is ignored.
     @ObservationIgnored private var changes = 0
     /// Where this device's server is, asked on every read and write so a
@@ -173,7 +179,7 @@ final class EditorDocument {
 
     /// The path as the contents API has it: the Mac's sidebar gives one with
     /// a slash before it.
-    private var contentsPath: String { String(path.drop { $0 == "/" }) }
+    var contentsPath: String { String(path.drop { $0 == "/" }) }
 
     private var client: TextFileClient? {
         endpoint.map { TextFileClient(endpoint: $0, path: path) }
@@ -239,6 +245,35 @@ final class EditorDocument {
             expected = jump
         }
         opening(jump.request)
+    }
+
+    /// The person's answer to a rename in several files; no while another waits.
+    func confirm(_ rename: EditorRename) async -> Bool {
+        guard renaming == nil, !closed else { return false }
+        return await withCheckedContinuation { answer in
+            renameAnswer = answer
+            renaming = rename
+        }
+    }
+
+    func answerRename(_ yes: Bool) {
+        renaming = nil
+        renameAnswer?.resume(returning: yes)
+        renameAnswer = nil
+    }
+
+    /// Saves the file for a rename the page made in it, and says what came of
+    /// it as `app-rename.ts` takes it.
+    func saveRenamed() async -> [String: Any] {
+        let saved = await save()
+        var answer: [String: Any] = [
+            "saved": saved && lastSave == .written,
+            // An older text was written, or nothing says whether this one was.
+            "unsure": lastSave == .unsure || (!saved && lastSave == .written),
+        ]
+        if missing { answer["conflict"] = "deleted" } else if changedOnDisk { answer["conflict"] = "changed" }
+        if failedSave, let problem { answer["problem"] = problem }
+        return answer
     }
 
     /// Puts the cursor at `position`, now or once the page has the text.
@@ -447,6 +482,8 @@ final class EditorDocument {
     }
 
     private func write(checking: Bool) async -> Bool {
+        lastSave = .nothing
+        var sent = false
         guard dirty || missing else { return true }
         guard let client else {
             problem = unavailable
@@ -472,7 +509,9 @@ final class EditorDocument {
                     return false
                 }
             }
+            sent = true
             let snapshot = try await client.write(saving, lastModified: checking ? lastModified : nil)
+            lastSave = .written
             lastModified = snapshot.lastModified
             changes += 1
             changedOnDisk = false
@@ -501,6 +540,7 @@ final class EditorDocument {
             missing = true
             return false
         } catch {
+            if sent, (error as? TextFileClient.Failure)?.unanswered ?? true { lastSave = .unsure }
             problem = "The file could not be saved: " + errorMessage(error)
             failedSave = true
             return false

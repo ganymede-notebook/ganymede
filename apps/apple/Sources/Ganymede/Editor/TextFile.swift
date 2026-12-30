@@ -18,6 +18,9 @@ struct TextFileClient: Sendable {
         /// The file isn't there. A machine that isn't mounted is a 404 too
         /// (#855), and says nothing about its file.
         var fileGone: Bool { status == 404 && !message.hasPrefix("No machine ") }
+        /// Nothing says whether a request got to the file: its answer was no
+        /// contents model, or a machine's server gave none to pass on.
+        var unanswered: Bool { [0, 408, 502, 504].contains(status) }
         var errorDescription: String? { message }
     }
 

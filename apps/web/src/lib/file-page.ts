@@ -11,7 +11,12 @@
  */
 import { createFileEditor, showPosition, type FileEditor } from './file-editor';
 import type { AppServers } from './lsp/app-servers';
-import { attachFileLanguage, type FileLanguage, type FoundReferences } from './lsp/file-load';
+import {
+  attachFileLanguage,
+  type FileLanguage,
+  type FoundReferences,
+  type ProjectRename,
+} from './lsp/file-load';
 import type { Position } from './lsp/notebook-document';
 
 /** How long after an edit the page sends the text, at the most. */
@@ -76,6 +81,10 @@ export function createFilePage(
   let language: FileLanguage | undefined;
   /** Where the file is, as last said. */
   let at: string | undefined;
+  let readOnly = false;
+  let gone = false;
+  /** A rename of several files is under way. */
+  let renaming = false;
   /** Takes the list of a name's uses away; set while there is one. */
   let closeReferences: (() => void) | undefined;
   let generation = 0;
@@ -172,6 +181,41 @@ export function createFilePage(
     );
   };
 
+  /** Renames in other files too (#1575), which the app asks the person about. */
+  const renameFiles = async (rename: ProjectRename) => {
+    if (renaming) {
+      notice('Nothing was renamed: another rename is under way.');
+      return false;
+    }
+    renaming = true;
+    try {
+      const { renameInApp } = await import('./lsp/app-rename');
+      return await renameInApp(
+        {
+          ask: servers!.ask,
+          path: () => at ?? '',
+          readOnly: () => readOnly,
+          gone: () => gone,
+          writing: () => {
+            if (!gone) editor!.setReadOnly(true);
+          },
+          close: () => {
+            if (gone) return;
+            // At once: undo refuses a locked editor, and it takes no focus.
+            editor!.setReadOnly(readOnly);
+            editor!.focus();
+          },
+          notify: notice,
+          // What was listed before is where it was no more.
+          written: () => closeReferences?.(),
+        },
+        rename,
+      );
+    } finally {
+      renaming = false;
+    }
+  };
+
   /** The file's language servers (#1570), which the app reaches for the page. */
   const setPath = (path: string | undefined) => {
     if (!editor || !servers || path === undefined) return;
@@ -183,13 +227,7 @@ export function createFilePage(
       notify: notice,
       open: (to, { line, character }) => post({ type: 'open', path: to, line, character }),
       references: listReferences,
-      renameFiles: ({ oldName, files }) => {
-        const others = files.length === 1 ? 'another file' : `${files.length} other files`;
-        notice(
-          `Nothing was renamed: “${oldName}” is used in ${others} too, which this editor can’t change.`,
-        );
-        return Promise.resolve(false);
-      },
+      renameFiles,
       list: servers.list,
       rendermime: async () => (await import('./lsp/hover-rendermime')).createHoverRendermime(),
     });
@@ -220,6 +258,7 @@ export function createFilePage(
       }
       // Last: if the editor fails to show the text, the one it still has must
       // not pass for the new one.
+      readOnly = content.readOnly;
       stopTimer();
       generation = content.generation;
       revision = 0;
@@ -233,7 +272,10 @@ export function createFilePage(
     },
     saved: () => language?.saved(),
     reveal: at => editor && showPosition(editor.view, at),
-    setReadOnly: readOnly => editor?.setReadOnly(readOnly),
+    setReadOnly(on) {
+      readOnly = on;
+      editor?.setReadOnly(on);
+    },
     text() {
       if (!editor) return null;
       // The app has this text now: the next edit is told at once.
@@ -247,6 +289,7 @@ export function createFilePage(
     },
     editor: () => editor,
     dispose() {
+      gone = true;
       stopTimer();
       closeReferences?.();
       parent.removeEventListener('focusin', tellHistory);

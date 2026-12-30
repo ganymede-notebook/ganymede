@@ -345,7 +345,8 @@ test('asks the app about language servers, and loads their client only for a fil
     .toContainEqual({ type: 'open', path: 'lib/m.py', line: 0, character: 0 });
 
   // The list of references (#1573), under an editor that makes room for it.
-  const list = () => scripts.filter(url => /file-references/.test(url)).length;
+  const list = () =>
+    scripts.filter(url => /file-references|ReferencesPanel|jsx-runtime/.test(url)).length;
   expect(list()).toBe(0);
   const height = () => page.locator('#file-root').evaluate(e => e.clientHeight);
   const before = await height();
