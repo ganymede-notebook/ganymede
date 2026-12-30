@@ -103,7 +103,8 @@ final class EditorLanguageServersTests: XCTestCase {
     $| = 1;
     my $log = shift;
     sub note { open(my $f, '>>', $log); print $f shift() . "\n"; close $f; }
-    $SIG{TERM} = sub { exit };
+    # The end of its input ends it: a TERM that comes with that would cut off the note.
+    $SIG{TERM} = 'IGNORE';
     END { note('end') }
     binmode STDIN; binmode STDOUT;
     sub say_ { my $b = '{"jsonrpc":"2.0",' . shift() . '}'; print "Content-Length: " . length($b) . "\r\n\r\n$b"; }
