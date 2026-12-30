@@ -253,6 +253,21 @@ final class ServerHost: @unchecked Sendable {
         }
     }
 
+    /// Takes `servers`, `[language_servers]` as `ganymede.toml` has it, in
+    /// place of the language servers this one runs, without a restart.
+    func setLanguageServers(_ servers: [String: Any]) throws {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: servers), as: UTF8.self)
+        try lifecycleLock.withLock {
+            guard let handle else { throw StartError(message: "the server has stopped") }
+            var error: UnsafeMutablePointer<CChar>?
+            guard ganymede_server_set_language_servers(handle, json, &error) == 0 else {
+                let message = error.map { String(cString: $0) } ?? "the server refused them"
+                ganymede_string_free(error)
+                throw StartError(message: message)
+            }
+        }
+    }
+
     /// Shuts down every kernel and stops the server. Blocks until done.
     /// Registered kernels answer the shutdown through the main thread, so
     /// off the main thread a stop is quick; on it, each waits out the

@@ -2539,7 +2539,7 @@ final class ThisMacChecksTests: XCTestCase {
             "Restart the background server to use the new MCP settings?")
         XCTAssertEqual(
             StaleServerPrompt.message(for: stale, .endsTerminals(1)),
-            "The background server still uses the earlier MCP settings. 1 terminal is open on it; "
+            "The background server still uses earlier settings. 1 terminal is open on it; "
                 + "restarting ends it. Kernels that can be kept keep running.")
     }
 
@@ -3017,7 +3017,7 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertTrue(model.contains(
             "backgroundServerStatus == .enabled ? thisMacChecks.settingsRestart.note : nil"))
         let settings = try code("SettingsWindow.swift")
-        XCTAssertEqual(settings.filter { $0 == "if let note = model.mcpRestartNote {" }.count, 2)
+        XCTAssertEqual(settings.filter { $0 == "if let note = model.settingsRestartNote {" }.count, 2)
     }
 
     /// The menu bar helper isn't in the test target either.

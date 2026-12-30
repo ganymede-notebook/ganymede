@@ -46,7 +46,8 @@ the language servers the notebook's Ganymede server runs, with the same
 marks as type errors, before the kernel starts too. Each server is a
 `[language_servers.<name>]` table in the server's `ganymede.toml`
 ([language servers](https://ganymede-notebook.com/docs/frontends#language-servers)); none is found on its
-own. For Python:
+own. On the Mac, Settings > Kernels
+[adds common ones](apps-mac.md#kernels). For Python, by hand:
 
 ```sh
 npm install -g pyright

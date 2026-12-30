@@ -904,6 +904,8 @@ targets:
       - path: Sources/Ganymede/NotebookIndex.swift
       - path: Sources/Ganymede/HostDefaults.swift
       - path: Sources/Ganymede/SharedConfig.swift
+      # Settings > Kernels, Language Servers (#1578).
+      - path: Sources/Ganymede/LanguageServerSettings.swift
       - path: Sources/QuickLook/Preview/PreviewResources.swift
       - path: Sources/QuickLook/Thumbnail/NotebookSummary.swift
       - path: Sources/QuickLook/Thumbnail/ThumbnailProvider.swift

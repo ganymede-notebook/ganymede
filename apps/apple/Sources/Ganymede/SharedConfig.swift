@@ -534,8 +534,9 @@ final class KernelProviderRestart {
     }
 }
 
-/// Whether the background server is still owed a restart to read the MCP
-/// settings in `ganymede.toml` (ganymede#1343). `ThisMacChecks` owes it when
+/// Whether the background server is still owed a restart to read settings
+/// the app wrote to `ganymede.toml`: MCP's (ganymede#1343) or the language
+/// servers (#1578). `ThisMacChecks` owes it when
 /// they are written and settles it. Kept in `defaults`, so it survives a quit;
 /// in memory with none.
 @MainActor
@@ -543,12 +544,12 @@ final class KernelProviderRestart {
 final class MCPSettingsRestart {
     static let sinceKey = "mcpSettingsRestartSince"
     static let attemptedKey = "mcpSettingsRestartAttempted"
-    static let waitingNote = "The background server still uses the earlier MCP settings. "
+    static let waitingNote = "The background server still uses earlier settings. "
         + "Ganymede restarts it when no cell is running. Restart Server in the menu bar restarts it now."
-    static let uncheckedNote = "The background server still uses the earlier MCP settings, "
+    static let uncheckedNote = "The background server still uses earlier settings, "
         + "and Ganymede can’t read its state. If that stays so, Ganymede restarts it within "
         + "about a minute, which ends its kernels."
-    static let attemptedNote = "The background server uses the earlier MCP settings until it restarts. "
+    static let attemptedNote = "The background server uses earlier settings until it restarts. "
         + "Choose Restart Server in the menu bar, or turn the background server off and on."
 
     /// When the settings were last written, while the server may not have

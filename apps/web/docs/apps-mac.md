@@ -275,6 +275,20 @@ Settings > Remotes.
   The folder needs Ganymede 0.14.0 or later
   ([ganymede-notebook/ganymede#890](https://github.com/ganymede-notebook/ganymede/issues/890));
   kernels on a remote, listed through the gateway, don't report it.
+- **Settings > Kernels > Language Servers**, on the Mac, lists the
+  [language servers](apps-code.md#problems-from-language-servers) in
+  `ganymede.toml`, each with its command and languages, and says when its
+  program isn't on your login shell's `PATH`. Known ones that are on this Mac
+  (TypeScript, Pyright, Ruff, HTML, CSS, Rust and Go) have an Add button; for
+  the others, Not on This Mac has the command that installs each. Install one,
+  come back to Ganymede, and it can be added. Add and Remove change only that
+  server's table in the file, where you can also add others or change a
+  command. The app's own server takes the change with its kernels running, and
+  the background server restarts, keeping its kernels where it can. Text files
+  and notebooks that are open use the change once they are opened again.
+
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in the
+  > latest release.
 
 - The kernel menu also lists "TypeScript (cdp-kernel, in app)": cdp-kernel
   running inside the app, as on the iPad. Its cells get the

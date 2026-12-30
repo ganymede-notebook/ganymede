@@ -116,6 +116,40 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         }, "The cursor is at the definition: \(text(inFolder("b.py")) ?? "nil")")
     }
 
+    /// Settings › Kernels lists the file's servers and removes one (#1578).
+    func testSettingsListsAndRemovesALanguageServer() throws {
+        let folder = try folderOnThisMac()
+        try putFolder("state")
+        try putFolder("state/config")
+        try putText("state/config/ganymede.toml", """
+        # Kept
+        [language_servers.moons]
+        argv = ["no-such-moons", "--stdio"]
+        languages = ["python"]
+
+        """)
+        launchApp(
+            root: folder, windowSize: "1000x700", keepState: true,
+            extraArguments: ["--uitest-state", folder.appendingPathComponent("state").path])
+        ensureForeground()
+
+        let settings = openSettings("Kernels")
+        let remove = settings.buttons["language-server-remove-moons"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 20) {
+            if remove.exists, remove.isHittable { return true }
+            settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300)
+            return false
+        }, "The server is listed: \(settings.debugDescription)")
+        XCTAssertTrue(settings.staticTexts.matching(
+            NSPredicate(format: "value CONTAINS 'no-such-moons isn’t on this Mac'")).firstMatch.exists)
+        remove.click()
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            guard let toml = self.text(self.inFolder("state/config/ganymede.toml")) else { return false }
+            return !toml.contains("moons")
+        }, "It is gone from the file: \(text(inFolder("state/config/ganymede.toml")) ?? "nil")")
+        waitForDisappear(remove)
+    }
+
     /// Renames the name at the cursor to `luna` with F2.
     private func askToRename() {
         key(.F2)

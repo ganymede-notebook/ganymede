@@ -377,7 +377,7 @@ private struct BackgroundServerSettings: View {
                         .foregroundStyle(.red)
                 }
                 // Also under MCP.
-                if let note = model.mcpRestartNote {
+                if let note = model.settingsRestartNote {
                     Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -564,7 +564,7 @@ private struct MCPSettings: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            if let note = model.mcpRestartNote {
+            if let note = model.settingsRestartNote {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -727,11 +727,17 @@ private struct AppearanceSettings: View {
 
 /// Kernels: where they run, the kernels installed there, and in-app Pyodide settings (#206, #332, #292).
 private struct KernelSettings: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         Form {
             KernelLocationSection()
             PyodideSettingsSection()
             InstalledKernelsSection()
+            LanguageServersSection(
+                settings: model.languageServerSettings,
+                restartNote: model.settingsRestartNote,
+                restartError: model.backgroundRestartError)
         }
         .formStyle(.grouped)
         .padding()
