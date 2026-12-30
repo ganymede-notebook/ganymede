@@ -87,7 +87,7 @@ struct IPadSceneStart {
 
     @MainActor static var claim = Claim()
 
-    /// The app's copy as this launch found it, taken at the first `begin`,
+    /// The app's copy as this launch found it, which the first `begin` takes,
     /// before any scene writes: a scene starting first replaces the live copy,
     /// which may be the only newest tabs of another (#1563).
     @MainActor static var launchCopy: String?
@@ -106,6 +106,9 @@ struct IPadSceneStart {
 
     /// Whether the scene has saved tabs still to come, as found at `begin`.
     private var awaitsSaved = false
+
+    /// Whether the scene left the screen before those arrived.
+    private var leftWaiting = false
 
     /// Whether this scene has held more than start tabs.
     private(set) var used = false
@@ -219,11 +222,14 @@ struct IPadSceneStart {
 
     /// The scene's first appear. Returns the saved tabs to show, if any; not
     /// with `takesSaved` false, at a launch that opens something else. Show
-    /// them, then call `started`.
+    /// them, then call `started`. The first scene to begin fills `launchCopy`
+    /// from `last`.
     mutating func begin(
-        own: String, last: String, launch: String, takesSaved: Bool, claim: inout Claim,
-        open: Set<String>
+        own: String, last: String, takesSaved: Bool, claim: inout Claim,
+        launchCopy: inout String?, open: Set<String>
     ) -> String? {
+        let launch = launchCopy ?? last
+        launchCopy = launch
         identify(own: own, last: last, launch: launch)
         guard takesSaved else { return nil }
         awaitsSaved = own.isEmpty
@@ -307,20 +313,29 @@ struct IPadSceneStart {
     /// reads, loses to what is shown. Its own writes come here too, under its
     /// own name. (A value that never arrives before the app ends can't be
     /// told from another scene's.)
+    ///
+    /// Except one that left the screen while still waiting, and has shown only
+    /// start tabs that nobody used: it takes the value as above, rather than
+    /// save a start tab over it.
     mutating func arrived(
         _ saved: String, last: String, launch: String = "", showing snapshot: String, used: Bool
     ) -> Arrival {
         guard let value = IPadRestorableTabSet(saved: saved) else { return .ignore }
-        guard let untouched, Self.shape(snapshot) == untouched else {
-            guard hasStarted, let scene = value.scene, scene != sceneID else { return .ignore }
+        if let untouched, Self.shape(snapshot) == untouched {
             self.untouched = nil
+            identify(own: saved, last: last, launch: launch)
+        } else {
+            guard hasStarted, value.scene != sceneID else { return .ignore }
+            let missed = leftWaiting && !self.used && Self.holdsNothing(snapshot)
+            // Without a name, there is none to take up.
+            guard missed || value.scene != nil else { return .ignore }
+            untouched = nil
+            leftWaiting = false
             let count = revision
             identify(own: saved, last: last, launch: launch)
             revision = max(revision, count)
-            return .keepShown
+            guard missed else { return .keepShown }
         }
-        self.untouched = nil
-        identify(own: saved, last: last, launch: launch)
         let chosen = Self.freshest(own: saved, last: last, launch: launch)
         return used || Self.shape(chosen) == Self.shape(snapshot) ? .keepShown : .restore(chosen)
     }
@@ -330,6 +345,7 @@ struct IPadSceneStart {
     /// still to save.
     mutating func settle() -> Bool {
         defer { untouched = nil }
+        if isProvisional { leftWaiting = true }
         return isProvisional
     }
 
