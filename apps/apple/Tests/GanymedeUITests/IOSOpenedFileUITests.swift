@@ -198,7 +198,11 @@ final class IOSOpenedFileUITests: GanymedeUITestCase {
         // Long enough for the file to open behind the question.
         XCTAssertFalse(waitUntil(timeout: 8) { !question.exists })
         question.buttons["Privacy…"].tap()
-        XCTAssertTrue(waitUntil(timeout: 15) { app.state != .runningForeground }, "The privacy page never opened")
+        // The app stays in front until Safari has a window, and Safari's first
+        // start on a simulator has taken over 28 s.
+        XCTAssertTrue(
+            waitUntil(timeout: 90) { app.state != .runningForeground },
+            "The privacy page never opened (question still up: \(question.exists))")
         app.activate()
         waitForNotebookOpen(timeout: 35)
         waitForTextInWebView("privacy-cell", timeout: 25)
