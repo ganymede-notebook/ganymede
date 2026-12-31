@@ -350,8 +350,7 @@ class GanymedeUITestCase: XCTestCase {
     }
 
     /// Waits until Run is enabled. On the iPad it also waits for Run to stay
-    /// put: Trust, Notebook Access and the journal picker can show after
-    /// that and move it (#1594).
+    /// put, in case the toolbar is still changing (#1594).
     func waitForNotebookOpen(timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
         let run = element("run-button")
         waitForEnabled(run, timeout: timeout, file: file, line: line)

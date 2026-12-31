@@ -6,6 +6,7 @@ Run's position tapped its old place and opened the run menu; a person's tap
 could miss the same way. The button now shows from the start, disabled until
 a notebook is open, like Run and Share.
 
-Trust, Notebook Access and the journal picker still appear when the page
-reports them, so on the iPad the UI tests' `waitForNotebookOpen` also waits
-until Run's frame has stayed the same for a second (`waitForStill`).
+The toolbar can still change as a notebook opens (Trust, Notebook Access and
+the journal picker come when the page reports them), so on the iPad the UI
+tests' `waitForNotebookOpen` also waits until Run's frame has stayed the same
+for a second (`waitForStill`).
