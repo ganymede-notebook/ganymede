@@ -369,6 +369,20 @@ final class SidebarFileMovesTests: XCTestCase {
         XCTAssertEqual(file.document.name, "notes.txt")
     }
 
+    /// The file's own place, not that of the folder beside it.
+    func testATextFilesPlaceIsItsOwn() throws {
+        let controller = window("Other.ipynb")
+        let id = controller.addEditorTab(
+            request: EditorRequest(path: path("notes.txt")), machineName: nil,
+            sidebarRoot: try XCTUnwrap(FolderEntry.machineURL("lab", path: "")))
+        let tab = try XCTUnwrap(controller.sessions.first { $0.id == id }?.editorTab)
+        XCTAssertEqual(controller.activePlace(using: { $0.place }), .machine("lab"))
+        XCTAssertEqual(SidebarFileMoves.place(of: tab.request, using: { $0.place }), .thisDevice)
+        XCTAssertEqual(
+            SidebarFileMoves.place(of: EditorRequest(path: "a.txt", machine: "lab"), using: { $0.place }), .machine("lab"))
+        XCTAssertNil(SidebarFileMoves.place(of: EditorRequest(path: "a.txt", machine: "../x"), using: { $0.place }))
+    }
+
     /// File > Rename….
     func testRenamingAnOpenTextFileMovesItAndTellsTheSidebars() async throws {
         let folder = FileManager.default.temporaryDirectory

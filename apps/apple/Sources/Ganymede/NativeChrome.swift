@@ -1229,8 +1229,9 @@ struct RenameCommand: View {
 
     private func rename(_ document: EditorDocument, in controller: WorkspaceTabController) {
         let model = AppModel.shared
-        let place = controller.activePlace(using: { model.place(for: $0) })
-        guard let name = askName(for: document.name), name != document.name else { return }
+        guard let place = SidebarFileMoves.place(of: document.request, using: { model.place(for: $0) }),
+              let name = askName(for: document.name), name != document.name
+        else { return }
         let root = model.thisMacRoot(for: place)
         let source: any FileSource
         if let id = place.machineID {

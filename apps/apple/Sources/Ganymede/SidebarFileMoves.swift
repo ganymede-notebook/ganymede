@@ -95,6 +95,13 @@ struct SidebarFileMoves {
         }
     }
 
+    /// Where `request`'s file is, which its tab's sidebar may not show; nil for
+    /// a machine id that isn't valid.
+    static func place(of request: EditorRequest, using resolver: (WindowTarget) -> Place) -> Place? {
+        guard let machine = request.machine else { return .thisDevice }
+        return WindowTarget.machine(machine, path: "/", isFolder: true).map(resolver)
+    }
+
     /// File > Rename… of an open text file: `name` in its own folder, which
     /// every tab and sidebar then shows.
     func rename(_ document: EditorDocument, to name: String, source: any FileSource) async throws {
