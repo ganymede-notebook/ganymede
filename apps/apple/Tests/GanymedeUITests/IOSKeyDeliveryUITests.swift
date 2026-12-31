@@ -154,13 +154,15 @@ final class IOSKeyDeliveryUITests: GanymedeUITestCase {
         notebookTab.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { !editor.exists }, "The notebook's tab is back")
         app.typeKey("r", modifierFlags: [])
-        let cellTyped = waitUntil(timeout: 10) { has(self.selectedWebView(timeout: 1).textViews.firstMatch, "pr") }
+        let backCell = { self.selectedWebView(timeout: 1).textViews.firstMatch }
+        let cellTyped = waitUntil(timeout: 10) { has(backCell(), "pr") }
+        let cellShows = cellTyped ? "" : backCell().debugDescription
         tabs.matching(NSPredicate(format: "label CONTAINS 'typed.txt'")).firstMatch.tap()
         waitFor(editor, timeout: 10)
         app.typeKey("s", modifierFlags: [])
         XCTAssertTrue(waitUntil(timeout: 10) { has(editor, "qs") },
                       "The text file takes keys with no tap: \(editor.value as? String ?? "nil")")
-        XCTAssertTrue(cellTyped, "The cell takes keys with no tap")
+        XCTAssertTrue(cellTyped, "The cell takes keys with no tap: \(cellShows)")
     }
 
     /// #1347: in command mode after a tap on a cell, the notebook's own keys
