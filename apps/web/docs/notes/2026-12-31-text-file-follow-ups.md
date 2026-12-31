@@ -1,4 +1,4 @@
-## 2026-12-31, Text files in the apps: read-only, missing and undone (#1566, #1568)
+## 2026-12-31, Text files in the apps: read-only, missing and undone (#1566)
 
 Small points from the check by hand and the last review of the shared editor.
 
