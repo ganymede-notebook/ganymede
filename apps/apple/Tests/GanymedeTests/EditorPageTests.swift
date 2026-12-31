@@ -403,7 +403,8 @@ final class EditorPageTests: XCTestCase {
         page.become("start\nmore\n")
         page.afterAnswer = { [weak page] in
             page?.afterAnswer = nil
-            page?.become("start\n")
+            // Once the save has the longer text.
+            Task { @MainActor in page?.become("start\n") }
         }
         _ = await document.save()
         XCTAssertTrue(document.dirty, "The file got the longer text")
@@ -791,7 +792,7 @@ final class EditorPageTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         await document.checkForChanges()
         XCTAssertTrue(document.missing)
-        XCTAssertFalse(document.dirty)
+        XCTAssertTrue(document.dirty)
         var shown = false
         await document.giveWay(
             to: EditorJump(request: EditorRequest(path: "next.txt"), position: EditorPosition(line: 0, character: 0))

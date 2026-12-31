@@ -1136,7 +1136,7 @@ struct ContentView: View {
 
     /// The iPad's split view with its focused scene values, inspector sync,
     /// tab commands, memory-warning hibernation, and bottom-panel state (#208, #276, #914).
-    private var iPadRoot: some View {
+    private var iPadRootPanes: some View {
         iPadSplitView
         // Keep ⌘, (Settings), ⌘4 (Find) and ⌘⇧F (Find in Notebook) active even
         // when the sidebar column is collapsed (#914, #1073).
@@ -1230,6 +1230,12 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             iPadTabStore.hibernateBackgroundTabs(preservingDirty: true)
         }
+    }
+
+    /// `iPadRootPanes` with the question before a file's tab closes. In one
+    /// chain, the two are more than the compiler can type-check.
+    private var iPadRoot: some View {
+        iPadRootPanes
         .confirmationDialog(
             pendingEditorClose?.document.closeQuestion ?? "",
             isPresented: Binding(

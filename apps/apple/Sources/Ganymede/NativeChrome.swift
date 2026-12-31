@@ -1189,14 +1189,21 @@ struct SaveCommand: View {
     }
 }
 
-/// Edit > Find… (⌘F), in the front notebook or text file.
+/// Edit > Find… (⌘F), in the front notebook or text file, or in the terminal
+/// panel under it while that has the keyboard.
 struct FindCommand: View {
     @FocusedValue(\.pageModel) private var page
     @FocusedValue(\.editorDocument) private var editor
 
     var body: some View {
         Button("Find…") {
-            if let editor {
+            if let window = NSApp.keyWindow, terminalHasKeyboard(in: window) {
+                // The terminal's own find bar, which it opens for the
+                // system's Find item alone.
+                let item = NSMenuItem()
+                item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+                NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
+            } else if let editor {
                 (editor.page as? FileEditorPage)?.find()
             } else {
                 if let window = NSApp.keyWindow { returnKeyboardToPage(in: window) }
