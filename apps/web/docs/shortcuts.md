@@ -51,16 +51,8 @@ for a private window, so there use the menu item or rebind the
 palette in the Shortcuts sheet. In the Mac app the menu's `⇧⌘P` stays as
 it is when you rebind it.
 
-> [!NOTE]
-> **Unreleased.** Format File and Find References are available only from
-> a build of `main` (HEAD), not in the latest release.
-
 Expand Abbreviation, Wrap with Abbreviation… and Expand Emmet Abbreviations
 with Tab are [Emmet's](apps-code.md#emmet-abbreviations).
-
-> [!NOTE]
-> **Unreleased.** Emmet is available only from a build of `main` (HEAD),
-> not in the latest release.
 
 The palette also lists commands the menus and buttons already run: Close
 Notebook and Clear Recent Notebooks (when you have recents), Restart Kernel
@@ -71,10 +63,6 @@ Conversation. Each is dimmed when it can't run: Close Notebook without a
 notebook, Shut Down Other Kernels without other kernels running, Stop Agent
 unless the built-in agent is on, set up with a key and running, New Agent
 Conversation unless it is on and set up with a key, and so on, as the menus do where they have the item. Close Notebook saves first, and asks when it can't.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 Over a text file open in the browser the entry is Close File. It doesn't save
 by itself: with unsaved edits it asks.
@@ -164,18 +152,10 @@ of the editor with the keyboard, press `Esc`, then `Tab`.
 After an [Emmet abbreviation](apps-code.md#emmet-abbreviations) in HTML, CSS
 or JSX, in a text file or a code cell, `Tab` expands it.
 
-> [!NOTE]
-> **Unreleased.** Expanding Emmet abbreviations is available only from a
-> build of `main` (HEAD), not in the latest release.
-
 With a [language server](apps-code.md#language-servers-in-text-files) for the
 file, `⌘`-click / `Ctrl`-click and `F12` go to the definition, `F2` renames,
 `⇧F12` / `Shift+F12` lists the references, `⌥⇧F` / `Alt+Shift+F` formats the
 file or the selection, and `Tab` after some text completes it.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 ## Changing a shortcut
 
@@ -234,11 +214,7 @@ them, and neither do the menu keys that stay fixed (⌘N New Notebook,
 ⌘1–⌘9 Select Tab, ⌘. Interrupt, the sidebar's ⌥⌘1–⌥⌘7, Find on ⌥⌘4 and ⇧⌘F,
 the Edit menu's ⌘C, ⌘V, ⌘X, ⌘Z, ⇧⌘Z and ⌘A, and, on the Mac, the system's
 ⌘Q Quit, ⌘H Hide, ⌥⌘H Hide Others, ⌘M Minimize and ⌃⌘F Enter Full Screen,
-and ⇧⌘P Command Palette…), but their keys count as taken.
-
-> [!NOTE]
-> **Unreleased.** On the Mac ⌘F is one of them too, for Edit > Find….
-> Available only from a build of `main` (HEAD).
+⌘F for Edit > Find…, and ⇧⌘P Command Palette…), but their keys count as taken.
 
 A key you give a notebook command, such as Run All Cells, runs it but does
 not yet show in the Cell menu.
@@ -314,10 +290,6 @@ origin across launches, so changes there last.
 | Toggle Inspector | `⌃⌥0`  | `Ctrl+Alt+0`   |
 
 <!-- shortcuts:end -->
-
-> [!NOTE]
-> **Unreleased.** Format File and Find References are available only from
-> a build of `main` (HEAD), not in the latest release.
 
 Show keyboard shortcuts in command mode is `H` or `⇧/` (`?`); `⇧/` steps
 aside when you already gave it to another command. On the iPad these don't

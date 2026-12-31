@@ -376,10 +376,6 @@ the notebook sees them live.
 
 ### Looking up a name
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 `kernel_inspect` asks the notebook's kernel what a name is, with the
 Jupyter protocol's `inspect_request`, so the answer matches the installed
 version. cdp-kernel answers with the declared signature and the doc

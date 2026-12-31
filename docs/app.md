@@ -141,11 +141,6 @@ or a kernel can't be kept. A server from a release before restart in place
 that has a kernel or terminal gets a question naming them, then a full
 restart.
 
-> [!NOTE]
-> **Unreleased.** In the latest release, a restart from the menu bar or for a
-> change of the MCP settings ends the background server's kernels and
-> terminals.
-
 The menu bar's Restart Server, and a change of the MCP settings, restart the
 background server the same way: in place, keeping its kernels, when it can.
 Restart Server asks before anything ends, and while a cell is running it asks

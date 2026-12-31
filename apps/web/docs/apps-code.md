@@ -37,10 +37,6 @@ for it yet.
 
 ## Problems from language servers
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Code cells of other languages, such as Python, underline problems from
 the language servers the notebook's Ganymede server runs, with the same
 marks as type errors, before the kernel starts too. Each server is a
@@ -96,10 +92,6 @@ What isn't available:
   reads the notebook's JSON.
 
 ## Completion from language servers
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 Tab in a code cell of another language, such as Python, also lists what
 the [language servers](#problems-from-language-servers) offer. Where a
@@ -205,19 +197,12 @@ nothing, with no notice. If a cell changes
 while the kernel is answering, the answer is dropped, so a rename never
 lands on text it wasn't made for.
 
-> [!NOTE]
-> **Unreleased.** A rename is of the name the cursor was on when you asked,
-> wherever the cursor is by the time the new name is entered. If a cell
-> changes in between, a cell the rename would change is locked, or the
-> notebook can no longer be edited, nothing is renamed and a notice says so.
-> The latest release renames what the cells say by then, locked ones included,
-> and drops the rename without a notice if the cursor moved.
+A rename is of the name the cursor was on when you asked, wherever the
+cursor is by the time the new name is entered. If a cell changes in between,
+a cell the rename would change is locked, or the notebook can no longer be
+edited, nothing is renamed and a notice says so.
 
 ### With a language server
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 In code cells of other languages, such as Python, the
 [language servers](#problems-from-language-servers) that mark problems
@@ -259,10 +244,6 @@ used, and a server that doesn't answer within 10 seconds is treated as
 not answering.
 
 ## Language servers in text files
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 A [text file](apps-mac.md#text-files) open in the page's editor gets help
 from the language servers its Ganymede server runs, the same ones and the
@@ -438,10 +419,6 @@ kernels may use a newer TypeScript.
 
 ## HTML, CSS and SQL inside code
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 Some of what a cell holds is another language, and is highlighted as
 that language, in the cell editor, the expanded source view, code fences
 in Markdown cells and the reference pages. In the browser it is too in
@@ -479,10 +456,6 @@ or escapes stays a plain string. There is no completion for the embedded
 language.
 
 ## Emmet abbreviations
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 Type an [Emmet](https://docs.emmet.io/abbreviations/syntax/) abbreviation
 and press Tab: `ul>li.item*3` writes the list, `m10` writes `margin: 10px;`

@@ -305,12 +305,6 @@ Update Ready**, with **Restart to Update (v0.20.0 → v0.21.0)** (or just
 **Restart to Update** for a rebuild) in place of **Restart Server**. It no
 longer appears under **Other Servers**.
 
-> [!NOTE]
-> **Unreleased.** The latest release restarts the background server fully from
-> the menu bar, ending its kernels and terminals, and asks only when kernels
-> are running. After a change of the MCP settings it restarts it fully without
-> asking.
-
 **Restart Server** and **Restart to Update** in the menu bar restart a server
 that can restart in place that way, so its kernels keep running. They ask
 first when terminals would end, a kernel can't be kept, or the new version
@@ -431,10 +425,6 @@ kernel is busy, an amber triangle when approval is needed or an error occurred,
 a hollow ring when the background server is stopped while other local Ganymede
 servers are active, and a plain outline icon when all servers are stopped.
 
-> [!NOTE]
-> **Unreleased.** In the latest release, **Restart Server** and **Restart to
-> Update** end the server's kernels.
-
 - **Open Ganymede** brings an open Ganymede window to the front, opens a new
   window when none is visible, or launches `Ganymede.app`.
 - **Settings…** opens Ganymede's Settings window (`ganymede://settings`).
@@ -475,10 +465,6 @@ servers are active, and a plain outline icon when all servers are stopped.
   (leaving the background server running) and updates Settings › General.
 
 ## Agents over MCP
-
-> [!NOTE]
-> **Unreleased.** In the latest release, a change of these settings restarts
-> the background server fully, ending its kernels and terminals.
 
 Agents outside the app, such as Claude Code and Claude Desktop, can read,
 edit and run the notebooks open in Ganymede over

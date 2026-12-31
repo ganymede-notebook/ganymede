@@ -81,9 +81,8 @@ links, the command line tool and the background server.
   shows a notebook, data file, console, editor or terminal (and opening a new
   window when none is open). New Tab (⌘T) opens another tab, New Window
   (⌥⌘N) a window of its own, and Rename… renames the open notebook (saving it
-  first; its kernel keeps running).
-  > **Unreleased.** Rename… also renames an open text file, and keeps its
-  > unsaved edits without saving them.
+  first; its kernel keeps running) or the open text file (keeping its unsaved
+  edits without saving them).
 - Downloads from the page (links with a `download` attribute, files an
   output offers) ask where to save, starting in Downloads.
 - Quitting shuts every kernel down. When other devices are using this
@@ -195,10 +194,9 @@ Settings > Remotes.
   shows the whole status line. A console's or a folder's window keeps the
   system's own title, with the kernel's button beside it.
 
-  > **Unreleased.** In a narrow window a long title is cut to leave room for
-  > the kernel's button, Run and the other controls. Pointing at it shows all
-  > of it, with the save state under it. In the latest release a long title
-  > pushes them into the toolbar's overflow menu.
+  In a narrow window a long title is cut to leave room for the kernel's
+  button, Run and the other controls. Pointing at it shows all of it, with
+  the save state under it.
 
   In a small window, or a journal's, some controls can still be in the
   toolbar's overflow menu.
@@ -300,9 +298,6 @@ Settings > Remotes.
   are opened again. You can also add others or change a command in the file by
   hand. Settings lists that, but a server that is running reads the file only
   when it restarts, or at the next Add or Remove.
-
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in the
-  > latest release.
 
 - The kernel menu also lists "TypeScript (cdp-kernel, in app)": cdp-kernel
   running inside the app, as on the iPad. Its cells get the
@@ -459,13 +454,9 @@ Parquet or JSON reader before the query runs. It can read the bundled
 Help > API Reference, with no approval. The code lookups are side-effect free on
 cdp-kernel; on other kernels, describing or completing a name can
 evaluate attribute lookups, as the editor's tooltip and completer
-already do.
-
-> [!NOTE]
-> **Unreleased.** The agent's definition lookup also works where a
-> [language server](apps-code.md#with-a-language-server) that finds
-> definitions serves the notebook, such as pyright for Python. No cell
-> runs.
+already do. The definition lookup also works where a
+[language server](apps-code.md#with-a-language-server) that finds
+definitions serves the notebook, such as pyright for Python. No cell runs.
 
 On the Mac the inspector is only for a tab that shows a notebook. A DuckDB
 console, a data file and the start screen have no Variables, so they show
@@ -513,12 +504,6 @@ that quit in Zen mode opens with its layout back. View > Hide Status Bar
 the item is disabled in Zen mode while **Hide status bar in Zen mode** is on.
 
 ## Text files
-
-> [!NOTE]
-> **Unreleased.** The shared editor, in the apps and in a browser, is
-> available only from a build of `main` (HEAD). The latest release's apps
-> edit files in the system text view, which wraps every line and doesn't
-> highlight HTML or CSS, and its browser app has no editor.
 
 Other files in the sidebar (not notebooks, and not the [data files](#data-files) below) open in a text editor window.
 In a browser there is no window for it, so the file opens in an editor in
@@ -603,10 +588,6 @@ over the contents API and registers its bytes with DuckDB in the kernel; a
 file over the cap still needs a server kernel. Open Recent and the Recents
 list keep to notebooks. Renaming or deleting the open data file from the
 sidebar works as for any file, and the page follows the rename or closes it.
-
-> [!NOTE]
-> **Unreleased.** Open as Text in a browser is available only from a build of `main` (HEAD), not in
-> the latest release.
 
 ## Settings
 
@@ -727,10 +708,6 @@ approval and edit cards show) is in the code font, with its style and
 ligatures. Its size follows the agent text, not the code font's size.
 
 ### Sidebar, inspector and tab text
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 Sidebar, Inspector and Tabs, also in Settings > Appearance, sets the size of the
 text and symbols in the window's sidebar, Variables inspector and tab strip,

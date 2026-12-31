@@ -397,9 +397,6 @@ Terminals and text files cover the screen.
   puts the keyboard away. Edits are saved when the app goes to the
   background, since iOS may close the editor there.
 
-  > **Unreleased.** The shared editor is available only from a build of
-  > `main` (HEAD). The latest release edits files in the system text view.
-
 - **Example notebooks**: Open Example Notebooks, in the folder list's +
   menu (and the File menu with a keyboard), copies TypeScript notebooks that show
   APIs, charts, DuckDB, generative art, widgets, UI frameworks and the `device`
