@@ -13,9 +13,8 @@
   `AppKernels.follow`. `KernelHost` rewrites the shared ledger store first.
 - **Two spellings can meet:** a move out of `/tmp` sends both to one path. A
   kept Deny wins over an Always there.
-- **Tested:** `testAMoveFollowsANotebookKeptWithPrivateInItsPath`,
-  `testAKeptDenyWinsWhenTwoSpellingsMeet` and
-  `testKernelHostFollowsBothSpellingsOfAMove`. They run in the Apple test
-  target, not on Linux. On Linux, the two helpers were compiled with the real
-  path and ledger code and checked against the same ledger cases. Not tried on
-  a Mac or a device.
+- **Tested:** `KernelHostTests` covers kept answers in both spellings, a kept
+  Deny against an Always, `KernelHost`'s own move, a running kernel's
+  notebook and the window that gets its prompts. On Linux, the two helpers
+  were compiled with the real path and ledger code and checked against the
+  same ledger cases. Not tried by hand on a Mac or a device.

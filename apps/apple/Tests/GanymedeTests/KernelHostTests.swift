@@ -1290,6 +1290,37 @@ final class KernelHostTests: XCTestCase {
         presenter.answer(.option(0))
     }
 
+    /// The window that shows a notebook still gets its prompts after a move
+    /// heard with the `/private` its path lacks (#1588).
+    @MainActor
+    func testPromptsFollowANotebookWhoseMoveIsHeardWithPrivate() {
+        let presenter = RecordingPresenter()
+        let ledger = PermissionLedger(store: MemoryLedgerStore())
+        let kernels = AppKernels(device: DeviceBridge(presenter: presenter, ledger: ledger), prompts: presenter)
+        let uiA = uiView()
+        let uiB = uiView()
+        let wA = tabbedWindow(title: "A", webView: uiA)
+        let wB = tabbedWindow(title: "B", webView: uiB)
+        wA.orderFront(nil)
+        wA.addTabbedWindow(wB, ordered: .above)
+        wB.makeKeyAndOrderFront(nil)
+        defer {
+            wB.close()
+            wA.close()
+        }
+        let folder = "/tmp/KernelHostTests-\(UUID().uuidString)"
+        kernels.lend(uiA)
+        kernels.showing("\(folder)/a/Io.ipynb", in: uiA)
+        kernels.lend(uiB)
+        kernels.showing("\(folder)/Other.ipynb", in: uiB)
+
+        kernels.moved(from: "/private\(folder)/a", to: "/private\(folder)/b")
+
+        kernels.prompter.askPermission("location", notebook: "\(folder)/b/Io.ipynb", id: 1) { _ in }
+        XCTAssertTrue(presenter.hosts.last as AnyObject? === uiA, "not the front window")
+        presenter.answer(.option(0))
+    }
+
     /// #469: Closing all Mac notebook windows keeps running in-app kernels in
     /// an invisible offscreen `NSWindow` instead of leaving `webView.window == nil`.
     @MainActor
@@ -1766,7 +1797,10 @@ final class KernelHostTests: XCTestCase {
             "/tmp/h/Io.ipynb", "/private/tmp/h/Io.ipynb", "/private/tmp/j/Io.ipynb",
             "/root/m/Io.ipynb",
         ]
-        for path in kept { ledger.record(.always, notebook: path, capability: "location") }
+        // The answers tell which of two spellings went where.
+        for path in kept {
+            ledger.record(path.hasPrefix("/private/") ? .deny : .always, notebook: path, capability: "location")
+        }
 
         kernels.moved(from: "/tmp/a", to: "/tmp/c")
         kernels.moved(from: "/var/b/Io.ipynb", to: "/var/b/Europa.ipynb")
@@ -1782,13 +1816,14 @@ final class KernelHostTests: XCTestCase {
         // Into /tmp from outside, a notebook goes where the move says.
         kernels.moved(from: "/root/m", to: "/private/tmp/m")
 
-        XCTAssertEqual(Set(ledger.grants.map(\.notebook)), [
-            "/private/tmp/c/Io.ipynb", "/tmp/c/Io.ipynb", "/private/var/b/Europa.ipynb",
-            "/private/tmp/ab/Io.ipynb", "/private/root/Io.ipynb",
-            "/private/tmp/e/Io.ipynb", "/tmp/e/Io.ipynb", "/private/var/f/Europa.ipynb",
-            "/var/f/Europa.ipynb", "/tmp/dd/Io.ipynb", "/root/g/Io.ipynb",
-            "/tmp/i/Io.ipynb", "/private/tmp/i/Io.ipynb", "/root/j/Io.ipynb",
-            "/private/tmp/m/Io.ipynb",
+        XCTAssertEqual(Set(ledger.grants.filter { $0.answer == .deny }.map(\.notebook)), [
+            "/private/tmp/c/Io.ipynb", "/private/var/b/Europa.ipynb", "/private/tmp/ab/Io.ipynb",
+            "/private/root/Io.ipynb", "/private/tmp/e/Io.ipynb", "/private/var/f/Europa.ipynb",
+            "/private/tmp/i/Io.ipynb", "/root/j/Io.ipynb",
+        ])
+        XCTAssertEqual(Set(ledger.grants.filter { $0.answer == .always }.map(\.notebook)), [
+            "/tmp/c/Io.ipynb", "/tmp/e/Io.ipynb", "/var/f/Europa.ipynb", "/tmp/dd/Io.ipynb",
+            "/root/g/Io.ipynb", "/tmp/i/Io.ipynb", "/private/tmp/m/Io.ipynb",
         ])
     }
 
@@ -1815,6 +1850,33 @@ final class KernelHostTests: XCTestCase {
         XCTAssertEqual(ledger.answer(notebook: "/root/h/Io.ipynb", capability: "location"), .deny)
         XCTAssertEqual(ledger.answer(notebook: "/root/h/Io.ipynb", capability: "camera"), .deny)
         XCTAssertEqual(ledger.answer(notebook: "/root/h/Io.ipynb", capability: "photos"), .always)
+    }
+
+    /// A running kernel's notebook follows a move heard with the `/private`
+    /// it lacks. The second move finds it only if the first was kept (#1588).
+    @MainActor
+    func testARunningKernelsNotebookFollowsAMoveHeardWithPrivate() async throws {
+        let server = try server()
+        defer { server.stop() }
+        let ledger = PermissionLedger(store: MemoryLedgerStore())
+        let kernels = AppKernels(
+            device: DeviceBridge(presenter: SilentPresenter(), ledger: ledger),
+            folders: FolderGrants(store: MemoryFolderStore()))
+        kernels.notebookRoot = URL(fileURLWithPath: "/", isDirectory: true)
+        let folder = "/tmp/KernelHostTests-\(UUID().uuidString)"
+        try kernels.serve(server)
+        let registered = RegisteredKernels()
+        kernels.handle(
+            .start(kernel: "k1", run: 1, launch: #"{"env": {"JPY_SESSION_NAME": "\#(folder)/a/Io.ipynb"}}"#),
+            from: registered)
+        try await waitFor(kernels.webView, "document.readyState === 'complete' && !!window.ganymedeKernelHost")
+        try await eventually("the kernel's notebook") { ledger.notebook(for: 7) != nil }
+        XCTAssertEqual(ledger.notebook(for: 7), "\(folder)/a/Io.ipynb")
+
+        kernels.moved(from: "/private\(folder)/a", to: "/private\(folder)/b")
+        XCTAssertEqual(ledger.notebook(for: 7), "\(folder)/b/Io.ipynb")
+        kernels.moved(from: "/private\(folder)/b", to: "/private\(folder)/c")
+        XCTAssertEqual(ledger.notebook(for: 7), "\(folder)/c/Io.ipynb")
     }
 
     /// `KernelHost` rewrites the store it shares with the app's kernels
