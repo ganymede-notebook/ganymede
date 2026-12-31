@@ -6,6 +6,9 @@
   report `/private/var/…` for a notebook that `AppKernels` keeps as `/var/…`.
 - **Fix:** `Place.rename`, which both sidebars use, reads the old local path
   before the move and passes it to `notifyLocalMove`.
+- **A server rooted at `/`** can also name a file `/private/tmp/…`, and
+  `AppKernels` keeps that path as it is. `AppKernels.moved` now follows such
+  a notebook too, when it hears the short path.
 - **The effect was narrow:** a page on the app's own server also reports the
   rename (`file-moved`, the relay's `moved`, `KernelHost.moved`), with paths
   joined to the root or mount as given. A window of this Mac's background

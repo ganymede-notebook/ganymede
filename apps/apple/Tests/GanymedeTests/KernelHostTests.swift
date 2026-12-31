@@ -1749,6 +1749,30 @@ final class KernelHostTests: XCTestCase {
         XCTAssertNotNil(defaults.object(forKey: SharedSecrets.readKey(for: "github", notebook: "/root/Renamed.ipynb")))
     }
 
+    /// /var and /tmp are links into /private, and a server rooted at `/` may
+    /// name a file there by either path (#1584).
+    @MainActor
+    func testAMoveFollowsANotebookKeptWithPrivateInItsPath() {
+        let ledger = PermissionLedger(store: MemoryLedgerStore())
+        let kernels = AppKernels(
+            device: DeviceBridge(presenter: SilentPresenter(), ledger: ledger),
+            folders: FolderGrants(store: MemoryFolderStore()))
+        let kept = [
+            "/private/tmp/a/Io.ipynb", "/tmp/a/Io.ipynb", "/private/var/b/Io.ipynb",
+            "/private/tmp/ab/Io.ipynb", "/private/root/Io.ipynb",
+        ]
+        for path in kept { ledger.record(.always, notebook: path, capability: "location") }
+
+        kernels.moved(from: "/tmp/a", to: "/tmp/c")
+        kernels.moved(from: "/var/b/Io.ipynb", to: "/var/b/Europa.ipynb")
+        kernels.moved(from: "/root/Io.ipynb", to: "/root/Europa.ipynb")
+
+        XCTAssertEqual(Set(ledger.grants.map(\.notebook)), [
+            "/private/tmp/c/Io.ipynb", "/tmp/c/Io.ipynb", "/private/var/b/Europa.ipynb",
+            "/private/tmp/ab/Io.ipynb", "/private/root/Io.ipynb",
+        ])
+    }
+
     /// Renaming a file or parent folder moves `SharedSecrets` metadata (read
     /// timestamps and `changedBy`) even when the notebook has NO kept ledger or
     /// folder grants, through both `KernelHost` and `AppKernels` (#1020).

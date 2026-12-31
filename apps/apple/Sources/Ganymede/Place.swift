@@ -509,6 +509,9 @@ enum Place: Hashable, Codable {
         return root.appendingPathComponent(relative).standardizedFileURL.path
     }
 
+    /// Tells the app's kernels of a move, from the old path to the new.
+    static let tellKernels: @MainActor (String, String) -> Void = { AppKernels.shared.moved(from: $0, to: $1) }
+
     /// Notifies `onMove` (defaulting to `AppKernels.shared.moved`) when a
     /// sidebar rename moved a local file or folder in `place` (including
     /// `.thisMac` background servers).
@@ -516,14 +519,14 @@ enum Place: Hashable, Codable {
     /// `oldPath` is what `localMovePath` gave its caller before the move
     /// (nil: nothing to tell). It can't be worked out after: for a file under
     /// /private/var or /private/tmp that is gone, `standardizedFileURL` keeps
-    /// the leading `/private`, which is not the path the app keeps (#1584).
+    /// the leading `/private`, which a path the app keeps seldom has (#1584).
     @MainActor
     static func notifyLocalMove(
         in place: Place,
         from oldPath: String?,
         to newURL: URL, newServerPath: String,
         thisMacRoot: URL? = nil,
-        onMove: @MainActor (String, String) -> Void = { AppKernels.shared.moved(from: $0, to: $1) }
+        onMove: @MainActor (String, String) -> Void = Place.tellKernels
     ) {
         guard let oldPath,
               let newPath = place.localMovePath(url: newURL, serverPath: newServerPath, thisMacRoot: thisMacRoot)
@@ -538,7 +541,7 @@ enum Place: Hashable, Codable {
     static func rename(
         _ url: URL, at from: String, to name: String, in place: Place, source: any FileSource,
         thisMacRoot: URL? = nil,
-        onMove: @MainActor (String, String) -> Void = { AppKernels.shared.moved(from: $0, to: $1) }
+        onMove: @MainActor (String, String) -> Void = Place.tellKernels
     ) async throws -> String {
         let oldPath = place.localMovePath(url: url, serverPath: from, thisMacRoot: thisMacRoot)
         let target = try await source.rename(url, to: name)

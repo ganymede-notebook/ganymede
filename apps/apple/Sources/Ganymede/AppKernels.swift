@@ -1045,12 +1045,20 @@ final class AppKernels: NSObject {
     }
 
     /// A file or folder moved: every notebook at or under `old` follows,
-    /// in the bridge and in what each kernel runs.
+    /// in the bridge and in what each kernel runs. One kept with the
+    /// `/private` that `old` lacks keeps it: a server rooted at `/` names the
+    /// file as its page does (#1584).
     func moved(from old: String, to new: String) {
         guard old != new else { return }
+        let linked = ["/var/", "/tmp/"].contains { old.hasPrefix($0) && new.hasPrefix($0) }
+        let starts = linked ? ["", "/private"] : [""]
         let rename: (String) -> String? = { path in
-            if path == old { return new }
-            if path.hasPrefix(old + "/") { return new + path.dropFirst(old.count) }
+            for start in starts {
+                let from = start + old
+                let to = start + new
+                if path == from { return to }
+                if path.hasPrefix(from + "/") { return to + path.dropFirst(from.count) }
+            }
             return nil
         }
         let paths = Set(device.ledger.grants.map(\.notebook))

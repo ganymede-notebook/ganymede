@@ -18,7 +18,7 @@ struct SidebarFileMoves {
     /// When the file moved, for a page that hears of it late.
     var at = Date()
     /// Tells the app's kernels of a rename of a local file; a test's own.
-    var onLocalMove: @MainActor (String, String) -> Void = { AppKernels.shared.moved(from: $0, to: $1) }
+    var onLocalMove: @MainActor (String, String) -> Void = Place.tellKernels
 
     static func everyWindow(first: WorkspaceTabController) -> [WorkspaceTabController] {
         [first] + WorkspaceTabs.allControllers.map(\.controller).filter { $0 !== first }
