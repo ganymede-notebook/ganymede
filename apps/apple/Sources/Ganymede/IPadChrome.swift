@@ -1251,13 +1251,7 @@ struct IPadSidebar: View {
         let source = source
         let from = targetPath
         exclusively {
-            let target = try await source.rename(entry.url, to: file)
-            let to = source.serverPath(target)
-            Place.notifyLocalMove(
-                in: place,
-                from: entry.url, oldServerPath: from,
-                to: target, newServerPath: to
-            )
+            let to = try await Place.rename(entry.url, at: from, to: file, in: place, source: source)
             // Its row, and any inside it, is gone under the old name.
             dropSelection(at: entry)
             if let onFileMoved {

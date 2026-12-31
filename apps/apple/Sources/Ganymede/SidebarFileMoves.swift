@@ -17,6 +17,8 @@ struct SidebarFileMoves {
     let store: UnheardFileMoves
     /// When the file moved, for a page that hears of it late.
     var at = Date()
+    /// Tells the app's kernels of a rename of a local file; a test's own.
+    var onLocalMove: @MainActor (String, String) -> Void = Place.tellKernels
 
     static func everyWindow(first: WorkspaceTabController) -> [WorkspaceTabController] {
         [first] + WorkspaceTabs.allControllers.map(\.controller).filter { $0 !== first }
@@ -110,25 +112,26 @@ struct SidebarFileMoves {
             id: id, server: server, localRoot: MachineFileSource.localRoot(for: place, thisMacRoot: root))
     }
 
-    /// The sidebar's rename of `entry`. `moves` is asked for once the file has
-    /// moved, for the tabs there are by then.
+    /// The sidebar's rename of `entry`. `moves` is asked for before the move,
+    /// for the place, and again once the file has moved, for the tabs there
+    /// are by then.
     static func rename(
         _ entry: FolderEntry, to name: String, source: any FileSource, moves: () -> SidebarFileMoves
     ) async throws {
         try await rename(entry.url, at: entry.serverPath, to: name, source: source, moves: moves)
     }
 
-    /// `from` is read before the move: for a file under /private/var or
-    /// /private/tmp that is gone, `standardizedFileURL` gives another path.
+    /// `from` is read before the move, as `Place.rename` reads the local path:
+    /// for a file under /private/var or /private/tmp that is gone,
+    /// `standardizedFileURL` gives another path.
     private static func rename(
         _ url: URL, at from: String, to name: String, source: any FileSource, moves: () -> SidebarFileMoves
     ) async throws {
-        let target = try await source.rename(url, to: name)
-        let to = source.serverPath(target)
-        let moves = moves()
-        Place.notifyLocalMove(
-            in: moves.place, from: url, oldServerPath: from, to: target, newServerPath: to, thisMacRoot: moves.root)
-        moves.moved(from: from, to: to)
+        let before = moves()
+        let to = try await Place.rename(
+            url, at: from, to: name, in: before.place, source: source, thisMacRoot: before.root,
+            onMove: before.onLocalMove)
+        moves().moved(from: from, to: to)
     }
 
     /// The sidebar's Move to Trash or Delete of `entry`.

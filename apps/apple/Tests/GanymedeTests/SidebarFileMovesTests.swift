@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import DeviceBridge
 import WebKit
 import XCTest
 
@@ -426,6 +427,65 @@ final class SidebarFileMovesTests: XCTestCase {
         XCTAssertEqual(left.map(\.name), [])
         XCTAssertEqual(unheard().last?.from, new)
         XCTAssertEqual(page.pendingCommands.last, close)
+    }
+
+    /// A path under /private/var keeps its /private once the file is gone, and
+    /// the app's kernels keep the notebook without it (#1584).
+    func testARenameUnderPrivateVarTellsTheKernelsThePathFromBeforeTheMove() async throws {
+        let folder = try temporaryFolder()
+        let moons = folder.appendingPathComponent("moons", isDirectory: true)
+        try FileManager.default.createDirectory(at: moons, withIntermediateDirectories: false)
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("Io.ipynb"))
+        try Data("{}".utf8).write(to: moons.appendingPathComponent("Europa.ipynb"))
+        let source = LocalFileSource(deletesForGood: true, onMoved: { _, _, _ in })
+        let controller = window("Other.ipynb")
+        var heard: [[String]] = []
+        var recording = moves(controller)
+        recording.onLocalMove = { heard.append([$0, $1]) }
+
+        for (name, newName) in [("Io.ipynb", "Ganymede.ipynb"), ("moons", "planets")] {
+            let entries = try await source.list(folder)
+            let entry = try XCTUnwrap(entries.first { $0.name == name })
+            XCTAssertTrue(entry.url.path.hasPrefix("/private/"), "as the sidebar lists it")
+            let old = entry.url.standardizedFileURL.path
+            XCTAssertFalse(old.hasPrefix("/private/"))
+            heard = []
+            try await SidebarFileMoves.rename(entry, to: newName, source: source, moves: { recording })
+            let new = URL(fileURLWithPath: old).deletingLastPathComponent().appendingPathComponent(newName).path
+            XCTAssertEqual(heard, [[old, new]])
+        }
+    }
+
+    /// This Mac's own server's files are under its root, which it names with
+    /// every link resolved.
+    func testARenameByThisMacsServerTellsTheKernelsThePathFromBeforeTheMove() async throws {
+        let folder = try temporaryFolder()
+        let serversRoot = URL(fileURLWithPath: FileStamp.canonical(folder), isDirectory: true)
+        XCTAssertTrue(serversRoot.path.hasPrefix("/private/"))
+        let file = serversRoot.appendingPathComponent("Io.ipynb")
+        let renamed = serversRoot.appendingPathComponent("Europa.ipynb")
+        try Data("{}".utf8).write(to: file)
+        let old = file.standardizedFileURL.path
+        XCTAssertFalse(old.hasPrefix("/private/"))
+        let stub = MachineFileSourceTests.Stub((200, ["path": "Europa.ipynb", "name": "Europa.ipynb"]))
+        let server = try XCTUnwrap(URL(string: "http://127.0.0.1:8123/?token=abc"))
+        let source = MachineFileSource(
+            id: "this-mac", server: server, localRoot: serversRoot,
+            send: { request in
+                try FileManager.default.moveItem(at: file, to: renamed)
+                return stub.respond(request)
+            },
+            onMoved: { _, _, _ in })
+        let controller = window("Other.ipynb")
+        var heard: [[String]] = []
+        var recording = moves(controller, place: .thisMac("this-mac"), root: serversRoot)
+        recording.onLocalMove = { heard.append([$0, $1]) }
+        let url = try XCTUnwrap(FolderEntry.machineURL("this-mac", path: "Io.ipynb"))
+
+        try await SidebarFileMoves.rename(
+            FolderEntry(url: url, isDirectory: false), to: "Europa.ipynb", source: source, moves: { recording })
+        let new = URL(fileURLWithPath: old).deletingLastPathComponent().appendingPathComponent("Europa.ipynb").path
+        XCTAssertEqual(heard, [[old, new]])
     }
 
     /// The machine renames its own file, through the app's server.
