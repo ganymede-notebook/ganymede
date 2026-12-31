@@ -243,6 +243,69 @@ final class MacMachineWindowUITests: MacMachineUITestCase {
                        "Neither window is on the machine")
     }
 
+    /// #1566: a text file's tab keeps its unsaved edits through a rename in the
+    /// sidebar and through File › Rename…, and saves to the new name.
+    func testAnOpenTextFilesTabFollowsItsRenames() throws {
+        let folder = try folderOnThisMac()
+        try putText("io.txt", "moon\n")
+        launchApp(root: folder, windowSize: "1000x700")
+        ensureForeground()
+        // The open file's tab has the same name.
+        let sidebar = element("folder-sidebar")
+        let row = sidebarRow("io.txt", in: sidebar)
+        waitFor(row, timeout: 30)
+        row.click()
+        let editor = editorText
+        waitFor(editor, timeout: 20)
+        editor.click()
+        app.typeKey(.upArrow, modifierFlags: .command)
+        app.typeText("full ")
+
+        rightClickMenu(row)
+        contextItem("Rename…").click()
+        nameInDialog("europa.txt")
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            self.exists(self.inFolder("europa.txt")) && !self.exists(self.inFolder("io.txt"))
+        }, "Rename renames the file: \(names(in: inFolder("")) ?? [])")
+        let window = app.windows.firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { window.title.contains("europa.txt") },
+                      "The window has the new name: \(window.title)")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.aTabIsNamed("europa.txt") && !self.aTabIsNamed("io.txt") },
+                      "The tab has the new name: \(tabLabels())")
+
+        openMenu("File", showing: "Rename…").click()
+        nameInDialog("callisto.txt")
+        XCTAssertTrue(waitUntil(timeout: 15) { window.title.contains("callisto.txt") },
+                      "File › Rename… renames the text file: \(window.title)")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.aTabIsNamed("callisto.txt") && !self.aTabIsNamed("europa.txt") },
+                      "and its tab: \(tabLabels())")
+        waitFor(sidebarRow("callisto.txt", in: sidebar), timeout: 10)
+        XCTAssertFalse(sidebarRow("europa.txt", in: sidebar).exists, "The sidebar lists it by its new name")
+
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(waitUntil(timeout: 15) { self.text(self.inFolder("callisto.txt")) == "full moon\n" },
+                      "The edits are saved to the new name: \(text(inFolder("callisto.txt")) ?? "nil")")
+        XCTAssertFalse(exists(inFolder("io.txt")) || exists(inFolder("europa.txt")), "and to no old one")
+    }
+
+    /// The names in the tab strip.
+    private func tabLabels() -> [String] {
+        elements("workspace-tab").allElementsBoundByIndex.map(\.label)
+    }
+
+    private func aTabIsNamed(_ name: String) -> Bool {
+        tabLabels().contains { $0.contains(name) }
+    }
+
+    /// Types `name` in the app's Rename dialog, whose field has the keyboard.
+    private func nameInDialog(_ name: String) {
+        let confirm = app.buttons.matching(NSPredicate(format: "title == 'Rename' OR label == 'Rename'")).firstMatch
+        waitFor(confirm, timeout: 10)
+        app.typeKey("a", modifierFlags: .command)
+        app.typeText(name)
+        confirm.click()
+    }
+
     // MARK: Settings › Remotes
 
     /// #1199: with the machine's tab open, a remote added in Settings ›

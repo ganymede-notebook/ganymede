@@ -340,5 +340,151 @@ final class SidebarFileMovesTests: XCTestCase {
         moves(controller).trashed(path("a"))
         XCTAssertEqual(controller.sessions.map(\.id), [kept])
     }
+
+    // MARK: Text files (#1566)
+
+    private func editor(_ path: String, machine: String? = nil, in controller: WorkspaceTabController) throws -> EditorTabState {
+        let id = controller.addEditorTab(
+            request: EditorRequest(path: path, machine: machine), machineName: nil, sidebarRoot: root)
+        return try XCTUnwrap(controller.sessions.first { $0.id == id }?.editorTab)
+    }
+
+    func testTextFileTabsOfThePlaceFollowARenameInEveryWindow() throws {
+        let first = window("Other.ipynb")
+        let second = window("Other.ipynb")
+        let file = try editor(path("a/notes.txt"), in: first)
+        // As a link opens it.
+        let slashed = try editor("/" + path("a/more.txt"), in: second)
+        let beside = try editor(path("ab/notes.txt"), in: second)
+        let machines = try editor(path("a/notes.txt"), machine: "lab", in: second)
+        moves(first, second).moved(from: path("a"), to: path("b"))
+        XCTAssertEqual(file.request, EditorRequest(path: path("b/notes.txt")))
+        XCTAssertEqual(file.document.request, file.request)
+        XCTAssertEqual(slashed.request, EditorRequest(path: path("b/more.txt")))
+        XCTAssertEqual(beside.request.path, path("ab/notes.txt"))
+        XCTAssertEqual(machines.request, EditorRequest(path: path("a/notes.txt"), machine: "lab"))
+
+        moves(first, second, place: .machine("lab")).moved(from: path("a/notes.txt"), to: path("a/new.txt"))
+        XCTAssertEqual(machines.request, EditorRequest(path: path("a/new.txt"), machine: "lab"))
+        XCTAssertEqual(file.document.name, "notes.txt")
+    }
+
+    /// The file's own place, not that of the folder beside it.
+    func testATextFilesPlaceIsItsOwn() throws {
+        let controller = window("Other.ipynb")
+        let id = controller.addEditorTab(
+            request: EditorRequest(path: path("notes.txt")), machineName: nil,
+            sidebarRoot: try XCTUnwrap(FolderEntry.machineURL("lab", path: "")))
+        let tab = try XCTUnwrap(controller.sessions.first { $0.id == id }?.editorTab)
+        XCTAssertEqual(controller.activePlace(using: { $0.place }), .machine("lab"))
+        XCTAssertEqual(SidebarFileMoves.place(of: tab.request, using: { $0.place }), .thisDevice)
+        XCTAssertEqual(
+            SidebarFileMoves.place(of: EditorRequest(path: "a.txt", machine: "lab"), using: { $0.place }), .machine("lab"))
+        XCTAssertNil(SidebarFileMoves.place(of: EditorRequest(path: "a.txt", machine: "../x"), using: { $0.place }))
+    }
+
+    /// A folder on disk, removed after the test.
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SidebarFileMovesTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    /// The sidebar lists the temporary folder under /private/var, where a
+    /// path read after the file is gone is another one.
+    func testTheSidebarsRenameAndTrashReachThePageThatShowsTheFile() async throws {
+        let folder = try temporaryFolder()
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("Io.ipynb"))
+        let source = LocalFileSource(deletesForGood: true)
+        let controller = window("Other.ipynb")
+        let page = try hydrate(controller.activePage, showing: "Other.ipynb")
+        func listed() async throws -> FolderEntry {
+            let entries = try await source.list(folder)
+            return try XCTUnwrap(entries.first)
+        }
+        func show(_ path: String) {
+            var state = page.state
+            state.path = path
+            page.update(state)
+        }
+
+        let io = try await listed()
+        let old = io.serverPath
+        show(old)
+        try await SidebarFileMoves.rename(io, to: "Europa.ipynb", source: source, moves: { moves(controller) })
+        let europa = try await listed()
+        XCTAssertEqual(europa.name, "Europa.ipynb")
+        let new = europa.serverPath
+        XCTAssertEqual(unheard().map { [$0.from, $0.to] }, [[old, new]])
+        XCTAssertEqual(page.pendingCommands.last, PageCommand.script("open", arg: new))
+
+        show(new)
+        try await SidebarFileMoves.trash(europa, source: source, moves: { moves(controller) })
+        let left = try await source.list(folder)
+        XCTAssertEqual(left.map(\.name), [])
+        XCTAssertEqual(unheard().last?.from, new)
+        XCTAssertEqual(page.pendingCommands.last, close)
+    }
+
+    /// The machine renames its own file, through the app's server.
+    func testRenamingAMachinesTextFileAsksTheMachine() async throws {
+        let stub = MachineFileSourceTests.Stub((200, ["path": "a/io.txt", "name": "io.txt"]))
+        let server = try XCTUnwrap(URL(string: "http://127.0.0.1:8123/?token=abc"))
+        let controller = window("Other.ipynb")
+        let tab = try editor("a/notes.txt", machine: "lab", in: controller)
+        try await moves(controller, place: .machine("lab")).rename(
+            tab.document, to: "io.txt",
+            source: MachineFileSource(id: "lab", server: server, send: { stub.respond($0) }))
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["PATCH"])
+        XCTAssertEqual(stub.last.url?.path, "/machines/lab/api/contents/a/notes.txt")
+        let body = try XCTUnwrap(stub.last.httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String], ["path": "a/io.txt"])
+        XCTAssertEqual(tab.request, EditorRequest(path: "a/io.txt", machine: "lab"))
+    }
+
+    func testEachPlacesFilesHaveTheirSource() throws {
+        let server = try XCTUnwrap(URL(string: "http://127.0.0.1:8123/?token=abc"))
+        let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
+        func source(_ place: Place, server: URL?) throws -> any FileSource {
+            try SidebarFileMoves.source(for: place, server: server, root: home)
+        }
+        XCTAssertTrue(try source(.thisDevice, server: nil) is LocalFileSource)
+        let lab = try XCTUnwrap(try source(.machine("lab"), server: server) as? MachineFileSource)
+        XCTAssertEqual(lab.id, "lab")
+        XCTAssertEqual(lab.server, server)
+        XCTAssertNil(lab.localRoot, "another computer's files aren't here")
+        let mac = try XCTUnwrap(try source(.thisMac("this-mac"), server: server) as? MachineFileSource)
+        XCTAssertEqual(mac.localRoot, home)
+        XCTAssertThrowsError(try source(.machine("lab"), server: nil)) {
+            XCTAssertEqual($0 as? FileSourceError, .serverStopped)
+        }
+    }
+
+    /// File > Rename….
+    func testRenamingAnOpenTextFileMovesItAndTellsTheSidebars() async throws {
+        let folder = try temporaryFolder()
+        let old = folder.appendingPathComponent("notes.txt")
+        try Data("moons".utf8).write(to: old)
+        try Data("taken".utf8).write(to: folder.appendingPathComponent("taken.txt"))
+
+        let controller = window("Other.ipynb")
+        let tab = try editor(FolderEntry.serverPath(old), in: controller)
+        let told = expectation(forNotification: SidebarFileMoves.renamedElsewhere, object: nil)
+        try await moves(controller).rename(tab.document, to: "io.txt", source: LocalFileSource())
+        await fulfillment(of: [told], timeout: 5)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("io.txt"), encoding: .utf8), "moons")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertEqual(tab.request.path, FolderEntry.serverPath(folder.appendingPathComponent("io.txt")))
+
+        do {
+            try await moves(controller).rename(tab.document, to: "taken.txt", source: LocalFileSource())
+            XCTFail("another file has that name")
+        } catch {
+            XCTAssertEqual((error as? CocoaError)?.code, .fileWriteFileExists)
+        }
+        XCTAssertEqual(tab.document.name, "io.txt")
+    }
 }
 #endif
