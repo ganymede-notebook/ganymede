@@ -9,3 +9,8 @@
   file source, so a machine's file is renamed on the machine, and the sidebars
   list their folders again. It doesn't save first, as it does for a notebook:
   the edits stay in the tab. It is off while the file is missing.
+- **The sidebar reads the item's path before it moves or trashes it.** For a
+  file under `/private/var` or `/private/tmp`, `standardizedFileURL` drops
+  `/private` only while the file exists, so afterwards no tab matched. The UI
+  test found it; pages had the same fault. `Place.notifyLocalMove` still has
+  it (#1584).
