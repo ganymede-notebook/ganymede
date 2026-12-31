@@ -129,13 +129,19 @@ func terminalHasKeyboard(in window: NSWindow) -> Bool {
 }
 
 /// Opens the find bar of the terminal that has the keyboard, itself or in that
-/// bar; false when none has. The terminal opens it for the system's Find item
-/// alone, by its tag.
+/// bar. When none has, the tab's terminal, `tab` in `TerminalHandoff`, gets the
+/// keyboard and opens its own. False when there is neither. The terminal opens
+/// the bar for the system's Find item alone, by its tag.
 @MainActor
-func findInTerminal(in window: NSWindow) -> Bool {
+func findInTerminal(in window: NSWindow, tab: UUID?) -> Bool {
     var view = window.firstResponder as? NSView
     while let shown = view, !(shown is TerminalView) { view = shown.superview }
-    guard let terminal = view as? TerminalView else { return false }
+    guard let terminal = view as? TerminalView else {
+        guard let tab, let shown = terminalView(of: tab, in: window.contentView),
+              window.makeFirstResponder(shown)
+        else { return false }
+        return findInTerminal(in: window, tab: nil)
+    }
     // Asked again, the bar would take the terminal's selection for what is typed.
     if let field = window.firstResponder as? NSText {
         field.selectAll(nil)
@@ -145,6 +151,18 @@ func findInTerminal(in window: NSWindow) -> Bool {
     item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
     terminal.performFindPanelAction(item)
     return true
+}
+
+/// The terminal under `view` with this id in `TerminalHandoff`.
+@MainActor
+private func terminalView(of handoff: UUID, in view: NSView?) -> TerminalView? {
+    guard let view else { return nil }
+    if let terminal = view as? TerminalView,
+       (terminal.terminalDelegate as? TerminalCoordinator)?.handoff == handoff { return terminal }
+    for child in view.subviews {
+        if let terminal = terminalView(of: handoff, in: child) { return terminal }
+    }
+    return nil
 }
 
 /// The first web view on show under `view`: the notebook page, not a

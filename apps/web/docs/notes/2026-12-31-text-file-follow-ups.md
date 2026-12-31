@@ -16,4 +16,4 @@ Small points from the check by hand and the last review of the shared editor.
   user's file (`/etc/hosts`) writable. Notebooks and the sidebar follow it too. One that is locked while it
   has edits stays editable: Save says why it fails.
 - **Edit › Find… (⌘F) on the Mac,** for notebooks, text files and terminals. With the keyboard
-  in the terminal it opens the terminal's find bar instead.
+  in a terminal, or a terminal's tab in front, it opens the terminal's own find bar.

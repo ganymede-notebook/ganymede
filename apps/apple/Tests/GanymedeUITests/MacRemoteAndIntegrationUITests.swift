@@ -655,6 +655,21 @@ final class MacRemoteAndIntegrationUITests: GanymedeUITestCase {
         )
         let moveToPanel = app.buttons.matching(NSPredicate(format: "label == 'Move to Panel'")).firstMatch
         waitForEnabled(moveToPanel, timeout: 10)
+
+        // ⌘F with the keyboard in the sidebar opens the tab's own find bar and
+        // types there (#1566).
+        app.typeKey("f", modifierFlags: [.command, .shift])
+        let sidebarFind = waitFor(element("find-field"), timeout: 10)
+        sidebarFind.click()
+        app.typeKey("f", modifierFlags: .command)
+        let typed = app.windows.firstMatch.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier != 'find-field' AND value == 'needle'"
+        )).firstMatch
+        app.typeText("needle")
+        waitFor(typed, timeout: 10)
+        XCTAssertNotEqual(sidebarFind.value as? String, "needle", "⌘F in a terminal's tab took the keyboard to its find bar")
+        app.typeKey(.escape, modifierFlags: [])
+
         moveToPanel.click()
         XCTAssertTrue(
             waitUntil(timeout: 10) { self.elements("workspace-tab").count == tabsBefore },

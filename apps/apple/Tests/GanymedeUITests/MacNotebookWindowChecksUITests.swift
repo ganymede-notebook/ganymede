@@ -634,22 +634,22 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         // ⌘F, an item of the Edit menu too, is the notebook's own find (#1566).
         selectedWebView().click()
         key("f", .command)
-        waitFor(app.webViews.textFields.firstMatch, timeout: 10)
+        let find = app.webViews.textViews["Find"].firstMatch
+        waitFor(find, timeout: 10)
         type("quokka")
-        waitFor(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value == 'quokka'")).firstMatch,
-                timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 10) { find.value as? String == "quokka" }, "⌘F took the keyboard to the find bar")
         key(.escape)
-        // The same from the menu, with the keyboard in the sidebar.
+        XCTAssertTrue(waitUntil(timeout: 10) { !find.exists }, "Escape closes the find bar")
+        // The same from the menu, after a click in the sidebar.
         outline.click()
         openMenu("Edit")
-        let find = menuItem("Edit", "Find…")
-        waitFor(find, timeout: 5)
-        find.click()
-        waitFor(app.webViews.textFields.firstMatch, timeout: 10)
+        let item = menuItem("Edit", "Find…")
+        waitFor(item, timeout: 5)
+        item.click()
+        waitFor(find, timeout: 10)
         key("a", .command)
         type("Beta")
-        waitFor(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value == 'Beta'")).firstMatch,
-                timeout: 10)
+        XCTAssertTrue(waitUntil(timeout: 10) { find.value as? String == "Beta" }, "Edit › Find… took the keyboard to the find bar")
         key(.escape)
 
         selectedWebView().click()

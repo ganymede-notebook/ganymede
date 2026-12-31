@@ -1198,7 +1198,9 @@ struct FindCommand: View {
 
     var body: some View {
         Button("Find…") {
-            if let window = NSApp.keyWindow, findInTerminal(in: window) { return }
+            let terminal = controller?.activeTerminal
+            if let window = NSApp.keyWindow, findInTerminal(in: window, tab: terminal?.handoffID) { return }
+            if terminal != nil { return }
             if let editor {
                 (editor.page as? FileEditorPage)?.find()
             } else {
