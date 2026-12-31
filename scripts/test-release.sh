@@ -173,8 +173,16 @@ check "a rerun after the issue opens the PR" test "$status" = 0
 check "without a second issue (#572)" test "$(calls 'issue create')" = 2
 check "the PR closes that issue" grep -q 'Closes #7' "$STATE/pr"
 check "the PR lists the notes" grep -q '^docs/real.md:4:' "$STATE/pr"
-check "the PR says how to save the written notes" \
-  grep -qF 'node scripts/release-notes.mjs save v1.1.0 /tmp/notes-1.1.0/notes.md /tmp/notes-1.1.0/source.md' "$STATE/pr"
+# The download goes in a directory of the run's own, and nothing after a
+# failed step runs.
+# shellcheck disable=SC2016 # the body has $run literally
+saving='run=<run ID>
+gh run download $run -n release-notes -D /tmp/notes-$run &&
+  node scripts/release-notes.mjs save v1.1.0 /tmp/notes-$run/notes.md /tmp/notes-$run/source.md &&
+  git add release-notes/v1.1.0.md &&
+  git commit -m "Release notes for v1.1.0" &&
+  git push'
+check "the PR says how to save the written notes" test "$(sed -n '/^run=/,/git push$/p' "$STATE/pr")" = "$saving"
 check "a preview of the notes starts on the branch" test "$(cat "$STATE/preview")" = \
   'workflow run release-notes.yml --ref release/v1.1.0 -f tag=v1.1.0 '
 check "once" test "$(calls 'workflow run')" = 1

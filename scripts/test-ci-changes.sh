@@ -71,6 +71,7 @@ run_case "apps' Python client wheel builder" $PR true,false,false,false,false ap
 run_case "device support table"                $PR true,false,false,false,false apps/web/packages/device/src/support.ts
 run_case "apps' dSYM upload script"           $PR true,false,false,false,false apps/apple/scripts/sentry-dsyms.sh
 run_case "apps' source map upload script"     $PR true,false,false,false,false apps/web/scripts/sentry-sourcemaps.sh
+run_case "apps' release script (release-notes test)" $PR true,false,false,false,false apps/apple/scripts/release-app.sh
 run_case "python client README"               $PR false,false,false,false,false clients/python/README.md
 run_case "container only"                     $PR true,false,false,false,false container/Dockerfile
 run_case "release workflow only"              $PR true,false,false,false,true .github/workflows/release.yml

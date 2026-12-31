@@ -195,9 +195,12 @@ Written notes (docs/releasing.md, \"Written release notes\"): before merging, re
 
 \`\`\`sh
 gh run list --workflow release-notes.yml --branch $branch
-gh run download <run ID> -n release-notes -D /tmp/notes-$version
-node scripts/release-notes.mjs save v$version /tmp/notes-$version/notes.md /tmp/notes-$version/source.md
-git add release-notes/v$version.md && git commit -m \"Release notes for v$version\" && git push
+run=<run ID>
+gh run download \$run -n release-notes -D /tmp/notes-\$run &&
+  node scripts/release-notes.mjs save v$version /tmp/notes-\$run/notes.md /tmp/notes-\$run/source.md &&
+  git add release-notes/v$version.md &&
+  git commit -m \"Release notes for v$version\" &&
+  git push
 \`\`\`"
 fi
 gh pr create --base main --head "$branch" --title "Release v$version" \

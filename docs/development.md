@@ -200,8 +200,9 @@ prompt on known diffs and scores what it catches (on each change to
   changes only `docs/`, `site/` (other than `site/install.sh`), or
   Markdown builds nothing: the `changes` job (`scripts/ci-changes.sh`)
   says so, and every job reports success without running. The `Pages`
-  workflow still builds the site. Anything else, the weekly schedule and
-  manual runs run the whole CI. A failed weekly run opens a "Weekly CI run
+  workflow still builds the site. Saved release notes (`release-notes/`)
+  are Markdown that does run the jobs, since a test checks them. Anything
+  else, the weekly schedule and manual runs run the whole CI. A failed weekly run opens a "Weekly CI run
   failed" issue, or comments on the open one. Add a path to the script's list only if
   no job can be affected by it.
 - **The Python client.** The `python-client` job builds the wheel of

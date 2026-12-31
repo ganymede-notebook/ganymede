@@ -57,7 +57,7 @@ jobs:
           {
             cat "$RUNNER_TEMP/notes.md"
             printf '\n---\n\nFor a published release: run this workflow on main with the same tag and `preview` set to `%s`.\n' "$GITHUB_RUN_ID"
-            printf '\nFor a release being prepared, save them on its branch (docs/releasing.md, "Written release notes"):\n\n```sh\ngh run download %s -n release-notes -D /tmp/notes-%s\nnode scripts/release-notes.mjs save %s /tmp/notes-%s/notes.md /tmp/notes-%s/source.md\n```\n' \
+            printf '\nFor a release being prepared, save them on its branch (docs/releasing.md, "Written release notes"):\n\n```sh\ngh run download %s -n release-notes -D /tmp/notes-%s &&\n  node scripts/release-notes.mjs save %s /tmp/notes-%s/notes.md /tmp/notes-%s/source.md\n```\n' \
               "$GITHUB_RUN_ID" "$GITHUB_RUN_ID" "$TAG" "$GITHUB_RUN_ID" "$GITHUB_RUN_ID"
           } >> "$GITHUB_STEP_SUMMARY"
       # The source too when writing failed, to see what the model was given.

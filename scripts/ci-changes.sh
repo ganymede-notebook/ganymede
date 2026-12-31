@@ -13,7 +13,8 @@
 # which ganymede-cli's and ganymede-server's tests read, and neither
 # can spikes/, which no crate depends on, or apps/ and its workflow,
 # which apps.yml tests (#1187), except scripts/apps-ci-changes.sh and
-# the apps' Sentry upload scripts, which ci.yml lints and tests;
+# the apps' Sentry upload scripts, which ci.yml lints and tests, and
+# apps/apple/scripts/release-app.sh, which a test there reads;
 # site/install.sh can, and anything not listed counts as code. The
 # schedule and manual runs run everything, and so does a push whose
 # base can't be found or diffed. cliff.toml and apps/web/cliff.toml count
@@ -119,6 +120,8 @@ while IFS= read -r f; do
     apps/web/packages/device/src/support.ts) code=true ;;
     # ci.yml's install-script job lints and tests these (#1493).
     apps/apple/scripts/sentry-dsyms.sh | apps/web/scripts/sentry-sourcemaps.sh) code=true ;;
+    # Its call of release-notes.mjs is run by scripts/release-notes.test.mjs.
+    apps/apple/scripts/release-app.sh) code=true ;;
     apps/* | .github/workflows/apps.yml | .github/actions/* | .github/actionlint.yaml) ;;
     crates/ganymede-cli/* | crates/ganymede-engine/*) code=true ;;
     # e2e/ is read by ganymede-cli's tests and validation/ is the

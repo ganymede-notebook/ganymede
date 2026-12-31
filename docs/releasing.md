@@ -67,18 +67,9 @@ the first from this repository alone.
    TestFlight's "What to Test" notes are made from git history instead
    (below).
 
-   Before merging it, also save the release's [written
-   notes](#written-release-notes) on the branch. The script starts a
-   preview of them there once the pull request is open; read it, then:
-
-   ```sh
-   gh run list --workflow release-notes.yml --branch release/vX.Y.Z --repo ganymede-notebook/ganymede
-   gh run download <run ID> -n release-notes -D <dir> --repo ganymede-notebook/ganymede
-   node scripts/release-notes.mjs save vX.Y.Z <dir>/notes.md <dir>/source.md
-   git add release-notes/vX.Y.Z.md
-   git commit -m "Release notes for vX.Y.Z"
-   git push
-   ```
+   Before merging it, also save the release's written notes on the
+   branch ([Before a release](#before-a-release)). The script starts a
+   preview of them there once the pull request is open.
 
    Before merging it, remove the docs' "Unreleased" notes on that branch
    ([Development](development.md#this-site)): the release ships everything
@@ -620,11 +611,13 @@ save them on the release branch, commit, and merge the release pull
 request as usual:
 
 ```sh
-gh run download <run ID> -n release-notes -D <dir> --repo ganymede-notebook/ganymede
-node scripts/release-notes.mjs save vX.Y.Z <dir>/notes.md <dir>/source.md
-git add release-notes/vX.Y.Z.md
-git commit -m "Release notes for vX.Y.Z"
-git push
+gh run list --workflow release-notes.yml --branch release/vX.Y.Z --repo ganymede-notebook/ganymede
+run=<run ID>
+gh run download $run -n release-notes -D /tmp/notes-$run --repo ganymede-notebook/ganymede &&
+  node scripts/release-notes.mjs save vX.Y.Z /tmp/notes-$run/notes.md /tmp/notes-$run/source.md &&
+  git add release-notes/vX.Y.Z.md &&
+  git commit -m "Release notes for vX.Y.Z" &&
+  git push
 ```
 
 `release-notes/vX.Y.Z.md` holds only the notes. To change words, edit it
@@ -659,7 +652,9 @@ key. Two repository variables are optional: `RELEASE_NOTES_MODEL` (default
 `deepseek/deepseek-v4.1-flash-1214`) and `RELEASE_NOTES_API_URL` (default
 `https://openrouter.ai/api/v1`; any OpenAI-compatible API).
 
-Notes are never published or saved if they cite a pull request outside the release;
+Notes are never published or saved if they cite a pull request outside the release,
+or cite one other than in parentheses at the end of a line, such as `(#12)` or
+`(#12, #34)`;
 hold a link, a full commit SHA, an email address, an `@mention`, HTML, an
 HTML entity or a table; have no `##` heading; leave code formatting open; or
 open a code block on a list or quote line. A name in code formatting that isn't in the

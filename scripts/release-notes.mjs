@@ -369,6 +369,10 @@ export function check(notes, source, listed = sourceNumbers(source)) {
   for (const [, n] of prose.matchAll(/#(\d+)/g)) {
     if (!listed.has(Number(n))) blocking.add(`#${n} is not a pull request in this release`)
   }
+  // The update window drops only the numbers that end a line.
+  for (const [, n] of splitCode(withoutReferences(notes)).prose.matchAll(/#(\d+)/g)) {
+    if (listed.has(Number(n))) blocking.add(`#${n} is not in parentheses at the end of a line`)
+  }
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:/i.test(prose)) blocking.add('it has a URL')
   // `]:` is a link definition wherever it is; GitHub links GH-1 as #1.
   if (/\]\(|\]\[|\]:|(?<![A-Za-z0-9])GH-\d/i.test(prose) || /[\w.-]+\/[\w.-]+#\d/.test(prose)) blocking.add('it has a link')

@@ -2,10 +2,10 @@
 // the model: node --test scripts/release-notes.test.mjs
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { promisify } from 'node:util'
 import {
@@ -331,6 +331,51 @@ test('what is never published', () => {
   assert.match(check('```\n## In code\n```', SOURCE).blocking.join(), /"## " heading/)
 })
 
+test('a number that does not end a line in parentheses is never published', () => {
+  const inline = (n) => `#${n} is not in parentheses at the end of a line`
+  for (const [text, numbers] of [
+    ['a (#11 and #12)', [11, 12]],
+    ['a (PR #11)', [11]],
+    ['**a (#11)**', [11]],
+    ['See #11.', [11]],
+    ['a (#11) and b', [11]],
+  ]) {
+    const found = check(`## Runs\n\n- ${text}`, '', new Set([11, 12])).blocking
+    assert.deepEqual(found, numbers.map(inline), text)
+  }
+  // A number not in the release has that message only.
+  assert.deepEqual(check('## Runs\n\nSee #99.', '', new Set([11])).blocking, ['#99 is not a pull request in this release'])
+  for (const text of [
+    'a (#11)',
+    'a (#11).',
+    'a (#11, #12)',
+    'a (#11, cdp-kernel)  ',
+    'a (#11) (cdp-kernel).',
+    '- a\r\n  (#11)\r\n- b (#12)\r\n',
+    '## Runs (#11)',
+    '`#11` and `(#12) b`',
+    '```\nSee #11.\n```',
+  ]) {
+    assert.deepEqual(check(`## Runs\n\n${text}`, '', new Set([11, 12])).blocking, [], JSON.stringify(text))
+  }
+})
+
+test('publish, save and a saved file refuse an inline number, and the model is asked again', async () => {
+  const bad = `${NOTES}\n\nSee #11.`
+  const problem = /#11 is not in parentheses at the end of a line/
+  const { gh, calls } = fakeGh({})
+  await assert.rejects(publish('v1.2.0', bad, SOURCE, { gh }), problem)
+  assert.equal(calls.length, 0)
+  await inCheckout({}, (root) => {
+    assert.throws(() => save('v1.2.0', bad, SOURCE, { root }), problem)
+    assert.ok(!existsSync(join(root, 'release-notes')))
+  })
+  assert.match(checkSaved('v1.2.0.md', bad, CHANGELOG).join('; '), problem)
+  const { run, requests } = await model([200, completion(bad)], ok)
+  assert.equal(await run(), `${NOTES}\n`)
+  assert.match(requests[1].body.messages[3].content, problem)
+})
+
 test('code is not read as links, HTML or mentions', () => {
   for (const text of [
     'Settings > Appearance, and a < b (#11)',
@@ -515,7 +560,7 @@ test('an unfinished or empty answer is an error', async () => {
 })
 
 test('problems go back to the model once, with the first answer', async () => {
-  const first = `${NOTES} (#99) \`h.gone\``
+  const first = `${NOTES} (#99)\n\`h.gone\``
   const { run, requests, said } = await model([200, completion(first)], ok)
   assert.equal(await run(), `${NOTES}\n`)
   assert.equal(requests.length, 2)
@@ -536,7 +581,7 @@ test('a blocking problem in the second answer fails', async () => {
 })
 
 test('an unknown name that stays, and a long answer, are warnings', async () => {
-  const notes = `${NOTES} \`h.gone\` ${'word '.repeat(700)}end`
+  const notes = `${NOTES}\n\`h.gone\` ${'word '.repeat(700)}end`
   const bad = [200, completion(notes)]
   const { run, said } = await model(bad, bad)
   assert.equal(await run(), `${notes}\n`)
@@ -545,7 +590,7 @@ test('an unknown name that stays, and a long answer, are warnings', async () => 
 })
 
 test('a first answer with only warnings is kept when the correction fails', async () => {
-  const first = `${NOTES} \`h.gone\``
+  const first = `${NOTES}\n\`h.gone\``
   for (const [second, why] of [
     [[401, { error: { message: `bad ${KEY}` } }], /HTTP 401: bad \[key\]/],
     [[200, completion(NOTES, 'length')], /finish_reason length/],
@@ -568,14 +613,14 @@ test('a first answer with a blocking problem is not kept', async () => {
 test('write prints only the notes, and puts the rest in the summary too', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'release-notes-'))
   try {
-    const unknown = [200, completion(`${NOTES} \`h.gone\``)]
+    const unknown = [200, completion(`${NOTES}\n\`h.gone\``)]
     const { env } = await model(unknown, unknown)
     const [from, summary] = [join(dir, 'source.md'), join(dir, 'summary.md')]
     writeFileSync(from, SOURCE)
     const { stdout, stderr } = await promisify(execFile)(process.execPath, [script, 'write', from], {
       env: { ...env, GITHUB_STEP_SUMMARY: summary },
     })
-    assert.equal(stdout, `${NOTES} \`h.gone\`\n`)
+    assert.equal(stdout, `${NOTES}\n\`h.gone\`\n`)
     for (const text of [stderr, readFileSync(summary, 'utf8')]) {
       assert.match(text, /100 input tokens, 20 output tokens/)
       assert.match(text, /Warning: `h\.gone`/)
@@ -735,7 +780,8 @@ const WITH_REFS = 'This release adds run history. (#11)\n\n## Runs\n\n- `h.runs`
 
 // Runs `f` with a temporary checkout holding `files` (path: text).
 async function inCheckout(files, f) {
-  const root = mkdtempSync(join(tmpdir(), 'release-notes-root-'))
+  // Resolved: the script's command line runs only when its path is.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'release-notes-root-')))
   try {
     const all = {
       'CHANGELOG.md': CHANGELOG,
@@ -857,6 +903,14 @@ test('the page needs a changelog section', async () => {
   })
 })
 
+test('saved notes that cannot be read are an error, not absent', async () => {
+  // A directory where the file would be.
+  await inCheckout({ 'release-notes/v1.2.0.md/x': '' }, (root) => {
+    assert.throws(() => page('v1.2.0', { root }), { code: 'EISDIR' })
+    assert.throws(() => update('v1.2.0', { root }), { code: 'EISDIR' })
+  })
+})
+
 test('the update window shows the notes without their references, and links the release', async () => {
   await inCheckout({ 'release-notes/v1.2.0.md': `${WITH_REFS}\n` }, (root) => {
     assert.equal(
@@ -959,5 +1013,44 @@ test('save, page and update on the command line', async () => {
     assert.equal(refused.stdout, '')
     assert.match(refused.stderr, /release-notes: CHANGELOG\.md has no section for 9\.9\.9/)
     assert.equal(run('update').status, 1)
+  })
+})
+
+// The release's own two calls, taken from the files that make them, so that
+// each gets the text meant for it.
+function callIn(path) {
+  const calls = readFileSync(join(import.meta.dirname, '..', path), 'utf8')
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('#') && /\bnode\b.*release-notes\.mjs/.test(line))
+  assert.equal(calls.length, 1, `calls of release-notes.mjs in ${path}`)
+  return calls[0]
+}
+
+test('release.yml gets the page and release-app.sh the update text', { skip: process.platform === 'win32' }, async () => {
+  const workflow = callIn('.github/workflows/release.yml')
+  const app = callIn('apps/apple/scripts/release-app.sh')
+  await inCheckout({ 'release-notes/v1.2.0.md': `${WITH_REFS}\n` }, (root) => {
+    mkdirSync(join(root, 'scripts'))
+    cpSync(script, join(root, 'scripts', 'release-notes.mjs'))
+    mkdirSync(join(root, 'apps', 'apple'), { recursive: true })
+    const bash = (commands) => {
+      const done = spawnSync('bash', ['-euo', 'pipefail', '-c', commands], {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}`,
+          VERSION: '1.2.0',
+          RUNNER_TEMP: root,
+          apple: join(root, 'apps', 'apple'),
+        },
+      })
+      assert.equal(done.status, 0, done.stderr)
+      return done.stdout
+    }
+    const body = bash(`${workflow}\ncat "$RUNNER_TEMP/notes.md"`)
+    assert.ok(body.includes(`<details><summary>All pull requests</summary>\n\n${LIST}\n\n</details>`), body)
+    const window = bash(`${app}\nprintf '%s' "$notes"`)
+    assert.match(window, /lists past runs\./)
+    assert.doesNotMatch(window, /<details>|#\d/)
   })
 })
