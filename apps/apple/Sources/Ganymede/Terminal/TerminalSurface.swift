@@ -128,6 +128,20 @@ func terminalHasKeyboard(in window: NSWindow) -> Bool {
     window.firstResponder is TerminalView
 }
 
+/// Opens the find bar of the terminal that has the keyboard, itself or in that
+/// bar; false when none has. The terminal opens it for the system's Find item
+/// alone, by its tag.
+@MainActor
+func findInTerminal(in window: NSWindow) -> Bool {
+    var view = window.firstResponder as? NSView
+    while let shown = view, !(shown is TerminalView) { view = shown.superview }
+    guard let terminal = view as? TerminalView else { return false }
+    let item = NSMenuItem()
+    item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+    terminal.performFindPanelAction(item)
+    return true
+}
+
 /// The first web view on show under `view`: the notebook page, not a
 /// hidden kernel web view (a subview of it).
 @MainActor

@@ -1197,13 +1197,8 @@ struct FindCommand: View {
 
     var body: some View {
         Button("Find…") {
-            if let window = NSApp.keyWindow, terminalHasKeyboard(in: window) {
-                // The terminal's own find bar, which it opens for the
-                // system's Find item alone.
-                let item = NSMenuItem()
-                item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
-                NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: item)
-            } else if let editor {
+            if let window = NSApp.keyWindow, findInTerminal(in: window) { return }
+            if let editor {
                 (editor.page as? FileEditorPage)?.find()
             } else {
                 if let window = NSApp.keyWindow { returnKeyboardToPage(in: window) }
