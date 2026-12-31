@@ -1044,6 +1044,20 @@ async fn saving_a_read_only_file_is_forbidden() {
     assert!(!model.writable);
 }
 
+/// Another user's file, whose mode lets its owner write it, says what opening
+/// it for writing would (yes only for root).
+#[cfg(unix)]
+#[tokio::test]
+async fn another_users_file_is_not_writable() {
+    let c = FsContents::new("/etc", FsOptions::default()).unwrap();
+    let model = c.get("passwd", Default::default()).await.unwrap();
+    let opens = fs::OpenOptions::new()
+        .write(true)
+        .open("/etc/passwd")
+        .is_ok();
+    assert_eq!(model.writable, opens);
+}
+
 #[tokio::test]
 async fn checkpoints_create_list_restore_delete() {
     let (dir, c) = setup();

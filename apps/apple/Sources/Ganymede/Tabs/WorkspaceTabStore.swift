@@ -473,6 +473,13 @@ final class WorkspaceTabController {
             }
         }
 
+        var closeWarning: String {
+            switch self {
+            case .page: "Your changes will be lost if you don’t save them."
+            case .editor(_, let doc): doc.closeWarning
+            }
+        }
+
         func save() async -> Bool {
             switch self {
             case .page(_, let doc): await doc.save()
@@ -1480,6 +1487,7 @@ final class WorkspaceTabController {
             select(doc.sessionID)
             let alert = Self.savePrompt(
                 doc.closeQuestion,
+                warning: doc.closeWarning,
                 save: "Save"
             )
             alert.beginSheetModal(for: window) { response in
@@ -1571,6 +1579,7 @@ final class WorkspaceTabController {
     private func confirmTabClose(_ doc: UnsavedDocument, id: UUID, in window: NSWindow) {
         let alert = Self.savePrompt(
             doc.closeQuestion,
+            warning: doc.closeWarning,
             save: "Save"
         )
         alert.beginSheetModal(for: window) { response in
@@ -1596,6 +1605,7 @@ final class WorkspaceTabController {
         let alert = unsaved.count == 1
             ? Self.savePrompt(
                 unsaved[0].closeQuestion,
+                warning: unsaved[0].closeWarning,
                 save: "Save"
             )
             : Self.savePrompt(
@@ -1622,10 +1632,12 @@ final class WorkspaceTabController {
         }
     }
 
-    private static func savePrompt(_ message: String, save: String) -> NSAlert {
+    private static func savePrompt(
+        _ message: String, warning: String = "Your changes will be lost if you don’t save them.", save: String
+    ) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = message
-        alert.informativeText = "Your changes will be lost if you don’t save them."
+        alert.informativeText = warning
         alert.addButton(withTitle: save)
         alert.addButton(withTitle: "Cancel")
         let discard = alert.addButton(withTitle: "Don’t Save")

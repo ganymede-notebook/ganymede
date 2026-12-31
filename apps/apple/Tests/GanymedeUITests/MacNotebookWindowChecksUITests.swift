@@ -631,6 +631,27 @@ final class MacNotebookWindowChecksUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { self.hasText("Alpha section", in: outline) && self.hasText("Beta section", in: outline) },
                       "The outline lists the notebook's headings")
 
+        // ⌘F, an item of the Edit menu too, is the notebook's own find (#1566).
+        selectedWebView().click()
+        key("f", .command)
+        waitFor(app.webViews.textFields.firstMatch, timeout: 10)
+        type("quokka")
+        waitFor(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value == 'quokka'")).firstMatch,
+                timeout: 10)
+        key(.escape)
+        // The same from the menu, with the keyboard in the sidebar.
+        outline.click()
+        openMenu("Edit")
+        let find = menuItem("Edit", "Find…")
+        waitFor(find, timeout: 5)
+        find.click()
+        waitFor(app.webViews.textFields.firstMatch, timeout: 10)
+        key("a", .command)
+        type("Beta")
+        waitFor(app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value == 'Beta'")).firstMatch,
+                timeout: 10)
+        key(.escape)
+
         selectedWebView().click()
         key("f", [.command, .shift])
         let field = element("find-field")

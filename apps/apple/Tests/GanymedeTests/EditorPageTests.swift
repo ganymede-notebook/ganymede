@@ -363,6 +363,27 @@ final class EditorPageTests: XCTestCase {
         XCTAssertEqual(try onDisk(), "theirs\n")
     }
 
+    /// The bar says why, in place of what it said before.
+    func testSaveOfAFileWhoseFolderIsGoneSaysWhy() async throws {
+        let folder = file.deletingLastPathComponent().appendingPathComponent("moons")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "io\n".write(to: folder.appendingPathComponent("io.txt"), atomically: true, encoding: .utf8)
+        let endpoint = try XCTUnwrap(ServerEndpoint(serverURL: host.url))
+        let document = EditorDocument(EditorRequest(path: "moons/io.txt"), local: { endpoint })
+        await document.load()
+        try FileManager.default.removeItem(at: folder)
+        await document.checkForChanges()
+        XCTAssertTrue(document.missing)
+        let before = document.missingNotice
+
+        let saved = await document.saveAsked()
+
+        XCTAssertFalse(saved)
+        XCTAssertTrue(document.dirty)
+        XCTAssertNotEqual(document.missingNotice, before)
+        XCTAssertTrue(document.missingNotice.contains("could not be saved"), document.missingNotice)
+    }
+
     func testASaveThatFindsTheFileGoneSaysSoBeforeItIsWrittenAgain() async throws {
         let (document, page) = try await opened()
         page.type("typed")
@@ -477,6 +498,26 @@ final class EditorPageTests: XCTestCase {
         XCTAssertIdentical(failed, gone)
         XCTAssertFalse(second.dirty)
         XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "other typed\n")
+    }
+    #endif
+
+    #if os(macOS)
+    /// Save in the prompts of a tab, a window and quitting.
+    func testThePromptsSaveAMissingFileAgain() async throws {
+        let (document, _) = try await opened()
+        let saves: [@MainActor () async -> Bool] = [
+            { await WorkspaceTabController.UnsavedDocument.editor(sessionID: UUID(), document: document).save() },
+            { await EditorDocument.saveAll([document]) == nil },
+        ]
+        for save in saves {
+            try FileManager.default.removeItem(at: file)
+            await document.checkForChanges()
+            XCTAssertTrue(document.missing)
+            XCTAssertTrue(document.closeWarning.contains("Its text"), document.closeWarning)
+            let saved = await save()
+            XCTAssertTrue(saved)
+            XCTAssertEqual(try onDisk(), "start\n")
+        }
     }
     #endif
 

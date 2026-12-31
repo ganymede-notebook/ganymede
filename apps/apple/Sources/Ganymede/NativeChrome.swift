@@ -1189,9 +1189,10 @@ struct SaveCommand: View {
     }
 }
 
-/// Edit > Find… (⌘F), in the front notebook or text file, or in the terminal
-/// panel under it while that has the keyboard.
+/// Edit > Find… (⌘F), in the front notebook, text file or terminal, or in the
+/// terminal panel while that has the keyboard.
 struct FindCommand: View {
+    @FocusedValue(\.workspaceTabController) private var controller
     @FocusedValue(\.pageModel) private var page
     @FocusedValue(\.editorDocument) private var editor
 
@@ -1206,7 +1207,7 @@ struct FindCommand: View {
             }
         }
         .keyboardShortcut(AppMenuShortcut.find)
-        .disabled(editor == nil && page?.state.hasNotebook != true)
+        .disabled(editor == nil && controller?.activeTerminal == nil && page?.state.hasNotebook != true)
     }
 }
 

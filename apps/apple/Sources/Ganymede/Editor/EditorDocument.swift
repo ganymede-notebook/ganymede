@@ -114,6 +114,10 @@ final class EditorDocument {
         return "\(movedAway) Its text is still here."
     }
     private var movedAway: String { "“\(name)” was moved, renamed or deleted outside Ganymede." }
+    /// What closing without a save comes to.
+    var closeWarning: String {
+        hasEdits ? "Your changes will be lost if you don’t save them." : "Its text will be lost if you don’t save it."
+    }
     /// What is asked before the text goes.
     var closeQuestion: String {
         missing ? "\(movedAway) Do you want to save it again?"
@@ -577,7 +581,7 @@ final class EditorDocument {
         } catch let failure as TextFileClient.Failure where failure.conflict {
             changedOnDisk = true
             return false
-        } catch let failure as TextFileClient.Failure where checking && failure.fileGone {
+        } catch let failure as TextFileClient.Failure where checking && !again && failure.fileGone {
             missing = true
             syncWindow()
             return false
@@ -738,7 +742,7 @@ final class EditorDocument {
     }
 
     func confirmClose(_ window: NSWindow) {
-        let alert = Self.savePrompt(closeQuestion, save: "Save")
+        let alert = Self.savePrompt(closeQuestion, warning: closeWarning, save: "Save")
         alert.beginSheetModal(for: window) { response in
             Task { @MainActor in
                 switch response {
@@ -775,7 +779,7 @@ final class EditorDocument {
         let unsaved = all.allObjects.filter { $0.dirty && $0.window?.isVisible == true }
         guard let first = unsaved.first else { return true }
         let alert = unsaved.count == 1
-            ? savePrompt(first.closeQuestion, save: "Save")
+            ? savePrompt(first.closeQuestion, warning: first.closeWarning, save: "Save")
             : savePrompt(
                 "You have \(unsaved.count) files with unsaved changes. Do you want to save them before quitting?",
                 save: "Save All")
@@ -795,10 +799,12 @@ final class EditorDocument {
     }
 
     /// Save, Cancel, Don't Save (⌘D), as document apps ask.
-    private static func savePrompt(_ message: String, save: String) -> NSAlert {
+    private static func savePrompt(
+        _ message: String, warning: String = "Your changes will be lost if you don’t save them.", save: String
+    ) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = message
-        alert.informativeText = "Your changes will be lost if you don’t save them."
+        alert.informativeText = warning
         alert.addButton(withTitle: save)
         alert.addButton(withTitle: "Cancel")
         let discard = alert.addButton(withTitle: "Don’t Save")

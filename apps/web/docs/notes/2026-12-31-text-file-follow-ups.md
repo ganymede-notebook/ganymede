@@ -11,7 +11,9 @@ Small points from the check by hand and the last review of the shared editor.
   the file has and compares it byte for byte with what the page sends. It
   doesn't during a save, which changes the file, or in a conflict.
 - **A file the server can't write opens read-only,** by the contents model's
-  `writable`, which the poll for changes reads too. One that is locked while it
+  `writable`, which the poll for changes reads too. The server now answers it
+  with `access(2)`, as jupyter_server does: the mode alone called another
+  user's file (`/etc/hosts`) writable. Notebooks and the sidebar follow it too. One that is locked while it
   has edits stays editable: Save says why it fails.
-- **Edit › Find… (⌘F) on the Mac,** for notebooks and text files. With the keyboard
-  in the terminal panel it opens the terminal's find bar instead.
+- **Edit › Find… (⌘F) on the Mac,** for notebooks, text files and terminals. With the keyboard
+  in the terminal it opens the terminal's find bar instead.

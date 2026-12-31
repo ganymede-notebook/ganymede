@@ -374,7 +374,7 @@ impl Inner {
             mimetype: None,
             format: None,
             content: None,
-            writable: !self.options.read_only && !meta.permissions().readonly(),
+            writable: !self.options.read_only && !meta.permissions().readonly() && may_write(&r.os),
             size: (kind != ContentType::Directory).then_some(meta.len()),
             hash: None,
             hash_algorithm: None,
@@ -1335,6 +1335,41 @@ fn file_bytes(api: &ApiPath, format: Option<Format>, content: Value) -> Result<V
                 .map_err(|e| Error::BadRequest(format!("Encoding error saving {api}: {e}")))
         }
     }
+}
+
+/// Whether this process may write what is at `path`, as `jupyter_server`
+/// answers it: the mode alone doesn't say whose the file is. Any other error
+/// than a refusal is left for the write to report.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios"
+))]
+fn may_write(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, which
+    // only reads it.
+    if unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0 {
+        return true;
+    }
+    !matches!(
+        io::Error::last_os_error().raw_os_error(),
+        Some(libc::EACCES | libc::EPERM | libc::EROFS)
+    )
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios"
+)))]
+fn may_write(_: &Path) -> bool {
+    true
 }
 
 fn guess_mime(path: &Path) -> Option<String> {
