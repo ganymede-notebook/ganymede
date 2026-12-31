@@ -1045,22 +1045,11 @@ final class AppKernels: NSObject {
     }
 
     /// A file or folder moved: every notebook at or under `old` follows,
-    /// in the bridge and in what each kernel runs. One kept with the
-    /// `/private` that `old` lacks keeps it: a server rooted at `/` names the
-    /// file as its page does (#1584).
+    /// in the bridge and in what each kernel runs, however `/private` is
+    /// spelled (see `movedPath`).
     func moved(from old: String, to new: String) {
         guard old != new else { return }
-        let linked = ["/var/", "/tmp/"].contains { old.hasPrefix($0) && new.hasPrefix($0) }
-        let starts = linked ? ["", "/private"] : [""]
-        let rename: (String) -> String? = { path in
-            for start in starts {
-                let from = start + old
-                let to = start + new
-                if path == from { return to }
-                if path.hasPrefix(from + "/") { return to + path.dropFirst(from.count) }
-            }
-            return nil
-        }
+        let rename = { Self.movedPath($0, from: old, to: new) }
         let paths = Set(device.ledger.grants.map(\.notebook))
             .union(folders.grants.map(\.notebook))
             .union(secrets.trackedNotebooks())
@@ -1076,6 +1065,24 @@ final class AppKernels: NSObject {
             }
         }
         _ = try? shareNotebooks?.move(from: old, to: new)
+    }
+
+    /// Where `path` is after `old` moved to `new`, or `nil` if it didn't
+    /// move. /var, /tmp and /etc are links into /private, and a server
+    /// rooted at `/` may name a file either way, as may the move (#1584,
+    /// #1588). A path matched as heard goes where `new` says. One matched
+    /// only across the two spellings keeps its own.
+    nonisolated static func movedPath(_ path: String, from old: String, to new: String) -> String? {
+        if let direct = PublishedWidgets.movedPath(path, from: old, to: new) { return direct }
+        let short = WidgetNotebooks.normalizedDarwinPath(path)
+        guard let to = PublishedWidgets.movedPath(
+            short,
+            from: WidgetNotebooks.normalizedDarwinPath(old),
+            to: WidgetNotebooks.normalizedDarwinPath(new))
+        else { return nil }
+        guard path.hasPrefix("/private/"), path != short else { return to }
+        // The last spelling is the /private one, where there is one.
+        return WidgetNotebooks.darwinPathSpellings(to).last ?? to
     }
 
     /// A file or folder was deleted: drop any published widget entries held

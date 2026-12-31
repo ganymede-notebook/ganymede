@@ -1750,7 +1750,7 @@ final class KernelHostTests: XCTestCase {
     }
 
     /// /var and /tmp are links into /private, and a server rooted at `/` may
-    /// name a file there by either path (#1584).
+    /// name a file there by either path, as may the move (#1584, #1588).
     @MainActor
     func testAMoveFollowsANotebookKeptWithPrivateInItsPath() {
         let ledger = PermissionLedger(store: MemoryLedgerStore())
@@ -1760,6 +1760,10 @@ final class KernelHostTests: XCTestCase {
         let kept = [
             "/private/tmp/a/Io.ipynb", "/tmp/a/Io.ipynb", "/private/var/b/Io.ipynb",
             "/private/tmp/ab/Io.ipynb", "/private/root/Io.ipynb",
+            // For moves heard with /private.
+            "/private/tmp/d/Io.ipynb", "/tmp/d/Io.ipynb", "/private/var/f/Io.ipynb",
+            "/var/f/Io.ipynb", "/tmp/dd/Io.ipynb", "/root/g/Io.ipynb",
+            "/tmp/h/Io.ipynb", "/private/tmp/j/Io.ipynb",
         ]
         for path in kept { ledger.record(.always, notebook: path, capability: "location") }
 
@@ -1767,9 +1771,20 @@ final class KernelHostTests: XCTestCase {
         kernels.moved(from: "/var/b/Io.ipynb", to: "/var/b/Europa.ipynb")
         kernels.moved(from: "/root/Io.ipynb", to: "/root/Europa.ipynb")
 
+        kernels.moved(from: "/private/tmp/d", to: "/private/tmp/e")
+        kernels.moved(from: "/private/var/f/Io.ipynb", to: "/private/var/f/Europa.ipynb")
+        kernels.moved(from: "/private/root/g", to: "/private/root/k")
+        // Only the old path, gone from the disk, keeps its /private.
+        kernels.moved(from: "/private/tmp/h", to: "/tmp/i")
+        // Out of /tmp, where there is no /private spelling.
+        kernels.moved(from: "/tmp/j", to: "/root/j")
+
         XCTAssertEqual(Set(ledger.grants.map(\.notebook)), [
             "/private/tmp/c/Io.ipynb", "/tmp/c/Io.ipynb", "/private/var/b/Europa.ipynb",
             "/private/tmp/ab/Io.ipynb", "/private/root/Io.ipynb",
+            "/private/tmp/e/Io.ipynb", "/tmp/e/Io.ipynb", "/private/var/f/Europa.ipynb",
+            "/var/f/Europa.ipynb", "/tmp/dd/Io.ipynb", "/root/g/Io.ipynb",
+            "/tmp/i/Io.ipynb", "/root/j/Io.ipynb",
         ])
     }
 
