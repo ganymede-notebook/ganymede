@@ -1763,7 +1763,8 @@ final class KernelHostTests: XCTestCase {
             // For moves heard with /private.
             "/private/tmp/d/Io.ipynb", "/tmp/d/Io.ipynb", "/private/var/f/Io.ipynb",
             "/var/f/Io.ipynb", "/tmp/dd/Io.ipynb", "/root/g/Io.ipynb",
-            "/tmp/h/Io.ipynb", "/private/tmp/j/Io.ipynb",
+            "/tmp/h/Io.ipynb", "/private/tmp/h/Io.ipynb", "/private/tmp/j/Io.ipynb",
+            "/root/m/Io.ipynb",
         ]
         for path in kept { ledger.record(.always, notebook: path, capability: "location") }
 
@@ -1778,14 +1779,80 @@ final class KernelHostTests: XCTestCase {
         kernels.moved(from: "/private/tmp/h", to: "/tmp/i")
         // Out of /tmp, where there is no /private spelling.
         kernels.moved(from: "/tmp/j", to: "/root/j")
+        // Into /tmp from outside, a notebook goes where the move says.
+        kernels.moved(from: "/root/m", to: "/private/tmp/m")
 
         XCTAssertEqual(Set(ledger.grants.map(\.notebook)), [
             "/private/tmp/c/Io.ipynb", "/tmp/c/Io.ipynb", "/private/var/b/Europa.ipynb",
             "/private/tmp/ab/Io.ipynb", "/private/root/Io.ipynb",
             "/private/tmp/e/Io.ipynb", "/tmp/e/Io.ipynb", "/private/var/f/Europa.ipynb",
             "/var/f/Europa.ipynb", "/tmp/dd/Io.ipynb", "/root/g/Io.ipynb",
-            "/tmp/i/Io.ipynb", "/root/j/Io.ipynb",
+            "/tmp/i/Io.ipynb", "/private/tmp/i/Io.ipynb", "/root/j/Io.ipynb",
+            "/private/tmp/m/Io.ipynb",
         ])
+    }
+
+    /// Two spellings of one notebook meet at one path when it moves out of
+    /// /tmp: a kept deny wins, whichever spelling holds it (#1588).
+    @MainActor
+    func testAKeptDenyWinsWhenTwoSpellingsMeet() {
+        let ledger = PermissionLedger(store: MemoryLedgerStore())
+        let kernels = AppKernels(
+            device: DeviceBridge(presenter: SilentPresenter(), ledger: ledger),
+            folders: FolderGrants(store: MemoryFolderStore()))
+        ledger.record(.deny, notebook: "/private/tmp/h/Io.ipynb", capability: "location")
+        ledger.record(.always, notebook: "/tmp/h/Io.ipynb", capability: "location")
+        ledger.record(.always, notebook: "/private/tmp/h/Io.ipynb", capability: "camera")
+        ledger.record(.deny, notebook: "/tmp/h/Io.ipynb", capability: "camera")
+        // Left at the destination by an older notebook: replaced.
+        ledger.record(.deny, notebook: "/root/h/Io.ipynb", capability: "photos")
+        ledger.record(.always, notebook: "/tmp/h/Io.ipynb", capability: "photos")
+
+        kernels.moved(from: "/tmp/h", to: "/root/h")
+
+        XCTAssertEqual(Set(ledger.grants.map(\.notebook)), ["/root/h/Io.ipynb"])
+        XCTAssertEqual(ledger.grants.count, 3)
+        XCTAssertEqual(ledger.answer(notebook: "/root/h/Io.ipynb", capability: "location"), .deny)
+        XCTAssertEqual(ledger.answer(notebook: "/root/h/Io.ipynb", capability: "camera"), .deny)
+        XCTAssertEqual(ledger.answer(notebook: "/root/h/Io.ipynb", capability: "photos"), .always)
+    }
+
+    /// `KernelHost` rewrites the store it shares with the app's kernels
+    /// first, so it follows both spellings as they would (#1588).
+    @MainActor
+    func testKernelHostFollowsBothSpellingsOfAMove() async throws {
+        let server = try server()
+        defer { server.stop() }
+        let store = MemoryLedgerStore()
+        let ledger = PermissionLedger(store: store)
+        let kernels = AppKernels(
+            device: DeviceBridge(presenter: SilentPresenter(), ledger: PermissionLedger(store: store)),
+            folders: FolderGrants(store: MemoryFolderStore()))
+        let host = KernelHost(
+            device: DeviceBridge(presenter: SilentPresenter(), ledger: ledger),
+            prompts: SilentPresenter(), folders: FolderGrants(store: MemoryFolderStore()), kernels: kernels
+        )
+        host.notebookRoot = URL(fileURLWithPath: "/", isDirectory: true)
+        host.fileMoved = { _, _ in }
+        let ui = uiView()
+        host.attach(to: ui)
+        host.uiWillLoad(server.url)
+        ui.load(URLRequest(url: server.url))
+        try await waitFor(ui, "document.title === 'ui' && document.readyState === 'complete'")
+
+        let name = "KernelHostTests-\(UUID().uuidString)"
+        ledger.record(.deny, notebook: "/private/tmp/\(name)/h/Io.ipynb", capability: "location")
+        ledger.record(.always, notebook: "/tmp/\(name)/h/Io.ipynb", capability: "location")
+
+        _ = try await eval(ui, """
+            webkit.messageHandlers.kernelRelay.postMessage(
+              { op: 'moved', from: 'private/tmp/\(name)/h', to: 'tmp/\(name)/i' }); true
+            """)
+        try await eventually("both spellings moved") {
+            Set(ledger.grants.map(\.notebook)) == ["/private/tmp/\(name)/i/Io.ipynb", "/tmp/\(name)/i/Io.ipynb"]
+        }
+        XCTAssertEqual(ledger.answer(notebook: "/private/tmp/\(name)/i/Io.ipynb", capability: "location"), .deny)
+        XCTAssertEqual(ledger.answer(notebook: "/tmp/\(name)/i/Io.ipynb", capability: "location"), .always)
     }
 
     /// Renaming a file or parent folder moves `SharedSecrets` metadata (read

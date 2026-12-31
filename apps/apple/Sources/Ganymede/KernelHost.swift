@@ -371,7 +371,8 @@ final class KernelHost: NSObject {
 
     /// A file or folder moved: every notebook at or under `old` follows,
     /// with its kept answers, its folders, its published widgets, its
-    /// background-refresh copy, and its kernels. Refuses empty paths, `"/"`,
+    /// background-refresh copy, and its kernels, however `/private` is
+    /// spelled (see `AppKernels.movedPath`). Refuses empty paths, `"/"`,
     /// `notebookRoot` / mount roots themselves, and paths climbing outside
     /// `notebookRoot` / active mounts so a malformed message can never rewrite
     /// every grant or widget.
@@ -384,18 +385,11 @@ final class KernelHost: NSObject {
               Self.isMutablePath(old, notebookRoot: notebookRoot, mountTable: mountTable),
               Self.isMutablePath(new, notebookRoot: notebookRoot, mountTable: mountTable)
         else { return }
-        let rename: (String) -> String? = { path in
-            if path == old { return new }
-            if path.hasPrefix(old + "/") { return new + path.dropFirst(old.count) }
-            return nil
-        }
         let paths = Set(device.ledger.grants.map(\.notebook))
             .union(folders.grants.map(\.notebook))
             .union(secrets.trackedNotebooks())
             .union(device.publishedWidgetNotebooks)
-        for path in paths.sorted() {
-            if let to = rename(path) { device.notebookMoved(from: path, to: to) }
-        }
+        AppKernels.follow(paths, from: old, to: new, in: device)
         WidgetCleanup.copiesMoved(from: old, to: new, copies: widgetCopies)
         kernels.moved(from: old, to: new)
         fileMoved(old, new)

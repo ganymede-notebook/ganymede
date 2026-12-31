@@ -1055,9 +1055,7 @@ final class AppKernels: NSObject {
             .union(secrets.trackedNotebooks())
             .union(device.publishedWidgetNotebooks)
             .union(notebooks.values)
-        for path in paths.sorted() {
-            if let to = rename(path) { device.notebookMoved(from: path, to: to) }
-        }
+        Self.follow(paths, from: old, to: new, in: device)
         notebooks = notebooks.mapValues { rename($0) ?? $0 }
         for i in hosts.indices {
             if let path = hosts[i].notebook, let to = rename(path) {
@@ -1070,19 +1068,42 @@ final class AppKernels: NSObject {
     /// Where `path` is after `old` moved to `new`, or `nil` if it didn't
     /// move. /var, /tmp and /etc are links into /private, and a server
     /// rooted at `/` may name a file either way, as may the move (#1584,
-    /// #1588). A path matched as heard goes where `new` says. One matched
-    /// only across the two spellings keeps its own.
+    /// #1588). A path under one of them is matched across both spellings and
+    /// keeps its own form; any other goes where `new` says, as heard.
     nonisolated static func movedPath(_ path: String, from old: String, to new: String) -> String? {
-        if let direct = PublishedWidgets.movedPath(path, from: old, to: new) { return direct }
         let short = WidgetNotebooks.normalizedDarwinPath(path)
+        guard WidgetNotebooks.darwinPathSpellings(short).count > 1 else {
+            return PublishedWidgets.movedPath(path, from: old, to: new)
+        }
         guard let to = PublishedWidgets.movedPath(
             short,
             from: WidgetNotebooks.normalizedDarwinPath(old),
             to: WidgetNotebooks.normalizedDarwinPath(new))
         else { return nil }
-        guard path.hasPrefix("/private/"), path != short else { return to }
         // The last spelling is the /private one, where there is one.
-        return WidgetNotebooks.darwinPathSpellings(to).last ?? to
+        return path.hasPrefix("/private/") ? (WidgetNotebooks.darwinPathSpellings(to).last ?? to) : to
+    }
+
+    /// Tells `device` where each of `paths` went when `old` moved to `new`
+    /// (see `movedPath`). Two spellings of one notebook can meet at one path,
+    /// out of /tmp say: there a kept deny wins over the other's "always".
+    static func follow(_ paths: Set<String>, from old: String, to new: String, in device: DeviceBridge) {
+        let moves = paths.sorted().compactMap { path -> (from: String, to: String)? in
+            guard let to = movedPath(path, from: old, to: new), to != path else { return nil }
+            return (path, to)
+        }
+        for group in Dictionary(grouping: moves, by: { $0.to }).values where group.count > 1 {
+            let sources = group.map { $0.from }
+            let denied = device.ledger.grants
+                .filter { sources.contains($0.notebook) && $0.answer == .deny }
+                .map { $0.capability }
+            for capability in Set(denied) {
+                for source in sources where device.ledger.answer(notebook: source, capability: capability) == .always {
+                    device.ledger.revoke(notebook: source, capability: capability)
+                }
+            }
+        }
+        for move in moves { device.notebookMoved(from: move.from, to: move.to) }
     }
 
     /// A file or folder was deleted: drop any published widget entries held
