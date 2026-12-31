@@ -427,8 +427,6 @@ final class FileEditorPageTests: XCTestCase {
         return PageWebView.firstResponderView(in: container) != nil
     }
 
-    // That it leaves the keyboard with another view on screen isn't tested
-    // here: `currentFirstResponder` asks the app, and these tests run in none.
     func testAnEditorThatHadTheKeyboardTakesItWhenItsTabIsBack() async {
         let (container, page, window) = readyContainer()
         XCTAssertTrue(page.webView.becomeFirstResponder())
@@ -439,6 +437,40 @@ final class FileEditorPageTests: XCTestCase {
         container.hidesFromAccessibility = false
         has = await hasKeyboard(container)
         XCTAssertTrue(has, "It is back with no tap")
+        window.isHidden = true
+    }
+
+    /// Such as the sidebar's field, tapped while another tab was shown.
+    func testAnEditorLeavesTheKeyboardWithAnotherViewOnScreen() async {
+        let (container, page, window) = readyContainer()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
+        window.addSubview(field)
+        container.currentFirstResponder = { field }
+        for hidden in [false, true] {
+            XCTAssertTrue(page.webView.becomeFirstResponder())
+            container.hidesFromAccessibility = true
+            _ = await hasKeyboard(container)
+            field.alpha = hidden ? 0 : 1
+            container.hidesFromAccessibility = false
+            let has = await hasKeyboard(container)
+            XCTAssertEqual(has, hidden, "a field that is \(hidden ? "off" : "on") screen")
+        }
+        window.isHidden = true
+    }
+
+    func testAnEditorStillLoadingDoesNotTakeTheKeyboardLater() async {
+        let page = unloadedPage()
+        let container = container(page)
+        let window = window(showing: container)
+        window.isHidden = false
+        XCTAssertTrue(page.webView.becomeFirstResponder())
+        container.hidesFromAccessibility = true
+        _ = await hasKeyboard(container)
+        container.hidesFromAccessibility = false
+        _ = await hasKeyboard(container)
+        page.handle(["type": "ready"], isMainFrame: true)
+        let has = await hasKeyboard(container)
+        XCTAssertFalse(has)
         window.isHidden = true
     }
 
