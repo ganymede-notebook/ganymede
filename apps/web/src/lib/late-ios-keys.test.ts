@@ -311,6 +311,32 @@ describe('a change in time', () => {
   });
 });
 
+describe('a Backspace at the start, its change in time', () => {
+  // iOS sends some deletions with no `keydown` to tell them by.
+  it.each([
+    ['', false, 'abc\nz'],
+    [' and one more Backspace', true, 'ab\nz'],
+  ])('leaves the next deletion with no key%s', async (_, more, expected) => {
+    const result = await compare(
+      'abcd',
+      async view => {
+        keydown(view, 'Backspace');
+        change(view, 'deleteContentBackward');
+        await late();
+        view.dispatch({ selection: { anchor: 4 } });
+        if (more) {
+          keydown(view, 'Backspace');
+          change(view, 'deleteContentBackward');
+          await vi.advanceTimersByTimeAsync(1900);
+        }
+        change(view, 'deleteContentBackward');
+      },
+      { at: 0 },
+    );
+    expect(result).toEqual({ with: expected, without: expected });
+  });
+});
+
 describe('a second press before CodeMirror has read the first change', () => {
   it.each([
     ['Return', 'ab', undefined, 'Enter', 'insertParagraph', 'ab\n\n\nz'],
@@ -328,6 +354,17 @@ describe('a second press before CodeMirror has read the first change', () => {
       { at },
     );
     expect(result).toEqual({ with: expected, without: expected });
+  });
+
+  it('does both after a key no handler took', async () => {
+    const enter = cm.keymap.of([{ key: 'Enter', run: commands.insertNewline }]);
+    const view = editor('ab', { keys: false, more: [enter] });
+    keydown(view, 'Backspace');
+    await late();
+    expect(change(view, 'deleteContentBackward', { unread: true })).toBe(false);
+    keydown(view, 'Enter');
+    await frame();
+    expect(change(view, 'insertParagraph')).toBe(false);
   });
 
   it('does both when the extension was added to a live editor', async () => {
@@ -407,6 +444,17 @@ describe('two different keys within 50 ms, both late: no worse than without', ()
       expect(change(view, secondType)).toBe(false);
     });
     expect(result.with).toBe(result.without);
+  });
+
+  it('owes nothing for a change that was out of order', async () => {
+    const view = editor('abcd');
+    keydown(view, 'Enter');
+    await late();
+    // Return's change never comes.
+    keydown(view, 'Backspace');
+    expect(change(view, 'deleteContentBackward')).toBe(false);
+    await late();
+    expect(change(view, 'deleteContentBackward')).toBe(false);
   });
 
   it('forgets every run once a change is out of order', async () => {
@@ -612,5 +660,5 @@ it('stops listening when the editor goes', () => {
   const removed = vi.spyOn(content, 'removeEventListener');
   view.destroy();
   expect(removed).toHaveBeenCalledWith('beforeinput', expect.any(Function));
-  expect(removed).toHaveBeenCalledWith('keydown', expect.any(Function), true);
+  expect(removed).toHaveBeenCalledWith('keydown', expect.any(Function));
 });

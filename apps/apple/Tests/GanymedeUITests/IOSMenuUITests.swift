@@ -208,7 +208,7 @@ final class IOSMenuUITests: GanymedeUITestCase {
         let predicate = NSPredicate(format: "label BEGINSWITH %@", title)
         let item = springboard.descendants(matching: .any).matching(predicate).firstMatch
         if !item.waitForExistence(timeout: 5) {
-            // A slow simulator can drop the tap while the menu bar slides in.
+            // Twice on GitHub's simulator the first tap opened no menu.
             menuButton.tap()
         }
         if !item.waitForExistence(timeout: 5) {

@@ -82,6 +82,9 @@ export const lateIOSKeysPlugin = ViewPlugin.define((view: EditorView) => {
 
   const letThrough = (event: InputEvent) => {
     unread = event;
+    // The key CodeMirror holds, if any, has had its change: run later by the
+    // timer (Backspace at the start changed nothing), it is owed none.
+    real = false;
     // CodeMirror reads a change at once, or in the next frame. After that
     // frame it has been read, or it changed nothing (Backspace at the start).
     requestAnimationFrame(() =>
@@ -117,14 +120,13 @@ export const lateIOSKeysPlugin = ViewPlugin.define((view: EditorView) => {
   };
 
   // Native listeners: CodeMirror's `domEventHandlers` never see the first
-  // `keydown`, which it keeps to itself. That one in the capture phase, to run
-  // before CodeMirror's even when the extension is added to a live editor.
+  // `keydown`, which it keeps to itself.
   const dom = view.contentDOM;
-  dom.addEventListener('keydown', keydown, true);
+  dom.addEventListener('keydown', keydown);
   dom.addEventListener('beforeinput', beforeinput);
   return {
     destroy() {
-      dom.removeEventListener('keydown', keydown, true);
+      dom.removeEventListener('keydown', keydown);
       dom.removeEventListener('beforeinput', beforeinput);
     },
   };
