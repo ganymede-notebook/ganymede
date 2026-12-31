@@ -25,4 +25,10 @@ Its limits:
 
 The tests run the real `@codemirror/view` as iOS in jsdom. One of them
 expects two lines without the extension. If it fails, CodeMirror may have
-fixed this itself. It has not been tried on a device.
+fixed this itself.
+
+It was tried on GitHub's iPad simulator with a build that held the app's main
+thread for 200 ms on each Return (Actions run 52864229666). WebKit's change
+then came about 10 ms after CodeMirror ran the key. Four Returns made eight
+lines without the extension and four with it. It has not been tried on a
+device.

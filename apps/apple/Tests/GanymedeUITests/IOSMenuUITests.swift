@@ -208,6 +208,10 @@ final class IOSMenuUITests: GanymedeUITestCase {
         let predicate = NSPredicate(format: "label BEGINSWITH %@", title)
         let item = springboard.descendants(matching: .any).matching(predicate).firstMatch
         if !item.waitForExistence(timeout: 5) {
+            // A slow simulator can drop the tap while the menu bar slides in.
+            menuButton.tap()
+        }
+        if !item.waitForExistence(timeout: 5) {
             let dump = springboard.debugDescription.split(separator: "\n").suffix(80).joined(separator: "\n")
             print("MENU-PROBE no \(title) in \(menu):\n\(dump)")
             throw MenuBarError(message: "The \(menu) menu has no \(title)")
