@@ -98,6 +98,8 @@ while IFS= read -r f; do
     plugins/ganymede-journal/skills/*) code=true ffi=true ;;
     # Read by scripts/release-notes.test.mjs, so before the `*.md` arm.
     scripts/release-notes-prompt.md | scripts/testdata/release-notes-sample.md) code=true ;;
+    # A release's saved notes, which the same test checks.
+    release-notes/*) code=true ;;
     *.md | docs/* | site/* | LICENSE) ;;
     # Example notebooks and their data scripts, which the site renders.
     examples/*) ;;

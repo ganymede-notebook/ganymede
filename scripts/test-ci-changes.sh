@@ -86,6 +86,7 @@ run_case "wasm-smoke Cargo.lock"              $PR true,false,true,false,false e2
 run_case "deny.toml"                          $PR true,true,true,false,false deny.toml
 run_case "release notes prompt"               $PR true,false,false,false,false scripts/release-notes-prompt.md
 run_case "release notes sample"               $PR true,false,false,false,false scripts/testdata/release-notes-sample.md
+run_case "saved release notes"                $PR true,false,false,false,false release-notes/v1.2.0.md
 run_case "site/install.sh"                    $PR true,false,false,false,false site/install.sh
 run_case "validation"                         $PR true,false,false,false,false validation/x.spec.mjs
 run_case "e2e"                                $PR true,false,false,false,false e2e/collab/x.py
@@ -203,6 +204,7 @@ run_apps_case() {
 run_apps_case "docs only"                         $PR false,false,false,false,false,false,false docs/guide.md README.md site/index.html examples/a.ipynb evals/x.mjs container/Dockerfile e2e/collab/x.py
 run_apps_case "python client: bundled, no macOS"  $PR true,true,false,false,false,false,false clients/python/pyproject.toml clients/python/LICENSE clients/python/src/ganymede/a.py
 run_apps_case "python client tests and README"    $PR false,false,false,false,false,false,false clients/python/tests/a.py clients/python/README.md
+run_apps_case "release notes and their script"     $PR false,false,false,false,false,false,false release-notes/v1.2.0.md scripts/release-notes.mjs
 run_apps_case "other crate-free root files"       $PR false,false,false,false,false,false,false scripts/release.sh .github/workflows/ci.yml CHANGELOG.md
 run_apps_case "web source"                        $PR true,true,true,false,false,false,false apps/web/src/a.ts
 run_apps_case "web e2e spec: no macOS"            $PR true,true,false,false,false,false,false apps/web/e2e/a.spec.ts

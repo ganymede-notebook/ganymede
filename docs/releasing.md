@@ -56,15 +56,29 @@ the first from this repository alone.
    lockfile (`scripts/release-apps.sh`, run by cargo-release's hook), moves
    the cdp-kernel pin (above), and writes two changelogs. `CHANGELOG.md`,
    for the whole repository, lists the pull requests merged since the last
-   release, and is the release's notes on GitHub.
+   release, and is in the release's notes on GitHub.
    `apps/web/CHANGELOG.md` is the apps' release notes: this release's
    section holds the pull requests that changed `apps/` (git-cliff with
    `--include-path 'apps/**'`). Each release prepends its section to both
    files (`scripts/prepend-changelog.sh`), so older sections stay as they
-   were, hand-added lines included. The Mac app's update feed shows the
-   apps' section as the notes of the update, and falls back to the root
-   section when it has no pull requests. TestFlight's "What to Test" notes
-   are made from git history instead (below).
+   were, hand-added lines included. Without written notes, the Mac app's
+   update feed shows the apps' section as the notes of the update, and
+   falls back to the root section when it has no pull requests.
+   TestFlight's "What to Test" notes are made from git history instead
+   (below).
+
+   Before merging it, also save the release's [written
+   notes](#written-release-notes) on the branch. The script starts a
+   preview of them there once the pull request is open; read it, then:
+
+   ```sh
+   gh run list --workflow release-notes.yml --branch release/vX.Y.Z --repo ganymede-notebook/ganymede
+   gh run download <run ID> -n release-notes -D <dir> --repo ganymede-notebook/ganymede
+   node scripts/release-notes.mjs save vX.Y.Z <dir>/notes.md <dir>/source.md
+   git add release-notes/vX.Y.Z.md
+   git commit -m "Release notes for vX.Y.Z"
+   git push
+   ```
 
    Before merging it, remove the docs' "Unreleased" notes on that branch
    ([Development](development.md#this-site)): the release ships everything
@@ -136,7 +150,9 @@ the first from this repository alone.
    wheel, and `Ganymede-macOS-X.Y.Z.zip` each have a line, in
    `sha256sum`'s format), attests the build provenance of every archive
    and the wheel, and publishes the GitHub
-   Release with the changelog section as notes. It then redeploys the
+   Release, whose notes are the written ones when saved, with the
+   changelog section folded under them, and the section alone otherwise.
+   It then redeploys the
    site from `main`, and builds the container image
    ([`container/Dockerfile`](../container/Dockerfile)) from the release,
    smoke-tests it, and pushes it to `ghcr.io/ganymede-notebook/ganymede` as the
@@ -315,9 +331,14 @@ the feed attached to the latest release (not a prerelease). When set to
 instead. `release-app.sh` builds both feed URLs and the public key into the
 app's Info.plist (`SUFeedURL`, `GanymedeMainFeedURL`, `SUPublicEDKey`);
 builds without them never update. The app takes an update only if the zip
-and the feed are signed with the private key, and the release feed lists the
-release's section of `apps/web/CHANGELOG.md` as its notes (the root
-`CHANGELOG.md` section if that one is empty).
+and the feed are signed with the private key.
+
+The release feed's notes, which the update window shows, are the release's
+[written notes](#written-release-notes), `release-notes/vX.Y.Z.md`,
+without the pull request references that end a line, and then a link to all
+changes in the release. Without that file they are the release's section of
+`apps/web/CHANGELOG.md` (the root `CHANGELOG.md` section if that one is
+empty). `node scripts/release-notes.mjs update vX.Y.Z` prints them.
 
 The key is an EdDSA key made once, on a Mac, with Sparkle's tools:
 
@@ -570,37 +591,75 @@ until the next release. Cut a patch release.
 
 ## Written release notes
 
-The release's notes on GitHub start as the list of merged pull request
-titles. The "Release notes" workflow (`release-notes.yml`) writes notes a
-user can read, from each pull request's title and "What changes" section
-and the notes of every cdp-kernel release picked up since the previous
-release. Bot pull requests are left out. An open-weight model on
+Without them, a release's notes on GitHub are the list of merged pull
+request titles. The "Release notes" workflow (`release-notes.yml`) writes
+notes a user can read, from each pull request's title and "What changes"
+section and the notes of every cdp-kernel release picked up since the
+previous release. Bot pull requests are left out. An open-weight model on
 [OpenRouter](https://openrouter.ai) writes them, in one request, or two
-when the first answer fails the checks. It is started by hand, after the
-release is published:
+when the first answer fails the checks. A run with only a tag is a
+preview: the notes are in the run's summary, and in its `release-notes`
+artifact with the source the model was given. The model writes something
+different each time, so what goes out is a preview's notes as they are;
+neither way below calls it again.
+
+### Before a release
+
+This puts the notes on the release page and in the Mac app's update
+window. `scripts/release.sh --execute` starts the preview on the release
+branch, unless the release is a prerelease; to start one by hand:
 
 ```sh
-# Preview: the notes are in the run's summary and its release-notes artifact.
+gh workflow run release-notes.yml --ref release/vX.Y.Z -f tag=vX.Y.Z --repo ganymede-notebook/ganymede
+```
+
+The release isn't out, so the preview reads its pull requests from the
+branch's `CHANGELOG.md` and the cdp-kernel version from
+`apps/web/package.json`, and fails on another branch. Read the notes, then
+save them on the release branch, commit, and merge the release pull
+request as usual:
+
+```sh
+gh run download <run ID> -n release-notes -D <dir> --repo ganymede-notebook/ganymede
+node scripts/release-notes.mjs save vX.Y.Z <dir>/notes.md <dir>/source.md
+git add release-notes/vX.Y.Z.md
+git commit -m "Release notes for vX.Y.Z"
+git push
+```
+
+`release-notes/vX.Y.Z.md` holds only the notes. To change words, edit it
+before the merge; CI checks it again. `release.yml` puts it at the top of
+the release page, with the `CHANGELOG.md` section folded under "All pull
+requests", and in the [update feed](#updates).
+`node scripts/release-notes.mjs page vX.Y.Z` prints the page.
+
+### After a release
+
+For a release without written notes, or to replace them:
+
+```sh
+# Preview.
 gh workflow run release-notes.yml -f tag=vX.Y.Z --repo ganymede-notebook/ganymede
 # Put that preview's notes on the release page. The summary names its run ID.
 gh workflow run release-notes.yml -f tag=vX.Y.Z -f preview=<run ID> --repo ganymede-notebook/ganymede
 ```
 
-The model writes something different each time, so publishing uses the
-preview's notes as they are and doesn't call it again. A preview can be
-published for 30 days, from `main` only; the preview itself may run on any
-branch, to try a prompt. The run ID must be a successful run of this
-workflow. The notes go at the top of the
-page, and the pull request list is folded under "All pull requests".
-Publishing again replaces the notes and keeps the list. To change a few
-words, edit the release on GitHub.
+A preview can be published for 30 days, from `main` only; the preview
+itself may run on any branch, to try a prompt. The run ID must be a
+successful run of this workflow. The notes go at the top of the page, and
+the pull request list is folded under "All pull requests". Publishing
+again replaces the notes and keeps the list. To change a few words, edit
+the release on GitHub. None of this changes the update window: its feed is
+signed and attached to the release.
+
+### The model and the checks
 
 It needs the repository secret `RELEASE_NOTES_API_KEY`, an OpenRouter API
 key. Two repository variables are optional: `RELEASE_NOTES_MODEL` (default
 `deepseek/deepseek-v4.1-flash-1214`) and `RELEASE_NOTES_API_URL` (default
 `https://openrouter.ai/api/v1`; any OpenAI-compatible API).
 
-Notes are never published if they cite a pull request outside the release;
+Notes are never published or saved if they cite a pull request outside the release;
 hold a link, a full commit SHA, an email address, an `@mention`, HTML, an
 HTML entity or a table; have no `##` heading; leave code formatting open; or
 open a code block on a list or quote line. A name in code formatting that isn't in the
@@ -609,6 +668,10 @@ about it. When that was the only problem and the second try fails, the
 first answer is kept, with a warning. The summary also warns about notes
 over 700 words and pull requests with no "What changes" section. Check
 those warnings before relying on the notes.
+
+A saved file may cite only the pull requests linked in its version's
+`CHANGELOG.md` section (`scripts/release-notes.test.mjs` checks every file
+in `release-notes/`).
 
 A failed run leaves the release page as it was. Its log says why: the key
 is missing or refused, the model's API failed three times or cut the
@@ -693,7 +756,8 @@ so testers get the new one.
 
 The release's notes on GitHub still list what `scripts/release.sh` wrote,
 without the fix, also after [written notes](#written-release-notes) are
-published. The next `scripts/release.sh` adds the fix, and anything
+published; the fix's pull request can add words about it to
+`release-notes/vX.Y.Z.md`. The next `scripts/release.sh` adds the fix, and anything
 else merged before the tag, to this release's section of `CHANGELOG.md`
 (and `apps/web/CHANGELOG.md` if it changed `apps/`).
 

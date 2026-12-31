@@ -371,7 +371,8 @@ app's (the apps release with Ganymede, under one version), writes
 `release/vX.Y.Z`, and opens an issue and a PR for it. Squash-merging the
 PR publishes `vX.Y.Z` from the release commit's push to `main` and tags
 it: the CLI, the web app, the Mac app and the TestFlight build. It is a dry run without
-`--execute`. [Releasing](releasing.md) has the whole path, and what to
+`--execute`. Before the merge, the release's [written
+notes](releasing.md#written-release-notes) are saved on the branch. [Releasing](releasing.md) has the whole path, and what to
 do when a release fails partway.
 
 ## This site

@@ -8,7 +8,9 @@
 #   apps/web/CHANGELOG.md                         this release's section:
 #                                                 the pull requests that
 #                                                 changed apps/, which the
-#                                                 Sparkle appcast shows
+#                                                 Sparkle appcast shows when
+#                                                 the release has no
+#                                                 written notes
 #
 # The Apple apps take their version from the release (release.yml passes
 # it as MARKETING_VERSION), so nothing in apps/apple changes.

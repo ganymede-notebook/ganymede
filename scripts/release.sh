@@ -9,7 +9,8 @@
 # the PR publishes vX.Y.Z from the release commit's push to main
 # (release.yml): the CLI, the web app, the Mac app and the iPad and iPhone
 # app's TestFlight build. The Apple apps take their version from the
-# release, so nothing in apps/apple is bumped.
+# release, so nothing in apps/apple is bumped. With the PR open, it starts a
+# preview of the written release notes on the branch (release-notes.yml).
 #
 #   scripts/release.sh minor            # dry run: shows the bump and changelog
 #   scripts/release.sh minor --execute  # commits, pushes release/vX.Y.Z, opens the PR
@@ -25,7 +26,7 @@ set -Eeuo pipefail
 trap 'echo "error: line $LINENO: $BASH_COMMAND failed" >&2' ERR
 
 if [[ $# -lt 1 || "$1" == -h || "$1" == --help ]]; then
-  sed -n '2,22s/^# \{0,1\}//p' "$0"
+  sed -n '2,23s/^# \{0,1\}//p' "$0"
   exit 2
 fi
 
@@ -183,11 +184,33 @@ issue=$(gh issue list --state open --search "\"Release v$version\" in:title" --j
   --jq ".[] | select(.title == \"Release v$version\") | .number" | head -n 1)
 if [ -z "$issue" ]; then
   issue=$(gh issue create --title "Release v$version" \
-    --body "Publish v$version: binaries for all targets, the web app, the Mac app and the iPad and iPhone app, with the CHANGELOG.md section as notes.")
+    --body "Publish v$version: binaries for all targets, the web app, the Mac app and the iPad and iPhone app, with the CHANGELOG.md section as notes, under the written ones when saved.")
+fi
+# A prerelease has no written notes: release-notes.yml takes vX.Y.Z only.
+notes_body=
+if [[ "$version" != *-* ]]; then
+  notes_body="
+
+Written notes (docs/releasing.md, \"Written release notes\"): before merging, read the preview's notes and save them on this branch. Edit the saved file to change words. Without it, the release has the pull request list only.
+
+\`\`\`sh
+gh run list --workflow release-notes.yml --branch $branch
+gh run download <run ID> -n release-notes -D /tmp/notes-$version
+node scripts/release-notes.mjs save v$version /tmp/notes-$version/notes.md /tmp/notes-$version/source.md
+git add release-notes/v$version.md && git commit -m \"Release notes for v$version\" && git push
+\`\`\`"
 fi
 gh pr create --base main --head "$branch" --title "Release v$version" \
   --body "Closes #${issue##*/}
 
 Bumps the workspace and apps/web to $version and updates CHANGELOG.md and apps/web/CHANGELOG.md. Squash-merge it: the merge's push to main publishes v$version (the CLI, the web app, the Mac app and TestFlight) and tags it.
 
-$(git log -1 --format=%b)${unreleased_body:-}"
+$(git log -1 --format=%b)${unreleased_body:-}$notes_body"
+if [[ -n "$notes_body" ]]; then
+  preview=(gh workflow run release-notes.yml --ref "$branch" -f tag="v$version")
+  if "${preview[@]}"; then
+    echo "Started a preview of the release notes."
+  else
+    echo "warning: couldn't start the preview of the release notes; run: ${preview[*]}" >&2
+  fi
+fi

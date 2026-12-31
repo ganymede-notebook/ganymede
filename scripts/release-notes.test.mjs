@@ -2,7 +2,7 @@
 // the model: node --test scripts/release-notes.test.mjs
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -10,16 +10,22 @@ import { after, test } from 'node:test'
 import { promisify } from 'node:util'
 import {
   MARKER,
+  changelogSection,
   check,
   checkRun,
+  checkSaved,
   compareVersions,
   composeBody,
+  page,
   publish,
   pullNumbers,
+  save,
   source,
   sourceNumbers,
   splitBody,
+  update,
   whatChanges,
+  withoutReferences,
   write,
 } from './release-notes.mjs'
 
@@ -714,8 +720,244 @@ else {
     assert.equal(run('check-run', '43').status, 1)
     const missing = run('source', 'v9.9.9')
     assert.equal(missing.status, 1)
-    assert.match(missing.stderr, /release-notes: gh api .*failed: gh: Not Found/)
+    assert.match(missing.stderr, /release-notes: v9\.9\.9 isn't out, and this checkout's CHANGELOG\.md has no section/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// --- the checkout ---
+
+const CHANGELOG = `# Changelog\n\n## [1.2.0](https://example.invalid/v1.2.0) - 2026-01-02\n\n${LIST}\n\n## [1.1.0](https://example.invalid/v1.1.0) - 2026-01-01\n\n- Old ${link(9)}\n`
+const APPS = `# Changelog\n\n## [1.2.0](https://example.invalid/v1.2.0) - 2026-01-02\n\n- Apps only ${link(11)}\n\n## [1.1.0](https://example.invalid/v1.1.0) - 2026-01-01\n\n- Old\n`
+const URL_120 = 'https://github.com/ganymede-notebook/ganymede/releases/tag/v1.2.0'
+const WITH_REFS = 'This release adds run history. (#11)\n\n## Runs\n\n- `h.runs` lists past runs (#11, #12).\n- Plots are faster. (cdp-kernel)'
+
+// Runs `f` with a temporary checkout holding `files` (path: text).
+async function inCheckout(files, f) {
+  const root = mkdtempSync(join(tmpdir(), 'release-notes-root-'))
+  try {
+    const all = {
+      'CHANGELOG.md': CHANGELOG,
+      'apps/web/CHANGELOG.md': APPS,
+      'apps/web/package.json': JSON.stringify({ version: '1.2.0', dependencies: { '@ganymede-notebook/cdp-kernel': '0.11.0' } }),
+      ...files,
+    }
+    for (const [path, text] of Object.entries(all)) {
+      if (text === null) continue
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), text)
+    }
+    return await f(root)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+// A repository where v1.2.0 isn't out: no release, nothing at its tag.
+function unreleased() {
+  const routes = repository()
+  delete routes['repos/ganymede-notebook/ganymede/releases/tags/v1.2.0']
+  delete routes['repos/ganymede-notebook/ganymede/contents/apps/web/package.json?ref=v1.2.0']
+  return routes
+}
+
+test("a release that isn't out is read from the checkout", async () => {
+  await inCheckout({}, async (root) => {
+    const { gh, calls } = fakeGh(unreleased())
+    const text = await source('v1.2.0', { gh, root, log: () => {} })
+    assert.deepEqual([...sourceNumbers(text)], [11, 12])
+    assert.deepEqual([...text.matchAll(/^## Release notes of cdp-kernel (\S+)$/gm)].map((m) => m[1]), ['v0.10.0', 'v0.11.0'])
+    assert.ok(!calls.some((c) => c.args.join(' ').includes('ref=v1.2.0')))
+  })
+})
+
+test("a release that isn't out needs the release branch's checkout", async () => {
+  const none = /v1\.2\.0 isn't out, and this checkout's CHANGELOG\.md has no section for it: run this on the release branch/
+  await inCheckout({ 'CHANGELOG.md': '# Changelog\n\n## [1.1.0] - x\n\n- Old\n' }, async (root) => {
+    await assert.rejects(source('v1.2.0', { gh: fakeGh(unreleased()).gh, root }), none)
+  })
+  await inCheckout({ 'apps/web/package.json': '{"version":"1.1.0"}' }, async (root) => {
+    await assert.rejects(source('v1.2.0', { gh: fakeGh(unreleased()).gh, root }), /package\.json is 1\.1\.0: run this on the release branch/)
+  })
+  await inCheckout({ 'apps/web/package.json': '{"version":"1.2.0"}' }, async (root) => {
+    await assert.rejects(source('v1.2.0', { gh: fakeGh(unreleased()).gh, root }), /no cdp-kernel version .* in this checkout/)
+  })
+})
+
+test('only a 404 means the release is not out', async () => {
+  const routes = repository({
+    'repos/ganymede-notebook/ganymede/releases/tags/v1.2.0': new Error('gh: Server Error (HTTP 500)'),
+  })
+  await inCheckout({}, async (root) => {
+    await assert.rejects(source('v1.2.0', { gh: fakeGh(routes).gh, root }), /HTTP 500/)
+  })
+})
+
+test('a published release is read from GitHub alone, with the same calls', async () => {
+  // A checkout that would be refused, were it read.
+  await inCheckout({ 'CHANGELOG.md': null, 'apps/web/package.json': null }, async (root) => {
+    const { gh, calls } = fakeGh(repository())
+    await source('v1.2.0', { gh, root, log: () => {} })
+    const base = 'repos/ganymede-notebook/ganymede'
+    assert.deepEqual(
+      calls.map((c) => (c.args[0] === '--paginate' ? c.args[1] : c.args[0])),
+      [
+        `${base}/releases/tags/v1.2.0`,
+        `${base}/pulls/11`,
+        `${base}/pulls/12`,
+        `${base}/pulls/13`,
+        `${base}/releases?per_page=100`,
+        `${base}/contents/apps/web/package.json?ref=v1.1.0`,
+        `${base}/contents/apps/web/package.json?ref=v1.2.0`,
+        'repos/ganymede-notebook/cdp-kernel/releases?per_page=100',
+      ],
+    )
+  })
+})
+
+test('save writes the notes, trimmed, with one final newline', async () => {
+  await inCheckout({}, (root) => {
+    const path = save('v1.2.0', `\n\n${NOTES}\n\n\n`, SOURCE, { root })
+    assert.equal(path, join(root, 'release-notes', 'v1.2.0.md'))
+    assert.equal(readFileSync(path, 'utf8'), `${NOTES}\n`)
+  })
+})
+
+test('save writes nothing when it refuses', async () => {
+  await inCheckout({}, (root) => {
+    assert.throws(() => save('v1.2.1', NOTES, SOURCE, { root }), /written for v1\.2\.0, not v1\.2\.1/)
+    assert.throws(() => save('v1.2.0-rc.1', NOTES, SOURCE, { root }), /not a release tag/)
+    assert.throws(() => save('v1.2.0', NOTES, '', { root }), /no known release/)
+    assert.throws(() => save('v1.2.0', `${NOTES} @someone`, SOURCE, { root }), /@mention/)
+    assert.ok(!existsSync(join(root, 'release-notes')))
+  })
+})
+
+test("a changelog section is the lines under the version's heading", () => {
+  assert.equal(changelogSection(CHANGELOG, '1.2.0'), `\n${LIST}\n\n`)
+  assert.equal(changelogSection(CHANGELOG, '1.1.0'), `\n- Old ${link(9)}\n`)
+  assert.equal(changelogSection(CHANGELOG, '1.2'), '')
+})
+
+test('the page is the changelog section, under the notes when there are some', async () => {
+  await inCheckout({}, (root) => assert.equal(page('v1.2.0', { root }), `\n${LIST}\n\n`))
+  await inCheckout({ 'release-notes/v1.2.0.md': `${NOTES}\n` }, (root) => {
+    assert.equal(page('v1.2.0', { root }), `${composeBody(LIST, NOTES)}\n`)
+    assert.equal(splitBody(page('v1.2.0', { root })).list, LIST)
+  })
+})
+
+test('the page needs a changelog section', async () => {
+  const changelog = '## [1.2.0] - x\n\n\n## [1.1.0] - y\n\n- Old\n'
+  await inCheckout({ 'CHANGELOG.md': changelog, 'release-notes/v1.3.0.md': NOTES }, (root) => {
+    for (const tag of ['v1.2.0', 'v1.3.0']) {
+      assert.throws(() => page(tag, { root }), /CHANGELOG\.md has no section for 1\.\d\.0; cut releases with scripts\/release\.sh/)
+    }
+  })
+})
+
+test('the update window shows the notes without their references, and links the release', async () => {
+  await inCheckout({ 'release-notes/v1.2.0.md': `${WITH_REFS}\n` }, (root) => {
+    assert.equal(
+      update('v1.2.0', { root }),
+      `This release adds run history.\n\n## Runs\n\n- \`h.runs\` lists past runs.\n- Plots are faster.\n\n[All changes in this release](${URL_120})\n`,
+    )
+  })
+})
+
+test('without notes the update window shows the apps section, else the whole one, else a link', async () => {
+  const blank = '## [1.2.0] - x\n\n   \n\n## [1.1.0] - y\n\n- Old\n'
+  const empty = '## [1.2.0] - x\n\n## [1.1.0] - y\n\n- Old\n'
+  const whole = `\n${LIST}\n`
+  for (const [files, text] of [
+    [{}, `\n- Apps only ${link(11)}\n`],
+    [{ 'apps/web/CHANGELOG.md': blank }, whole],
+    [{ 'apps/web/CHANGELOG.md': empty }, whole],
+    [{ 'apps/web/CHANGELOG.md': empty, 'CHANGELOG.md': empty }, `See the [release notes](${URL_120}).\n`],
+  ]) {
+    await inCheckout(files, (root) => assert.equal(update('v1.2.0', { root }), text, JSON.stringify(files)))
+  }
+})
+
+test('page and update take prereleases, and no other names', async () => {
+  const changelog = '## [1.2.0-rc.1] - x\n\n- One\n'
+  await inCheckout({ 'CHANGELOG.md': changelog, 'apps/web/CHANGELOG.md': changelog }, (root) => {
+    assert.equal(page('v1.2.0-rc.1', { root }), '\n- One\n')
+    assert.equal(update('v1.2.0-rc.1', { root }), '\n- One\n')
+    for (const tag of ['main-build', '1.2.0', 'v1.2.0/../x', 'v1.2.0-a/b', 'v1.2.0\n', undefined]) {
+      assert.throws(() => page(tag, { root }), /not a release tag/)
+      assert.throws(() => update(tag, { root }), /not a release tag/)
+    }
+  })
+})
+
+test('only references that end a line are removed', () => {
+  for (const [from, to] of [
+    ['a (#12)', 'a'],
+    ['a (#12, #34)', 'a'],
+    ['a (cdp-kernel)', 'a'],
+    ['a (#12, cdp-kernel)', 'a'],
+    ['a (cdp-kernel, #12)', 'a'],
+    ['a (#12) (cdp-kernel)', 'a'],
+    ['a (#12).', 'a.'],
+    ['a. (#12)', 'a.'],
+    ['a (#12)  ', 'a  '],
+    ['(#1) stays (#2) here', '(#1) stays (#2) here'],
+    ['a (#12), and b.', 'a (#12), and b.'],
+    ['a (see below)', 'a (see below)'],
+    ['a (issue #12)', 'a (issue #12)'],
+    ['run `f(x) (#1)`', 'run `f(x) (#1)`'],
+    ['run `f (#1)` (#2)', 'run `f (#1)`'],
+    ['```\na (#1)\n```\nb (#2)', '```\na (#1)\n```\nb'],
+    ['- c:\n\n  ~~~sh\n  a # (#1)\n\n  b (#1)\n  ~~~\n', '- c:\n\n  ~~~sh\n  a # (#1)\n\n  b (#1)\n  ~~~\n'],
+    ['a (#1)\r\nb (#1).\r\n', 'a\r\nb.\r\n'],
+  ]) {
+    assert.equal(withoutReferences(from), to, JSON.stringify(from))
+  }
+})
+
+test('a saved file is checked against its changelog section', () => {
+  const problems = (name, notes, changelog = CHANGELOG) => checkSaved(name, notes, changelog).join('; ')
+  assert.equal(problems('v1.2.0.md', `${WITH_REFS}\n`), '')
+  for (const name of ['1.2.0.md', 'v1.2.0.txt', 'v1.2.0-rc.1.md', 'notes.md']) {
+    assert.match(problems(name, NOTES), /not named vX\.Y\.Z\.md/)
+  }
+  assert.match(problems('v1.3.0.md', NOTES), /no section for 1\.3\.0/)
+  // #9 is in another version's section, and #10 is no link.
+  for (const n of [9, 10, 99]) assert.match(problems('v1.2.0.md', `${NOTES} (#${n})`), new RegExp(`#${n} is not`))
+  assert.match(problems('v1.2.0.md', `${NOTES} @someone`), /@mention/)
+  assert.match(problems('v1.2.0.md', 'No heading.'), /"## " heading/)
+  assert.match(problems('v1.2.0.md', `${NOTES}\n${'word '.repeat(25_000)}`), /limit is 125000/)
+})
+
+test('the saved notes in this repository are fit to publish', () => {
+  const root = join(import.meta.dirname, '..')
+  const dir = join(root, 'release-notes')
+  if (!existsSync(dir)) return
+  const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8')
+  for (const name of readdirSync(dir).filter((n) => !n.startsWith('.'))) {
+    assert.deepEqual(checkSaved(name, readFileSync(join(dir, name), 'utf8'), changelog), [], name)
+  }
+})
+
+// The script runs on the checkout it is in, so a copy of it gets its own.
+test('save, page and update on the command line', async () => {
+  await inCheckout({ 'source.md': SOURCE, 'notes.md': `${NOTES}\n` }, (root) => {
+    mkdirSync(join(root, 'scripts'))
+    cpSync(script, join(root, 'scripts', 'release-notes.mjs'))
+    const run = (...args) => spawnSync(process.execPath, [join(root, 'scripts', 'release-notes.mjs'), ...args], { encoding: 'utf8' })
+    assert.equal(run('page', 'v1.2.0').stdout, `\n${LIST}\n\n`)
+    const saved = run('save', 'v1.2.0', join(root, 'notes.md'), join(root, 'source.md'))
+    assert.equal(saved.status, 0, saved.stderr)
+    assert.match(saved.stdout, /release-notes[/\\]v1\.2\.0\.md\n$/)
+    assert.equal(readFileSync(saved.stdout.trim(), 'utf8'), `${NOTES}\n`)
+    assert.ok(run('page', 'v1.2.0').stdout.startsWith(MARKER))
+    assert.match(run('update', 'v1.2.0').stdout, /- `h\.runs` lists past runs\.\n\n\[All changes/)
+    const refused = run('page', 'v9.9.9')
+    assert.equal(refused.status, 1)
+    assert.equal(refused.stdout, '')
+    assert.match(refused.stderr, /release-notes: CHANGELOG\.md has no section for 9\.9\.9/)
+    assert.equal(run('update').status, 1)
+  })
 })
