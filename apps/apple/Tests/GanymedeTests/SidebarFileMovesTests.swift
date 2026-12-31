@@ -397,7 +397,7 @@ final class SidebarFileMovesTests: XCTestCase {
     func testTheSidebarsRenameAndTrashReachThePageThatShowsTheFile() async throws {
         let folder = try temporaryFolder()
         try Data("{}".utf8).write(to: folder.appendingPathComponent("Io.ipynb"))
-        let source = LocalFileSource.notebookFolder(folder)
+        let source = LocalFileSource(deletesForGood: true)
         let controller = window("Other.ipynb")
         let page = try hydrate(controller.activePage, showing: "Other.ipynb")
         func listed() async throws -> FolderEntry {
