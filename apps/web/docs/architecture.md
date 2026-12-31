@@ -331,10 +331,6 @@ through the backend's contents API and gives the toolbar a
 `NotebookController` (run, interrupt, restart, restart and run all,
 change kernel, save, download, trust). A failed action shows its error in the pane.
 
-> [!NOTE]
-> **Unreleased.** Tab completing from a language server is available only
-> from a build of `main` (HEAD), not in the latest release.
-
 `problems.ts` turns failures into what the pane's notice says: what
 happened, and the next step as a button (Restart for a dead kernel,
 Retry for an unreachable server, a lost kernel connection or a failed
@@ -538,10 +534,6 @@ the apps' own windows use too:
   notebook when saving, renaming and deleting. Leaving differs: a notebook is
   saved first, a text file with unsaved edits is asked about first.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 [Language servers in the file](apps-code.md#language-servers-in-text-files)
 are a fourth piece, which the file editor doesn't know about.
 [`src/lib/lsp/file-load.ts`](../src/lib/lsp/file-load.ts) loads with the pane
@@ -559,10 +551,6 @@ sidebar and Open as Text go to those instead. Those windows show
 `file-editor.ts` too, in a page of its own, `file.html`
 (see [Apple apps](#apple-apps)). On a server connected by address, and on the
 in-browser backend, the page's editor opens.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 In the web UI, `useServerUpdate` (`src/lib/update-notice.ts`) checks
 `GET /api/update` on non-machine Ganymede server connections and renders
@@ -963,10 +951,6 @@ earlier text. A save asks the page for its text and waits two seconds for it.
 A reload from disk that the person didn't ask for names the last revision the
 app holds, and the page refuses it if it was edited since, which becomes a
 conflict.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
 
 `Highlighting` (tree-sitter grammars) colors the built-in agent's code blocks.
 

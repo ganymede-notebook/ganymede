@@ -120,10 +120,6 @@ there too. It saves to the server, the connected machine or this browser's
 storage, and asks before unsaved edits or a change on disk would be lost.
 See [Text files](docs/apps-mac.md#text-files).
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 ### First open in the browser
 
 With no saved connection, no token in the URL and no login on the page's own
@@ -659,14 +655,8 @@ picture, and the Ganymede site shows it at
   which also draws anywidget views, such as cdp-kernel's `ganymede.widget`,
   each in a sandboxed frame (`src/lib/anywidget.ts`).
 
-  > **Unreleased.** Completion from language servers is available only from
-  > a build of `main` (HEAD), not in the latest release.
-
   Tab expands [Emmet abbreviations](docs/apps-code.md#emmet-abbreviations)
   where HTML, CSS and JSX are written, in cells and in text files.
-
-  > **Unreleased.** Emmet is available only from a build of `main` (HEAD),
-  > not in the latest release.
 
 - **Shell** (`src/components/`, `src/styles/app.css`). Unified toolbar,
   translucent source-list sidebar, sheets, segmented controls, system fonts

@@ -34,9 +34,6 @@ it. The iPad and iPhone app is built from the same sources as the Mac's
   [docs/architecture.md](../web/docs/architecture.md) has the split between the
   shell and the page.
 
-  > **Unreleased.** The `file.html` editor is available only from a build of
-  > `main` (HEAD); the latest release edits files in the system text view.
-
 - On the Mac, settings shared with `ganymede serve` (MCP, Tailnet allow
   list, and host read defaults) are stored in `ganymede.toml` through
   ganymede-ffi's C API rather than `UserDefaults`. Settings › General can
