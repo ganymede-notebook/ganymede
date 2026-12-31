@@ -47,7 +47,7 @@ final class ToolbarTitleWidthTests: XCTestCase {
     func testEachItemThatComesAndGoesCounts() {
         func extras(muted: Bool = false, update: Bool = false, _ change: (inout PageState) -> Void = { _ in }) -> Int {
             var page = PageState()
-            page.hasNotebook = true
+            page.path = "a.ipynb"
             change(&page)
             return ToolbarTitleWidth.extras(page, muted: muted, updateReady: update)
         }
