@@ -756,7 +756,7 @@ so testers get the new one.
 
 The release's notes on GitHub still list what `scripts/release.sh` wrote,
 without the fix, also after [written notes](#written-release-notes) are
-published; the fix's pull request can add words about it to
+published; the fix's pull request can describe it, without its number, in
 `release-notes/vX.Y.Z.md`. The next `scripts/release.sh` adds the fix, and anything
 else merged before the tag, to this release's section of `CHANGELOG.md`
 (and `apps/web/CHANGELOG.md` if it changed `apps/`).
