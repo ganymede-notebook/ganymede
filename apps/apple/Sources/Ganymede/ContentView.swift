@@ -1906,9 +1906,8 @@ struct ContentView: View {
     /// This window's files: this Mac's disk, or the machine's through the
     /// app's mount. Nil for a machine until the server listens.
     private var fileSource: (any FileSource)? {
-        guard let id = activePlace.machineID else { return LocalFileSource() }
-        let localRoot = MachineFileSource.localRoot(for: activePlace, thisMacRoot: model.thisMacRoot(for: activePlace))
-        return model.serverURL.map { MachineFileSource(id: id, server: $0, localRoot: localRoot) }
+        try? SidebarFileMoves.source(
+            for: activePlace, server: model.serverURL, root: model.thisMacRoot(for: activePlace))
     }
 
     private var sidebar: some View {
