@@ -264,10 +264,12 @@ final class MacMachineWindowUITests: MacMachineUITestCase {
         rightClickMenu(row)
         contextItem("Rename…").click()
         nameInDialog("europa.txt")
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            self.exists(self.inFolder("europa.txt")) && !self.exists(self.inFolder("io.txt"))
+        }, "Rename renames the file: \(names(in: inFolder("")) ?? [])")
         let window = app.windows.firstMatch
         XCTAssertTrue(waitUntil(timeout: 15) { window.title.contains("europa.txt") },
                       "The tab has the new name: \(window.title)")
-        XCTAssertTrue(exists(inFolder("europa.txt")) && !exists(inFolder("io.txt")))
 
         openMenu("File", showing: "Rename…").click()
         nameInDialog("callisto.txt")

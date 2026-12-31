@@ -283,12 +283,15 @@ struct FolderSidebar: View {
             break
         }
         guard let name = askName(for: entry.name), name != entry.name, !name.contains("/") else { return }
+        // Read before the move: for a file under /private/var or /private/tmp
+        // that is gone, `standardizedFileURL` gives another path.
+        let from = entry.serverPath
         exclusively {
             do {
                 let target = try await source.rename(entry.url, to: name)
                 Place.notifyLocalMove(
                     in: place,
-                    from: entry.url, oldServerPath: entry.serverPath,
+                    from: entry.url, oldServerPath: from,
                     to: target, newServerPath: source.serverPath(target),
                     thisMacRoot: thisMacRoot
                 )
@@ -296,7 +299,7 @@ struct FolderSidebar: View {
                 // Its row, and any inside it, is gone under the old name.
                 dropSelection(at: entry)
                 // From each page's path now, after the move returned.
-                fileMoves.moved(from: entry.serverPath, to: source.serverPath(target))
+                fileMoves.moved(from: from, to: source.serverPath(target))
             } catch {
                 show(error)
             }
@@ -331,13 +334,14 @@ struct FolderSidebar: View {
             if action.alwaysAsks { alert.alertStyle = .warning }
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
+        let path = entry.serverPath  // Before it is gone, as in `rename`.
         exclusively {
             do {
                 try await source.delete(entry.url)
                 generation += 1
                 dropSelection(at: entry)
                 // What the pages show now, not when the person confirmed.
-                fileMoves.trashed(entry.serverPath)
+                fileMoves.trashed(path)
             } catch {
                 show(error)
             }
