@@ -2,7 +2,7 @@
 // the model: node --test scripts/release-notes.test.mjs
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -780,8 +780,7 @@ const WITH_REFS = 'This release adds run history. (#11)\n\n## Runs\n\n- `h.runs`
 
 // Runs `f` with a temporary checkout holding `files` (path: text).
 async function inCheckout(files, f) {
-  // Resolved: the script's command line runs only when its path is.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'release-notes-root-')))
+  const root = mkdtempSync(join(tmpdir(), 'release-notes-root-'))
   try {
     const all = {
       'CHANGELOG.md': CHANGELOG,
@@ -1013,6 +1012,18 @@ test('save, page and update on the command line', async () => {
     assert.equal(refused.stdout, '')
     assert.match(refused.stderr, /release-notes: CHANGELOG\.md has no section for 9\.9\.9/)
     assert.equal(run('update').status, 1)
+  })
+})
+
+test('the command line runs through a symlinked checkout folder', async () => {
+  await inCheckout({}, (root) => {
+    mkdirSync(join(root, 'scripts'))
+    cpSync(script, join(root, 'scripts', 'release-notes.mjs'))
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    symlinkSync(root, join(root, 'link'), 'junction')
+    const run = spawnSync(process.execPath, [join(root, 'link', 'scripts', 'release-notes.mjs'), 'page', 'v1.2.0'], { encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal(run.stdout, `\n${LIST}\n\n`)
   })
 })
 

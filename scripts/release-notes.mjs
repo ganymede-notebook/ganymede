@@ -20,7 +20,7 @@
 // OpenAI-compatible API: RELEASE_NOTES_API_KEY, RELEASE_NOTES_API_URL and
 // RELEASE_NOTES_MODEL.
 import { execFile } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import { join } from 'node:path'
@@ -629,7 +629,7 @@ async function main([command, ...args]) {
   else throw new Error(USAGE)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(`release-notes: ${error.message}`)
     process.exitCode = 1
