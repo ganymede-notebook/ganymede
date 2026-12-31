@@ -44,9 +44,10 @@ struct ContentView: View {
     @SceneStorage("sidebar.shown") private var sidebarShown = true
     /// The palette's request for a sidebar tab on the Mac (#1193).
     @State private var sidebarTabRequest: IPadSidebarAction?
-    /// The detail column's width in whole points, 0 before it is measured:
-    /// the toolbar's title is held to what it leaves (#1561).
-    @State private var macDetailWidth: CGFloat = 0
+    /// The detail column's width: the toolbar's title is held to what it
+    /// leaves (#1561). Only the title reads it, so resizing the window
+    /// doesn't evaluate this view again.
+    @State private var macDetailWidth = DetailColumnWidth()
     /// The right inspector (#249), and whether it shows, on which tab and
     /// how wide, kept with the window across launches.
     @State private var inspector = InspectorController()
@@ -281,7 +282,7 @@ struct ContentView: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             min(proxy.size.width.rounded(.down), ToolbarTitleWidth.widestDetail)
         } action: { width in
-            macDetailWidth = width
+            macDetailWidth.points = width
         }
     }
 

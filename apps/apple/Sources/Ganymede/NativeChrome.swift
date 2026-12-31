@@ -486,24 +486,10 @@ struct NotebookToolbar: ToolbarContent {
     /// An update that is ready to install (#812): at the end of the leading
     /// region, so it appears and goes without moving the groups to its right.
     var update: AppUpdater.Available?
-    /// The detail column's width, 0 before it is measured, and whether the
-    /// sidebar shows: what the title's width depends on (#1561).
-    var detailWidth: CGFloat
+    /// The detail column's width and whether the sidebar shows: what the
+    /// title's width depends on (#1561).
+    var detailWidth: DetailColumnWidth
     var sidebarShown: Bool
-
-    /// The most the title may take beside the items there are now (#1561).
-    private var titleMostWidth: CGFloat {
-        ToolbarTitleWidth.most(
-            detailWidth: detailWidth,
-            sidebarShown: sidebarShown,
-            chipWidth: ToolbarTitleWidth.chipWidth(header: header, kernelName: page.state.kernelDisplayName),
-            extras: ToolbarTitleWidth.extras(
-                page.state, muted: KernelHost.mutes.isMuted(place.deviceMuteKey), updateReady: update != nil))
-    }
-
-    private var saveNoteStyle: AnyShapeStyle {
-        header?.saveNeedsAttention == true ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)
-    }
 
     var body: some ToolbarContent {
         // The title, and beside it the kernel's own button (#867): a
@@ -517,35 +503,11 @@ struct NotebookToolbar: ToolbarContent {
         // the button's help and popover.
         if let title {
             ToolbarItem(placement: .navigation) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.headline)
-                        // The page's own heading colour (#892, #856): driven
-                        // by the active theme in light and dark appearance.
-                        .foregroundStyle(ThemeColor(.titleText))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let note = header?.saveNote {
-                        Text(note)
-                            .font(.caption)
-                            .foregroundStyle(saveNoteStyle)
-                            .lineLimit(1)
-                    }
-                }
-                // An agent's `metadata.title` can be a sentence: held to the
-                // room the window has beside the other items, so it truncates
-                // instead of pushing the kernel's button and the groups into
-                // the toolbar's overflow menu (#1561). It keeps 80 points, so
-                // a small window, or a journal's of 1000 points with the
-                // sidebar, can still overflow.
-                .frame(maxWidth: titleMostWidth, alignment: .leading)
-                // The toolbar's glass clips its item at the edge: room so
-                // the title's first letter isn't cut off (#867).
-                .padding(.horizontal, 8)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("notebook-title")
-                // A cut title can be read.
-                .help(title)
+                NotebookToolbarTitle(
+                    title: title, header: header, detailWidth: detailWidth, sidebarShown: sidebarShown,
+                    kernelName: page.state.kernelDisplayName,
+                    extras: ToolbarTitleWidth.extras(
+                        page.state, muted: KernelHost.mutes.isMuted(place.deviceMuteKey), updateReady: update != nil))
             }
             // A plain title over a caption, not two lines squeezed into the
             // toolbar's glass capsule.
@@ -741,7 +703,7 @@ struct WorkspaceToolbar: ToolbarContent {
             toggleInspector: () -> Void,
             panelShown: Bool,
             toggleTerminalPanel: () -> Void,
-            detailWidth: CGFloat,
+            detailWidth: DetailColumnWidth,
             sidebarShown: Bool
         )
         case editor(document: EditorDocument)

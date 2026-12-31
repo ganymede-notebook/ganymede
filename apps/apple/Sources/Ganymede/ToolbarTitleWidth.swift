@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+import Observation
+import SwiftUI
 
 /// The most width the Mac toolbar's notebook title may take (#1561). The
 /// title gives way first: an item that doesn't fit beside it goes into the
@@ -77,6 +79,75 @@ enum ToolbarTitleWidth {
         if header?.chipState != nil { words += " · " + widestState }
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         return ceil((words as NSString).size(withAttributes: [.font: font]).width) + chipFurniture
+    }
+}
+
+/// The Mac window's detail column, in whole points; 0 before it is measured.
+@MainActor
+@Observable
+final class DetailColumnWidth {
+    var points: CGFloat = 0
+
+    init(points: CGFloat = 0) { self.points = points }
+}
+
+/// A notebook's title in the Mac toolbar, with the save part under it where
+/// there is something to say.
+struct NotebookToolbarTitle: View {
+    let title: String
+    let header: HeaderStatus?
+    let detailWidth: DetailColumnWidth
+    let sidebarShown: Bool
+    let kernelName: String?
+    /// `ToolbarTitleWidth.extras`.
+    let extras: Int
+
+    /// The most the title may take beside the items there are now (#1561).
+    private var mostWidth: CGFloat {
+        ToolbarTitleWidth.most(
+            detailWidth: detailWidth.points,
+            sidebarShown: sidebarShown,
+            chipWidth: ToolbarTitleWidth.chipWidth(header: header, kernelName: kernelName),
+            extras: extras)
+    }
+
+    /// Both lines in full: either can be cut.
+    private var help: String {
+        [title, header?.saveNote].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private var saveNoteStyle: AnyShapeStyle {
+        header?.saveNeedsAttention == true ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.headline)
+                // The page's own heading colour (#892, #856): driven by the
+                // active theme in light and dark appearance.
+                .foregroundStyle(ThemeColor(.titleText))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let note = header?.saveNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(saveNoteStyle)
+                    .lineLimit(1)
+            }
+        }
+        // An agent's `metadata.title` can be a sentence: held to the room the
+        // window has beside the other items, so it truncates instead of
+        // pushing the kernel's button and the groups into the toolbar's
+        // overflow menu (#1561). It keeps 80 points, so a small window, or a
+        // journal's of 1000 points, can still overflow.
+        .frame(maxWidth: mostWidth, alignment: .leading)
+        // The toolbar's glass clips its item at the edge: room so the title's
+        // first letter isn't cut off (#867).
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("notebook-title")
+        .help(help)
     }
 }
 #endif
