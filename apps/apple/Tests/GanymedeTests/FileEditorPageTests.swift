@@ -27,6 +27,7 @@ final class FileEditorPageTests: XCTestCase {
       },
       text: () => ({ generation, revision, text }),
       setName() {},
+      setReadOnly: on => calls.push(`read-only ${on}`),
       setWrap: on => calls.push(`wrap ${on}`),
       setEmmetTab: on => calls.push(`emmet ${on}`),
       command: name => calls.push(name),
@@ -263,6 +264,15 @@ final class FileEditorPageTests: XCTestCase {
         NotificationCenter.default.post(name: .codeFontChanged, object: nil)
 
         try await waitUntil("the font is taken") { try await self.calls(page).contains("font") }
+    }
+
+    func testALoadedPageIsLockedWithItsFile() async throws {
+        let (document, page) = try await opened()
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        await document.checkForChanges()
+
+        try await waitUntil("the page is locked") { try await self.calls(page).contains("read-only true") }
     }
 
     func testALoadedPageTakesTheCellsSwitches() async throws {

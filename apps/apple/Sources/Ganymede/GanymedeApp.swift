@@ -75,6 +75,9 @@ struct GanymedeApp: App {
             // A commands builder takes at most ten items, so the app menu's
             // groups share one `Group` (#1173).
             Group {
+                CommandGroup(after: .textEditing) {
+                    FindCommand()
+                }
                 // Release builds only (#411).
                 CommandGroup(after: .appInfo) {
                     CheckForUpdatesCommand()

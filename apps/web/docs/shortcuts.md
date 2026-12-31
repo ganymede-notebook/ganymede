@@ -235,6 +235,11 @@ them, and neither do the menu keys that stay fixed (⌘N New Notebook,
 the Edit menu's ⌘C, ⌘V, ⌘X, ⌘Z, ⇧⌘Z and ⌘A, and, on the Mac, the system's
 ⌘Q Quit, ⌘H Hide, ⌥⌘H Hide Others, ⌘M Minimize and ⌃⌘F Enter Full Screen,
 and ⇧⌘P Command Palette…), but their keys count as taken.
+
+> [!NOTE]
+> **Unreleased.** On the Mac ⌘F is one of them too, for Edit > Find….
+> Available only from a build of `main` (HEAD).
+
 A key you give a notebook command, such as Run All Cells, runs it but does
 not yet show in the Cell menu.
 

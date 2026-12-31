@@ -46,6 +46,7 @@ protocol EditorPage: AnyObject {
     /// The page's text now; nil when it holds none or can't say.
     func currentText(reply: @escaping @MainActor (EditorPageText?) -> Void)
     func setName(_ name: String, path: String)
+    func setReadOnly(_ readOnly: Bool)
     /// The file was saved, which language servers are told.
     func saved()
     /// Puts the cursor at a place and shows it.
@@ -93,7 +94,12 @@ final class EditorDocument {
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private var held = 0
     private(set) var loaded = false
-    private(set) var dirty = false
+    /// The page's text isn't the file's.
+    private var hasEdits = false
+    /// Closing loses text: edits, or all of it when the file is gone.
+    var dirty: Bool { hasEdits || missing }
+    /// The server says the file can't be written.
+    private(set) var readOnly = false
     /// Why the file could not be read or saved.
     private(set) var problem: String?
     /// The file changed on disk while there were unsaved edits.
@@ -105,7 +111,17 @@ final class EditorDocument {
     /// again, once that was tried.
     var missingNotice: String {
         if failedSave, let problem { return problem }
-        return "“\(name)” was moved, renamed or deleted outside Ganymede. Its text is still here."
+        return "\(movedAway) Its text is still here."
+    }
+    private var movedAway: String { "“\(name)” was moved, renamed or deleted outside Ganymede." }
+    /// What closing without a save comes to.
+    var closeWarning: String {
+        hasEdits ? "Your changes will be lost if you don’t save them." : "Its text will be lost if you don’t save it."
+    }
+    /// What is asked before the text goes.
+    var closeQuestion: String {
+        missing ? "\(movedAway) Do you want to save it again?"
+            : "Do you want to save the changes you made to “\(name)”?"
     }
     /// What a language server had to say (#1570), until it is dismissed.
     var notice: String?
@@ -122,6 +138,8 @@ final class EditorDocument {
     private static var expected: EditorJump?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private var lastModified: String?
+    /// The text the file has, as last read or written; nil when nothing says.
+    @ObservationIgnored private var onDisk: String?
     /// A read or write is under way; another waits for the next try.
     @ObservationIgnored private var busy = false
     /// What `problem` came from, so Try Again repeats it.
@@ -331,7 +349,19 @@ final class EditorDocument {
         held = sent.revision
         edits = max(edits, sent.revision)
         text = sent.text
-        markDirty()
+        // Undone back to what the file has. A save under way changes that,
+        // and settles it itself; a conflict is the person's to settle.
+        if !busy, !changedOnDisk, held == edits, let onDisk, Self.same(text, onDisk) {
+            hasEdits = false
+            syncWindow()
+        } else {
+            markDirty()
+        }
+    }
+
+    /// Equal byte for byte; `==` takes two spellings of an accent for one.
+    private static func same(_ a: String, _ b: String) -> Bool {
+        a.utf8.count == b.utf8.count && a.utf8.elementsEqual(b.utf8)
     }
 
     /// An edit that made the text `text`, as `edited` and `received` do in
@@ -347,18 +377,19 @@ final class EditorDocument {
     /// marks the file edited again.
     func discardEdits() {
         pageGeneration = nextGeneration()
-        dirty = false
+        hasEdits = false
+        missing = false
         syncWindow()
     }
 
     private func markDirty() {
-        if !dirty { dirty = true }
+        if !hasEdits { hasEdits = true }
         syncWindow()
     }
 
     private func content(generation: Int, unlessEditedAfter: Int? = nil) -> EditorPageContent {
         EditorPageContent(
-            text: text, name: name, path: contentsPath, readOnly: false, generation: generation,
+            text: text, name: name, path: contentsPath, readOnly: readOnly, generation: generation,
             unlessEditedAfter: unlessEditedAfter)
     }
 
@@ -452,7 +483,7 @@ final class EditorDocument {
         defer { busy = false }
         do {
             let snapshot = try await client.read()
-            if keepingEdits, dirty {
+            if keepingEdits, hasEdits {
                 changedOnDisk = true
                 return
             }
@@ -475,16 +506,24 @@ final class EditorDocument {
         await write(checking: true)
     }
 
+    /// Save, as the person asks for it. That writes a file they were told is
+    /// gone again, which a save the app makes by itself doesn't.
+    @discardableResult
+    func saveAsked() async -> Bool {
+        await write(checking: true, again: missing)
+    }
+
     /// Saves the edits over a file that changed on disk.
     @discardableResult
     func overwrite() async -> Bool {
         await write(checking: false)
     }
 
-    private func write(checking: Bool) async -> Bool {
+    /// `again` writes the file also when it isn't there.
+    private func write(checking: Bool, again: Bool = false) async -> Bool {
         lastSave = .nothing
         var sent = false
-        guard dirty || missing else { return true }
+        guard dirty else { return true }
         guard let client else {
             problem = unavailable
             failedSave = true
@@ -501,17 +540,23 @@ final class EditorDocument {
         let saving = text
         let savingRevision = held
         do {
-            if checking, let lastModified {
+            var known = checking ? lastModified : nil
+            if let expected = known {
                 // jupyter_server ignores `last_modified` on a save, so look first.
-                let current = try await client.read(content: false)
-                if current.lastModified != lastModified {
-                    changedOnDisk = true
-                    return false
+                do {
+                    let current = try await client.read(content: false)
+                    if current.lastModified != expected {
+                        changedOnDisk = true
+                        return false
+                    }
+                } catch let failure as TextFileClient.Failure where again && failure.fileGone {
+                    known = nil
                 }
             }
             sent = true
-            let snapshot = try await client.write(saving, lastModified: checking ? lastModified : nil)
+            let snapshot = try await client.write(saving, lastModified: known)
             lastSave = .written
+            onDisk = saving
             lastModified = snapshot.lastModified
             changes += 1
             changedOnDisk = false
@@ -528,19 +573,23 @@ final class EditorDocument {
             guard pageGeneration == savingGeneration else { return false }
             clearProblem()
             // Edits made while saving stay unsaved.
-            if edits == savingRevision || (held == edits && text.utf8.elementsEqual(saving.utf8)) {
-                dirty = false
-                syncWindow()
+            if edits == savingRevision || (held == edits && Self.same(text, saving)) {
+                hasEdits = false
             }
+            syncWindow()
             return !dirty
         } catch let failure as TextFileClient.Failure where failure.conflict {
             changedOnDisk = true
             return false
-        } catch let failure as TextFileClient.Failure where checking && failure.fileGone {
+        } catch let failure as TextFileClient.Failure where checking && !again && failure.fileGone {
             missing = true
+            syncWindow()
             return false
         } catch {
-            if sent, (error as? TextFileClient.Failure)?.unanswered ?? true { lastSave = .unsure }
+            if sent, (error as? TextFileClient.Failure)?.unanswered ?? true {
+                lastSave = .unsure
+                onDisk = nil
+            }
             problem = "The file could not be saved: " + errorMessage(error)
             failedSave = true
             return false
@@ -558,16 +607,26 @@ final class EditorDocument {
         do {
             current = try await client.read(content: false)
         } catch {
-            if !busy, changes == before, (error as? TextFileClient.Failure)?.fileGone == true { missing = true }
+            if !busy, changes == before, (error as? TextFileClient.Failure)?.fileGone == true {
+                missing = true
+                syncWindow()
+            }
             return
         }
         guard !busy, changes == before else { return }
         if missing {
             missing = false
             clearProblem()
+            syncWindow()
+        }
+        // Edits made before the file was locked can still be changed.
+        let locked = !current.writable && !hasEdits
+        if locked != readOnly {
+            readOnly = locked
+            page?.setReadOnly(locked)
         }
         guard current.lastModified != lastModified else { return }
-        if dirty {
+        if hasEdits {
             changedOnDisk = true
         } else {
             // Typing may start while the file is read.
@@ -582,9 +641,11 @@ final class EditorDocument {
 
     private func apply(_ snapshot: TextFileClient.Snapshot) {
         text = snapshot.text ?? ""
+        onDisk = text
+        readOnly = !snapshot.writable
         lastModified = snapshot.lastModified
         changes += 1
-        dirty = false
+        hasEdits = false
         changedOnDisk = false
         missing = false
         loaded = true
@@ -605,6 +666,7 @@ final class EditorDocument {
         let timeout = pageTimeout
         var fresh = content(generation: next, unlessEditedAfter: held)
         fresh.text = snapshot.text ?? ""
+        fresh.readOnly = !snapshot.writable
         return await withCheckedContinuation { continuation in
             let once = ResumeOnce(continuation)
             Task { @MainActor in
@@ -680,12 +742,12 @@ final class EditorDocument {
     }
 
     func confirmClose(_ window: NSWindow) {
-        let alert = Self.savePrompt("Do you want to save the changes you made to “\(name)”?", save: "Save")
+        let alert = Self.savePrompt(closeQuestion, warning: closeWarning, save: "Save")
         alert.beginSheetModal(for: window) { response in
             Task { @MainActor in
                 switch response {
                 case .alertFirstButtonReturn:
-                    if await self.save() { window.close() }
+                    if await self.saveAsked() { window.close() }
                 case .alertThirdButtonReturn:
                     self.discardEdits()
                     window.close()
@@ -705,7 +767,7 @@ final class EditorDocument {
     static func saveAll(_ documents: [EditorDocument]) async -> EditorDocument? {
         var failed: EditorDocument?
         for document in documents {
-            let saved = await document.save()
+            let saved = await document.saveAsked()
             if !saved, failed == nil { failed = document }
         }
         return failed
@@ -717,7 +779,7 @@ final class EditorDocument {
         let unsaved = all.allObjects.filter { $0.dirty && $0.window?.isVisible == true }
         guard let first = unsaved.first else { return true }
         let alert = unsaved.count == 1
-            ? savePrompt("Do you want to save the changes you made to “\(first.name)”?", save: "Save")
+            ? savePrompt(first.closeQuestion, warning: first.closeWarning, save: "Save")
             : savePrompt(
                 "You have \(unsaved.count) files with unsaved changes. Do you want to save them before quitting?",
                 save: "Save All")
@@ -737,10 +799,12 @@ final class EditorDocument {
     }
 
     /// Save, Cancel, Don't Save (⌘D), as document apps ask.
-    private static func savePrompt(_ message: String, save: String) -> NSAlert {
+    private static func savePrompt(
+        _ message: String, warning: String = "Your changes will be lost if you don’t save them.", save: String
+    ) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = message
-        alert.informativeText = "Your changes will be lost if you don’t save them."
+        alert.informativeText = warning
         alert.addButton(withTitle: save)
         alert.addButton(withTitle: "Cancel")
         let discard = alert.addButton(withTitle: "Don’t Save")

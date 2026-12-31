@@ -17,7 +17,7 @@ struct TextFileClient: Sendable {
         var conflict = false
         /// The file isn't there. A machine that isn't mounted is a 404 too
         /// (#855), and says nothing about its file.
-        var fileGone: Bool { status == 404 && !message.hasPrefix("No machine ") }
+        var fileGone: Bool { status == 404 && !FileSourceError.isNotMounted(message) }
         /// Nothing says whether a request got to the file: its answer was no
         /// contents model, or a machine's server gave none to pass on.
         var unanswered: Bool { [0, 408, 502, 504].contains(status) }
@@ -30,6 +30,8 @@ struct TextFileClient: Sendable {
         var text: String?
         /// The server's `last_modified`, which changes when the file does.
         var lastModified: String
+        /// Whether the server would write it; one that doesn't say, would.
+        var writable = true
     }
 
     var name: String {
@@ -100,11 +102,12 @@ struct TextFileClient: Sendable {
         guard let json, let lastModified = json["last_modified"] as? String else {
             throw Failure(message: "The server's answer could not be read.")
         }
-        guard expectingText else { return Snapshot(text: nil, lastModified: lastModified) }
+        let writable = json["writable"] as? Bool ?? true
+        guard expectingText else { return Snapshot(text: nil, lastModified: lastModified, writable: writable) }
         guard json["format"] as? String == "text", let text = json["content"] as? String else {
             throw Failure(message: "This is not a text file.")
         }
-        return Snapshot(text: text, lastModified: lastModified)
+        return Snapshot(text: text, lastModified: lastModified, writable: writable)
     }
 }
 

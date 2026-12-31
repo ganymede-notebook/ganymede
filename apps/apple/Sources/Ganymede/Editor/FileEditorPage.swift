@@ -307,6 +307,10 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         call("setName(name, path)", ["name": name, "path": path])
     }
 
+    func setReadOnly(_ readOnly: Bool) {
+        call("setReadOnly(on)", ["on": readOnly])
+    }
+
     func saved() {
         call("saved()", [:])
     }
@@ -355,6 +359,14 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         run("window.__ganymedeFile?.command('\(name)')")
     }
 
+    /// Edit › Find…: the find field takes the keyboard, so the page does.
+    func find() {
+        #if os(macOS)
+        webView.window?.makeFirstResponder(webView)
+        #endif
+        command("find")
+    }
+
     /// Gives the editor the keyboard, now or once it is on screen and ready.
     func focus() {
         wantsFocus = true
@@ -391,7 +403,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         case .text(let text):
             document.received(text)
         case .save:
-            Task { await document.save() }
+            Task { await document.saveAsked() }
         case .history(let canUndo, let canRedo):
             self.canUndo = canUndo
             self.canRedo = canRedo

@@ -464,10 +464,11 @@ final class EditorLanguageServersTests: XCTestCase {
           key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true, cancelable: true })); ''
         """)
         try await waitUntil("the edit is heard") { document.dirty }
-        page.command("undo")
-        try await waitUntil("the edit is undone") { page.canRedo }
+        // Before the undo, which leaves nothing to save.
         await document.save()
         try await waitUntil("the save is told") { heard().contains("textDocument/didSave a.py") }
+        page.command("undo")
+        try await waitUntil("the edit is undone") { page.canRedo }
 
         _ = try await page.webView.evaluateJavaScript("""
         document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown', {

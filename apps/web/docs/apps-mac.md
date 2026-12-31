@@ -524,7 +524,7 @@ the notebook's place (on their own server, or its mount of a connected
 machine, the apps open their window). The apps and the browser use the same
 editor. It highlights by the file's name as cells do, HTML and CSS included,
 with line numbers, folding, find and replace (⌘F or Ctrl+F, next and
-previous with ⌘G and ⇧⌘G), undo, several cursors, paired brackets and quotes,
+previous with ⌘G and ⇧⌘G; Edit > Find… on the Mac), undo, several cursors, paired brackets and quotes,
 and indentation read from the file. Tab indents, or expands an
 [Emmet abbreviation](apps-code.md#emmet-abbreviations) in HTML, CSS and JSX;
 Escape then Tab leaves the editor. Markdown and
@@ -545,7 +545,9 @@ the editor's process, it starts again with the last text the app had, still
 marked as edited, without its cursor and undo. After three such ends within a
 minute it stays stopped, and **Try Again** above the text starts it. If
 another program moves, renames or deletes the file, the editor says so and
-keeps the text; **Save It Here Again** writes it to the old place.
+keeps the text; **Save It Here Again**, or Save, writes it to the old place,
+and closing asks first. A file the server can't write is read-only, which the
+editor says above the text.
 
 The rest of this section is the browser's editor.
 With unsaved edits, opening something else, **Show Data**, closing the file

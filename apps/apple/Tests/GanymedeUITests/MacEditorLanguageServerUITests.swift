@@ -122,12 +122,25 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 20) { self.app.windows.firstMatch.title == "b.py" },
                       "The definition's file is shown: \(app.windows.firstMatch.title)")
         XCTAssertTrue(waitUntil(timeout: 20) { self.shows("luna = 6") }, "Its text is there")
+        // The hidden tab's editor is out of the accessibility tree.
+        XCTAssertTrue(waitUntil(timeout: 10) { self.editorTexts.count == 1 }, "One editor of two: \(editorTexts.count)")
         // Typed where the cursor is: at the name, in its third line.
         app.typeText("x")
         key("s", .command)
         XCTAssertTrue(waitUntil(timeout: 15) {
             self.text(self.inFolder("b.py")) == "# one\n# two\nxluna = 6\n"
         }, "The cursor is at the definition: \(text(inFolder("b.py")) ?? "nil")")
+
+        // Edit › Find… gives the find field the keyboard (#1566).
+        openMenu("Edit")
+        let find = menuItem("Edit", "Find…")
+        waitFor(find, timeout: 5)
+        find.click()
+        waitFor(app.webViews.textFields.firstMatch, timeout: 10)
+        app.typeText("two")
+        let found = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value == 'two'")).firstMatch
+        waitFor(found, timeout: 10)
+        XCTAssertTrue(shows("# one\n# two\nxluna = 6"), "Not in the text")
     }
 
     /// Settings › Kernels lists the file's servers and removes one, which ends
@@ -193,10 +206,13 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         app.typeKey(key, modifierFlags: flags)
     }
 
+    private var editorTexts: [XCUIElement] {
+        elements("editor-text-view").descendants(matching: .textView).allElementsBoundByIndex
+    }
+
     /// Whether an editor on screen has `text`.
     private func shows(_ text: String) -> Bool {
-        elements("editor-text-view").descendants(matching: .textView).allElementsBoundByIndex
-            .contains { ($0.value as? String)?.contains(text) == true }
+        editorTexts.contains { ($0.value as? String)?.contains(text) == true }
     }
 }
 #endif

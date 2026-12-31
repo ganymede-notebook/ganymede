@@ -744,7 +744,7 @@ struct WorkspaceToolbar: ToolbarContent {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("Save") { Task { await document.save() } }
+                Button("Save") { Task { await document.saveAsked() } }
                     .disabled(!document.dirty)
             }
         case .terminal(let canMoveToPanel, let moveToPanel):
@@ -1162,13 +1162,37 @@ struct SaveCommand: View {
     var body: some View {
         Button("Save") {
             if let editor {
-                Task { await editor.save() }
+                Task { await editor.saveAsked() }
             } else {
                 Task { await document?.save() }
             }
         }
         .keyboardShortcut(AppMenuShortcut.save)
         .disabled(editor == nil && (document?.file == nil || page?.state.readOnly == true))
+    }
+}
+
+/// Edit > Find… (⌘F), in the front notebook, text file or terminal, or in the
+/// terminal panel while that has the keyboard.
+struct FindCommand: View {
+    @FocusedValue(\.workspaceTabController) private var controller
+    @FocusedValue(\.pageModel) private var page
+    @FocusedValue(\.editorDocument) private var editor
+
+    var body: some View {
+        Button("Find…") {
+            let terminal = controller?.activeTerminal
+            if let window = NSApp.keyWindow, findInTerminal(in: window, tab: terminal?.handoffID) { return }
+            if terminal != nil { return }
+            if let editor {
+                (editor.page as? FileEditorPage)?.find()
+            } else {
+                if let window = NSApp.keyWindow { returnKeyboardToPage(in: window) }
+                page?.run("find")
+            }
+        }
+        .keyboardShortcut(AppMenuShortcut.find)
+        .disabled(editor == nil && controller?.activeTerminal == nil && page?.state.hasNotebook != true)
     }
 }
 

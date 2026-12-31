@@ -237,6 +237,7 @@ final class UserMenuKeysTests: XCTestCase {
         XCTAssertEqual(mac["key:interrupt"], "Accel .")
         XCTAssertEqual(mac["key:find"], "Accel Alt 4")
         XCTAssertEqual(mac["key:find-in-notebook"], "Accel Shift F")
+        XCTAssertEqual(mac["key:find-text"], "Accel F")
         XCTAssertEqual(mac["key:copy"], "Accel C")
         XCTAssertEqual(mac["key:redo"], "Accel Shift Z")
         XCTAssertEqual(mac["key:select-all"], "Accel A")
