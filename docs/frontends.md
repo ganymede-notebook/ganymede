@@ -284,11 +284,6 @@ then keeps that text: diagnostics follow it, to the editors that have it,
 until another tab edits, and a request from the other tab still being
 answered may come back against it.
 
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, which passes each editor's change of workspace
-> folders on as it is and has no `workspaceFolders` in `/lsp/status`.
-
 Editors share the server's workspace folders too. It hears of a folder
 (`workspace/didChangeWorkspaceFolders`) when the first editor adds it, and of
 its removal when the last editor that added it removes it or disconnects, so
@@ -304,11 +299,6 @@ the server has open and opens it again, with the same text and version:
 pyright otherwise answers nothing about a document that was open across the
 change. Editors see nothing of this but the server's diagnostics, cleared and
 sent again.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release, which watches no files for a server: pyright hears of a
-> change another program makes only when it is restarted.
 
 Ganymede watches files for a server that asks, so a `git checkout` or a save
 by another program changes its answers without a restart. It tells the server
@@ -369,13 +359,6 @@ and
 there, and uses them in its editor of
 [text files](https://ganymede-notebook.com/docs/ganymede-ui/apps-code#language-servers-in-text-files),
 which also asks them to format.
-
-> [!NOTE]
-> **Unreleased.** Initializing a shared server once, sending diagnostics
-> only to the editors whose text they are about, and the app's use of these
-> servers are available only from a build of `main` (HEAD), not in the
-> latest release. The latest release passes every editor's `initialize` on
-> and sends diagnostics to every editor.
 
 ## What isn't there
 

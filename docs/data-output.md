@@ -351,5 +351,3 @@ Agreed by Thomas on 2026-11-13: the first option in each.
 - A plotting library of our own: Plot and Vega-Lite are the inputs.
 - Dataframe operations: Polars, Arrow and DuckDB do that.
 - Interactive charts in the published page.
-- `sql` as a cell type or magic; it is a function call in a TypeScript
-  cell.

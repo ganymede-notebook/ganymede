@@ -56,9 +56,6 @@ notebooks are in [Examples](docs/examples.md), and
 - A text editor in the browser app, with highlighting, find and replace,
   and a question before a change on disk or unsaved edits would be lost
   ([Text files](apps/web/docs/apps-mac.md#text-files)).
-
-  > **Unreleased.** Available only from a build of `main` (HEAD), not in
-  > the latest release.
 - `ganymede mcp` for agents, with `ganymede nb publish` to turn a
   notebook into a page ([Agents over MCP](docs/mcp.md)).
 - The `jupyter_server` REST and websocket API, so JupyterLab and VS Code

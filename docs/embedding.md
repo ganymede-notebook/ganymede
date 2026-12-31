@@ -17,7 +17,7 @@ design is on [The iPad use case](ipados.md).
 ![Three ways to embed Ganymede: a Rust app calling the engine in-process; an app whose web view talks HTTP to the server that ganymede-ffi runs on loopback; and a wasm or iOS build with zmq and subprocess off, where the kernel sits behind an in-process transport.](images/architecture/embedding.svg)
 
 The crates are not on crates.io, so depend on them from git:
-`ganymede-engine = { git = "https://github.com/ganymede-notebook/ganymede", tag = "v0.26.0" }`.
+`ganymede-engine = { git = "https://github.com/ganymede-notebook/ganymede", tag = "v0.27.0" }`.
 
 ## The engine in a Rust app
 
@@ -246,10 +246,6 @@ code.
 | `void ganymede_string_free(char *s)` | Frees a string the library returned, such as the error, the list of machines or the config's keys. NULL is ignored. |
 | `void ganymede_set_panic_callback(GanymedePanicCallback cb)` | Calls `cb(message)` on the panicking thread after any panic in the library, with `panicked at <file>:<line>:<col>: <message>`, valid during the call. For the app's crash reporter: a panic in a server task doesn't end the app, so this is how it hears of one. NULL removes it. The library sends nothing itself. |
 | `void ganymede_debug_panic(void)` | Panics on the calling thread, which aborts the process. For testing crash reports. |
-
-> [!NOTE]
-> **Unreleased.** `ganymede_server_set_language_servers` is available only
-> from a build of `main` (HEAD), not in the latest release.
 
 `ganymede_config_read` and `ganymede_config_set` let an app keep its
 settings in the file `ganymede serve` reads. The app reads `ganymede.toml`
