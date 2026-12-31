@@ -12,5 +12,6 @@
 - **The sidebar reads the item's path before it moves or trashes it.** For a
   file under `/private/var` or `/private/tmp`, `standardizedFileURL` drops
   `/private` only while the file exists, so afterwards no tab matched. The UI
-  test found it; pages had the same fault. `Place.notifyLocalMove` still has
+  test found it; pages had the same fault. `SidebarFileMoves.rename` and
+  `trash` hold those steps, so a unit test covers them. `Place.notifyLocalMove` still has
   it (#1584).
