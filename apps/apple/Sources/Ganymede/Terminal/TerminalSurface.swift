@@ -136,6 +136,11 @@ func findInTerminal(in window: NSWindow) -> Bool {
     var view = window.firstResponder as? NSView
     while let shown = view, !(shown is TerminalView) { view = shown.superview }
     guard let terminal = view as? TerminalView else { return false }
+    // Asked again, the bar would take the terminal's selection for what is typed.
+    if let field = window.firstResponder as? NSText {
+        field.selectAll(nil)
+        return true
+    }
     let item = NSMenuItem()
     item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
     terminal.performFindPanelAction(item)

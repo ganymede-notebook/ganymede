@@ -136,11 +136,11 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         let find = menuItem("Edit", "Find…")
         waitFor(find, timeout: 5)
         find.click()
-        let field = app.webViews.textFields.firstMatch
-        waitFor(field, timeout: 10)
+        waitFor(app.webViews.textFields.firstMatch, timeout: 10)
         app.typeText("two")
-        XCTAssertTrue(waitUntil(timeout: 10) { (field.value as? String) == "two" },
-                      "Typed in the find field: \(String(describing: field.value))")
+        let found = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value == 'two'")).firstMatch
+        waitFor(found, timeout: 10)
+        XCTAssertTrue(shows("# one\n# two\nxluna = 6"), "Not in the text")
     }
 
     /// Settings › Kernels lists the file's servers and removes one, which ends
