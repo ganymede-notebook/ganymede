@@ -2536,10 +2536,10 @@ final class ThisMacChecksTests: XCTestCase {
         let stale = settingsServer(started: nil)
         XCTAssertEqual(
             StaleServerPrompt.title(for: stale),
-            "Restart the background server to use the new MCP settings?")
+            "Restart the background server to use the new settings?")
         XCTAssertEqual(
             StaleServerPrompt.message(for: stale, .endsTerminals(1)),
-            "The background server still uses the earlier MCP settings. 1 terminal is open on it; "
+            "The background server still uses earlier settings. 1 terminal is open on it; "
                 + "restarting ends it. Kernels that can be kept keep running.")
     }
 
@@ -3016,8 +3016,24 @@ final class ThisMacChecksTests: XCTestCase {
         XCTAssertTrue(model[condition...].contains("mcpSettings.restartBackgroundServer { [weak self] changed in"))
         XCTAssertTrue(model.contains(
             "backgroundServerStatus == .enabled ? thisMacChecks.settingsRestart.note : nil"))
+        // What asks for it: an MCP change and a language server change (#1578).
+        func ends(_ function: String, with last: [String]) throws -> Bool {
+            let start = try XCTUnwrap(model.firstIndex(of: function), function)
+            let next = model[(start + 1)...].firstIndex { $0.contains("func ") } ?? model.endIndex
+            return model[start..<next].indices.contains { model[$0..<next].starts(with: last) }
+        }
+        let restart = "restartBackgroundServerForSettings()"
+        XCTAssertTrue(try ends("func setMCP(_ mode: MCPMode, images: Bool) {", with: ["start()", restart, "}"]))
+        XCTAssertTrue(try ends("private func languageServersChanged() {", with: ["}", restart, "}"]))
+        XCTAssertTrue(model.contains(
+            "store: configStore, apply: { [weak self] in self?.languageServersChanged() })"))
+        XCTAssertTrue(model.contains("languageServerSettings.applied(failure: failure)"))
+        let started = try XCTUnwrap(model.firstIndex(of: "case .success(let host):"))
+        XCTAssertTrue(model[started..<(started + 8)].contains("languageServerSettings.applied(failure: nil)"))
         let settings = try code("SettingsWindow.swift")
-        XCTAssertEqual(settings.filter { $0 == "if let note = model.mcpRestartNote {" }.count, 2)
+        XCTAssertEqual(settings.filter { $0 == "if let note = model.settingsRestartNote {" }.count, 2)
+        XCTAssertTrue(settings.contains("restartNote: model.settingsRestartNote,"))
+        XCTAssertTrue(settings.contains("restartError: model.backgroundRestartError)"))
     }
 
     /// The menu bar helper isn't in the test target either.

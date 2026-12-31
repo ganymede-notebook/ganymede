@@ -7,10 +7,14 @@ import XCTest
 @MainActor
 final class MacEditorLanguageServerUITests: MacMachineUITestCase {
     /// Knows one name: at the start of `a.py`, and defined in line 3 of
-    /// `b.py`. It writes the methods it hears to the file it is started with.
+    /// `b.py`. It writes the methods it hears to the file it is started with,
+    /// and a line each second for as long as it runs.
     private static let script = #"""
     $| = 1;
     my $log = shift;
+    sub log_ { open(my $f, '>>', $log); print $f "$_[0]\n"; close $f; }
+    $SIG{ALRM} = sub { log_("running"); alarm 1; };
+    alarm 1;
     binmode STDIN; binmode STDOUT;
     sub say_ { my $b = '{"jsonrpc":"2.0",' . shift() . '}'; print "Content-Length: " . length($b) . "\r\n\r\n$b"; }
     sub range_ { my $line = shift; return qq("range":{"start":{"line":$line,"character":0},"end":{"line":$line,"character":4}}); }
@@ -27,7 +31,7 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
       my ($id) = $body =~ /"id":("[^"]*"|\d+)/;
       my ($uri) = $body =~ /"uri":"([^"]*)"/;
       my ($method) = $body =~ /"method":"([^"]*)"/;
-      open(my $f, '>>', $log); print $f "$method\n"; close $f;
+      log_($method);
       (my $there = $uri) =~ s/a\.py$/b.py/;
       my ($here_range, $there_range) = (range_(0), range_(2));
       if ($method eq 'initialize') {
@@ -47,7 +51,11 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         app.typeKey(key, modifierFlags: flags)
     }
 
-    func testAsksAboutARenameInOtherFilesAndOpensADefinition() throws {
+    private var heard: String { text(inFolder("state/heard.txt")) ?? "" }
+
+    /// Starts the app with the server in its `ganymede.toml`, then `more`, and
+    /// opens `a.py`. The editor, once the server has the file.
+    private func openWithServer(_ more: String = "") throws -> XCUIElement {
         let folder = try folderOnThisMac()
         let script = folder.appendingPathComponent("state/server.pl").path
         let log = folder.appendingPathComponent("state/heard.txt").path
@@ -59,6 +67,7 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         argv = ["/usr/bin/perl", "\(script)", "\(log)"]
         languages = ["python"]
 
+        \(more)
         """)
         try putText("a.py", "moon = 4\n")
         try putText("b.py", "# one\n# two\nmoon = 6\n")
@@ -72,9 +81,14 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         row.click()
         let editor = editorText
         waitFor(editor, timeout: 20)
-        XCTAssertTrue(waitUntil(timeout: 30) {
-            self.text(self.inFolder("state/heard.txt"))?.contains("textDocument/didOpen") == true
-        }, "The language server has the file: \(text(inFolder("state/heard.txt")) ?? "nil")")
+        XCTAssertTrue(
+            waitUntil(timeout: 30) { self.heard.contains("textDocument/didOpen") },
+            "The language server has the file: \(heard)")
+        return editor
+    }
+
+    func testAsksAboutARenameInOtherFilesAndOpensADefinition() throws {
+        let editor = try openWithServer()
 
         // The rename, refused first.
         editor.click()
@@ -114,6 +128,55 @@ final class MacEditorLanguageServerUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 15) {
             self.text(self.inFolder("b.py")) == "# one\n# two\nxluna = 6\n"
         }, "The cursor is at the definition: \(text(inFolder("b.py")) ?? "nil")")
+    }
+
+    /// Settings › Kernels lists the file's servers and removes one, which ends
+    /// it in the running app (#1578).
+    func testSettingsListsAndRemovesALanguageServer() throws {
+        _ = try openWithServer("""
+        [language_servers.gone]
+        argv = ["no-such-server", "--stdio"]
+        """)
+
+        let settings = openSettings("Kernels")
+        let remove = settings.buttons["language-server-remove-moons"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 20) {
+            if remove.exists, remove.isHittable { return true }
+            settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300)
+            return false
+        }, "The server is listed: \(settings.debugDescription)")
+        XCTAssertTrue(settings.staticTexts.matching(
+            NSPredicate(format: "value CONTAINS 'no-such-server isn’t on this Mac'")).firstMatch.exists)
+        // Written by hand, so it asks first.
+        remove.click()
+        let confirm = settings.sheets.firstMatch.buttons["language-server-remove-confirm"].firstMatch
+        waitFor(confirm, timeout: 10)
+        settings.sheets.firstMatch.buttons["Cancel"].firstMatch.click()
+        waitForDisappear(confirm)
+        XCTAssertTrue(text(inFolder("state/config/ganymede.toml"))?.contains("moons") == true)
+        // Changed while the question is up: it stays, and its row says so.
+        remove.click()
+        waitFor(confirm, timeout: 10)
+        let toml = try XCTUnwrap(text(inFolder("state/config/ganymede.toml")))
+        try putText("state/config/ganymede.toml", toml.replacingOccurrences(of: "\"python\"", with: "\"r\""))
+        confirm.click()
+        waitFor(settings.staticTexts["language-server-changed-moons"].firstMatch, timeout: 10)
+        XCTAssertTrue(text(inFolder("state/config/ganymede.toml"))?.contains("moons") == true)
+        waitForDisappear(confirm)
+        remove.click()
+        waitFor(confirm, timeout: 10)
+        confirm.click()
+        XCTAssertTrue(waitUntil(timeout: 10) {
+            guard let toml = self.text(self.inFolder("state/config/ganymede.toml")) else { return false }
+            return !toml.contains("moons") && toml.contains("[language_servers.gone]")
+        }, "It is gone from the file: \(text(inFolder("state/config/ganymede.toml")) ?? "nil")")
+        waitForDisappear(remove)
+        // It writes a line each second while it runs.
+        XCTAssertTrue(waitUntil(timeout: 30) {
+            let now = self.heard
+            Thread.sleep(forTimeInterval: 3)  // allow-sleep: silence is what is measured
+            return !now.isEmpty && now == self.heard
+        }, "The language server has ended: \(heard)")
     }
 
     /// Renames the name at the cursor to `luna` with F2.

@@ -358,7 +358,7 @@ final class ThisMacChecks {
     /// state.
     var canCheckBackgroundServer: Bool { world.canCheckBackgroundServer }
 
-    /// The MCP settings were written (ganymede#1343): the server is out of
+    /// The MCP settings (ganymede#1343) or language servers (#1578) were written: the server is out of
     /// date until it restarts. A process already handled is looked at again,
     /// and at once, without a scan, which a restarting app would drop.
     func settingsChanged() {
@@ -1115,7 +1115,7 @@ enum StaleServerPrompt {
         case .kernelProvidersOff:
             "Restart the background server to offer the in-app kernels?"
         case .settingsChanged:
-            "Restart the background server to use the new MCP settings?"
+            "Restart the background server to use the new settings?"
         }
     }
     static let restartButton = "Restart Now"
@@ -1133,7 +1133,7 @@ enum StaleServerPrompt {
             why = "The background server started before Ganymede turned on the in-app kernels "
                 + "(TypeScript and Python) in ganymede.toml."
         case .settingsChanged:
-            why = "The background server still uses the earlier MCP settings."
+            why = "The background server still uses earlier settings."
         }
         let rest: [String]
         switch question {

@@ -78,8 +78,9 @@ only the `ganymede` binary hands the server a way to ask.
   server. That is no more than the token already grants through
   kernels, but it needs no kernel installed. `terminals_enabled = false`
   turns terminals off.
-- Language servers (`/lsp/*`) run only the commands in the config file;
-  a request names a configured server and can't supply a command.
+- Language servers (`/lsp/*`) run only the commands in the config file,
+  or those an app that embeds the server gives it; a request names a
+  configured server and can't supply a command.
   `/lsp/status` reports each server's spec with `argv` and `env`
   blanked. Notebook text sent to a server is written under
   `.virtual_documents/` in the root dir, and nowhere else.

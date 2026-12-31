@@ -141,11 +141,15 @@ final class AppModel {
     /// Error restarting the background server, after an MCP change (#1297) or
     /// for a stale one, shown in Settings › MCP and under Background Server.
     var backgroundRestartError: String? { mcpSettings.restartError }
-    /// That the background server still uses earlier MCP settings
-    /// (ganymede#1343), shown in Settings › MCP and under Background Server.
-    var mcpRestartNote: String? {
+    /// That the background server still uses earlier settings
+    /// (ganymede#1343), shown in Settings › MCP and › Kernels and under
+    /// Background Server.
+    var settingsRestartNote: String? {
         backgroundServerStatus == .enabled ? thisMacChecks.settingsRestart.note : nil
     }
+    /// The language servers in `ganymede.toml`, for Settings › Kernels.
+    @ObservationIgnored private(set) lazy var languageServerSettings = LanguageServerSettings(
+        store: configStore, apply: { [weak self] in self?.languageServersChanged() })
     /// Decides whether an MCP change writes `ganymede.toml` and restarts the
     /// background server. Until a choice is recorded, Settings shows the
     /// default, and picking any mode writes it.
@@ -561,6 +565,7 @@ final class AppModel {
                 // Before the page loads, so its first kernel list has it.
                 #if os(macOS)
                 AppKernels.shared.notebookRoot = serverRootFolder
+                languageServerSettings.applied(failure: nil)
                 #else
                 AppKernels.shared.notebookRoot = nil
                 AppKernels.shared.mountTable = mountTable
@@ -1581,6 +1586,32 @@ final class AppModel {
             mcpToken = storeMCPToken(AppMCP.newToken())
         }
         start()
+        restartBackgroundServerForSettings()
+    }
+
+    /// Gives this Mac's servers the language servers now in `ganymede.toml`.
+    /// The app's own takes them while it runs, so its kernels go on.
+    private func languageServersChanged() {
+        // After a start that is queued, which may have read the file before.
+        enqueue { [self] in
+            guard let server else { return languageServerSettings.applied(failure: nil) }
+            let store = configStore
+            let failure: String? = await withCheckedContinuation { done in
+                Self.serverQueue.async {
+                    do {
+                        try server.setLanguageServers(try store.read()["language_servers"] as? [String: Any] ?? [:])
+                        done.resume(returning: nil)
+                    } catch {
+                        done.resume(returning: error.localizedDescription)
+                    }
+                }
+            }
+            languageServerSettings.applied(failure: failure)
+        }
+        restartBackgroundServerForSettings()
+    }
+
+    private func restartBackgroundServerForSettings() {
         // The background server reads the settings only when it starts. This
         // Mac's checks restart it as they do one from before an update, so its
         // kernels are kept (ganymede#1343), or fully when they can't check
