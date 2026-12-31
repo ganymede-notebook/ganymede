@@ -456,7 +456,7 @@ final class PageModelTests: XCTestCase {
         window.isHidden = false
         page.webView = web
         page.update(editing)
-        let edit = PageCommand.script("edit-mode")
+        let refocus = ["command-mode", "edit-mode"].map { PageCommand.script($0) }
         func leaveAndReturn() {
             page.tabSelected = false
             XCTAssertNil(web.onClaim)
@@ -465,9 +465,10 @@ final class PageModelTests: XCTestCase {
 
         XCTAssertTrue(web.becomeFirstResponder())
         leaveAndReturn()
-        XCTAssertFalse(sent.scripts.contains(edit), "not before the page has the keyboard")
+        XCTAssertEqual(sent.scripts.filter(refocus.contains), [], "not before the page has the keyboard")
         web.onClaim?()
-        XCTAssertEqual(sent.scripts.filter { $0 == edit }.count, 1)
+        web.onClaim = nil  // As the claim does.
+        XCTAssertEqual(sent.scripts.filter(refocus.contains), refocus)
 
         // Another view has the keyboard when the tab is back, and gives it
         // up later: the cell isn't edited then.

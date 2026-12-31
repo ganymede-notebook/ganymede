@@ -72,14 +72,16 @@ final class PageModel {
             #if os(iOS)
             // The keyboard goes with the selected tab (#1217, #1347).
             guard let web = webView as? PageWebView else { return }
-            // Read before the page gives it up, which ends the cell's editing.
             if !tabSelected {
                 wasTypingInCell = state.editingCell == true && PageWebView.firstResponderView(in: web) != nil
             } else if wasTypingInCell {
                 wasTypingInCell = false
-                // Else the letters typed next would be command mode's keys,
-                // and X cuts the cell (#1568).
-                web.onClaim = { [weak self] in self?.send("edit-mode", arg: nil) }
+                // The cell's editor kept the page's focus, but WebKit types in
+                // it only once it is focused anew (#1568).
+                web.onClaim = { [weak self] in
+                    self?.send("command-mode", arg: nil)
+                    self?.send("edit-mode", arg: nil)
+                }
             }
             web.isSelectedTab = tabSelected
             #endif

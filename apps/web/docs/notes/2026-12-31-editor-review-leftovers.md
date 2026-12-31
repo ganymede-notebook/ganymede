@@ -6,11 +6,12 @@
   keyboard back unless another view on screen has it. A tab that wasn't being
   typed in doesn't, so no on-screen keyboard comes up for a file that is only
   read.
-- **So does a notebook's cell.** Its page took the keyboard back, but giving it
-  up ends the cell's editing, so the letters typed next were command mode's
-  keys: X would cut the cell. A UI test written for the text file showed it.
-  The page model remembers that a cell was being typed in and asks for
-  `edit-mode` once the page has the keyboard.
+- **So does a notebook's cell.** Its page took the keyboard back and the cell's
+  editor still had the page's focus, but WebKit types in a field only once it
+  is focused while the web view has the keyboard, so keys went nowhere. A UI
+  test written for the text file showed it. The page model remembers that a cell
+  was being typed in, and sends `command-mode` and `edit-mode` once the page has
+  the keyboard, which focuses the cell anew.
 - **Two conditions of `late-ios-keys.ts` have a test:** a late ⌃H throws
   nothing, and a change isn't forgotten when the frame of an earlier one ends.
   Its limit for merged presses is in the note of #1567.
