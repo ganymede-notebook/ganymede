@@ -71,10 +71,27 @@ final class PageModel {
             if tabSelected != oldValue { sendWindowActivity() }
             #if os(iOS)
             // The keyboard goes with the selected tab (#1217, #1347).
-            (webView as? PageWebView)?.isSelectedTab = tabSelected
+            guard let web = webView as? PageWebView else { return }
+            if !tabSelected {
+                wasTypingInCell = state.editingCell == true && PageWebView.firstResponderView(in: web) != nil
+            } else if wasTypingInCell {
+                wasTypingInCell = false
+                // The cell's editor kept the page's focus, but WebKit types in
+                // it only once it is focused anew (#1568).
+                web.onClaim = { [weak self] in
+                    self?.send("command-mode", arg: nil)
+                    self?.send("edit-mode", arg: nil)
+                }
+            }
+            web.isSelectedTab = tabSelected
             #endif
         }
     }
+
+    #if os(iOS)
+    /// A cell was being typed in as the tab was left.
+    @ObservationIgnored private var wasTypingInCell = false
+    #endif
 
     /// Whether the page is the one the person is looking at: its tab is the
     /// selected one, and its scene is in front on iOS, or the app is active

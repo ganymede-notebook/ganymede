@@ -17,6 +17,10 @@ Its limits:
 
 - Two different keys within 50 ms, such as Backspace then Return: CodeMirror
   runs only one of them, and the result is the same as before.
+- Presses of one key within 50 ms of each other: CodeMirror merges them, and
+  the result can be one line short where the late double used to make up for
+  it. Four Returns in two such pairs gave three lines in the review's
+  simulation, about 1% of its random sequences.
 - The ⌃D, ⌃T, ⌃H, ⌃K and ⌃O keys of a hardware keyboard are not covered.
 - If a change comes more than two seconds after CodeMirror ran the key, it is
   applied again.

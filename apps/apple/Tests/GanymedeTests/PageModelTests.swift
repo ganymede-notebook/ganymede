@@ -445,6 +445,56 @@ final class PageModelTests: XCTestCase {
         window.isHidden = true
     }
 
+    /// A cell that was being typed in is edited again when its iPad tab is
+    /// back and the page takes the keyboard (#1568).
+    func testACellBeingTypedInIsEditedAgainWhenItsTabIsBack() {
+        let (page, sent) = phonePage()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let web = PageWebView(frame: window.bounds, configuration: WKWebViewConfiguration())
+        web.claimsKeyboard = true
+        window.addSubview(web)
+        window.isHidden = false
+        page.webView = web
+        page.update(editing)
+        let refocus = ["command-mode", "edit-mode"].map { PageCommand.script($0) }
+        func leaveAndReturn() {
+            page.tabSelected = false
+            XCTAssertNil(web.onClaim)
+            page.tabSelected = true
+        }
+
+        XCTAssertTrue(web.becomeFirstResponder())
+        leaveAndReturn()
+        XCTAssertEqual(sent.scripts.filter(refocus.contains), [], "not before the page has the keyboard")
+        web.onClaim?()
+        web.onClaim = nil  // As the claim does.
+        XCTAssertEqual(sent.scripts.filter(refocus.contains), refocus)
+
+        // Another view has the keyboard when the tab is back, and gives it
+        // up later: the cell isn't edited then.
+        XCTAssertTrue(web.becomeFirstResponder())
+        leaveAndReturn()
+        XCTAssertNotNil(web.onClaim)
+        web.removeFromSuperview()
+        web.claimKeyboardIfFree()
+        XCTAssertNil(web.onClaim)
+        window.addSubview(web)
+
+        // The sidebar's field had it when the tab was left.
+        web.resignFirstResponder()
+        leaveAndReturn()
+        XCTAssertNil(web.onClaim)
+
+        // Command mode stays command mode.
+        XCTAssertTrue(web.becomeFirstResponder())
+        var command = editing
+        command.editingCell = false
+        page.update(command)
+        leaveAndReturn()
+        XCTAssertNil(web.onClaim)
+        window.isHidden = true
+    }
+
     /// The notification's frame is the screen's; the web view's window says
     /// how much of itself that covers.
     func testTheKeyboardsNotificationIsMeasuredAgainstTheWebViewsWindow() {

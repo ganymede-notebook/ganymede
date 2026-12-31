@@ -28,6 +28,10 @@ final class PageWebView: WKWebView {
         }
     }
 
+    /// Called once if the next claim takes the keyboard, and dropped if not:
+    /// set as the tab comes back (`PageModel.tabSelected`).
+    var onClaim: (() -> Void)?
+
     /// Whether the system's form bar (the arrows and checkmark over the
     /// keyboard) is left out, to make room for code (ganymede#1241).
     var hidesFormBar = false {
@@ -126,6 +130,8 @@ final class PageWebView: WKWebView {
     /// screen (another tab's page). Never takes it from a sidebar field, a
     /// terminal or another view on screen.
     func claimKeyboardIfFree() {
+        let claimed = onClaim
+        onClaim = nil
         guard claimsKeyboard, isSelectedTab, let window, window.isKeyWindow, !Self.isOffScreen(self) else { return }
         if let current = Self.currentFirstResponder() {
             guard current !== self else { return }
@@ -133,7 +139,7 @@ final class PageWebView: WKWebView {
             if let view = current as? UIView, view.isDescendant(of: self) { return }
             guard let view = current as? UIView, Self.isOffScreen(view) else { return }
         }
-        _ = becomeFirstResponder()
+        if becomeFirstResponder() { claimed?() }
     }
 
     /// Resigns the keyboard when it or WebKit's content view inside it has it.

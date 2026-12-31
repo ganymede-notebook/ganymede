@@ -253,9 +253,13 @@ describe('one Return, late', () => {
 
   it('lets through the change of a late ⌃H', async () => {
     const view = editor('abc');
+    const failed = vi.fn();
+    window.addEventListener('error', failed);
+    cleanups.push(() => window.removeEventListener('error', failed));
     keydown(view, 'h', { ctrlKey: true });
     await late();
     expect(change(view, 'deleteContentBackward')).toBe(false);
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('is not undone by a change before it that altered nothing', async () => {
@@ -354,6 +358,22 @@ describe('a second press before CodeMirror has read the first change', () => {
       { at },
     );
     expect(result).toEqual({ with: expected, without: expected });
+  });
+
+  // As a press can fall between a frame and the timer it set.
+  it('does both when the frame of an earlier change ends in between', async () => {
+    const result = await compare('ab', async view => {
+      change(view, 'insertParagraph');
+      requestAnimationFrame(() => {
+        keydown(view, 'Enter');
+        change(view, 'insertParagraph', { unread: true });
+        keydown(view, 'Enter');
+      });
+      vi.advanceTimersByTime(16);
+      await frame();
+      change(view, 'insertParagraph');
+    });
+    expect(result).toEqual({ with: 'ab\n\n\n\nz', without: 'ab\n\n\n\nz' });
   });
 
   it('does both after a key no handler took', async () => {

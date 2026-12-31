@@ -408,6 +408,90 @@ final class FileEditorPageTests: XCTestCase {
         return container
     }
 
+    #if os(iOS)
+    // MARK: The keyboard (#1568)
+
+    /// A shown container whose page says it is ready, though none was loaded.
+    private func readyContainer() -> (FileEditorContainer, FileEditorPage, UIWindow) {
+        let page = unloadedPage()
+        let container = container(page)
+        let window = window(showing: container)
+        window.isHidden = false
+        page.handle(["type": "ready"], isMainFrame: true)
+        return (container, page, window)
+    }
+
+    /// Whether the editor has the keyboard, once the container's own tasks ran.
+    private func hasKeyboard(_ container: FileEditorContainer) async -> Bool {
+        for _ in 0..<3 { await Task { @MainActor in }.value }
+        return PageWebView.firstResponderView(in: container) != nil
+    }
+
+    func testAnEditorThatHadTheKeyboardTakesItWhenItsTabIsBack() async {
+        let (container, page, window) = readyContainer()
+        XCTAssertTrue(page.webView.becomeFirstResponder())
+
+        container.hidesFromAccessibility = true
+        var has = await hasKeyboard(container)
+        XCTAssertFalse(has, "A tab that is left gives it up")
+        container.hidesFromAccessibility = false
+        has = await hasKeyboard(container)
+        XCTAssertTrue(has, "It is back with no tap")
+        window.isHidden = true
+    }
+
+    /// Such as the sidebar's field, tapped while another tab was shown.
+    func testAnEditorLeavesTheKeyboardWithAnotherViewOnScreen() async {
+        let (container, page, window) = readyContainer()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
+        window.addSubview(field)
+        container.currentFirstResponder = { field }
+        for hidden in [false, true] {
+            XCTAssertTrue(page.webView.becomeFirstResponder())
+            container.hidesFromAccessibility = true
+            _ = await hasKeyboard(container)
+            field.alpha = hidden ? 0 : 1
+            container.hidesFromAccessibility = false
+            let has = await hasKeyboard(container)
+            XCTAssertEqual(has, hidden, "a field that is \(hidden ? "off" : "on") screen")
+        }
+        window.isHidden = true
+    }
+
+    func testAnEditorStillLoadingDoesNotTakeTheKeyboardLater() async {
+        let page = unloadedPage()
+        let container = container(page)
+        let window = window(showing: container)
+        window.isHidden = false
+        XCTAssertTrue(page.webView.becomeFirstResponder())
+        container.hidesFromAccessibility = true
+        _ = await hasKeyboard(container)
+        container.hidesFromAccessibility = false
+        _ = await hasKeyboard(container)
+        page.handle(["type": "ready"], isMainFrame: true)
+        let has = await hasKeyboard(container)
+        XCTAssertFalse(has)
+        window.isHidden = true
+    }
+
+    func testAnEditorWithoutTheKeyboardDoesNotTakeItWhenItsTabIsBack() async {
+        let (container, page, window) = readyContainer()
+        // It had the keyboard the last time its tab was left, not this time.
+        XCTAssertTrue(page.webView.becomeFirstResponder())
+        container.hidesFromAccessibility = true
+        _ = await hasKeyboard(container)
+        container.hidesFromAccessibility = false
+        _ = await hasKeyboard(container)
+        page.webView.endEditing(true)
+
+        container.hidesFromAccessibility = true
+        container.hidesFromAccessibility = false
+        let has = await hasKeyboard(container)
+        XCTAssertFalse(has)
+        window.isHidden = true
+    }
+    #endif
+
     #if os(macOS)
     func testAHiddenTabsPageIsOutOfTheAccessibilityTree() {
         let container = container(unloadedPage())
