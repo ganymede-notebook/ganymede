@@ -468,6 +468,8 @@ private struct EditorTabContentView: View {
             .onChange(of: machineName, initial: true) { _, newName in
                 onSyncDescriptor(newName)
             }
+            // A rename gives the tab another title.
+            .onChange(of: tab.request) { onSyncDescriptor(machineName) }
     }
 }
 #endif

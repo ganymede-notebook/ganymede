@@ -340,5 +340,61 @@ final class SidebarFileMovesTests: XCTestCase {
         moves(controller).trashed(path("a"))
         XCTAssertEqual(controller.sessions.map(\.id), [kept])
     }
+
+    // MARK: Text files (#1566)
+
+    private func editor(_ path: String, machine: String? = nil, in controller: WorkspaceTabController) throws -> EditorTabState {
+        let id = controller.addEditorTab(
+            request: EditorRequest(path: path, machine: machine), machineName: nil, sidebarRoot: root)
+        return try XCTUnwrap(controller.sessions.first { $0.id == id }?.editorTab)
+    }
+
+    func testTextFileTabsOfThePlaceFollowARenameInEveryWindow() throws {
+        let first = window("Other.ipynb")
+        let second = window("Other.ipynb")
+        let file = try editor(path("a/notes.txt"), in: first)
+        // As a link opens it.
+        let slashed = try editor("/" + path("a/more.txt"), in: second)
+        let beside = try editor(path("ab/notes.txt"), in: second)
+        let machines = try editor(path("a/notes.txt"), machine: "lab", in: second)
+        moves(first, second).moved(from: path("a"), to: path("b"))
+        XCTAssertEqual(file.request, EditorRequest(path: path("b/notes.txt")))
+        XCTAssertEqual(file.document.request, file.request)
+        XCTAssertEqual(slashed.request, EditorRequest(path: path("b/more.txt")))
+        XCTAssertEqual(beside.request.path, path("ab/notes.txt"))
+        XCTAssertEqual(machines.request, EditorRequest(path: path("a/notes.txt"), machine: "lab"))
+
+        moves(first, second, place: .machine("lab")).moved(from: path("a/notes.txt"), to: path("a/new.txt"))
+        XCTAssertEqual(machines.request, EditorRequest(path: path("a/new.txt"), machine: "lab"))
+        XCTAssertEqual(file.document.name, "notes.txt")
+    }
+
+    /// File > Rename….
+    func testRenamingAnOpenTextFileMovesItAndTellsTheSidebars() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SidebarFileMovesTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appendingPathComponent("notes.txt")
+        try Data("moons".utf8).write(to: old)
+        try Data("taken".utf8).write(to: folder.appendingPathComponent("taken.txt"))
+
+        let controller = window("Other.ipynb")
+        let tab = try editor(FolderEntry.serverPath(old), in: controller)
+        let told = expectation(forNotification: SidebarFileMoves.renamedElsewhere, object: nil)
+        try await moves(controller).rename(tab.document, to: "io.txt", source: LocalFileSource())
+        await fulfillment(of: [told], timeout: 5)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("io.txt"), encoding: .utf8), "moons")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertEqual(tab.request.path, FolderEntry.serverPath(folder.appendingPathComponent("io.txt")))
+
+        do {
+            try await moves(controller).rename(tab.document, to: "taken.txt", source: LocalFileSource())
+            XCTFail("another file has that name")
+        } catch {
+            XCTAssertEqual((error as? CocoaError)?.code, .fileWriteFileExists)
+        }
+        XCTAssertEqual(tab.document.name, "io.txt")
+    }
 }
 #endif
