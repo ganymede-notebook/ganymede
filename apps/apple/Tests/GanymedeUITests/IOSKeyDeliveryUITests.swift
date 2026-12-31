@@ -127,6 +127,42 @@ final class IOSKeyDeliveryUITests: GanymedeUITestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { editors() == before + 2 }, "one B, one cell: \(editors()) editors")
     }
 
+    /// #1568: a text file and a cell that were being typed in when their tab
+    /// was left take keys again when it is back, with no tap.
+    func testIPadTypingGoesOnWhenATabIsBack() throws {
+        try XCTSkipUnless(isPad, "iPad-only keyboard test")
+        _ = try writeTextFile(relativePath: "typed.txt", contents: "moon")
+        try openNotebook("typed.ipynb", prose: "Typed prose", code: "")
+        let cell = selectedWebView(timeout: 5).textViews.firstMatch
+        waitFor(cell, timeout: 10).tap()
+        app.typeKey("p", modifierFlags: [])
+        let has = { (view: XCUIElement, text: String) in (view.value as? String ?? "").contains(text) }
+        XCTAssertTrue(waitUntil(timeout: 10) { has(cell, "p") }, "The cell takes a key: \(cell.debugDescription)")
+
+        let row = app.collectionViews["navigator-sidebar"].buttons
+            .matching(NSPredicate(format: "label == 'typed.txt' OR label BEGINSWITH 'typed.txt,'"))
+            .firstMatch
+        waitFor(row, timeout: 15).tap()
+        let editor = editorText
+        waitFor(editor, timeout: 15).tap()
+        app.typeKey("q", modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 10) { has(editor, "q") }, "The editor takes a key")
+
+        let tabs = elements("ipad-tab")
+        let notebookTab = tabs.matching(NSPredicate(format: "label CONTAINS 'typed' AND NOT label CONTAINS 'typed.txt'"))
+            .firstMatch
+        notebookTab.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !editor.exists }, "The notebook's tab is back")
+        app.typeKey("r", modifierFlags: [])
+        let cellTyped = waitUntil(timeout: 10) { has(self.selectedWebView(timeout: 1).textViews.firstMatch, "pr") }
+        tabs.matching(NSPredicate(format: "label CONTAINS 'typed.txt'")).firstMatch.tap()
+        waitFor(editor, timeout: 10)
+        app.typeKey("s", modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 10) { has(editor, "qs") },
+                      "The text file takes keys with no tap: \(editor.value as? String ?? "nil")")
+        XCTAssertTrue(cellTyped, "The cell takes keys with no tap")
+    }
+
     /// #1347: in command mode after a tap on a cell, the notebook's own keys
     /// reach the page: B and A insert cells, K and J move between them, X
     /// cuts one, and `?` and H open the shortcuts overlay.

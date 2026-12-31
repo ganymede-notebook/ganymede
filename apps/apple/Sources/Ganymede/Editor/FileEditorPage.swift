@@ -597,7 +597,26 @@ final class FileEditorContainer: UIView {
         didSet {
             guard hidesFromAccessibility != oldValue else { return }
             accessibilityElements = hidesFromAccessibility ? [] : nil
-            if hidesFromAccessibility { page?.webView.endEditingOnceHidden() }
+            if hidesFromAccessibility {
+                hadKeyboard = PageWebView.firstResponderView(in: self) != nil
+                page?.webView.endEditingOnceHidden()
+            } else if hadKeyboard {
+                hadKeyboard = false
+                takeKeyboardIfFree()
+            }
+        }
+    }
+
+    /// The editor was being typed in as its tab was left.
+    private var hadKeyboard = false
+
+    /// Goes on typing where the tab was left, with no tap (#1568), unless
+    /// another view on screen has the keyboard. Not within SwiftUI's update.
+    private func takeKeyboardIfFree() {
+        Task { @MainActor [weak self] in
+            guard let self, !self.hidesFromAccessibility else { return }
+            if let view = PageWebView.currentFirstResponder() as? UIView, !PageWebView.isOffScreen(view) { return }
+            self.page?.focus()
         }
     }
 
