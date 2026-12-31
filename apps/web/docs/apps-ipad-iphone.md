@@ -119,8 +119,8 @@ share (Settings, Shortcuts, links, files), and Tailscale SSH.
   capsule (Run, Run menu and Interrupt), Share, **⋯** (journal toggle,
   cell insertion and type, Save, Rename…, Shut Down Other Kernels,
   Close Tab, Terminals, Terminal Panel, Fill the Screen, Add Folder…,
-  Keyboard Shortcuts and Settings), and the inspector button while a
-  notebook is open. In narrow Split View under 600 points wide,
+  Keyboard Shortcuts and Settings), and the inspector button, dimmed until
+  a notebook is open. In narrow Split View under 600 points wide,
   the kernel chip shrinks to its status dot (VoiceOver still reads the
   full status) with Run inside its menu, while **Notebook | Journal**
   (when applicable) and the inspector button stay visible and Share moves into **⋯**. With
