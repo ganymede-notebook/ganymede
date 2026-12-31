@@ -14,8 +14,9 @@ enum ToolbarTitleWidth {
     /// Run's capsule (124), Share, More and Inspector's (119), the gaps
     /// before and after them (20), and 4 to spare.
     static let controls: CGFloat = 267
-    /// Trust, Access, Unmute or the update button; the journal picker (172
-    /// and its gaps) is 4.
+    /// A button that comes and goes. Trust was measured (44 and its gap);
+    /// Access, Unmute and the update button are taken to be the same. The
+    /// journal picker (172 and its gaps) is 4.
     static let extraWidth: CGFloat = 48
     /// The room around the title's words in its item.
     static let titlePadding: CGFloat = 24
@@ -52,14 +53,12 @@ enum ToolbarTitleWidth {
     }
 
     /// The room of the items that come and go, in `extraWidth`s.
-    static func extras(
-        muted: Bool, trusted: Bool, accessWanted: [String]?, showsJournalPicker: Bool, updateReady: Bool
-    ) -> Int {
+    static func extras(_ page: PageState, muted: Bool, updateReady: Bool) -> Int {
         var extras = 0
         if muted { extras += 1 }
-        if !trusted { extras += 1 }
-        if !(accessWanted ?? []).isEmpty { extras += 1 }
-        if showsJournalPicker { extras += 4 }
+        if !page.trusted { extras += 1 }
+        if !(page.accessWanted ?? []).isEmpty { extras += 1 }
+        if page.showsJournalPicker { extras += 4 }
         if updateReady { extras += 1 }
         return extras
     }

@@ -45,22 +45,24 @@ final class ToolbarTitleWidthTests: XCTestCase {
     }
 
     func testEachItemThatComesAndGoesCounts() {
-        func extras(
-            muted: Bool = false, trusted: Bool = true, access: [String]? = nil,
-            journal: Bool = false, update: Bool = false
-        ) -> Int {
-            ToolbarTitleWidth.extras(
-                muted: muted, trusted: trusted, accessWanted: access,
-                showsJournalPicker: journal, updateReady: update)
+        func extras(muted: Bool = false, update: Bool = false, _ change: (inout PageState) -> Void = { _ in }) -> Int {
+            var page = PageState()
+            page.hasNotebook = true
+            change(&page)
+            return ToolbarTitleWidth.extras(page, muted: muted, updateReady: update)
         }
         XCTAssertEqual(extras(), 0)
         XCTAssertEqual(extras(muted: true), 1)
-        XCTAssertEqual(extras(trusted: false), 1)
-        XCTAssertEqual(extras(access: ["run"]), 1)
-        XCTAssertEqual(extras(access: []), 0)
-        XCTAssertEqual(extras(journal: true), 4)
         XCTAssertEqual(extras(update: true), 1)
-        XCTAssertEqual(extras(muted: true, trusted: false, access: ["run"], journal: true, update: true), 8)
+        XCTAssertEqual(extras { $0.trusted = false }, 1)
+        XCTAssertEqual(extras { $0.accessWanted = ["run"] }, 1)
+        XCTAssertEqual(extras { $0.accessWanted = [] }, 0)
+        XCTAssertEqual(extras { $0.isJournal = true }, 4)
+        XCTAssertEqual(extras(muted: true, update: true) {
+            $0.trusted = false
+            $0.accessWanted = ["run"]
+            $0.isJournal = true
+        }, 8)
     }
 
     func testAHiddenSidebarLeavesLessAtTheSameDetailWidth() {

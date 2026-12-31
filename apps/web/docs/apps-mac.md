@@ -195,11 +195,14 @@ Settings > Remotes.
 
   > **Unreleased.** In a narrow window a long title is cut to leave room for
   > the kernel's button, Run and the other controls. Pointing at it shows all
-  > of it. The latest release moves those controls into the toolbar's overflow
-  > menu instead.
+  > of it. In the latest release a long title pushes them into the toolbar's
+  > overflow menu.
 
-- The toolbar's controls stay in one order, and those at the right edge keep
-  their place: the title and the kernel's button; Trust and Notebook Access, which
+  In a small window, or a journal's with the sidebar showing, some controls
+  can still be in the toolbar's overflow menu.
+
+- The toolbar's controls stay in one order, so those at the right edge don't
+  move under the pointer. In order: the title and the kernel's button; Trust and Notebook Access, which
   are there only while they apply; Notebook | Journal, the notebook's two
   views, there for journals or while the journal view is showing; **Run**, which fills the leading
   segment of one capsule with its menu's arrow and **Interrupt** — the

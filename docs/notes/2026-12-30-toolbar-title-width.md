@@ -8,10 +8,11 @@
   (`ToolbarTitleWidth`). It stays between 80 and 320 points. Pointing at a
   cut title shows all of it.
 - **Its limits:** the widths of the other items are measured by hand on
-  macOS 26. At 80 points the title stops giving way, so a very narrow window
-  can still overflow. So can a journal's window of 1000 points with a long
-  kernel name. In a narrow window the kernel's button moves when a button
+  macOS 26. At 80 points the title stops giving way, so a small window can
+  still overflow: below about 900 points with the sidebar. So can a
+  journal's window of 1000 points with the sidebar, whatever its title. In a
+  narrow window the kernel's button moves when a button
   such as Trust comes or goes.
-- **How it was found:** a Mac UI test failed now and then. Its results
+- **How it was found:** a Mac UI test failed now and then (GitHub run 52754982662). Its results
   showed only the title and the overflow button in the toolbar. The title
   held random digits, and the runs with the wider ones failed.

@@ -493,16 +493,12 @@ struct NotebookToolbar: ToolbarContent {
 
     /// The most the title may take beside the items there are now (#1561).
     private var titleMostWidth: CGFloat {
-        return ToolbarTitleWidth.most(
+        ToolbarTitleWidth.most(
             detailWidth: detailWidth,
             sidebarShown: sidebarShown,
             chipWidth: ToolbarTitleWidth.chipWidth(header: header, kernelName: page.state.kernelDisplayName),
             extras: ToolbarTitleWidth.extras(
-                muted: KernelHost.mutes.isMuted(place.deviceMuteKey),
-                trusted: page.state.trusted,
-                accessWanted: page.state.accessWanted,
-                showsJournalPicker: page.state.showsJournalPicker,
-                updateReady: update != nil))
+                page.state, muted: KernelHost.mutes.isMuted(place.deviceMuteKey), updateReady: update != nil))
     }
 
     private var saveNoteStyle: AnyShapeStyle {
@@ -540,8 +536,8 @@ struct NotebookToolbar: ToolbarContent {
                 // room the window has beside the other items, so it truncates
                 // instead of pushing the kernel's button and the groups into
                 // the toolbar's overflow menu (#1561). It keeps 80 points, so
-                // a very narrow window, or a journal's with a long kernel
-                // name, can still overflow.
+                // a small window, or a journal's of 1000 points with the
+                // sidebar, can still overflow.
                 .frame(maxWidth: titleMostWidth, alignment: .leading)
                 // The toolbar's glass clips its item at the edge: room so
                 // the title's first letter isn't cut off (#867).

@@ -175,6 +175,21 @@ final class MacWorkspaceUITests: GanymedeUITestCase {
         try checkALongTitleLeavesTheToolbarWhole(cell: cell, showing: ["trust-button"])
     }
 
+    /// The same with a journal's picker, which needs the sidebar's room too.
+    func testALongTitleLeavesRoomForTheJournalPicker() throws {
+        let name = "a-journal-with-a-very-long-file-name-that-cannot-fit-beside.ipynb"
+        try writeNotebook(
+            relativePath: name, cells: [markdownCell("# Goal"), codeCell("1")],
+            metadataExtra: ["ganymede": ["journal": true]])
+        launchApp(openPath: name, windowSize: "1000x700")
+        waitFor(element("journal-view-picker"), timeout: 30)
+        setSidebarVisible(false)
+        for item in ["kernel-chip", "run-button", "share-menu", "more-menu"] {
+            XCTAssertTrue(element(item).waitForExistence(timeout: 10), "No \(item) in the toolbar")
+        }
+        XCTAssertLessThan(element("notebook-title").frame.width, 200)
+    }
+
     private func checkALongTitleLeavesTheToolbarWhole(cell: [String: Any], showing more: [String] = []) throws {
         let name = "a-notebook-with-a-very-long-file-name-that-cannot-fit-beside.ipynb"
         try writeNotebook(
