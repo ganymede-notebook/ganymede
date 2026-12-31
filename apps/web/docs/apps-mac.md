@@ -82,6 +82,8 @@ links, the command line tool and the background server.
   window when none is open). New Tab (⌘T) opens another tab, New Window
   (⌥⌘N) a window of its own, and Rename… renames the open notebook (saving it
   first; its kernel keeps running).
+  > **Unreleased.** Rename… also renames an open text file, and keeps its
+  > unsaved edits without saving them.
 - Downloads from the page (links with a `download` attribute, files an
   output offers) ask where to save, starting in Downloads.
 - Quitting shuts every kernel down. When other devices are using this
@@ -538,7 +540,8 @@ problems, completes, explains and formats
 ([language servers in text files](apps-code.md#language-servers-in-text-files)).
 
 In the apps the text, cursor and undo stay as you switch tabs or move a tab
-to another window. A save asks the editor for its text first; if the editor
+to another window. Renaming the file, or a folder it is in, from the sidebar
+or with File > Rename… on the Mac keeps them too, with your unsaved edits. A save asks the editor for its text first; if the editor
 doesn't answer, the last text it sent is saved, the file stays marked as
 edited and the editor says that later typing isn't in it. If the system ends
 the editor's process, it starts again with the last text the app had, still

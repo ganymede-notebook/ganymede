@@ -121,6 +121,9 @@ struct FolderSidebar: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             generation += 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: SidebarFileMoves.renamedElsewhere)) { _ in
+            generation += 1
+        }
     }
 
     private var fileMoves: SidebarFileMoves {
@@ -282,18 +285,10 @@ struct FolderSidebar: View {
         guard let name = askName(for: entry.name), name != entry.name, !name.contains("/") else { return }
         exclusively {
             do {
-                let target = try await source.rename(entry.url, to: name)
-                Place.notifyLocalMove(
-                    in: place,
-                    from: entry.url, oldServerPath: entry.serverPath,
-                    to: target, newServerPath: source.serverPath(target),
-                    thisMacRoot: thisMacRoot
-                )
+                try await SidebarFileMoves.rename(entry, to: name, source: source, moves: { fileMoves })
                 generation += 1
                 // Its row, and any inside it, is gone under the old name.
                 dropSelection(at: entry)
-                // From each page's path now, after the move returned.
-                fileMoves.moved(from: entry.serverPath, to: source.serverPath(target))
             } catch {
                 show(error)
             }
@@ -330,11 +325,10 @@ struct FolderSidebar: View {
         }
         exclusively {
             do {
-                try await source.delete(entry.url)
+                // The tabs are read after it, not when the person confirmed.
+                try await SidebarFileMoves.trash(entry, source: source, moves: { fileMoves })
                 generation += 1
                 dropSelection(at: entry)
-                // What the pages show now, not when the person confirmed.
-                fileMoves.trashed(entry.serverPath)
             } catch {
                 show(error)
             }
@@ -1199,12 +1193,19 @@ struct FindCommand: View {
 /// File > Rename…: the open notebook, through the page's rename, which
 /// saves first and keeps the kernel. The name is shown without `.ipynb`,
 /// as the page's title shows it. In a console tab it names the console
-/// (#735).
+/// (#735). An open text file is renamed on disk, its unsaved edits kept
+/// (#1566).
 struct RenameCommand: View {
     @FocusedValue(\.pageModel) private var page
+    @FocusedValue(\.editorDocument) private var editor
+    @FocusedValue(\.workspaceTabController) private var controller
 
     var body: some View {
         Button("Rename…") {
+            if let editor {
+                if let controller { rename(editor, in: controller) }
+                return
+            }
             guard let page else { return }
             if let console = page.state.console {
                 if let name = askName(for: console.name) { page.run("rename", arg: name) }
@@ -1214,7 +1215,37 @@ struct RenameCommand: View {
             let title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
             if let name = askName(for: title) { page.run("rename", arg: name) }
         }
-        .disabled(page?.state.canRename != true)
+        .disabled(editor.map { $0.missing || controller == nil } ?? (page?.state.canRename != true))
+    }
+
+    private func rename(_ document: EditorDocument, in controller: WorkspaceTabController) {
+        let model = AppModel.shared
+        guard let place = SidebarFileMoves.place(of: document.request, using: { model.place(for: $0) })
+        else { return }
+        func show(_ error: Error) {
+            let alert = NSAlert()
+            alert.messageText = FileSourceError.message(
+                error, place: place, machineName: place.machineID.flatMap(model.machineName(_:)))
+            alert.runModal()
+        }
+        let root = model.thisMacRoot(for: place)
+        let source: any FileSource
+        do {
+            source = try SidebarFileMoves.source(for: place, server: model.serverURL, root: root)
+        } catch {
+            show(error)
+            return
+        }
+        guard let name = askName(for: document.name), name != document.name else { return }
+        let moves = SidebarFileMoves(
+            place: place, root: root, controllers: SidebarFileMoves.everyWindow(first: controller), store: .shared)
+        Task {
+            do {
+                try await moves.rename(document, to: name, source: source)
+            } catch {
+                show(error)
+            }
+        }
     }
 }
 

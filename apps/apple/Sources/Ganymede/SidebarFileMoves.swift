@@ -1,8 +1,8 @@
 #if os(macOS)
 import Foundation
 
-/// What a rename or trash in a Mac window's sidebar means for the page tabs
-/// of its place, in every window and selected or not (#1226). Every move is
+/// What a rename or trash in a Mac window's sidebar means for the tabs of its
+/// place, in every window and selected or not (#1226). Every move is
 /// also kept until a page says it applied it (#1232).
 @MainActor
 struct SidebarFileMoves {
@@ -61,7 +61,8 @@ struct SidebarFileMoves {
 
     /// Tells each page of a rename and opens the new path in those that show
     /// the moved file, as `IPadTabStore.handleFileMoved` does. A tab whose
-    /// web view isn't made yet loads the new path instead.
+    /// web view isn't made yet loads the new path instead. A text file's tab
+    /// goes on with the new path, its unsaved edits kept.
     func moved(from: String, to: String) {
         let id = store.record(place: place, root: root?.path, from: from, to: to, at: at)
         for (_, tab) in tabs {
@@ -86,7 +87,76 @@ struct SidebarFileMoves {
             }
             if hydrated { tab.page.run("open", arg: moved) }
         }
+        for tab in controllers.flatMap(\.sessions).compactMap(\.editorTab)
+        where tab.request.machine == place.machineID {
+            if let moved = FolderEntry.path(tab.document.contentsPath, movedFrom: from, to: to) {
+                tab.moved(to: moved)
+            }
+        }
     }
+
+    /// Where `request`'s file is, which its tab's sidebar may not show; nil for
+    /// a machine id that isn't valid.
+    static func place(of request: EditorRequest, using resolver: (WindowTarget) -> Place) -> Place? {
+        guard let machine = request.machine else { return .thisDevice }
+        return WindowTarget.machine(machine, path: "/", isFolder: true).map(resolver)
+    }
+
+    /// The files of `place`, a machine's through the app's server.
+    static func source(for place: Place, server: URL?, root: URL?) throws -> any FileSource {
+        guard let id = place.machineID else { return LocalFileSource() }
+        guard let server else { throw FileSourceError.serverStopped }
+        return MachineFileSource(
+            id: id, server: server, localRoot: MachineFileSource.localRoot(for: place, thisMacRoot: root))
+    }
+
+    /// The sidebar's rename of `entry`. `moves` is asked for once the file has
+    /// moved, for the tabs there are by then.
+    static func rename(
+        _ entry: FolderEntry, to name: String, source: any FileSource, moves: () -> SidebarFileMoves
+    ) async throws {
+        try await rename(entry.url, at: entry.serverPath, to: name, source: source, moves: moves)
+    }
+
+    /// `from` is read before the move: for a file under /private/var or
+    /// /private/tmp that is gone, `standardizedFileURL` gives another path.
+    private static func rename(
+        _ url: URL, at from: String, to name: String, source: any FileSource, moves: () -> SidebarFileMoves
+    ) async throws {
+        let target = try await source.rename(url, to: name)
+        let to = source.serverPath(target)
+        let moves = moves()
+        Place.notifyLocalMove(
+            in: moves.place, from: url, oldServerPath: from, to: target, newServerPath: to, thisMacRoot: moves.root)
+        moves.moved(from: from, to: to)
+    }
+
+    /// The sidebar's Move to Trash or Delete of `entry`.
+    static func trash(
+        _ entry: FolderEntry, source: any FileSource, moves: () -> SidebarFileMoves
+    ) async throws {
+        let path = entry.serverPath  // Before it is gone, as in `rename`.
+        try await source.delete(entry.url)
+        moves().trashed(path)
+    }
+
+    /// File > Rename… of an open text file: `name` in its own folder, which
+    /// every tab and sidebar then shows.
+    func rename(_ document: EditorDocument, to name: String, source: any FileSource) async throws {
+        let from = document.contentsPath
+        let url: URL
+        if let machine = place.machineID {
+            guard let there = FolderEntry.machineURL(machine, path: from) else { throw FileSourceError.badMachine(machine) }
+            url = there
+        } else {
+            url = URL(fileURLWithPath: "/" + from)
+        }
+        try await Self.rename(url, at: from, to: name, source: source, moves: { self })
+        NotificationCenter.default.post(name: Self.renamedElsewhere, object: nil)
+    }
+
+    /// A file was renamed from outside the sidebars, which list it again.
+    static let renamedElsewhere = Notification.Name("SidebarFileMoves.renamedElsewhere")
 
     /// Tells each page of a trash, and closes the file in those that show it.
     /// A tab whose web view isn't made yet is closed, unless it is its

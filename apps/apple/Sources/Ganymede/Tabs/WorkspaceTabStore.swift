@@ -285,7 +285,7 @@ final class TerminalTabState: Identifiable {
 @Observable
 final class EditorTabState: Identifiable {
     let id: UUID
-    let request: EditorRequest
+    private(set) var request: EditorRequest
     let document: EditorDocument
     var sidebarRoot: URL
 
@@ -299,6 +299,12 @@ final class EditorTabState: Identifiable {
         self.request = request
         self.document = document
         self.sidebarRoot = sidebarRoot
+    }
+
+    /// The file has a new path; its text and unsaved edits stay.
+    func moved(to path: String) {
+        request = EditorRequest(path: path, machine: request.machine)
+        document.relocate(to: path)
     }
 
     func windowTitle(machineName: String?) -> String {
