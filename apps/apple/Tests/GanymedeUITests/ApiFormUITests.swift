@@ -29,6 +29,10 @@ private extension GanymedeUITestCase {
         let web = app.webViews.firstMatch
         let kind = web.textFields["kind"].firstMatch
         if !kind.waitForExistence(timeout: 90) {
+            // Whether the kernel started: the chip names its state, and the
+            // page tree alone doesn't say whether the cell ran.
+            let chip = element("kernel-chip")
+            print("==== KERNEL CHIP: " + (chip.exists ? "\(chip.label) | \(chip.value ?? "")" : "none"))
             print("==== PAGE BEGIN\n\(web.debugDescription)==== PAGE END")
             return XCTFail("The form shows its field")
         }

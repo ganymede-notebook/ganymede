@@ -10,3 +10,8 @@ dimmed until the kernel is ready, so the early tap ran nothing.
 The iOS test now waits up to 60 seconds for Run to be enabled, as the Mac one
 does. The iPhone failed later, at the Send button after the first answer, and
 this doesn't change that.
+
+That wait wasn't enough: on the branch the iPad tapped an enabled Run and the
+cell still never ran, and the run on main at a63033e failed the same way. The
+test now also prints the kernel chip's label when the form doesn't come, so
+the next failure says whether the kernel started.
