@@ -42,6 +42,8 @@ enum FileSourceError: LocalizedError, Equatable {
     case notThisMachine
     /// A machine's contents API doesn't copy folders.
     case foldersCantBeDuplicated
+    /// The app's server, which passes a machine's requests on, isn't running.
+    case serverStopped
 
     var errorDescription: String? {
         switch self {
@@ -52,6 +54,7 @@ enum FileSourceError: LocalizedError, Equatable {
         case .badResponse(let what): "The server’s answer didn’t have \(what)."
         case .notThisMachine: "That isn’t on this machine."
         case .foldersCantBeDuplicated: "Folders can’t be duplicated on a machine."
+        case .serverStopped: "The app’s server isn’t running."
         }
     }
 

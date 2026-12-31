@@ -283,23 +283,12 @@ struct FolderSidebar: View {
             break
         }
         guard let name = askName(for: entry.name), name != entry.name, !name.contains("/") else { return }
-        // Read before the move: for a file under /private/var or /private/tmp
-        // that is gone, `standardizedFileURL` gives another path.
-        let from = entry.serverPath
         exclusively {
             do {
-                let target = try await source.rename(entry.url, to: name)
-                Place.notifyLocalMove(
-                    in: place,
-                    from: entry.url, oldServerPath: from,
-                    to: target, newServerPath: source.serverPath(target),
-                    thisMacRoot: thisMacRoot
-                )
+                try await SidebarFileMoves.rename(entry, to: name, source: source, moves: { fileMoves })
                 generation += 1
                 // Its row, and any inside it, is gone under the old name.
                 dropSelection(at: entry)
-                // From each page's path now, after the move returned.
-                fileMoves.moved(from: from, to: source.serverPath(target))
             } catch {
                 show(error)
             }
@@ -334,14 +323,12 @@ struct FolderSidebar: View {
             if action.alwaysAsks { alert.alertStyle = .warning }
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        let path = entry.serverPath  // Before it is gone, as in `rename`.
         exclusively {
             do {
-                try await source.delete(entry.url)
+                // The tabs are read after it, not when the person confirmed.
+                try await SidebarFileMoves.trash(entry, source: source, moves: { fileMoves })
                 generation += 1
                 dropSelection(at: entry)
-                // What the pages show now, not when the person confirmed.
-                fileMoves.trashed(path)
             } catch {
                 show(error)
             }
@@ -1228,33 +1215,35 @@ struct RenameCommand: View {
             let title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
             if let name = askName(for: title) { page.run("rename", arg: name) }
         }
-        .disabled(editor?.missing ?? (page?.state.canRename != true))
+        .disabled(editor.map { $0.missing || controller == nil } ?? (page?.state.canRename != true))
     }
 
     private func rename(_ document: EditorDocument, in controller: WorkspaceTabController) {
         let model = AppModel.shared
-        guard let place = SidebarFileMoves.place(of: document.request, using: { model.place(for: $0) }),
-              let name = askName(for: document.name), name != document.name
+        guard let place = SidebarFileMoves.place(of: document.request, using: { model.place(for: $0) })
         else { return }
+        func show(_ error: Error) {
+            let alert = NSAlert()
+            alert.messageText = FileSourceError.message(
+                error, place: place, machineName: place.machineID.flatMap(model.machineName(_:)))
+            alert.runModal()
+        }
         let root = model.thisMacRoot(for: place)
         let source: any FileSource
-        if let id = place.machineID {
-            guard let server = model.serverURL else { return }
-            source = MachineFileSource(
-                id: id, server: server, localRoot: MachineFileSource.localRoot(for: place, thisMacRoot: root))
-        } else {
-            source = LocalFileSource()
+        do {
+            source = try SidebarFileMoves.source(for: place, server: model.serverURL, root: root)
+        } catch {
+            show(error)
+            return
         }
+        guard let name = askName(for: document.name), name != document.name else { return }
         let moves = SidebarFileMoves(
             place: place, root: root, controllers: SidebarFileMoves.everyWindow(first: controller), store: .shared)
         Task {
             do {
                 try await moves.rename(document, to: name, source: source)
             } catch {
-                let alert = NSAlert()
-                alert.messageText = FileSourceError.message(
-                    error, place: place, machineName: place.machineID.flatMap(model.machineName(_:)))
-                alert.runModal()
+                show(error)
             }
         }
     }

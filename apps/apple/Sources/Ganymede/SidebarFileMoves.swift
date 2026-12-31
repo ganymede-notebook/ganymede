@@ -102,6 +102,44 @@ struct SidebarFileMoves {
         return WindowTarget.machine(machine, path: "/", isFolder: true).map(resolver)
     }
 
+    /// The files of `place`, a machine's through the app's server.
+    static func source(for place: Place, server: URL?, root: URL?) throws -> any FileSource {
+        guard let id = place.machineID else { return LocalFileSource() }
+        guard let server else { throw FileSourceError.serverStopped }
+        return MachineFileSource(
+            id: id, server: server, localRoot: MachineFileSource.localRoot(for: place, thisMacRoot: root))
+    }
+
+    /// The sidebar's rename of `entry`. `moves` is asked for once the file has
+    /// moved, for the tabs there are by then.
+    static func rename(
+        _ entry: FolderEntry, to name: String, source: any FileSource, moves: () -> SidebarFileMoves
+    ) async throws {
+        try await rename(entry.url, at: entry.serverPath, to: name, source: source, moves: moves)
+    }
+
+    /// `from` is read before the move: for a file under /private/var or
+    /// /private/tmp that is gone, `standardizedFileURL` gives another path.
+    private static func rename(
+        _ url: URL, at from: String, to name: String, source: any FileSource, moves: () -> SidebarFileMoves
+    ) async throws {
+        let target = try await source.rename(url, to: name)
+        let to = source.serverPath(target)
+        let moves = moves()
+        Place.notifyLocalMove(
+            in: moves.place, from: url, oldServerPath: from, to: target, newServerPath: to, thisMacRoot: moves.root)
+        moves.moved(from: from, to: to)
+    }
+
+    /// The sidebar's Move to Trash or Delete of `entry`.
+    static func trash(
+        _ entry: FolderEntry, source: any FileSource, moves: () -> SidebarFileMoves
+    ) async throws {
+        let path = entry.serverPath  // Before it is gone, as in `rename`.
+        try await source.delete(entry.url)
+        moves().trashed(path)
+    }
+
     /// File > Rename… of an open text file: `name` in its own folder, which
     /// every tab and sidebar then shows.
     func rename(_ document: EditorDocument, to name: String, source: any FileSource) async throws {
@@ -113,11 +151,7 @@ struct SidebarFileMoves {
         } else {
             url = URL(fileURLWithPath: "/" + from)
         }
-        let target = try await source.rename(url, to: name)
-        let to = source.serverPath(target)
-        Place.notifyLocalMove(
-            in: place, from: url, oldServerPath: from, to: target, newServerPath: to, thisMacRoot: root)
-        moved(from: from, to: to)
+        try await Self.rename(url, at: from, to: name, source: source, moves: { self })
         NotificationCenter.default.post(name: Self.renamedElsewhere, object: nil)
     }
 

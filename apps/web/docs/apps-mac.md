@@ -82,6 +82,8 @@ links, the command line tool and the background server.
   window when none is open). New Tab (⌘T) opens another tab, New Window
   (⌥⌘N) a window of its own, and Rename… renames the open notebook (saving it
   first; its kernel keeps running).
+  > **Unreleased.** Rename… also renames an open text file, and keeps its
+  > unsaved edits without saving them.
 - Downloads from the page (links with a `download` attribute, files an
   output offers) ask where to save, starting in Downloads.
 - Quitting shuts every kernel down. When other devices are using this

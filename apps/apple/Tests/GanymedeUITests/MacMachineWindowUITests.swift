@@ -269,12 +269,16 @@ final class MacMachineWindowUITests: MacMachineUITestCase {
         }, "Rename renames the file: \(names(in: inFolder("")) ?? [])")
         let window = app.windows.firstMatch
         XCTAssertTrue(waitUntil(timeout: 15) { window.title.contains("europa.txt") },
-                      "The tab has the new name: \(window.title)")
+                      "The window has the new name: \(window.title)")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.aTabIsNamed("europa.txt") && !self.aTabIsNamed("io.txt") },
+                      "The tab has the new name: \(tabLabels())")
 
         openMenu("File", showing: "Rename…").click()
         nameInDialog("callisto.txt")
         XCTAssertTrue(waitUntil(timeout: 15) { window.title.contains("callisto.txt") },
                       "File › Rename… renames the text file: \(window.title)")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.aTabIsNamed("callisto.txt") && !self.aTabIsNamed("europa.txt") },
+                      "and its tab: \(tabLabels())")
         waitFor(sidebarRow("callisto.txt", in: sidebar), timeout: 10)
         XCTAssertFalse(sidebarRow("europa.txt", in: sidebar).exists, "The sidebar lists it by its new name")
 
@@ -282,6 +286,15 @@ final class MacMachineWindowUITests: MacMachineUITestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { self.text(self.inFolder("callisto.txt")) == "full moon\n" },
                       "The edits are saved to the new name: \(text(inFolder("callisto.txt")) ?? "nil")")
         XCTAssertFalse(exists(inFolder("io.txt")) || exists(inFolder("europa.txt")), "and to no old one")
+    }
+
+    /// The names in the tab strip.
+    private func tabLabels() -> [String] {
+        elements("workspace-tab").allElementsBoundByIndex.map(\.label)
+    }
+
+    private func aTabIsNamed(_ name: String) -> Bool {
+        tabLabels().contains { $0.contains(name) }
     }
 
     /// Types `name` in the app's Rename dialog, whose field has the keyboard.
