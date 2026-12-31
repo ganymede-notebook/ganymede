@@ -250,7 +250,9 @@ final class MacMachineWindowUITests: MacMachineUITestCase {
         try putText("io.txt", "moon\n")
         launchApp(root: folder, windowSize: "1000x700")
         ensureForeground()
-        let row = sidebarRow("io.txt")
+        // The open file's tab has the same name.
+        let sidebar = element("folder-sidebar")
+        let row = sidebarRow("io.txt", in: sidebar)
         waitFor(row, timeout: 30)
         row.click()
         let editor = editorText
@@ -271,8 +273,8 @@ final class MacMachineWindowUITests: MacMachineUITestCase {
         nameInDialog("callisto.txt")
         XCTAssertTrue(waitUntil(timeout: 15) { window.title.contains("callisto.txt") },
                       "File › Rename… renames the text file: \(window.title)")
-        waitFor(sidebarRow("callisto.txt"), timeout: 10)
-        XCTAssertFalse(sidebarRow("europa.txt").exists, "The sidebar lists it by its new name")
+        waitFor(sidebarRow("callisto.txt", in: sidebar), timeout: 10)
+        XCTAssertFalse(sidebarRow("europa.txt", in: sidebar).exists, "The sidebar lists it by its new name")
 
         app.typeKey("s", modifierFlags: .command)
         XCTAssertTrue(waitUntil(timeout: 15) { self.text(self.inFolder("callisto.txt")) == "full moon\n" },
