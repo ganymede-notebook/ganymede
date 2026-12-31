@@ -788,6 +788,7 @@ final class IPadChromeTests: XCTestCase {
         XCTAssertTrue(items.access, "a notebook wanting access shows Notebook Access")
         XCTAssertTrue(items.journalPicker, "a journal shows the journal picker")
         XCTAssertTrue(items.keyboardShortcuts, "a notebook shows Keyboard Shortcuts")
+        XCTAssertTrue(items.inspector, "a notebook shows the inspector toggle")
     }
 
     func testReferenceTabShowsNoNotebookToolbarItem() {
@@ -796,6 +797,7 @@ final class IPadChromeTests: XCTestCase {
         XCTAssertFalse(items.access, "the Notebook Access guard must hide it on the reference tab")
         XCTAssertFalse(items.journalPicker, "the journal picker guard must hide it on the reference tab")
         XCTAssertFalse(items.keyboardShortcuts, "the Keyboard Shortcuts guard must hide it on the reference tab")
+        XCTAssertFalse(items.inspector, "the inspector guard must hide it on the reference tab")
     }
 
     func testCompactWidthDropsTrustAndAccessOnly() {
@@ -822,6 +824,12 @@ final class IPadChromeTests: XCTestCase {
         XCTAssertFalse(toolbarItems(hasNotebook: false).keyboardShortcuts)
     }
 
+    /// The toggle is there while the notebook opens: adding it then would
+    /// move Run out from under a tap (#1594).
+    func testInspectorToggleShowsBeforeANotebookIsOpen() {
+        XCTAssertTrue(toolbarItems(hasNotebook: false).inspector)
+    }
+
     func testNoJournalHidesJournalPicker() {
         XCTAssertFalse(toolbarItems(showsJournalPicker: false).journalPicker)
     }
@@ -842,12 +850,18 @@ final class IPadChromeTests: XCTestCase {
             ("if notebookItems.access, let wanted", "Notebook Access"),
             ("if page.state.showsJournalPicker, notebookItems.journalPicker {", "the journal picker"),
             ("if notebookItems.keyboardShortcuts {", "Keyboard Shortcuts"),
+            ("if notebookItems.inspector {", "the inspector toggle"),
         ] {
             XCTAssertTrue(
                 toolbar.contains(guardText),
                 "IPadToolbar.swift must gate \(item) with `\(guardText)` so the reference tab hides it (#1337)"
             )
         }
+        XCTAssertTrue(
+            toolbar.contains(
+                ".accessibilityIdentifier(\"inspector-toggle\")\n        .disabled(!page.state.hasNotebook)"),
+            "The inspector toggle must be disabled until a notebook is open (#1594)"
+        )
     }
 
     // MARK: - No pull to refresh on the Reference pane (#1337)

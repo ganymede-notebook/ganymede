@@ -326,8 +326,37 @@ class GanymedeUITestCase: XCTestCase {
         XCTAssertLessThan(elapsed, limit, "\(what) took \(Int(elapsed)) s", file: file, line: line)
     }
 
-    func waitForNotebookOpen(timeout: TimeInterval = 30) {
-        waitForEnabled(element("run-button"), timeout: timeout)
+    /// Waits until `element` has a frame that isn't empty and has stayed
+    /// the same for `duration` seconds, so a tap lands where it is. Frames
+    /// come from snapshots, as in `isEnabledNow`.
+    func waitForStill(
+        _ element: XCUIElement, for duration: TimeInterval = 1, timeout: TimeInterval = 30,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        var last = CGRect.zero
+        var since = Date()
+        let still = waitUntil(timeout: timeout) {
+            let frame = (try? element.snapshot())?.frame ?? .zero
+            if frame != last {
+                last = frame
+                since = Date()
+                return false
+            }
+            return !frame.isEmpty && Date().timeIntervalSince(since) >= duration
+        }
+        XCTAssertTrue(
+            still, "Element did not stay in place: \(element), \(whereIs(element))",
+            file: file, line: line)
+    }
+
+    /// Waits until Run is enabled. On the iPad it also waits for Run to stay
+    /// put, in case the toolbar is still changing (#1594).
+    func waitForNotebookOpen(timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
+        let run = element("run-button")
+        waitForEnabled(run, timeout: timeout, file: file, line: line)
+        #if os(iOS)
+        if isPad { waitForStill(run, file: file, line: line) }
+        #endif
     }
 
     /// The web view on screen. Hidden iPad tabs' web views stay in the

@@ -166,14 +166,14 @@ struct IPadRedesignedToolbar: ToolbarContent {
                     shareMenu
                 }
                 moreMenu
-                if showsNotebookControls, page.state.hasNotebook {
+                if notebookItems.inspector {
                     inspectorToggle
                 }
             }
         }
     }
 
-    /// Trailing inspector toggle (#276), shown only while a notebook is open.
+    /// Trailing inspector toggle (#276), disabled until a notebook is open.
     private var inspectorToggle: some View {
         Button(action: onToggleInspector) {
             Label(
@@ -185,6 +185,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
         .accessibilityLabel(inspectorShown ? "Hide Inspector" : "Show Inspector")
         .accessibilityValue(inspectorShown ? "Shown" : "Hidden")
         .accessibilityIdentifier("inspector-toggle")
+        .disabled(!page.state.hasNotebook)
     }
 
     private var titleStack: some View {

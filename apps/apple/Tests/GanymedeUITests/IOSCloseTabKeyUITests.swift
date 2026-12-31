@@ -13,6 +13,9 @@ final class IOSCloseTabKeyUITests: GanymedeUITestCase {
 
         XCUIDevice.shared.orientation = .landscapeLeft
         launchApp()
+        // No notebook yet: the inspector button is there, dimmed, so that
+        // Run doesn't move when one opens (#1594).
+        waitForDisabled(app.buttons["inspector-toggle"].firstMatch)
         let tabs = elements("ipad-tab")
         // The strip shows from two tabs. `typeShortcut` types ⌘T again while
         // UIKit hasn't registered the app's keys yet (#1218).

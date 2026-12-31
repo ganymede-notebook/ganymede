@@ -13,6 +13,9 @@ struct IPadToolbarNotebookItems: Equatable {
     var journalPicker: Bool
     /// The More menu's Keyboard Shortcuts item.
     var keyboardShortcuts: Bool
+    /// The inspector toggle. It shows before a notebook is open too,
+    /// disabled, so Run doesn't move when one opens (#1594).
+    var inspector: Bool
 
     init(
         showsNotebookControls: Bool,
@@ -27,5 +30,6 @@ struct IPadToolbarNotebookItems: Equatable {
         access = showsNotebookControls && !isCompact && !(accessWanted ?? []).isEmpty
         journalPicker = showsJournalPicker && showsNotebookControls
         keyboardShortcuts = !isEditorActive && showsNotebookControls && hasNotebook
+        inspector = showsNotebookControls
     }
 }
