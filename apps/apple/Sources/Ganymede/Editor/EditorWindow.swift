@@ -88,6 +88,9 @@ struct EditorWindow: View {
                 bar(problem) {
                     Button("Try Again") { Task { await document.retry() } }
                 }
+            } else if document.readOnly {
+                bar("“\(document.name)” is read-only.") {}
+                    .accessibilityIdentifier("editor-read-only")
             }
             if document.loaded, let notice = document.notice {
                 bar(notice) {
@@ -148,11 +151,11 @@ struct EditorWindow: View {
         // teardown until the save completes or times out (#1066).
         .editorBackgroundSave(document: document, model: model)
         .confirmationDialog(
-            "Save the changes to “\(document.name)”?", isPresented: $confirmingClose, titleVisibility: .visible
+            document.closeQuestion, isPresented: $confirmingClose, titleVisibility: .visible
         ) {
             Button("Save") {
                 Task {
-                    if await document.save() { leave?() }
+                    if await document.saveAsked() { leave?() }
                 }
             }
             Button("Don’t Save", role: .destructive) { leave?() }
@@ -215,7 +218,7 @@ private struct OwnEditorWindow: ViewModifier {
                 .navigationTitle(title)
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Save") { Task { await document.save() } }
+                        Button("Save") { Task { await document.saveAsked() } }
                             .disabled(!document.dirty)
                     }
                 }
@@ -250,7 +253,7 @@ private struct IOSEditorChrome: ViewModifier {
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Save") { Task { await document.save() } }
+                        Button("Save") { Task { await document.saveAsked() } }
                             .disabled(!document.dirty)
                             .accessibilityIdentifier("editor-save-button")
                     }

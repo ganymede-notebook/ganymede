@@ -2269,7 +2269,7 @@ private struct IPadSaveButton: View {
 
     var body: some View {
         if let editor {
-            Button("Save") { Task { await editor.save() } }
+            Button("Save") { Task { await editor.saveAsked() } }
                 .keyboardShortcut(AppMenuShortcut.save)
                 .disabled(!editor.dirty)
         } else {

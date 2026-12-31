@@ -256,7 +256,7 @@ enum AppMenuShortcut {
     /// The Find tab's keys: ⌥⌘4 on the Mac, ⌘4 on the iPad.
     static let findTabMac = MenuShortcut(key: "4", modifiers: [.command, .option])
     static let findTabIPad = MenuShortcut(key: "4")
-    /// The iPad's Cell › Find….
+    /// The Mac's Edit › Find… and the iPad's Cell › Find….
     static let find = MenuShortcut(key: "f")
     // The Mac's system menu items, which the app doesn't draw or replace.
     static let quit = MenuShortcut(key: "q")
@@ -341,6 +341,7 @@ enum FixedMenuKeys {
             Key(id: "key:interrupt", label: "Interrupt", group: "Kernel", shortcut: AppMenuShortcut.interrupt),
             Key(id: "key:find", label: "Find", group: "View", shortcut: AppMenuShortcut.findTabMac),
             Key(id: "key:find-in-notebook", label: "Find in Notebook", group: "View", shortcut: AppMenuShortcut.findInNotebook),
+            Key(id: "key:find-text", label: "Find…", group: "Edit", shortcut: AppMenuShortcut.find),
         ] + tabs + sidebarTabs(.mac) + edit + macSystem
     }
 

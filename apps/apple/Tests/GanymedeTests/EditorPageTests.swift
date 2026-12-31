@@ -330,6 +330,113 @@ final class EditorPageTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: moved, encoding: .utf8), "start\n")
     }
 
+    /// Its text is nowhere else, so closing asks, and Save there writes it.
+    func testAMissingFileWithoutEditsIsUnsavedAndSaveWritesItAgain() async throws {
+        let (document, _) = try await opened()
+        XCTAssertTrue(document.closeQuestion.contains("the changes you made to “notes.txt”"))
+        try FileManager.default.removeItem(at: file)
+        await document.checkForChanges()
+
+        XCTAssertTrue(document.dirty)
+        XCTAssertTrue(document.closeQuestion.contains("save it again"), document.closeQuestion)
+        let unasked = await document.save()
+        XCTAssertFalse(unasked)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let asked = await document.saveAsked()
+        XCTAssertTrue(asked)
+        XCTAssertFalse(document.dirty)
+        XCTAssertEqual(try onDisk(), "start\n")
+    }
+
+    func testSaveOfAMissingFileLeavesAnotherThatTookItsPlace() async throws {
+        let (document, page) = try await opened()
+        page.type("typed")
+        try FileManager.default.removeItem(at: file)
+        await document.checkForChanges()
+        XCTAssertTrue(document.missing)
+        try writeOnDisk("theirs\n")
+
+        let saved = await document.saveAsked()
+
+        XCTAssertFalse(saved)
+        XCTAssertTrue(document.changedOnDisk)
+        XCTAssertEqual(try onDisk(), "theirs\n")
+    }
+
+    func testASaveThatFindsTheFileGoneSaysSoBeforeItIsWrittenAgain() async throws {
+        let (document, page) = try await opened()
+        page.type("typed")
+        try FileManager.default.removeItem(at: file)
+
+        let first = await document.saveAsked()
+        XCTAssertFalse(first)
+        XCTAssertTrue(document.missing)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let second = await document.saveAsked()
+        XCTAssertTrue(second)
+        XCTAssertEqual(try onDisk(), "start\ntyped")
+    }
+
+    func testUndoneBackToTheFilesTextIsSaved() async throws {
+        let (document, page) = try await opened()
+        page.become("start\nmore\n")
+        XCTAssertTrue(document.dirty)
+        page.become("start\n")
+        XCTAssertFalse(document.dirty)
+
+        page.become("start\nmore\n")
+        let saved = await document.save()
+        XCTAssertTrue(saved)
+        page.become("start\n")
+        XCTAssertTrue(document.dirty, "The file has the longer text now")
+        page.become("start\nmore\n")
+        XCTAssertFalse(document.dirty)
+        // Two spellings of one letter are two texts.
+        page.become("start\nm\u{F6}\n")
+        _ = await document.save()
+        page.become("start\nmo\u{308}\n")
+        XCTAssertTrue(document.dirty)
+    }
+
+    func testUndoneDuringASaveOrAConflictStaysUnsaved() async throws {
+        let (document, page) = try await opened()
+        page.become("start\nmore\n")
+        page.afterAnswer = { [weak page] in
+            page?.afterAnswer = nil
+            page?.become("start\n")
+        }
+        _ = await document.save()
+        XCTAssertTrue(document.dirty, "The file got the longer text")
+        XCTAssertEqual(try onDisk(), "start\nmore\n")
+
+        try writeOnDisk("theirs\n")
+        await document.checkForChanges()
+        XCTAssertTrue(document.changedOnDisk)
+        page.become("start\nmore\n")
+        XCTAssertTrue(document.dirty)
+    }
+
+    func testAFileThatCantBeWrittenIsReadOnlyUntilItCan() async throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        let (document, page) = try await opened()
+        XCTAssertTrue(document.readOnly)
+        XCTAssertTrue(page.readOnly)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        await document.checkForChanges()
+        XCTAssertFalse(document.readOnly)
+        XCTAssertFalse(page.readOnly)
+
+        // Locked with edits here, which can still be changed or copied.
+        page.type("typed")
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        await document.checkForChanges()
+        XCTAssertFalse(page.readOnly)
+        document.discardEdits()
+        await document.checkForChanges()
+        XCTAssertTrue(page.readOnly)
+    }
+
     func testAFileThatIsBackIsNoLongerMissing() async throws {
         let (document, _) = try await opened()
         try FileManager.default.removeItem(at: file)
@@ -348,6 +455,7 @@ final class EditorPageTests: XCTestCase {
     func testAMachineThatIsNotMountedDoesNotMakeItsFileMissing() {
         XCTAssertTrue(TextFileClient.Failure(message: "The file no longer exists.", status: 404).fileGone)
         XCTAssertFalse(TextFileClient.Failure(message: "No machine \"m\" is mounted", status: 404).fileGone)
+        XCTAssertTrue(TextFileClient.Failure(message: "No machine logs.txt: no such file", status: 404).fileGone)
         XCTAssertFalse(TextFileClient.Failure(message: "The file changed on disk.", status: 409).fileGone)
     }
 
@@ -770,6 +878,7 @@ final class StandInPage: EditorPage {
     private(set) var text = ""
     private(set) var name = ""
     private(set) var path = ""
+    private(set) var readOnly = false
     private(set) var saves = 0
     private(set) var disconnects = 0
     private(set) var place: EditorPosition?
@@ -805,6 +914,7 @@ final class StandInPage: EditorPage {
         text = content.text
         name = content.name
         path = content.path
+        readOnly = content.readOnly
         reply(EditorPageShown(accepted: true, revision: 0))
     }
 
@@ -827,6 +937,8 @@ final class StandInPage: EditorPage {
         self.path = path
     }
 
+    func setReadOnly(_ readOnly: Bool) { self.readOnly = readOnly }
+
     func saved() { saves += 1 }
 
     func reveal(_ position: EditorPosition) { place = position }
@@ -845,6 +957,14 @@ final class StandInPage: EditorPage {
         if send {
             document?.received(EditorPageText(generation: generation, revision: revision, text: text))
         }
+    }
+
+    /// The whole text becomes `text`, as undo and redo do, and is sent.
+    func become(_ text: String) {
+        self.text = text
+        revision += 1
+        document?.edited(generation: generation, revision: revision)
+        document?.received(EditorPageText(generation: generation, revision: revision, text: text))
     }
 
     /// The process ended and the page loaded again, holding nothing.

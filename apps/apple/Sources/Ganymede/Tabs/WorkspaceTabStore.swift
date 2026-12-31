@@ -465,10 +465,18 @@ final class WorkspaceTabController {
             }
         }
 
+        /// What is asked before it closes.
+        var closeQuestion: String {
+            switch self {
+            case .page(_, let doc): "Do you want to save the changes you made to “\(doc.name)”?"
+            case .editor(_, let doc): doc.closeQuestion
+            }
+        }
+
         func save() async -> Bool {
             switch self {
             case .page(_, let doc): await doc.save()
-            case .editor(_, let doc): await doc.save()
+            case .editor(_, let doc): await doc.saveAsked()
             }
         }
 
@@ -1471,7 +1479,7 @@ final class WorkspaceTabController {
             let doc = unsaved[0]
             select(doc.sessionID)
             let alert = Self.savePrompt(
-                "Do you want to save the changes you made to “\(doc.name)”?",
+                doc.closeQuestion,
                 save: "Save"
             )
             alert.beginSheetModal(for: window) { response in
@@ -1562,7 +1570,7 @@ final class WorkspaceTabController {
 
     private func confirmTabClose(_ doc: UnsavedDocument, id: UUID, in window: NSWindow) {
         let alert = Self.savePrompt(
-            "Do you want to save the changes you made to “\(doc.name)”?",
+            doc.closeQuestion,
             save: "Save"
         )
         alert.beginSheetModal(for: window) { response in
@@ -1587,7 +1595,7 @@ final class WorkspaceTabController {
     ) {
         let alert = unsaved.count == 1
             ? Self.savePrompt(
-                "Do you want to save the changes you made to “\(unsaved[0].name)”?",
+                unsaved[0].closeQuestion,
                 save: "Save"
             )
             : Self.savePrompt(

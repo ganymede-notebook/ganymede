@@ -86,7 +86,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
 
         if let editor = activeEditor {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Save") { Task { await editor.save() } }
+                Button("Save") { Task { await editor.saveAsked() } }
                     .disabled(!editor.dirty)
                     .accessibilityIdentifier("editor-save-button")
                 moreMenu

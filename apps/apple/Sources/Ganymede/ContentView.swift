@@ -1231,7 +1231,7 @@ struct ContentView: View {
             iPadTabStore.hibernateBackgroundTabs(preservingDirty: true)
         }
         .confirmationDialog(
-            pendingEditorClose.map { "Save the changes to “\($0.document.name)”?" } ?? "",
+            pendingEditorClose?.document.closeQuestion ?? "",
             isPresented: Binding(
                 get: { pendingEditorClose != nil },
                 set: { if !$0 { pendingEditorClose = nil } }
@@ -1241,7 +1241,7 @@ struct ContentView: View {
         ) { pending in
             Button("Save") {
                 Task { @MainActor in
-                    if await pending.document.save() {
+                    if await pending.document.saveAsked() {
                         completePendingEditorClose(pending)
                     }
                 }
