@@ -288,7 +288,7 @@ final class ShareNotebooksTests: XCTestCase {
         let machineNew = try XCTUnwrap(FolderEntry.machineURL("this-mac", path: "travel"))
         Place.notifyLocalMove(
             in: .thisMac("this-mac"),
-            from: machineOld, oldServerPath: "trips",
+            from: Place.thisMac("this-mac").localMovePath(url: machineOld, serverPath: "trips", thisMacRoot: root),
             to: machineNew, newServerPath: "travel",
             thisMacRoot: root
         ) { old, new in
@@ -303,7 +303,7 @@ final class ShareNotebooksTests: XCTestCase {
         var firedWithoutRoot = false
         Place.notifyLocalMove(
             in: .thisMac("this-mac"),
-            from: machineOld, oldServerPath: "trips",
+            from: Place.thisMac("this-mac").localMovePath(url: machineOld, serverPath: "trips", thisMacRoot: nil),
             to: machineNew, newServerPath: "travel",
             thisMacRoot: nil
         ) { _, _ in firedWithoutRoot = true }
@@ -326,7 +326,7 @@ final class ShareNotebooksTests: XCTestCase {
         let remoteNew = try XCTUnwrap(FolderEntry.machineURL("remote", path: "elsewhere"))
         Place.notifyLocalMove(
             in: .machine("remote"),
-            from: remoteOld, oldServerPath: "travel",
+            from: Place.machine("remote").localMovePath(url: remoteOld, serverPath: "travel", thisMacRoot: root),
             to: remoteNew, newServerPath: "elsewhere",
             thisMacRoot: root
         ) { old, new in
@@ -342,7 +342,7 @@ final class ShareNotebooksTests: XCTestCase {
         let localNew = root.appendingPathComponent("travel/Final.ipynb")
         Place.notifyLocalMove(
             in: .thisDevice,
-            from: localOld, oldServerPath: "travel/Plan.ipynb",
+            from: Place.thisDevice.localMovePath(url: localOld, serverPath: "travel/Plan.ipynb", thisMacRoot: nil),
             to: localNew, newServerPath: "travel/Final.ipynb"
         ) { old, new in
             _ = try? store.move(from: old, to: new)
