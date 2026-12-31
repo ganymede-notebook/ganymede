@@ -16,6 +16,7 @@ import {
   type FileEditor,
 } from './file-editor';
 import { MAX_HIGHLIGHTED_FILE_LENGTH } from './highlight-limits';
+import { lateIOSKeysPlugin } from './late-ios-keys';
 import { setKeys, resetKeys } from './shortcuts';
 import { resetWrapCodeForTests, setWrapCodeEnabled } from './wrap-code';
 
@@ -42,6 +43,10 @@ afterEach(() => {
   document.body.innerHTML = '';
   resetKeys();
   resetWrapCodeForTests();
+});
+
+it('has the late iOS key guard (#1567)', () => {
+  expect(editor('a').view.plugin(lateIOSKeysPlugin)).not.toBeNull();
 });
 
 describe('what a file keeps', () => {

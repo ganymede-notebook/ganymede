@@ -14,6 +14,7 @@ import {
   type IEditorLanguage,
 } from '@jupyterlab/codemirror';
 import { historyBreak } from './emmet/settings';
+import { lateIOSKeys } from './late-ios-keys';
 import { IS_MAC } from './shortcuts';
 import { withEmbeddedLanguages } from './sql-languages';
 
@@ -35,6 +36,11 @@ export function createEditorExtensions(
   for (const extension of EditorExtensionRegistry.getDefaultExtensions({ themes: editorThemes })) {
     extensions.addExtension(extension);
   }
+  // One Return adds one line on a slow iPhone or iPad (#1567).
+  extensions.addExtension({
+    name: 'late-ios-keys',
+    factory: () => EditorExtensionRegistry.createImmutableExtension(lateIOSKeys()),
+  });
   configure?.(extensions);
   return extensions;
 }

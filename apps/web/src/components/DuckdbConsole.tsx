@@ -25,6 +25,7 @@ import {
   useConsoles,
 } from '../lib/console-recents';
 import { kernelModules } from '../lib/kernel-modules';
+import { lateIOSKeys } from '../lib/late-ios-keys';
 import { messageOf } from '../lib/problems';
 import { recentsKey } from '../lib/recents';
 import { dataTableExpandInfo } from '../lib/output-labels';
@@ -416,6 +417,7 @@ export function DuckdbConsole({
       state: EditorState.create({
         extensions: [
           EditorView.lineWrapping,
+          lateIOSKeys(),
           language.of([]),
           syntaxHighlighting(jupyterHighlightStyle),
           placeholder('select 42; — Enter runs a line ending in ;, Shift-Enter runs'),

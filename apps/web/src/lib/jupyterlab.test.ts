@@ -1,6 +1,7 @@
 import '../test/notebook-env';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import type { ISessionContext } from '@jupyterlab/apputils';
+import type { CodeMirrorEditor } from '@jupyterlab/codemirror';
 import type * as nbformat from '@jupyterlab/nbformat';
 import type { Notebook } from '@jupyterlab/notebook';
 import type { Contents } from '@jupyterlab/services';
@@ -25,6 +26,7 @@ const { NotebookModel } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 const { CompletionProviderManager } = await import('@jupyterlab/completer');
 const { resetKeys, setKeys } = await import('./shortcuts');
+const { lateIOSKeysPlugin } = await import('./late-ios-keys');
 
 const CONTENT: nbformat.INotebookContent = {
   nbformat: 4,
@@ -92,6 +94,15 @@ afterEach(() => {
 });
 
 const binding = (command: string) => commands.keyBindings.filter(b => b.command === command);
+
+it('gives code and Markdown cells the late iOS key guard (#1567)', () => {
+  for (const cell of notebook.widgets) {
+    notebook.activeCellIndex = notebook.widgets.indexOf(cell);
+    const view = (cell.editor as CodeMirrorEditor).editor;
+    expect(view.plugin(lateIOSKeysPlugin)).not.toBeNull();
+  }
+  expect(notebook.widgets).toHaveLength(2);
+});
 
 describe('attachEditing', () => {
   it('binds JupyterLab’s keys to completion, inspection and find', () => {
