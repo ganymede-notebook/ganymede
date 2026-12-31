@@ -229,13 +229,12 @@ else
   short_version="$VERSION"
   item_link="https://github.com/$repo/releases/tag/v$VERSION"
   enclosure_url="https://github.com/$repo/releases/download/v$VERSION/$(basename "$zip")"
-  # The version's section of the apps' release notes, apps/web/CHANGELOG.md
-  # (the changes to apps/ in this release, scripts/release.sh), else of the
-  # release's CHANGELOG.md, as release.yml takes it.
-  notes=$(awk -v v="$VERSION" '/^## /{p = index($0, "## [" v "]") == 1; next} p' "$apple/../web/CHANGELOG.md")
-  [[ -n "${notes//[[:space:]]/}" ]] ||
-    notes=$(awk -v v="$VERSION" '/^## /{p = index($0, "## [" v "]") == 1; next} p' "$apple/../../CHANGELOG.md")
-  [[ -n "$notes" ]] || notes="See the [release notes](https://github.com/$repo/releases/tag/v$VERSION)."
+  # The release's written notes (release-notes/vX.Y.Z.md), else the version's
+  # section of the apps' release notes, apps/web/CHANGELOG.md (the changes to
+  # apps/ in this release, scripts/release.sh), else of the release's
+  # CHANGELOG.md.
+  notes=$(node "$apple/../../scripts/release-notes.mjs" update "v$VERSION")
+  [[ -n "$notes" ]] || fail "scripts/release-notes.mjs gave no notes for v$VERSION"
 fi
 notes=$(printf '%s' "$notes" | sed 's/]]>/]]]]><![CDATA[>/g')
 appcast="$build/appcast.xml"

@@ -11,8 +11,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
 
-# cargo: `release` bumps Cargo.toml to 1.1.0 and commits when given
-# --execute; a file $STATE/release-fails makes it fail.
+# cargo: `release` bumps Cargo.toml to 1.1.0 (or $STATE/version) and commits
+# when given --execute; a file $STATE/release-fails makes it fail.
 cat > "$work/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
@@ -20,8 +20,9 @@ case "$1" in
     [[ ! -e "$STATE/release-fails" ]] || exit 1
     for arg in "$@"; do
       [[ "$arg" == --execute || "$arg" == -x ]] || continue
-      sed -i.bak 's/^version = .*/version = "1.1.0"/' Cargo.toml && rm Cargo.toml.bak
-      git commit --quiet --all -m "Release 1.1.0"
+      version=$(cat "$STATE/version" 2> /dev/null || echo 1.1.0)
+      sed -i.bak "s/^version = .*/version = \"$version\"/" Cargo.toml && rm Cargo.toml.bak
+      git commit --quiet --all -m "Release $version"
     done ;;
   update) ;;
   *) exit 1 ;;
@@ -33,8 +34,8 @@ done
 # npm's latest cdp-kernel is the pinned one.
 printf '#!/bin/sh\necho %s\n' "'{\"version\":\"1.0.0\"}'" > "$work/bin/curl"
 
-# gh: the issue and the PR are files in $STATE. $STATE/fail-issue or
-# fail-pr makes that create fail once.
+# gh: the issue, the PR and the preview's run are files in $STATE.
+# $STATE/fail-issue, fail-pr or fail-preview makes that step fail once.
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$1 $2" >> "$STATE/calls"
@@ -51,6 +52,9 @@ case "$1 $2" in
   "pr create")
     ! once fail-pr || exit 1
     printf '%s\n' "$@" > "$STATE/pr" ;;
+  "workflow run")
+    ! once fail-preview || exit 1
+    printf '%s ' "$@" > "$STATE/preview" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -169,11 +173,37 @@ check "a rerun after the issue opens the PR" test "$status" = 0
 check "without a second issue (#572)" test "$(calls 'issue create')" = 2
 check "the PR closes that issue" grep -q 'Closes #7' "$STATE/pr"
 check "the PR lists the notes" grep -q '^docs/real.md:4:' "$STATE/pr"
+# The download goes in a directory of the run's own, and nothing after a
+# failed step runs.
+# shellcheck disable=SC2016 # the body has $run literally
+saving='run=<run ID>
+gh run download $run -n release-notes -D /tmp/notes-$run &&
+  node scripts/release-notes.mjs save v1.1.0 /tmp/notes-$run/notes.md /tmp/notes-$run/source.md &&
+  git add release-notes/v1.1.0.md &&
+  git commit -m "Release notes for v1.1.0" &&
+  git push'
+check "the PR says how to save the written notes" test "$(sed -n '/^run=/,/git push$/p' "$STATE/pr")" = "$saving"
+check "a preview of the notes starts on the branch" test "$(cat "$STATE/preview")" = \
+  'workflow run release-notes.yml --ref release/v1.1.0 -f tag=v1.1.0 '
+check "once" test "$(calls 'workflow run')" = 1
 
 release minor --execute
 check "a rerun after the PR succeeds" says 'already open'
 check "and creates nothing" test "$(calls 'issue create') $(calls 'pr create')" = "2 2"
 check "and adds no commit" test "$(git rev-parse HEAD)" = "$pushed"
+
+new_repo preview
+: > "$STATE/fail-preview"
+release minor --execute
+check "a preview that can't start does not fail the release" test "$status" = 0
+check "and says how to start it" says 'warning: .*gh workflow run release-notes.yml --ref release/v1.1.0 -f tag=v1.1.0'
+
+new_repo prerelease
+echo 1.1.0-rc.1 > "$STATE/version"
+release 1.1.0-rc.1 --execute
+check "a prerelease succeeds" test "$status" = 0
+check "starts no preview" test "$(calls 'workflow run')" = 0
+check "and its PR says nothing of written notes" test "$(grep -c 'release-notes' "$STATE/pr")" = 0
 
 # A shallow clone is unshallowed, so the changelog sees every merge.
 new_repo deep

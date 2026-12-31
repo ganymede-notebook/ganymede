@@ -7,12 +7,20 @@
 //   node scripts/release-notes.mjs write SOURCE_FILE   the notes
 //   node scripts/release-notes.mjs check-run RUN_ID    was it a good preview?
 //   node scripts/release-notes.mjs publish TAG NOTES_FILE SOURCE_FILE
+//   node scripts/release-notes.mjs save TAG NOTES_FILE SOURCE_FILE
+//   node scripts/release-notes.mjs page TAG            the release's body
+//   node scripts/release-notes.mjs update TAG          the update window's text
+//
+// A release's saved notes are release-notes/TAG.md in the checkout, written
+// by save before the release; page and update use them, or the changelogs
+// without them. For a release that isn't out, source reads CHANGELOG.md and
+// apps/web/package.json in the checkout instead.
 //
 // source, check-run and publish call `gh api` (GH_TOKEN). write calls an
 // OpenAI-compatible API: RELEASE_NOTES_API_KEY, RELEASE_NOTES_API_URL and
 // RELEASE_NOTES_MODEL.
 import { execFile } from 'node:child_process'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import { join } from 'node:path'
@@ -24,6 +32,7 @@ const KERNEL_PACKAGES = ['@ganymede-notebook/cdp-kernel', '@tlockney/cdp-kernel'
 const DEFAULT_URL = 'https://openrouter.ai/api/v1'
 const DEFAULT_MODEL = 'deepseek/deepseek-v4.1-flash-1214'
 const PROMPT = join(import.meta.dirname, 'release-notes-prompt.md')
+const ROOT = join(import.meta.dirname, '..')
 
 export const MARKER = '<!-- written-release-notes -->'
 const SUMMARY = '<summary>All pull requests</summary>'
@@ -62,6 +71,38 @@ const getList = async (gh, path, filter) =>
 
 function checkTag(tag) {
   if (!/^v\d+\.\d+\.\d+$/.test(tag ?? '')) throw new Error(`not a release tag (vX.Y.Z): ${JSON.stringify(tag ?? '')}`)
+}
+
+// Like checkTag, but with prereleases, which are released too.
+function checkReleaseTag(tag) {
+  if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag ?? '')) throw new Error(`not a release tag (vX.Y.Z): ${JSON.stringify(tag ?? '')}`)
+}
+
+// --- The checkout ---
+
+const readIn = (root, path) => readFileSync(join(root, path), 'utf8')
+
+// The lines after a changelog's `## [X.Y.Z]` heading, up to the next `## `.
+export function changelogSection(changelog, version) {
+  const lines = changelog.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  let inside = false
+  let section = ''
+  for (const line of lines) {
+    if (line.startsWith('## ')) inside = line.startsWith(`## [${version}]`)
+    else if (inside) section += `${line}\n`
+  }
+  return section
+}
+
+// The release's saved notes, or null when it has none.
+function savedNotes(tag, root) {
+  try {
+    return readIn(root, `release-notes/${tag}.md`)
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
 }
 
 // --- The release's body ---
@@ -162,16 +203,20 @@ async function kernelPin(gh, tag) {
     if (/HTTP 404/.test(error.message)) return null
     throw error
   }
-  const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'))
+  return pinIn(JSON.parse(Buffer.from(file.content, 'base64').toString('utf8')), `at ${tag}`)
+}
+
+// The cdp-kernel version of a parsed apps/web/package.json.
+function pinIn(manifest, where) {
   const all = { ...manifest.dependencies, ...manifest.devDependencies }
   const name = KERNEL_PACKAGES.find((n) => n in all)
   const version = name && all[name].replace(/^[\^~]/, '')
-  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`no cdp-kernel version in apps/web/package.json at ${tag}`)
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`no cdp-kernel version in apps/web/package.json ${where}`)
   return version
 }
 
 // The notes of each cdp-kernel release picked up since the previous release.
-async function kernelNotes(gh, tag, log) {
+async function kernelNotes(gh, tag, currentPin, log) {
   const releases = await getList(gh, `repos/${REPO}/releases?per_page=100`, '{tag_name, draft}')
   const previous = releases
     .filter((r) => !r.draft && /^v\d+\.\d+\.\d+$/.test(r.tag_name) && compareVersions(r.tag_name, tag) < 0)
@@ -187,7 +232,7 @@ async function kernelNotes(gh, tag, log) {
     log(`${previous} has no apps/web/package.json: leaving out the cdp-kernel notes.`)
     return []
   }
-  const now = await kernelPin(gh, tag)
+  const now = await currentPin()
   if (now === null) throw new Error(`${tag} has no apps/web/package.json, though ${previous} has one`)
   const kernel = await getList(gh, `repos/${KERNEL_REPO}/releases?per_page=100`, '{tag_name, draft, body}')
   return kernel
@@ -203,9 +248,30 @@ async function mapFew(items, f, few = 8) {
   return out
 }
 
-export async function source(tag, { gh = runGh, log = console.error } = {}) {
+// What a release that isn't out has in the checkout in place of its page on
+// GitHub and its tag.
+function unpublished(tag, root) {
+  const body = changelogSection(readIn(root, 'CHANGELOG.md'), tag.slice(1))
+  if (!body.trim()) {
+    throw new Error(`${tag} isn't out, and this checkout's CHANGELOG.md has no section for it: run this on the release branch`)
+  }
+  const manifest = JSON.parse(readIn(root, 'apps/web/package.json'))
+  if (manifest.version !== tag.slice(1)) {
+    throw new Error(`${tag} isn't out, and this checkout's apps/web/package.json is ${manifest.version}: run this on the release branch`)
+  }
+  return { body, pin: () => pinIn(manifest, 'in this checkout') }
+}
+
+export async function source(tag, { gh = runGh, log = console.error, root = ROOT } = {}) {
   checkTag(tag)
-  const release = await getJson(gh, `repos/${REPO}/releases/tags/${tag}`)
+  let release
+  try {
+    const { body } = await getJson(gh, `repos/${REPO}/releases/tags/${tag}`)
+    release = { body, pin: () => kernelPin(gh, tag) }
+  } catch (error) {
+    if (!/HTTP 404/.test(error.message)) throw error
+    release = unpublished(tag, root)
+  }
   const numbers = pullNumbers(release.body)
   if (numbers.length === 0) throw new Error(`no pull request links in the notes of ${tag}`)
   const pulls = (await mapFew(numbers, (n) => getJson(gh, `repos/${REPO}/pulls/${n}`))).filter((p) => p.user?.type !== 'Bot')
@@ -220,7 +286,7 @@ export async function source(tag, { gh = runGh, log = console.error } = {}) {
   if (undescribed.length) {
     log(`Warning: no "What changes" section in ${undescribed.join(', ')}; the notes may miss what they did.`)
   }
-  for (const kernel of await kernelNotes(gh, tag, log)) {
+  for (const kernel of await kernelNotes(gh, tag, release.pin, log)) {
     const notes = escapeHeadings((kernel.body ?? '').replace(/\r\n?/g, '\n').trim())
     parts.push(`## Release notes of cdp-kernel ${kernel.tag_name}\n\n${notes}\n`)
   }
@@ -237,25 +303,32 @@ function splitCode(markdown) {
   const prose = []
   const spans = []
   const unclosed = []
+  // The numbers of the lines in code blocks, their fences too.
+  const fenced = new Set()
   let fence = null
-  for (const line of markdown.split(/\r\n?|\n/)) {
+  for (const [number, line] of markdown.split(/\r\n?|\n/).entries()) {
     const indent = line.length - line.trimStart().length
     if (fence) {
       const run = /^ *(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1]
       const closes = run && run[0] === fence.mark[0] && run.length >= fence.mark.length
       if (closes && indent >= fence.indent && indent <= 3) {
+        fenced.add(number)
         fence = null
         continue
       }
       // A line indented less than the fence may end a list item, and the block
       // with it. In a list item, a closing fence may be indented past 3.
       const inItem = closes && fence.indent && indent > 3 && indent <= fence.indent + 3
-      if (!inItem && (!line.trim() || indent >= fence.indent)) continue
+      if (!inItem && (!line.trim() || indent >= fence.indent)) {
+        fenced.add(number)
+        continue
+      }
       unclosed.push('a code block is not closed')
       fence = null
     }
     const open = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/.exec(line)
     if (open) {
+      fenced.add(number)
       fence = { indent: open[1].length, mark: open[2] }
       continue
     }
@@ -285,17 +358,20 @@ function splitCode(markdown) {
     prose.push(out)
   }
   if (fence) unclosed.push('a code block is not closed')
-  return { prose: prose.join('\n'), spans, unclosed }
+  return { prose: prose.join('\n'), spans, unclosed, fenced }
 }
 
 // `blocking` problems are never published; `unknown` names and `long` are
-// warnings.
-export function check(notes, source) {
+// warnings. `listed` holds the pull requests the notes may cite.
+export function check(notes, source, listed = sourceNumbers(source)) {
   const { prose, spans, unclosed } = splitCode(notes)
   const blocking = new Set(unclosed)
-  const listed = sourceNumbers(source)
   for (const [, n] of prose.matchAll(/#(\d+)/g)) {
     if (!listed.has(Number(n))) blocking.add(`#${n} is not a pull request in this release`)
+  }
+  // The update window drops only the numbers that end a line.
+  for (const [, n] of splitCode(withoutReferences(notes)).prose.matchAll(/#(\d+)/g)) {
+    if (listed.has(Number(n))) blocking.add(`#${n} is not in parentheses at the end of a line`)
   }
   if (/\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\bmailto:/i.test(prose)) blocking.add('it has a URL')
   // `]:` is a link definition wherever it is; GitHub links GH-1 as #1.
@@ -445,17 +521,89 @@ export async function checkRun(id, { gh = runGh, repository = process.env.GITHUB
 
 // --- publish ---
 
-export async function publish(tag, notes, input, { gh = runGh } = {}) {
+// The notes of a preview, fit to go out as TAG's.
+function checkNotes(tag, notes, input) {
   checkTag(tag)
   // The notes come from an earlier run, which may have been for another tag.
   const written = /^# Ganymede (\S+)/.exec(input)?.[1]
   if (written !== tag) throw new Error(`these notes were written for ${written ?? 'no known release'}, not ${tag}`)
   const { blocking } = check(notes, input)
   if (blocking.length) throw new Error(`the notes can't be published: ${blocking.join('; ')}`)
+}
+
+export async function publish(tag, notes, input, { gh = runGh } = {}) {
+  checkNotes(tag, notes, input)
   const release = await getJson(gh, `repos/${REPO}/releases/tags/${tag}`)
   // Only the body: the name, tag and draft, prerelease and latest states stay.
   const body = JSON.stringify({ body: composeBody(release.body, notes) })
   await gh(['-X', 'PATCH', `repos/${REPO}/releases/${release.id}`, '--input', '-'], body)
+}
+
+// --- saved notes ---
+
+// Writes a preview's notes to release-notes/TAG.md, for a release not yet
+// out; returns the file's path.
+export function save(tag, notes, input, { root = ROOT } = {}) {
+  checkNotes(tag, notes, input)
+  const path = join(root, 'release-notes', `${tag}.md`)
+  mkdirSync(join(root, 'release-notes'), { recursive: true })
+  writeFileSync(path, `${notes.trim()}\n`)
+  return path
+}
+
+// The blocking problems of a saved file, which may have been edited since
+// save wrote it. It has no source, so CHANGELOG.md says what it may cite.
+export function checkSaved(name, notes, changelog) {
+  const version = /^v(\d+\.\d+\.\d+)\.md$/.exec(name)?.[1]
+  if (!version) return [`${name} is not named vX.Y.Z.md`]
+  const section = changelogSection(changelog, version)
+  if (!section.trim()) return [`CHANGELOG.md has no section for ${version}`]
+  const { blocking } = check(notes, '', new Set(pullNumbers(section)))
+  try {
+    composeBody(section, notes)
+  } catch (error) {
+    blocking.push(error.message)
+  }
+  return blocking
+}
+
+// The release's body, as release.yml creates it.
+export function page(tag, { root = ROOT } = {}) {
+  checkReleaseTag(tag)
+  const section = changelogSection(readIn(root, 'CHANGELOG.md'), tag.slice(1))
+  if (!/[^\n]/.test(section)) {
+    throw new Error(`CHANGELOG.md has no section for ${tag.slice(1)}; cut releases with scripts/release.sh`)
+  }
+  const notes = savedNotes(tag, root)
+  return notes === null ? section : `${composeBody(section, notes)}\n`
+}
+
+// `(#12)`, `(#12, #34)`, `(cdp-kernel)` or `(#12, cdp-kernel)`.
+const REFERENCE = /\((?:#\d+|cdp-kernel)(?:,[ \t]*(?:#\d+|cdp-kernel))*\)/.source
+const TRAILING = new RegExp(`(?:[ \\t]+${REFERENCE})+(?=\\.?[ \\t]*$)`)
+
+// The notes without the references that end a line, outside code blocks.
+export function withoutReferences(markdown) {
+  const { fenced } = splitCode(markdown)
+  // Lines at the even places, their endings between.
+  return markdown
+    .split(/(\r\n?|\n)/)
+    .map((part, i) => (i % 2 || fenced.has(i / 2) ? part : part.replace(TRAILING, '')))
+    .join('')
+}
+
+// What the Mac app's update window shows (apps/apple/scripts/release-app.sh):
+// the saved notes, else the apps' changelog section, else the whole
+// release's.
+export function update(tag, { root = ROOT } = {}) {
+  checkReleaseTag(tag)
+  const url = `https://github.com/${REPO}/releases/tag/${tag}`
+  const notes = savedNotes(tag, root)
+  if (notes !== null) return `${withoutReferences(notes).trim()}\n\n[All changes in this release](${url})\n`
+  const section = (path) => changelogSection(readIn(root, path), tag.slice(1)).replace(/\n+$/, '')
+  let text = section('apps/web/CHANGELOG.md')
+  if (!text.trim()) text = section('CHANGELOG.md')
+  return `${text || `See the [release notes](${url}).`}\n`
 }
 
 // --- command line ---
@@ -466,7 +614,8 @@ function report(line) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n\n`)
 }
 
-const USAGE = 'usage: release-notes.mjs source TAG | write SOURCE_FILE | check-run RUN_ID | publish TAG NOTES_FILE SOURCE_FILE'
+const USAGE =
+  'usage: release-notes.mjs source TAG | write SOURCE_FILE | check-run RUN_ID | publish TAG NOTES_FILE SOURCE_FILE | save TAG NOTES_FILE SOURCE_FILE | page TAG | update TAG'
 
 async function main([command, ...args]) {
   const read = (path) => readFileSync(path, 'utf8')
@@ -474,6 +623,9 @@ async function main([command, ...args]) {
   else if (command === 'write' && args.length === 1) process.stdout.write(await write(read(args[0]), { log: report }))
   else if (command === 'check-run' && args.length === 1) await checkRun(args[0])
   else if (command === 'publish' && args.length === 3) await publish(args[0], read(args[1]), read(args[2]))
+  else if (command === 'save' && args.length === 3) console.log(save(args[0], read(args[1]), read(args[2])))
+  else if (command === 'page' && args.length === 1) process.stdout.write(page(args[0]))
+  else if (command === 'update' && args.length === 1) process.stdout.write(update(args[0]))
   else throw new Error(USAGE)
 }
 
