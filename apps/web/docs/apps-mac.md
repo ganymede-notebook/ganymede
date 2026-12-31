@@ -193,8 +193,16 @@ Settings > Remotes.
   shows the whole status line. A console's or a folder's window keeps the
   system's own title, with the kernel's button beside it.
 
-- The toolbar's controls stay in one order, so none moves under the
-  pointer: the title and the kernel's button; Trust and Notebook Access, which
+  > **Unreleased.** In a narrow window a long title is cut to leave room for
+  > the kernel's button, Run and the other controls. Pointing at it shows all
+  > of it, with the save state under it. In the latest release a long title
+  > pushes them into the toolbar's overflow menu.
+
+  In a small window, or a journal's, some controls can still be in the
+  toolbar's overflow menu.
+
+- The toolbar's controls stay in one order, so those at the right edge don't
+  move under the pointer. In order: the title and the kernel's button; Trust and Notebook Access, which
   are there only while they apply; Notebook | Journal, the notebook's two
   views, there for journals or while the journal view is showing; **Run**, which fills the leading
   segment of one capsule with its menu's arrow and **Interrupt** — the

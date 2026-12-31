@@ -44,6 +44,27 @@ final class SidebarSizeTests: XCTestCase {
         XCTAssertTrue(shown.contains(help), "\(shown)")
     }
 
+    /// The Mac toolbar's title and save note can both be cut (#1561):
+    /// pointing at them shows all of both.
+    func testTheToolbarsTitleHelpHoldsTheTitleAndTheSaveNote() {
+        func title(locked: Bool) -> NotebookToolbarTitle {
+            NotebookToolbarTitle(
+                title: "A title far too long for the room it has",
+                header: HeaderStatus(
+                    savedOn: "This Mac", runsOn: "This Mac", dirty: false, locked: locked,
+                    kernel: "Python 3", language: "python", kernelMissing: false, status: "idle"),
+                detailWidth: DetailColumnWidth(points: 400), sidebarShown: true,
+                kernelName: "Python 3", extras: 0)
+        }
+        for (locked, help) in [
+            (false, "A title far too long for the room it has"),
+            (true, "A title far too long for the room it has\nLocked: changed on disk"),
+        ] {
+            let shown = helps(of: title(locked: locked), at: nil) { $0.contains(help) }
+            XCTAssertTrue(shown.contains(help), "\(shown)")
+        }
+    }
+
     func testThePlaceMenuDropsItsBadgeWithoutRoom() {
         let title = PlaceMenuTitle(name: "studio", isOwnServer: true, reachable: true)
         for (size, width, badge) in [

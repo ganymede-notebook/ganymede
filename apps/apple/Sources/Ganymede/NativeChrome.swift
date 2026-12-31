@@ -448,7 +448,9 @@ struct ProjectLine: View {
 /// front of the run, so nothing after them moves when they do, and nothing
 /// moves when Interrupt enables or the title gains its "Edited" line. The
 /// update button sits at the end of the leading region, so an update
-/// appearing moves nothing at all (#812).
+/// appearing moves none of the groups (#812). In a narrow window a long title
+/// gives up room for a button that arrives, and the kernel's button moves
+/// with the title's edge (#1561).
 ///
 /// The run group is one `HStack` (`RunCellMenu`) inside its `ToolbarItem`,
 /// letting the toolbar's own glass draw the capsule once (matching the right
@@ -484,10 +486,10 @@ struct NotebookToolbar: ToolbarContent {
     /// An update that is ready to install (#812): at the end of the leading
     /// region, so it appears and goes without moving the groups to its right.
     var update: AppUpdater.Available?
-
-    private var saveNoteStyle: AnyShapeStyle {
-        header?.saveNeedsAttention == true ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary)
-    }
+    /// The detail column's width and whether the sidebar shows: what the
+    /// title's width depends on (#1561).
+    var detailWidth: DetailColumnWidth
+    var sidebarShown: Bool
 
     var body: some ToolbarContent {
         // The title, and beside it the kernel's own button (#867): a
@@ -501,30 +503,11 @@ struct NotebookToolbar: ToolbarContent {
         // the button's help and popover.
         if let title {
             ToolbarItem(placement: .navigation) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.headline)
-                        // The page's own heading colour (#892, #856): driven
-                        // by the active theme in light and dark appearance.
-                        .foregroundStyle(ThemeColor(.titleText))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let note = header?.saveNote {
-                        Text(note)
-                            .font(.caption)
-                            .foregroundStyle(saveNoteStyle)
-                            .lineLimit(1)
-                    }
-                }
-                // An agent's `metadata.title` can be a sentence: held to a
-                // width, so it truncates instead of pushing the kernel's
-                // button and the groups into the toolbar's overflow menu.
-                .frame(maxWidth: 320, alignment: .leading)
-                // The toolbar's glass clips its item at the edge: room so
-                // the title's first letter isn't cut off (#867).
-                .padding(.horizontal, 8)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("notebook-title")
+                NotebookToolbarTitle(
+                    title: title, header: header, detailWidth: detailWidth, sidebarShown: sidebarShown,
+                    kernelName: page.state.kernelDisplayName,
+                    extras: ToolbarTitleWidth.extras(
+                        page.state, muted: KernelHost.mutes.isMuted(place.deviceMuteKey), updateReady: update != nil))
             }
             // A plain title over a caption, not two lines squeezed into the
             // toolbar's glass capsule.
@@ -719,7 +702,9 @@ struct WorkspaceToolbar: ToolbarContent {
             inspectorShown: Bool?,
             toggleInspector: () -> Void,
             panelShown: Bool,
-            toggleTerminalPanel: () -> Void
+            toggleTerminalPanel: () -> Void,
+            detailWidth: DetailColumnWidth,
+            sidebarShown: Bool
         )
         case editor(document: EditorDocument)
         case terminal(canMoveToPanel: Bool, moveToPanel: () -> Void)
@@ -734,7 +719,8 @@ struct WorkspaceToolbar: ToolbarContent {
         case .page(
             let page, let document, let panel, let place, let header,
             let title, let inspectorShown, let toggleInspector,
-            let panelShown, let toggleTerminalPanel
+            let panelShown, let toggleTerminalPanel,
+            let detailWidth, let sidebarShown
         ):
             NotebookToolbar(
                 page: page,
@@ -747,7 +733,9 @@ struct WorkspaceToolbar: ToolbarContent {
                 toggleInspector: toggleInspector,
                 panelShown: panelShown,
                 toggleTerminalPanel: toggleTerminalPanel,
-                update: update
+                update: update,
+                detailWidth: detailWidth,
+                sidebarShown: sidebarShown
             )
         case .editor(let document):
             if let update {
@@ -796,12 +784,6 @@ struct KernelPicker: View {
     var header: HeaderStatus?
     @State private var popover = KernelPopoverPresenter()
     @State private var model = KernelPopoverModel()
-
-    /// The widest state word, whose width the state part holds: a chip
-    /// that grows with "Running" and shrinks to "Idle" would shift every
-    /// item after it (#867). "Connecting" is wider than "Restarting"
-    /// (69.7pt against 62.1pt in the system font at 13pt).
-    private static let widestState = "Connecting"
 
     var body: some View {
         Button {
@@ -855,7 +837,7 @@ struct KernelPicker: View {
                     // and idle again leave the items after the chip where
                     // they were.
                     ZStack(alignment: .leading) {
-                        Text(KernelPicker.widestState).hidden()
+                        Text(ToolbarTitleWidth.widestState).hidden()
                         Text(state).lineLimit(1)
                     }
                 }
@@ -897,9 +879,10 @@ struct KernelPicker: View {
         .accessibilityHidden(true)
     }
 
-    /// A console has a kernel but no status line (`HeaderStatus.make` is
-    /// for notebooks), so its chip names the kernel alone.
-    private var chipLead: String { header?.chipLead ?? page.state.kernelDisplayName ?? "Kernel" }
+    /// Shared with the title's width, which measures these words (#1561).
+    private var chipLead: String {
+        ToolbarTitleWidth.chipLead(header: header, kernelName: page.state.kernelDisplayName)
+    }
     private var chipState: String? { header?.chipState }
     private var chipText: String { header?.chipText ?? chipLead }
     /// The mark's words, only where a status line gives them.

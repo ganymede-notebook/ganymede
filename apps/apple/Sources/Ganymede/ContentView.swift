@@ -44,6 +44,10 @@ struct ContentView: View {
     @SceneStorage("sidebar.shown") private var sidebarShown = true
     /// The palette's request for a sidebar tab on the Mac (#1193).
     @State private var sidebarTabRequest: IPadSidebarAction?
+    /// The detail column's width: the toolbar's title is held to what it
+    /// leaves (#1561). Only the title reads it, so resizing the window
+    /// doesn't evaluate this view again.
+    @State private var macDetailWidth = DetailColumnWidth()
     /// The right inspector (#249), and whether it shows, on which tab and
     /// how wide, kept with the window across launches.
     @State private var inspector = InspectorController()
@@ -274,6 +278,11 @@ struct ContentView: View {
                     )
                 }
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            min(proxy.size.width.rounded(.down), ToolbarTitleWidth.widestDetail)
+        } action: { width in
+            macDetailWidth.points = width
         }
     }
 
@@ -2210,7 +2219,9 @@ struct ContentView: View {
                 inspectorShown: showsNotebook ? inspector.isShown : nil,
                 toggleInspector: { inspector.toggle() },
                 panelShown: panel.isShown,
-                toggleTerminalPanel: { panel.toggle(startingOn: activeWindowTerminal) }
+                toggleTerminalPanel: { panel.toggle(startingOn: activeWindowTerminal) },
+                detailWidth: macDetailWidth,
+                sidebarShown: sidebarShown && layout.filled == nil
             )
         case .editor(let tab):
             return .editor(document: tab.document)
