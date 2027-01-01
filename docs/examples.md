@@ -49,5 +49,6 @@ TypeScript kernel bundled with the apps, with no external server.
 The pages are built from the notebooks in
 [`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),
 as they were last saved. Widgets show as they were left, with no kernel
-behind the page to answer them. The Device notebook has no
+behind the page to answer them: the ready-made controls are locked at their
+saved values, and other widgets run on the page alone. The Device notebook has no
 outputs, since its calls need the app.

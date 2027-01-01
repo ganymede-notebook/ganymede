@@ -179,6 +179,18 @@ first.
   path, the home directory and a token of 8 characters or more are
   replaced wherever they appear.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release: Markdown writes widget controls as their labels
+> and saved values, such as `Rate: **0.1**`, then a note that says how to
+> change them, and both Markdown and HTML show a note for a widget with
+> nothing else to show. Controls need the widget state that the apps and
+> `ganymede execute` save: a notebook that only the server ran shows the
+> interactive-widget note instead
+> ([ganymede#1631](https://github.com/ganymede-notebook/ganymede/issues/1631)).
+> [Publishing a notebook](mcp.md#publishing-a-notebook) has what HTML
+> shows for controls.
+
 The exports are `GET /nbconvert/{format}/{path}`, with `?download=true`
 for a download, and `/api/nbconvert` lists the formats. PDF, LaTeX, and
 slides need nbconvert's Python templates and aren't offered.

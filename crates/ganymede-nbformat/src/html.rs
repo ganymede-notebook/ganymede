@@ -4,8 +4,10 @@
 //!
 //! The page holds the notebook's content and nothing else: cell sources
 //! and outputs, never cell or notebook metadata beyond the kernel's
-//! display name and, for a journal, who kept it. It makes no network
-//! requests and runs no script from the notebook:
+//! display name, for a journal, who kept it, and, from the saved widget
+//! state or an output's own `metadata.docs.state`, the label, chosen option,
+//! value, placeholder and range of each control an output shows. It makes no
+//! network requests and runs no script from the notebook:
 //!
 //! - Markdown is rendered with raw HTML escaped, links limited to
 //!   `http`, `https`, `mailto` and relative targets, and images limited
@@ -18,8 +20,11 @@
 //! - Table output (`application/vnd.dataresource+json`, from cdp-kernel's
 //!   `jupyter.table` and `jupyter.sql`) is drawn from its JSON rows as a
 //!   plain HTML table, every value escaped.
-//! - Outputs that need JavaScript to show (Vega-Lite, widgets) fall back
-//!   to another entry in their bundle, or to a short note.
+//! - Widget controls (cdp-kernel's `ganymede.controls`) are drawn from
+//!   their state as disabled native inputs, in a panel with the output
+//!   after them.
+//! - Outputs that need JavaScript to show (Vega-Lite, other widgets) fall
+//!   back to another entry in their bundle, or to a short note.
 //!
 //! [`HtmlOptions::redact`] replaces text the caller knows to be private,
 //! such as the server's root directory, wherever it appears.
@@ -34,6 +39,7 @@
 //! are left out. Outputs keep every entry of their bundles, also ones the
 //! page doesn't show.
 
+use crate::controls::{self, Control, Kind, WIDGET_NOTE};
 use crate::export::decode_base64;
 use crate::highlight::highlight;
 use crate::{Cell, Export, MimeBundle, Notebook, Output};
@@ -117,6 +123,9 @@ pub fn to_html(nb: &Notebook, name: &str, opts: &HtmlOptions) -> Export {
         skipped: page.skipped,
     }
 }
+
+/// What a panel of locked controls says.
+const LOCKED_NOTE: &str = "This page shows saved output, so its controls are locked. To move them, open the notebook in Ganymede.";
 
 /// Table output: Table Schema fields and JSON rows (ganymede#747).
 const TABLE_MIME: &str = "application/vnd.dataresource+json";
@@ -254,10 +263,7 @@ impl<'a> Page<'a> {
                 }
                 Cell::Code(c) => {
                     let source = self.r(c.source.as_str()).into_owned();
-                    let mut outputs = String::new();
-                    for (o, output) in c.outputs.iter().enumerate() {
-                        outputs.push_str(&self.output(index, o, output));
-                    }
+                    let outputs = self.outputs(nb, index, &c.outputs);
                     let code = source.trim_end_matches(['\n', '\r']);
                     let has_code = !code.trim().is_empty();
                     let code_html = match (self.opts.code, has_code) {
@@ -286,6 +292,94 @@ impl<'a> Page<'a> {
             }
         }
         title.unwrap_or_else(|| self.r(name).into_owned())
+    }
+
+    /// A code cell's outputs. A run of controls, and the output after it,
+    /// share a panel.
+    fn outputs(&mut self, nb: &Notebook, cell: usize, outputs: &[Output]) -> String {
+        let mut html = String::new();
+        let mut rest = outputs.iter().enumerate().peekable();
+        while let Some((o, output)) = rest.next() {
+            let Some(first) = controls::control(nb, output) else {
+                html.push_str(&self.output(cell, o, output));
+                continue;
+            };
+            let mut row = self.control(&first);
+            while let Some(next) = rest.peek().and_then(|(_, o)| controls::control(nb, o)) {
+                row.push_str(&self.control(&next));
+                rest.next();
+            }
+            let with = rest
+                .next_if(|(_, output)| controls::joins_panel(output))
+                .map(|(o, output)| self.output(cell, o, output))
+                .unwrap_or_default();
+            html.push_str(&format!(
+                "<div class=\"panel\"><div class=\"controls\">{row}</div><p class=\"controls-note\">{LOCKED_NOTE}</p>{with}</div>"
+            ));
+        }
+        html
+    }
+
+    /// A control as a disabled input at its saved value, in its label.
+    fn control(&self, control: &Control) -> String {
+        let text = |s: &str| esc(&self.r(s));
+        let label = text(control.label);
+        let name = if label.is_empty() {
+            " aria-label=\"Control\""
+        } else {
+            ""
+        };
+        let label = if label.is_empty() {
+            label
+        } else {
+            format!("<span>{label}</span>")
+        };
+        let readout = |s: &str| format!("<span class=\"value\">{}</span>", text(s));
+        let body = match &control.kind {
+            Kind::Dropdown { chosen, value } => {
+                let chosen = match chosen {
+                    Some(chosen) => text(chosen),
+                    // As values, then as text, which reaches object keys.
+                    None => text(&self.redact_value((*value).clone()).to_string()),
+                };
+                format!("{label}<select disabled{name}><option>{chosen}</option></select>")
+            }
+            &Kind::Slider {
+                min,
+                max,
+                value,
+                log,
+            } => {
+                let (min_at, max_at, at) = if log {
+                    (0.0, 1000.0, Kind::log_position(min, max, value))
+                } else {
+                    (min, max, value)
+                };
+                // `step="any"`, so the browser doesn't move the value.
+                format!(
+                    "{label}<input type=\"range\" disabled min=\"{}\" max=\"{}\" step=\"any\" value=\"{}\"{name}>{}",
+                    text(&controls::js_number(min_at)),
+                    text(&controls::js_number(max_at)),
+                    text(&controls::js_number(at)),
+                    readout(&controls::readout(value))
+                )
+            }
+            &Kind::Checkbox(on) => {
+                let checked = if on { " checked" } else { "" };
+                format!("<input type=\"checkbox\" disabled{checked}{name}>{label}")
+            }
+            Kind::Text { value, placeholder } => format!(
+                "{label}<input type=\"text\" disabled value=\"{}\" placeholder=\"{}\"{name}>",
+                text(value),
+                text(placeholder)
+            ),
+            Kind::Color(value) => format!(
+                "{label}<input type=\"color\" disabled value=\"{}\"{name}>{}",
+                text(value),
+                readout(value)
+            ),
+        };
+        format!("<label>{body}</label>")
     }
 
     fn code_label(&self) -> String {
@@ -376,6 +470,7 @@ impl<'a> Page<'a> {
             .get_str("text/plain")
             .map(|t| self.r(t.trim()).into_owned())
             .filter(|t| !t.is_empty() && t.chars().count() <= 200)
+            .filter(|t| !controls::is_placeholder(data, t))
             .unwrap_or_else(|| "Output image".to_owned());
         for mime in PRIORITY {
             let Some(value) = data.get_str(mime) else {
@@ -410,6 +505,7 @@ impl<'a> Page<'a> {
                         self.markdown(&md, false)
                     );
                 }
+                _ if controls::is_placeholder(data, value) => return widget_note(),
                 _ => {
                     let text = self.r(&crate::strip_ansi(value)).trim_end().to_owned();
                     if text.trim().is_empty() {
@@ -420,6 +516,9 @@ impl<'a> Page<'a> {
             }
         }
         // Nothing the page can show without running the output's code.
+        if controls::is_widget(data) {
+            return widget_note();
+        }
         let kinds: BTreeSet<&str> = data.iter().map(|(m, _)| m.as_str()).collect();
         if kinds.is_empty() {
             return String::new();
@@ -1244,7 +1343,7 @@ fn split_title(source: &str) -> Option<(String, String)> {
 
 /// A line with what would start a block (`1. `, `- `, `> `, `#`) escaped,
 /// so it parses as one inline paragraph.
-fn escape_block_start(text: &str) -> String {
+pub(crate) fn escape_block_start(text: &str) -> String {
     let digits = text.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 && text[digits..].starts_with(['.', ')']) {
         return format!("{}\\{}", &text[..digits], &text[digits..]);
@@ -1389,6 +1488,10 @@ fn figure(uri: &str, alt: &str) -> String {
         esc(uri),
         esc(alt)
     )
+}
+
+fn widget_note() -> String {
+    format!("<p class=\"left-out\">{WIDGET_NOTE}</p>")
 }
 
 fn pre(class: &str, text: &str) -> String {

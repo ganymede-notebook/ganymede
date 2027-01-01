@@ -648,6 +648,20 @@ published page there, but another file only with `overwrite: true`.
 under the title (default: today's date). It runs nothing, so run the
 notebook first if its outputs may be stale. Not in read-only mode.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release: widget controls (`ganymede.controls`) show in the
+> page as disabled inputs at their saved values, with a note that they are
+> locked, in one panel with the output after them. For this the page also
+> reads each control's label, chosen option, value, placeholder and range
+> from the notebook's saved widget state, or from the state saved with the output. The controls
+> need the widget state that the apps and `ganymede execute` save: a
+> notebook that only the server ran shows a note that it is an interactive
+> widget instead
+> ([ganymede#1631](https://github.com/ganymede-notebook/ganymede/issues/1631)).
+> A widget with nothing else to show gets that note in place of
+> `Widget(<id>)`.
+
 ### Zooming into images
 
 A click or tap on a chart or image in the page opens it large over the
