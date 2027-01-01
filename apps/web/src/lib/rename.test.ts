@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Contents } from '@jupyterlab/services';
+import { type Contents, ServerConnection } from '@jupyterlab/services';
 import {
   handOff,
   handoffFailureOrigin,
   handedOff,
+  isNotMounted,
+  lookUp,
+  notFound,
   pendingHandoffs,
   renameFile,
   renamedPath,
@@ -330,5 +333,32 @@ describe('handoffFailureOrigin (#1294)', () => {
     const own = Promise.resolve('Couldn’t save');
     expect(await handoffFailureOrigin(own)).toBe(await handoffFailureOrigin(own));
     expect(await handoffFailureOrigin(Promise.resolve(undefined))).toBeUndefined();
+  });
+});
+
+describe('the mount’s 404 for a machine it hasn’t mounted (#1612)', () => {
+  const answered = (message: string) =>
+    ServerConnection.ResponseError.create(
+      new Response(JSON.stringify({ message }), { status: 404 }),
+    );
+
+  it('is known by its own form alone', () => {
+    expect(isNotMounted('No machine "abc" is mounted')).toBe(true);
+    expect(isNotMounted('No machine abc is mounted\n')).toBe(true);
+    expect(isNotMounted('no such file or directory: notes/No machine logs.ipynb')).toBe(false);
+    expect(isNotMounted('Not Found')).toBe(false);
+    expect(isNotMounted(undefined)).toBe(false);
+  });
+
+  it('doesn’t say nothing is there', async () => {
+    const error = await answered('No machine "abc" is mounted');
+    expect(notFound(error)).toBe(false);
+    const contents = { get: vi.fn().mockRejectedValue(error) } as unknown as Contents.IManager;
+    await expect(lookUp(contents, 'a.txt')).rejects.toBe(error);
+  });
+
+  it('leaves a file’s 404 as not found', async () => {
+    expect(notFound(await answered('no such file or directory: No machine logs.ipynb'))).toBe(true);
+    expect(notFound(await answered('No such file: notes/No machine is mounted.txt'))).toBe(true);
   });
 });
