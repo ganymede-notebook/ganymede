@@ -216,38 +216,14 @@ final class PageModel {
                 }
             }
         }
-        if followsOnScreenKeyboard { watchKeyboard() }
+        if followsOnScreenKeyboard {
+            // Kept, and removed, with the window activity's observers.
+            activityObservers += observeKeyboardOverlap(
+                window: { [weak self] in self?.webView?.window },
+                changed: { [weak self] overlap in self?.keyboardOverlapChanged(overlap) })
+        }
         #endif
     }
-
-    #if os(iOS)
-    /// Follows the on-screen keyboard's end frame (ganymede#1241). Its
-    /// observers are kept, and removed, with the window activity's.
-    private func watchKeyboard() {
-        let names: [Notification.Name] = [
-            UIResponder.keyboardWillShowNotification,
-            UIResponder.keyboardWillChangeFrameNotification,
-            UIResponder.keyboardWillHideNotification,
-        ]
-        activityObservers += names.map { name in
-            let hides = name == UIResponder.keyboardWillHideNotification
-            return NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if hides {
-                        self.keyboardOverlapChanged(0)
-                    } else if let frame, let window = self.webView?.window {
-                        // The frame is the screen's.
-                        let inWindow = window.convert(frame, from: window.screen.coordinateSpace)
-                        self.keyboardOverlapChanged(
-                            PhoneEditingChrome.overlap(keyboard: inWindow, window: window.bounds))
-                    }
-                }
-            }
-        }
-    }
-    #endif
 
     // `webView` is weak, so it going away doesn't reach its `didSet`: the
     // observers are removed here, and a page that gets another web view

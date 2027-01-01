@@ -397,6 +397,44 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         XCTAssertTrue(element("phone-bottom-bar").exists)
     }
 
+    /// A text file has the key row too, and no system form bar over it
+    /// (ganymede#1624).
+    func testIPhoneTextFileHasTheKeyRow() throws {
+        try XCTSkipIf(isPad, "iPhone-only")
+
+        _ = try writeTextFile(relativePath: "keys-row.txt", contents: "KEY_ROW_TEXT")
+        XCUIDevice.shared.orientation = .portrait
+        launchApp()
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'keys-row' OR title CONTAINS 'keys-row'"))
+            .firstMatch
+        waitFor(row, timeout: 25)
+        row.tap()
+
+        let editor = app.webViews.matching(identifier: "editor-text-view")
+            .descendants(matching: .textView).firstMatch
+        let hide = try editShowingKeyboard(editor)
+        // The system's form bar, with its arrows and checkmark.
+        waitForDisappear(app.toolbars["Toolbar"].buttons["Done"], timeout: 10)
+
+        // The symbols are past the keys that show: swipe the row to them.
+        let symbol = app.webViews.buttons["("].firstMatch
+        let arrow = app.webViews.buttons["Left"].firstMatch
+        waitFor(arrow, timeout: 10)
+        for _ in 0..<3 where !(symbol.exists && symbol.isHittable) {
+            arrow.swipeLeft()
+        }
+        waitFor(symbol, timeout: 10)
+        symbol.tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("(") },
+            "the symbol key typed nothing")
+
+        hide.tap()
+        waitForDisappear(app.keyboards.firstMatch, timeout: 10)
+        waitForDisappear(hide, timeout: 10)
+    }
+
     private func openOnPhone(_ stem: String, orientation: UIDeviceOrientation) {
         XCUIDevice.shared.orientation = orientation
         launchApp()

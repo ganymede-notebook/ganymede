@@ -660,6 +660,100 @@ final class FileEditorPageTests: XCTestCase {
     }
     #endif
 
+    // MARK: The key row (ganymede#1624)
+
+    func testTheTypingMessageIsRead() {
+        XCTAssertEqual(FilePageMessage(body: ["type": "typing", "on": true]), .typing(true))
+        XCTAssertEqual(FilePageMessage(body: ["type": "typing", "on": false]), .typing(false))
+        XCTAssertNil(FilePageMessage(body: ["type": "typing"]))
+    }
+
+    /// A ready page as the iPhone's is, and what it is told of the keyboard.
+    private func phonePage() -> (FileEditorPage, Told) {
+        let page = unloadedPage()
+        let told = Told()
+        page.followsOnScreenKeyboard = true
+        page.sendsKeyboard = { told.keyboard.append($0) }
+        page.handle(["type": "ready"], isMainFrame: true)
+        return (page, told)
+    }
+
+    @MainActor
+    private final class Told {
+        var keyboard: [Bool] = []
+    }
+
+    private func typing(_ page: FileEditorPage, _ on: Bool) {
+        page.handle(["type": "typing", "on": on], isMainFrame: true)
+    }
+
+    func testThePageIsToldOfTheKeyboardWhenReadyAndOnChange() {
+        let (page, told) = phonePage()
+        XCTAssertEqual(told.keyboard, [false], "none seen yet")
+        page.keyboardOverlapChanged(346)
+        page.keyboardOverlapChanged(300)
+        page.keyboardOverlapChanged(55)
+        XCTAssertEqual(told.keyboard, [false, true, false])
+        page.keyboardOverlapChanged(346)
+        // Loaded again.
+        told.keyboard = []
+        page.handle(["type": "ready"], isMainFrame: true)
+        XCTAssertEqual(told.keyboard, [true])
+    }
+
+    func testAPageThatDoesNotFollowTheKeyboardIsToldNothing() {
+        let (page, told) = phonePage()
+        page.followsOnScreenKeyboard = false
+        told.keyboard = []
+        typing(page, true)
+        page.keyboardOverlapChanged(346)
+        page.handle(["type": "ready"], isMainFrame: true)
+        XCTAssertNil(page.onScreenKeyboard)
+        XCTAssertEqual(told.keyboard, [])
+        #if os(iOS)
+        XCTAssertFalse(page.webView.hidesFormBar, "the iPad keeps its bar")
+        #endif
+    }
+
+    #if os(iOS)
+    func testTheFormBarGoesWhileTypingUnderTheKeyboard() {
+        let (page, _) = phonePage()
+        typing(page, true)
+        XCTAssertFalse(page.webView.hidesFormBar, "a hardware keyboard keeps its bar")
+        page.keyboardOverlapChanged(346)
+        XCTAssertTrue(page.webView.hidesFormBar)
+        XCTAssertNil(page.webView.inputAccessoryView)
+        // The keyboard going, as in a rotation, leaves it out.
+        page.keyboardOverlapChanged(0)
+        XCTAssertTrue(page.webView.hidesFormBar)
+        // Typing ending brings it back, as for the find field.
+        typing(page, false)
+        XCTAssertFalse(page.webView.hidesFormBar)
+        page.keyboardOverlapChanged(346)
+        XCTAssertFalse(page.webView.hidesFormBar, "the keyboard is another field's")
+        typing(page, true)
+        XCTAssertTrue(page.webView.hidesFormBar)
+    }
+
+    func testAPageThatLoadsAgainIsNotBeingTypedIn() {
+        let (page, _) = phonePage()
+        typing(page, true)
+        page.keyboardOverlapChanged(346)
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        XCTAssertFalse(page.typing)
+        XCTAssertFalse(page.webView.hidesFormBar)
+    }
+
+    func testAClosedPageNoLongerFollowsTheKeyboard() {
+        let (page, _) = phonePage()
+        page.keyboardOverlapChanged(346)
+        page.close()
+        center.post(name: UIResponder.keyboardWillHideNotification, object: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(page.onScreenKeyboard, true)
+    }
+    #endif
+
     #if os(macOS)
     // MARK: The built page
 

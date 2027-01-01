@@ -9,9 +9,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetHeights } from '../lib/keyboard-bar';
+import { resetAppKeyboardForTests } from '../lib/on-screen-keyboard';
 import { reloadPage } from '../lib/reload';
 import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import type { TextDocument } from '../lib/text-document';
+import { TOUCH_QUERY } from '../lib/useNarrow';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
 import { FakeSocket, statusSettings } from '../test/fake-language-server';
@@ -560,5 +563,55 @@ describe('TextPane and a rename of several files (#1542)', () => {
     await new Promise(r => setTimeout(r, 30));
     expect(disk.contents.save).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe('the key row over the on-screen keyboard (ganymede#1624)', () => {
+  afterEach(() => {
+    resetHeights();
+    resetAppKeyboardForTests();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('makes the editor shorter by what the row covers of the pane', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
+    vi.stubGlobal('visualViewport', viewport);
+    vi.stubGlobal('innerHeight', 800);
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => setTimeout(f, 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY,
+      addListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return new DOMRect(0, 0, 400, this.className === 'text-pane' ? 790 : 0);
+    });
+    const { view, editor } = await open();
+    const box = view.container.querySelector<HTMLElement>('.file-editor')!;
+    const resize = async (height: number) => {
+      await act(async () => {
+        viewport.height = height;
+        viewport.dispatchEvent(new Event('resize'));
+        await new Promise(r => setTimeout(r, 50));
+      });
+    };
+    const reveal = vi.spyOn(editor(), 'dispatch');
+    act(() => editor().focus());
+    await resize(450);
+    // The pane ends at 790, the row starts at 450 - 48.
+    await waitFor(() => expect(box.style.marginBottom).toBe('388px'));
+    expect(screen.getByRole('toolbar', { name: 'Keys' })).toBeInTheDocument();
+    expect(reveal).toHaveBeenCalled();
+    await resize(500);
+    expect(box.style.marginBottom).toBe('338px');
+    act(() => editor().contentDOM.blur());
+    await resize(800);
+    expect(box.style.marginBottom).toBe('');
+    expect(screen.queryByRole('toolbar')).toBeNull();
   });
 });

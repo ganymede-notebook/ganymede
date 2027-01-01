@@ -17,6 +17,9 @@ enum FilePageMessage: Equatable {
     case open(path: String, at: EditorPosition)
     /// What a language server's answer has to say to the person.
     case notice(String)
+    /// The page's editor is being typed in, with its key row, or no longer
+    /// (ganymede#1624).
+    case typing(Bool)
 
     /// The message in `body` as WebKit hands it over; nil for anything else.
     init?(body: Any) {
@@ -45,6 +48,9 @@ enum FilePageMessage: Equatable {
         case "notice":
             guard let message = body["message"] as? String else { return nil }
             self = .notice(message)
+        case "typing":
+            guard let on = body["on"] as? Bool else { return nil }
+            self = .typing(on)
         default:
             return nil
         }
@@ -153,6 +159,27 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     private(set) var ready = false
     private(set) var canUndo = false
     private(set) var canRedo = false
+    /// Whether the page's editor is being typed in, as the page says.
+    private(set) var typing = false
+    /// Whether the on-screen keyboard is up; nil until one has been seen to
+    /// come or go, and always nil where the page isn't told (the iPad, the
+    /// Mac), so the page measures for itself.
+    private(set) var onScreenKeyboard: Bool?
+    /// Whether this page follows the on-screen keyboard: the iPhone's, as
+    /// `PageModel.followsOnScreenKeyboard`. Tests set it.
+    #if os(iOS)
+    var followsOnScreenKeyboard = UIDevice.current.userInterfaceIdiom == .phone
+    #else
+    var followsOnScreenKeyboard = false
+    #endif
+    /// Set while the form bar is reloaded, whose keyboard notifications are
+    /// ignored (`PageModel.changesFormBar`).
+    private var changesFormBar = false
+    private var keyboardObservers: [NSObjectProtocol] = []
+    private let notificationCenter: NotificationCenter
+    /// Tells the page whether the keyboard is up; nil calls its script.
+    /// Tests set it.
+    var sendsKeyboard: (@MainActor (Bool) -> Void)?
     /// `focus()` came before the page could take it.
     private var wantsFocus = false
     private(set) var needsReload = false
@@ -192,6 +219,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         self.document = document
         self.themeStore = themeStore ?? .shared
         self.defaults = defaults ?? UITestHarness.defaults
+        self.notificationCenter = notificationCenter
         let config = WKWebViewConfiguration()
         // Its own store, as the kernel page has one, without the notebook
         // pages' login cookie.
@@ -228,6 +256,10 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         ) { [weak self] in
             self?.reloadIfNeeded()
         }
+        keyboardObservers = observeKeyboardOverlap(
+            center: notificationCenter,
+            window: { [weak self] in self?.webView.window },
+            changed: { [weak self] overlap in self?.keyboardOverlapChanged(overlap) })
         #endif
         themeObserver = observeAppTheme { [weak self] in
             guard let self else { return }
@@ -345,6 +377,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         fontObserver = nil
         switchObserver = nil
         foregroundObserver = nil
+        for token in keyboardObservers { notificationCenter.removeObserver(token) }
+        keyboardObservers = []
         ready = false
         webView.stopLoading()
         webView.removeFromSuperview()
@@ -385,6 +419,43 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         command("focus")
     }
 
+    // MARK: The on-screen keyboard
+
+    /// The keyboard now covers `overlap` points of the window.
+    func keyboardOverlapChanged(_ overlap: CGFloat) {
+        guard followsOnScreenKeyboard, !changesFormBar else { return }
+        let up = PhoneEditingChrome.keyboardUp(overlap: overlap)
+        guard up != onScreenKeyboard else { return }
+        onScreenKeyboard = up
+        // Once the page is ready; until then, `ready` sends it.
+        tellKeyboard()
+        applyFormBar()
+    }
+
+    private func tellKeyboard() {
+        guard ready, followsOnScreenKeyboard else { return }
+        let up = onScreenKeyboard == true
+        if let sendsKeyboard { return sendsKeyboard(up) }
+        call("keyboard(on)", ["on": up])
+    }
+
+    private func typingChanged(_ on: Bool) {
+        typing = on
+        applyFormBar()
+    }
+
+    /// The system's form bar goes while the page's key row shows, and comes
+    /// back when typing ends, not when only the keyboard goes
+    /// (`PageModel.applyFormBar`, which says why).
+    private func applyFormBar() {
+        #if os(iOS)
+        if webView.hidesFormBar, typing, onScreenKeyboard == false { return }
+        changesFormBar = true
+        defer { changesFormBar = false }
+        webView.hidesFormBar = typing && onScreenKeyboard == true
+        #endif
+    }
+
     // MARK: Messages
 
     func handle(_ body: Any, isMainFrame: Bool) {
@@ -396,6 +467,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
             ready = true
             canUndo = false
             canRedo = false
+            typingChanged(false)
+            tellKeyboard()
             document.pageReady()
             focusIfWanted()
         case .edited(let generation, let revision):
@@ -411,6 +484,8 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
             document.open(path, at: position)
         case .notice(let message):
             document.notice = message
+        case .typing(let on):
+            typingChanged(on)
         }
     }
 
@@ -440,6 +515,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     /// document has. In the background that waits for the foreground.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         ready = false
+        typingChanged(false)
         servers.closeAll()
         let now = self.now()
         ends = ends.filter { now - $0 < Self.endsWindow } + [now]
@@ -460,6 +536,7 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
     func reloadIfNeeded() {
         guard needsReload else { return }
         needsReload = false
+        typingChanged(false)
         installScripts()
         webView.load(URLRequest(url: Self.pageURL))
     }
@@ -498,6 +575,20 @@ final class FileEditorWebView: WKWebView {
         }
     }
     #else
+    /// Whether the system's form bar (the arrows and checkmark over the
+    /// keyboard) is left out while the page's key row shows (ganymede#1624),
+    /// as `PageWebView.hidesFormBar` does for cells.
+    var hidesFormBar = false {
+        didSet {
+            guard hidesFormBar != oldValue else { return }
+            PageWebView.firstResponderView(in: self)?.reloadInputViews()
+        }
+    }
+
+    override var inputAccessoryView: UIView? {
+        hidesFormBar ? nil : super.inputAccessoryView
+    }
+
     // The menu bar's Find (`IPadPageButton.findInFirstResponder`) goes up the
     // responder chain to here; the page has its own find panel.
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

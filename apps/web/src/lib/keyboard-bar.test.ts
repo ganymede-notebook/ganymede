@@ -14,6 +14,7 @@ import {
   heightWithoutKeyboard,
   keepCaretAbove,
   keyboardUp,
+  notebookEditor,
   pressBarKey,
   resetHeights,
   takesText,
@@ -105,8 +106,8 @@ describe('keyboard bar', () => {
   it('runs the commands for Run and Esc', () => {
     const { notebook } = editingNotebook();
     const commands = { execute: vi.fn(async () => {}) } as unknown as CommandRegistry;
-    pressBarKey(notebook, commands, byLabel('Run'));
-    pressBarKey(notebook, commands, byLabel('esc'));
+    pressBarKey(notebookEditor(notebook, commands), byLabel('Run'));
+    pressBarKey(notebookEditor(notebook, commands), byLabel('esc'));
     expect(commands.execute).toHaveBeenNthCalledWith(1, 'run-and-advance');
     expect(commands.execute).toHaveBeenNthCalledWith(2, 'command-mode');
   });
@@ -115,7 +116,7 @@ describe('keyboard bar', () => {
     const { notebook, input } = editingNotebook();
     input.blur();
     const commands = { execute: vi.fn(async () => {}) } as unknown as CommandRegistry;
-    pressBarKey(notebook, commands, byLabel('Run'));
+    pressBarKey(notebookEditor(notebook, commands), byLabel('Run'));
     expect(commands.execute).not.toHaveBeenCalled();
   });
 
@@ -132,7 +133,7 @@ describe('keyboard bar', () => {
     });
     const onKey = (e: KeyboardEvent) => commands.processKeydownEvent(e);
     document.addEventListener('keydown', onKey, true);
-    pressBarKey(notebook, commands, byLabel('tab'));
+    pressBarKey(notebookEditor(notebook, commands), byLabel('tab'));
     document.removeEventListener('keydown', onKey, true);
     expect(complete).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +149,7 @@ describe('keyboard bar', () => {
     };
     document.addEventListener('keydown', onKey, true);
     for (const label of ['tab', '←', '↑', '↓', '→']) {
-      pressBarKey(notebook, {} as CommandRegistry, byLabel(label));
+      pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel(label));
     }
     document.removeEventListener('keydown', onKey, true);
     expect(keys).toEqual(['Tab', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight']);
@@ -158,7 +159,7 @@ describe('keyboard bar', () => {
 
   it('types a symbol', () => {
     const { notebook, replaceSelection } = editingNotebook();
-    pressBarKey(notebook, {} as CommandRegistry, byLabel('('));
+    pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('('));
     expect(replaceSelection).toHaveBeenCalledWith('(');
   });
 
@@ -167,8 +168,8 @@ describe('keyboard bar', () => {
     input.blur();
     const onKey = vi.fn();
     document.addEventListener('keydown', onKey, true);
-    pressBarKey(notebook, {} as CommandRegistry, byLabel('tab'));
-    pressBarKey(notebook, {} as CommandRegistry, byLabel('('));
+    pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('tab'));
+    pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('('));
     document.removeEventListener('keydown', onKey, true);
     expect(onKey).not.toHaveBeenCalled();
     expect(replaceSelection).not.toHaveBeenCalled();
@@ -421,8 +422,8 @@ describe('keyboard bar', () => {
       const onKey = (e: KeyboardEvent) => seen.push(e);
       document.addEventListener('keydown', onKey, true);
       const mods = new Set<Mod>(['ctrl', 'meta']);
-      pressBarKey(notebook, {} as CommandRegistry, byLabel('tab'), mods);
-      pressBarKey(notebook, {} as CommandRegistry, byLabel('/'), mods);
+      pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('tab'), mods);
+      pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('/'), mods);
       document.removeEventListener('keydown', onKey, true);
       expect(seen.map(e => [e.key, e.keyCode, e.which, e.ctrlKey, e.altKey, e.metaKey])).toEqual([
         ['Tab', 9, 9, true, false, true],
@@ -437,10 +438,10 @@ describe('keyboard bar', () => {
       const onKey = (e: KeyboardEvent) => seen.push(e);
       document.addEventListener('keydown', onKey, true);
       const mods = new Set<Mod>(['meta']);
-      expect(sendChord(notebook, 'Enter', mods)).toBe(true);
-      expect(sendChord(notebook, 'a', mods)).toBe(true);
-      expect(sendChord(notebook, 'é', mods)).toBe(false);
-      expect(sendChord(notebook, 'F5', mods)).toBe(false);
+      expect(sendChord(notebookEditor(notebook, new CommandRegistry()), 'Enter', mods)).toBe(true);
+      expect(sendChord(notebookEditor(notebook, new CommandRegistry()), 'a', mods)).toBe(true);
+      expect(sendChord(notebookEditor(notebook, new CommandRegistry()), 'é', mods)).toBe(false);
+      expect(sendChord(notebookEditor(notebook, new CommandRegistry()), 'F5', mods)).toBe(false);
       document.removeEventListener('keydown', onKey, true);
       expect(seen.map(e => [e.key, e.keyCode, e.metaKey])).toEqual([
         ['Enter', 13, true],
@@ -453,8 +454,8 @@ describe('keyboard bar', () => {
       const seen: KeyboardEvent[] = [];
       const onKey = (e: KeyboardEvent) => seen.push(e);
       document.addEventListener('keydown', onKey, true);
-      pressBarKey(notebook, {} as CommandRegistry, byLabel('('), new Set());
-      pressBarKey(notebook, {} as CommandRegistry, byLabel('tab'), new Set());
+      pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('('), new Set());
+      pressBarKey(notebookEditor(notebook, {} as CommandRegistry), byLabel('tab'), new Set());
       document.removeEventListener('keydown', onKey, true);
       expect(replaceSelection).toHaveBeenCalledWith('(');
       expect(seen).toHaveLength(1);
@@ -464,7 +465,7 @@ describe('keyboard bar', () => {
     it('runs a command as before with modifiers latched', () => {
       const { notebook } = editingNotebook();
       const commands = { execute: vi.fn(async () => {}) } as unknown as CommandRegistry;
-      pressBarKey(notebook, commands, byLabel('Run'), new Set<Mod>(['meta']));
+      pressBarKey(notebookEditor(notebook, commands), byLabel('Run'), new Set<Mod>(['meta']));
       expect(commands.execute).toHaveBeenCalledWith('run-and-advance');
     });
 
@@ -482,7 +483,7 @@ describe('keyboard bar', () => {
       });
       const onKey = (e: KeyboardEvent) => commands.processKeydownEvent(e);
       document.addEventListener('keydown', onKey, true);
-      pressBarKey(notebook, commands, byLabel('/'), new Set<Mod>(['ctrl', 'alt']));
+      pressBarKey(notebookEditor(notebook, commands), byLabel('/'), new Set<Mod>(['ctrl', 'alt']));
       document.removeEventListener('keydown', onKey, true);
       expect(run).toHaveBeenCalledTimes(1);
     });

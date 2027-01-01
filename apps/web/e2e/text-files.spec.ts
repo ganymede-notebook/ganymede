@@ -266,6 +266,36 @@ test.describe('on a touch screen', () => {
     await page.keyboard.press('ControlOrMeta+f');
     await expect(page.locator('.text-pane input[name=search]')).toHaveCSS('font-size', '16px');
   });
+
+  test('a row of keys over the keyboard, with the last line above it', async ({ page }) => {
+    writeFileSync(at('europa.py'), Array.from({ length: 80 }, (_, i) => `x${i} = 1`).join('\n'));
+    await openWithToken(page);
+    await page.getByRole('button', { name: 'Show Sidebar' }).click();
+    await sidebarItem(page, 'europa.py').click();
+    const content = editor(page, 'europa.py');
+    await content.locator('.cm-line').first().tap();
+    await page.keyboard.press('ControlOrMeta+End');
+    // At the line's start Tab indents; after text it asks for completions.
+    await page.keyboard.press('Home');
+    const row = page.getByRole('toolbar', { name: 'Keys' });
+    await expect(row).toHaveCount(0);
+    // Chromium has no keyboard to show: a smaller viewport stands in for it.
+    await page.setViewportSize({ width: 390, height: 400 });
+    await expect(row).toBeVisible();
+    /** How far the last line ends above the row's top. */
+    const clear = async () => {
+      const line = await content.locator('.cm-line', { hasText: /x79 = 1/ }).boundingBox();
+      return (await row.boundingBox())!.y - (line!.y + line!.height);
+    };
+    await expect.poll(clear).toBeGreaterThanOrEqual(0);
+    await row.getByRole('button', { name: 'Tab' }).tap();
+    await row.getByRole('button', { name: '#' }).tap();
+    await expect(content.locator('.cm-line', { hasText: /^ {4}#x79 = 1$/ })).toBeVisible();
+    await expect.poll(clear).toBeGreaterThanOrEqual(0);
+    await row.getByRole('button', { name: 'Hide keyboard' }).tap();
+    await expect(row).toHaveCount(0);
+    await expect(content).not.toBeFocused();
+  });
 });
 
 test('a CRLF file saved after one edit keeps CRLF', async ({ page }) => {
