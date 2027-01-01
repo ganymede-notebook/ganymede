@@ -65,7 +65,9 @@ export async function createTextFile(
  *
  * Otherwise only its answer may have been lost, and another client may have
  * made a new file of the untitled name since, so the name is looked up before
- * anything is deleted.
+ * anything is deleted. When that finds something and the two names differ only
+ * in case, the untitled name is looked up too: the rename landed if nothing
+ * answers for it.
  */
 async function cleanUp(
   contents: Contents.IManager,
@@ -79,9 +81,14 @@ async function cleanUp(
       throw mayBeLeft(why, untitled.name, e);
     });
     if (there) {
-      // On a disk that ignores case, the untitled file itself answers.
+      // On a disk that ignores case, the untitled file itself answers for a
+      // name that differs only in case. On one that matches case, it is gone
+      // once the rename has landed.
       if (path.toLowerCase() === untitled.path.toLowerCase()) {
-        throw mayBeLeft(why, untitled.name, why);
+        const still = await lookUp(contents, untitled.path).catch((e: unknown) => {
+          throw mayBeLeft(why, untitled.name, e);
+        });
+        if (still) throw mayBeLeft(why, untitled.name, why);
       }
       return path;
     }

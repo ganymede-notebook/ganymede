@@ -44,10 +44,23 @@ export function renamedPath(path: string, input: string, notebook = true): strin
   return next === path ? undefined : next;
 }
 
-/** Whether an error from the contents API says there is nothing there. */
+/**
+ * Whether an error's message is the app's mount's for a machine it hasn't
+ * mounted: exactly its form, `No machine "<id>" is mounted`, so a contents
+ * 404 naming a file that happens to say "no machine" isn't.
+ */
+export function isNotMounted(message: string | undefined): boolean {
+  const text = message?.trim() ?? '';
+  return text.startsWith('No machine ') && text.endsWith(' is mounted');
+}
+
+/**
+ * Whether an error from the contents API says there is nothing there. The
+ * mount's 404 for a machine it hasn't mounted says nothing about the file.
+ */
 export function notFound(e: unknown): boolean {
   const code = status(e);
-  if (code !== undefined) return code === 404;
+  if (code !== undefined) return code === 404 && !isNotMounted((e as Partial<Error>).message);
   // JupyterLite's in-browser drive throws a plain Error.
   return e instanceof Error && /could not find|not found|no such/i.test(e.message);
 }

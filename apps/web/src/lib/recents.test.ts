@@ -1,3 +1,4 @@
+import { ServerConnection } from '@jupyterlab/services';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBackend, fakeServices } from '../test/fakes';
@@ -200,6 +201,26 @@ describe('useRecents', () => {
     const { result } = renderHook(() => useRecents(backend, undefined));
     await waitFor(() => expect(result.current).toEqual(['Offline.ipynb', 'Jupiter.ipynb']));
     expect(fake.contents.get).toHaveBeenCalledWith('Gone.ipynb', { content: false });
+  });
+
+  it('keeps a notebook whose machine isn’t mounted (#1612)', async () => {
+    const fake = fakeServices(structuredClone(tree));
+    const backend = fakeBackend(fake.services);
+    const key = recentsKey(backend.config);
+    addRecent(key, 'Jupiter.ipynb');
+    addRecent(key, 'Gone.ipynb');
+    const unmounted = await ServerConnection.ResponseError.create(
+      new Response(JSON.stringify({ message: 'No machine "abc" is mounted' }), { status: 404 }),
+    );
+    const get = fake.contents.get.getMockImplementation()!;
+    fake.contents.get.mockImplementation(async (path: string) => {
+      if (path === 'Jupiter.ipynb') throw unmounted;
+      return get(path);
+    });
+    const { result } = renderHook(() => useRecents(backend, undefined));
+    // Both look-ups have answered.
+    await act(() => new Promise(r => setTimeout(r, 0)));
+    expect(result.current).toEqual(['Jupiter.ipynb']);
   });
 
   it('shows nothing without a backend', () => {

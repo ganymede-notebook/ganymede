@@ -436,8 +436,8 @@ describe('writtenNotes', () => {
     ['**bold `code` bold**', 'bold code bold'],
     ['*Find* and _this_, ***both***', 'Find and this, both'],
     [
-      'A `long code\n  span`, **two\n  lines**, *and\n  more*',
-      'A long code\n  span, two\n  lines, and\n  more',
+      'A `long code\n  span`, **two\n  lines**, *and\n  more*, _one\n  more_',
+      'A long code\n  span, two\n  lines, and\n  more, one\n  more',
     ],
     ['`*a*` and `` `b` ``', '*a* and `b`'],
     ['snake_case_name, 2 * 3 * 4, \\*not\\*', 'snake_case_name, 2 * 3 * 4, *not*'],

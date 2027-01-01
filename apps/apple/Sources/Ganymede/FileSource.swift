@@ -505,7 +505,9 @@ struct MachineFileSource: FileSource {
     /// untitled file and throws `cause`. A `conflict` (409) means the rename
     /// didn't land. Otherwise only its answer may have been lost, and another
     /// client may have made a new file of the untitled name since, so `path`
-    /// is looked up before anything is deleted.
+    /// is looked up before anything is deleted. When that finds something and
+    /// the two paths differ only in case, `untitledPath` is looked up too: the
+    /// rename landed if nothing answers for it.
     private func cleanUp(
         _ untitled: URL, at untitledPath: String, renamingTo path: String, cause: any Error, conflict: Bool
     ) async throws -> URL {
@@ -518,8 +520,15 @@ struct MachineFileSource: FileSource {
                 throw left
             }
             if there {
-                // On a disk that ignores case, the untitled file itself answers.
-                if path.lowercased() == untitledPath.lowercased() { throw left }
+                // On a disk that ignores case, the untitled file itself answers
+                // for a name that differs only in case. On one that matches case,
+                // it is gone once the rename has landed. A look-up that fails
+                // leaves the file as maybe left.
+                if path.lowercased() == untitledPath.lowercased(),
+                   (try? await exists(untitledPath)) != false
+                {
+                    throw left
+                }
                 return try machineURL(path)
             }
         }

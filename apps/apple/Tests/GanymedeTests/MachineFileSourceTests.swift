@@ -254,7 +254,33 @@ final class MachineFileSourceTests: XCTestCase {
         let error = await failure(stub, named: "Untitled.txt")
         let left = try XCTUnwrap(error as? UntitledFileLeft)
         XCTAssertEqual(left.cause as? FileSourceError, .server(status: 500, message: "boom"))
-        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "GET"])
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "GET", "GET"])
+        XCTAssertEqual(stub.last.url?.path, "/machines/\(id)/api/contents/moons/untitled.txt")
+    }
+
+    /// On a disk that matches case, the untitled file is gone once renamed.
+    func testNewTextFileIsMadeWhenTheRenameToAnotherCaseLanded() async throws {
+        let renamed: (Int, Any?) = (200, ["type": "file", "path": "moons/Untitled.txt"])
+        let stub = Stub(absent, untitled(), (0, nil), renamed, absent)
+        let made = try await source(stub).newTextFile(in: url("moons"), named: "Untitled.txt")
+        XCTAssertEqual(made, url("moons/Untitled.txt"))
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "GET", "GET"])
+        XCTAssertEqual(stub.last.url?.path, "/machines/\(id)/api/contents/moons/untitled.txt")
+        XCTAssertEqual(query(stub.last)["content"], "0")
+    }
+
+    func testNewTextFileSaysOneMayBeLeftWhenItCannotLookTheUntitledNameUp() async throws {
+        let renamed: (Int, Any?) = (200, ["type": "file", "path": "moons/Untitled.txt"])
+        let unmounted: (Int, Any?) = (404, ["message": "No machine \"\(id)\" is mounted"])
+        let lookUps: [(Int, Any?)] = [(502, nil), (0, nil), unmounted]
+        for lookUp in lookUps {
+            let stub = Stub(absent, untitled(), (500, ["message": "boom"]), renamed, lookUp)
+            let error = await failure(stub, named: "Untitled.txt")
+            let left = try XCTUnwrap(error as? UntitledFileLeft, "\(lookUp.0)")
+            XCTAssertEqual(left.cause as? FileSourceError, .server(status: 500, message: "boom"))
+            XCTAssertEqual(left.name, "untitled.txt")
+            XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "GET", "GET"], "\(lookUp.0)")
+        }
     }
 
     func testNewTextFileIsMadeWhenTheRenameLandsAfterTheLookUp() async throws {
@@ -580,6 +606,8 @@ final class MachineFileSourceTests: XCTestCase {
         XCTAssertTrue(FileSourceError.isNotMounted(#"No machine "abc" is mounted"#))
         XCTAssertTrue(FileSourceError.isNotMounted("No machine abc is mounted\n"))
         XCTAssertFalse(FileSourceError.isNotMounted("no such file or directory: notes/No machine logs.ipynb"))
+        XCTAssertFalse(FileSourceError.isNotMounted("no such file or directory: notes/disk is mounted"))
+        XCTAssertFalse(FileSourceError.isNotMounted("No machine logs.ipynb"))
         XCTAssertFalse(FileSourceError.isNotMounted(nil))
         let missing = FileSourceError.server(status: 404, message: "no such file or directory: No machine logs.ipynb")
         XCTAssertEqual(

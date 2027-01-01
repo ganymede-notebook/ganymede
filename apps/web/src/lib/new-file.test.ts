@@ -1,4 +1,4 @@
-import type { Contents } from '@jupyterlab/services';
+import { type Contents, ServerConnection } from '@jupyterlab/services';
 import { describe, expect, it } from 'vitest';
 import { memoryBrowserContents } from '../test/browser-drive';
 import { textFiles } from '../test/text-files';
@@ -241,6 +241,88 @@ describe('createTextFile (#1599)', () => {
     await expect(createTextFile(d.manager, '', 'Untitled.txt')).rejects.toThrow(
       'Disk error. An untitled file may have been left: “untitled.txt”.',
     );
+    expect(d.contents.delete).not.toHaveBeenCalled();
+  });
+
+  /** The mount's answer for a machine it hasn't mounted, as the services package throws it. */
+  const unmounted = () =>
+    ServerConnection.ResponseError.create(
+      new Response(JSON.stringify({ message: 'No machine "m1" is mounted' }), { status: 404 }),
+    );
+  const LEFT = 'An untitled file may have been left: “untitled.txt”.';
+
+  it('deletes nothing when the machine is unmounted during the rename (#1612)', async () => {
+    const d = disk();
+    const error = await unmounted();
+    d.contents.rename.mockImplementation(async () => {
+      d.contents.get.mockRejectedValue(error);
+      d.contents.delete.mockRejectedValue(error);
+      throw error;
+    });
+    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(
+      `No machine "m1" is mounted. ${LEFT}`,
+    );
+    expect(d.contents.delete).not.toHaveBeenCalled();
+  });
+
+  it('says one may have been left when the delete finds the machine unmounted (#1612)', async () => {
+    const d = disk();
+    d.contents.rename.mockRejectedValue(new TypeError('Failed to fetch'));
+    d.contents.delete.mockRejectedValue(await unmounted());
+    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(
+      `Failed to fetch. ${LEFT}`,
+    );
+  });
+
+  /** A rename to `Untitled.txt` that lands, on a disk that matches case, and loses its answer. */
+  const landedInAnotherCase = () => {
+    const d = disk();
+    d.contents.rename.mockImplementation(async (from, to) => {
+      d.move(from, to);
+      throw new TypeError('Failed to fetch');
+    });
+    return d;
+  };
+
+  it('answers with the path when the rename to another case landed (#1612)', async () => {
+    const d = landedInAnotherCase();
+    expect(await createTextFile(d.manager, '', 'Untitled.txt')).toBe('Untitled.txt');
+    expect(d.contents.get).toHaveBeenLastCalledWith('untitled.txt', { content: false });
+    expect(d.contents.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['answers 502', async () => httpError(502, 'Bad gateway')],
+    ['doesn’t answer', async () => new TypeError('Failed to fetch')],
+    ['finds the machine unmounted', unmounted],
+  ])(
+    'says one may have been left when the look-up of the untitled name %s (#1612)',
+    async (_what, failure) => {
+      const d = landedInAnotherCase();
+      const error = await failure();
+      const real = d.contents.get.getMockImplementation()!;
+      d.contents.get.mockImplementation(async (path, options) => {
+        if (path === 'untitled.txt') throw error;
+        return real(path, options);
+      });
+      await expect(createTextFile(d.manager, '', 'Untitled.txt')).rejects.toThrow(
+        `Failed to fetch. ${LEFT}`,
+      );
+      expect(d.contents.get).toHaveBeenLastCalledWith('untitled.txt', { content: false });
+      expect(d.contents.delete).not.toHaveBeenCalled();
+    },
+  );
+
+  it('says one may have been left when both names are there (#1612)', async () => {
+    const d = disk();
+    d.contents.rename.mockImplementation(async (_from, to) => {
+      d.write(to, 'theirs');
+      throw httpError(500, 'Disk error');
+    });
+    await expect(createTextFile(d.manager, '', 'Untitled.txt')).rejects.toThrow(
+      `Disk error. ${LEFT}`,
+    );
+    expect(d.contents.get).toHaveBeenLastCalledWith('untitled.txt', { content: false });
     expect(d.contents.delete).not.toHaveBeenCalled();
   });
 
