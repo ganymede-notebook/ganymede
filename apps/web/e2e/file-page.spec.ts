@@ -23,6 +23,7 @@ declare global {
       socket(event: { id: number; type: string; data?: string }): void;
       setWrap(on: boolean): void;
       setEmmetTab(on: boolean): void;
+      keyboard(on: boolean): void;
       text(): FileText | null;
       command(name: string): boolean;
     };
@@ -235,7 +236,49 @@ test.describe('on a touch screen', () => {
     await expect
       .poll(() => page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom))
       .toBeLessThanOrEqual(300);
+    // The key row takes the bottom 48px of what is left.
+    await expect(page.locator('#file-root')).toHaveCSS('height', '252px');
+  });
+
+  test('has a row of keys over the keyboard, and keeps the last line above it', async ({
+    page,
+  }) => {
+    await open(page);
+    const long = Array.from({ length: 80 }, (_, i) => `line ${i}`).join('\n');
+    await set(page, { text: long, name: 'long.txt' });
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+End');
+    const row = page.getByRole('toolbar', { name: 'Keys' });
+    await expect(row).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 300 });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Run the cell' })).toHaveCount(0);
+    await expect.poll(() => told(page)).toContainEqual({ type: 'typing', on: true });
+
+    /** How far the last line ends above the row's top. */
+    const clear = async () => {
+      const line = await page.locator('.cm-line', { hasText: /line 79/ }).boundingBox();
+      return (await row.boundingBox())!.y - (line!.y + line!.height);
+    };
+    await expect.poll(clear).toBeGreaterThanOrEqual(0);
+    await row.getByRole('button', { name: 'Tab' }).tap();
+    await row.getByRole('button', { name: '(' }).tap();
+    await expect.poll(async () => (await text(page)).text).toMatch(/\n {4}line 79\(\)$/);
+    await expect(page.locator('.cm-content')).toBeFocused();
+    await expect.poll(clear).toBeGreaterThanOrEqual(0);
+
+    // The iPhone app's word on the keyboard replaces the page's measure.
+    await page.evaluate(() => window.__ganymedeFile!.keyboard(false));
+    await expect(row).toHaveCount(0);
     await expect(page.locator('#file-root')).toHaveCSS('height', '300px');
+    await page.evaluate(() => window.__ganymedeFile!.keyboard(true));
+    await expect(row).toBeVisible();
+
+    await row.getByRole('button', { name: 'Hide keyboard' }).tap();
+    await expect(row).toHaveCount(0);
+    await expect(page.locator('.cm-content')).not.toBeFocused();
+    await expect.poll(() => told(page)).toContainEqual({ type: 'typing', on: false });
+    expect(await page.evaluate(() => (window as unknown as Told).violations)).toEqual([]);
   });
 });
 

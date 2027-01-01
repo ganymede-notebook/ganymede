@@ -403,6 +403,11 @@ Terminals and text files cover the screen.
   puts the keyboard away. Edits are saved when the app goes to the
   background, since iOS may close the editor there.
 
+  > **Unreleased.** With the on-screen keyboard a text file has the
+  > [key row](shortcuts.md#in-a-text-file) of cells, without Run, from a
+  > build of `main`. On the iPhone it takes the place of the system's arrows
+  > and Done button, and its Hide keyboard key puts the keyboard away.
+
 - **Example notebooks**: Open Example Notebooks, in the folder list's +
   menu (and the File menu with a keyboard), copies TypeScript notebooks that show
   APIs, charts, DuckDB, generative art, widgets, UI frameworks and the `device`

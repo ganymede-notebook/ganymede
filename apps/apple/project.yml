@@ -846,6 +846,7 @@ targets:
       - path: Sources/Ganymede/SidebarStyle.swift
       # iPhone visual redesign chrome state and contrast helpers (#915).
       - path: Sources/Ganymede/Touch/PhoneChromeState.swift
+      - path: Sources/Ganymede/Touch/KeyboardOverlap.swift
       - path: Sources/Ganymede/WorkspaceTabs.swift
       - path: Sources/Ganymede/FocusedModels.swift
       - path: Sources/Ganymede/Tabs/WorkspaceTabModel.swift
@@ -1062,6 +1063,7 @@ targets:
       - path: Sources/Ganymede/SidebarStyle.swift
       # iPhone visual redesign chrome state and contrast helpers (#915).
       - path: Sources/Ganymede/Touch/PhoneChromeState.swift
+      - path: Sources/Ganymede/Touch/KeyboardOverlap.swift
       - path: Sources/Ganymede/WorkspaceTabs.swift
       - path: Sources/Ganymede/FocusedModels.swift
       - path: Sources/Ganymede/Tabs/WorkspaceTabModel.swift

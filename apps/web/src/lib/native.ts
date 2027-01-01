@@ -452,6 +452,12 @@ export type PageState = {
    */
   editingCell?: boolean;
   /**
+   * Whether the page's own text editor has the focus and can show the key row
+   * (ganymede#1624): with the on-screen keyboard up, the iPhone app then
+   * leaves out the system's form bar. Its own bars stay.
+   */
+  editingText?: boolean;
+  /**
    * The Wrap Code switch (#813), which the app keeps for its own text editor
    * (file.html, ganymede#1502): that page is another origin, without this
    * one's storage.

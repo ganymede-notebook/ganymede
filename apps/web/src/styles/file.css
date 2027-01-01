@@ -14,6 +14,12 @@ body.file-body {
   height: 100%;
 }
 
+/* Room for the key row over the keyboard (`lib/keyboard-bar.ts`, 48px). */
+#file-page.keys {
+  box-sizing: border-box;
+  padding-bottom: 48px;
+}
+
 #file-root.file-editor {
   flex: 1;
   min-height: 0;

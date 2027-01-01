@@ -1,34 +1,39 @@
 /**
- * The bar of keys above the on-screen keyboard while a cell is edited
- * (#209). The keys and what they do are in `lib/keyboard-bar.ts`.
+ * The bar of keys above the on-screen keyboard while a cell (#209) or a text
+ * file (ganymede#1624) is edited. The keys, what they do and what they type
+ * in are in `lib/keyboard-bar.ts`. `KeyRow` is the bar over any of those;
+ * `KeyboardBar` is a notebook's.
  *
  * The modifiers (#1378) are latched here: a tap toggles one, and the next
  * key, from the bar or the on-screen keyboard, goes with them and releases
- * them. They also release when the bar hides, the active cell changes or
- * the notebook leaves edit mode, so a ⌘ tapped and forgotten doesn't turn
- * the next key, in another cell or session, into a chord. A key typed that
- * the bar can't send (text the keyboard composes) types and releases too.
+ * them. They also release when the bar hides, and for a notebook when the
+ * active cell changes or it leaves edit mode, so a ⌘ tapped and forgotten
+ * doesn't turn the next key, in another cell or session, into a chord. A key
+ * typed that the bar can't send (text the keyboard composes) types and
+ * releases too.
  *
  * The last key, pinned past the scrolling ones, puts the keyboard away. In
  * the iPhone app it is the way back to the app's bars, which hide while a
- * cell is edited with the keyboard; the app is told when a cell is edited
+ * cell is edited with the keyboard; the app is told when something is edited
  * (`onEditingChange`), and says whether the keyboard is up
  * (`lib/on-screen-keyboard.ts`).
  *
- * The row keeps the caret above itself: as it moves, when the visible area
- * changes, and when the notebook's scroller is resized, which can come after.
+ * In a notebook the row keeps the caret above itself: as it moves, when the
+ * visible area changes, and when the notebook's scroller is resized, which
+ * can come after. A file's host makes room instead (`onTop`).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CommandRegistry } from '@lumino/commands';
 import type { Notebook } from '@jupyterlab/notebook';
 import {
-  BAR_KEYS,
+  BAR_HEIGHT,
+  type BarEditor,
   type Mod,
-  editingTarget,
   interceptTyped,
   heightWithoutKeyboard,
   keepCaretAbove,
   keyboardUp,
+  notebookEditor,
   pressBarKey,
   sendChord,
   takesText,
@@ -38,14 +43,11 @@ import { appKeyboardUp, subscribeAppKeyboard } from '../lib/on-screen-keyboard';
 import { KeyboardHideIcon } from './Icons';
 import { TOUCH_QUERY } from '../lib/useNarrow';
 
-/** The bar's height: 36 px keys and 6 px above and below. */
-const BAR_HEIGHT = 48;
-
 /** About three lines of code, left below the caret when the room changes. */
 const REVEAL_MARGIN = 72;
 
 /** Where the visible area ends, when the bar shows. */
-function barBottom(notebook: Notebook): number | undefined {
+function barBottom(editor: BarEditor): number | undefined {
   const viewport = window.visualViewport;
   if (!viewport || !window.matchMedia?.(TOUCH_QUERY).matches) return undefined;
   const typing = takesText(document.activeElement);
@@ -54,7 +56,7 @@ function barBottom(notebook: Notebook): number | undefined {
   // upset. A pinch zoom hides the row either way.
   const told = appKeyboardUp();
   const up = told === undefined ? keyboardUp(viewport, full) : told && !zoomed(viewport);
-  if (!up || !editingTarget(notebook)) return undefined;
+  if (!up || !editor.target()) return undefined;
   return viewport.offsetTop + viewport.height;
 }
 
@@ -65,16 +67,37 @@ export function KeyboardBar({
 }: {
   notebook: Notebook;
   commands: CommandRegistry;
+  onEditingChange?: (editing: boolean) => void;
+}) {
+  const editor = useMemo(() => notebookEditor(notebook, commands), [notebook, commands]);
+  return <KeyRow editor={editor} onEditingChange={onEditingChange} />;
+}
+
+export function KeyRow({
+  editor,
+  onEditingChange,
+  onTop,
+}: {
+  /** The same object for as long as it is the same editor. */
+  editor: BarEditor;
   /**
-   * Told when the row can show for a cell, or no longer: its editor has the
-   * focus in edit mode and the page isn't pinch zoomed.
+   * Told when the row can show, or no longer: the editor has the focus, can
+   * be typed in and the page isn't pinch zoomed.
    */
   onEditingChange?: (editing: boolean) => void;
+  /** Told where the row's top is, in client coordinates; undefined when it goes. */
+  onTop?: (top: number | undefined) => void;
 }) {
   const [bottom, setBottom] = useState<number>();
   const [mods, setMods] = useState<ReadonlySet<Mod>>(new Set());
   const onEditing = useRef(onEditingChange);
   onEditing.current = onEditingChange;
+  const top = useRef(onTop);
+  top.current = onTop;
+
+  useEffect(() => {
+    top.current?.(bottom === undefined ? undefined : bottom - BAR_HEIGHT);
+  }, [bottom]);
 
   // The bar hides: nothing stays latched for the next time.
   useEffect(() => {
@@ -82,18 +105,10 @@ export function KeyboardBar({
   }, [bottom]);
 
   // Another cell, or no longer editing: nothing stays latched for it.
-  useEffect(() => {
-    const release = () => setMods(latched => (latched.size ? new Set() : latched));
-    const onState = () => {
-      if (notebook.mode !== 'edit') release();
-    };
-    notebook.activeCellChanged.connect(release);
-    notebook.stateChanged.connect(onState);
-    return () => {
-      notebook.activeCellChanged.disconnect(release);
-      notebook.stateChanged.disconnect(onState);
-    };
-  }, [notebook]);
+  useEffect(
+    () => editor.onRelease?.(() => setMods(latched => (latched.size ? new Set() : latched))),
+    [editor],
+  );
 
   // Characters typed on the on-screen keyboard go with the latched
   // modifiers. On the window in the capture phase, which runs before the
@@ -105,7 +120,7 @@ export function KeyboardBar({
       const found = interceptTyped(event as KeyboardEvent & InputEvent, mods);
       if (found.action === 'ignore') return;
       // Only a key that was sent replaces the original: otherwise it types.
-      if (found.action === 'chord' && sendChord(notebook, found.key, mods)) {
+      if (found.action === 'chord' && sendChord(editor, found.key, mods)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -117,7 +132,7 @@ export function KeyboardBar({
       window.removeEventListener('keydown', intercept, true);
       window.removeEventListener('beforeinput', intercept, true);
     };
-  }, [notebook, mods]);
+  }, [editor, mods]);
 
   useEffect(() => {
     // Focus moves before the keyboard comes up, and the keyboard goes
@@ -134,8 +149,8 @@ export function KeyboardBar({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         // Not while zoomed: the app would hide its bars with no row to show.
-        report(!!editingTarget(notebook) && !(viewport && zoomed(viewport)));
-        setBottom(barBottom(notebook));
+        report(!!editor.target() && !(viewport && zoomed(viewport)));
+        setBottom(barBottom(editor));
       });
     };
     const unsubscribe = subscribeAppKeyboard(update);
@@ -143,7 +158,7 @@ export function KeyboardBar({
     viewport?.addEventListener('scroll', update);
     document.addEventListener('focusin', update);
     document.addEventListener('focusout', update);
-    notebook.stateChanged.connect(update);
+    const stop = editor.onUpdate(update);
     update();
     return () => {
       cancelAnimationFrame(frame);
@@ -151,17 +166,17 @@ export function KeyboardBar({
       viewport?.removeEventListener('scroll', update);
       document.removeEventListener('focusin', update);
       document.removeEventListener('focusout', update);
-      notebook.stateChanged.disconnect(update);
+      stop();
       unsubscribe();
       report(false);
     };
-  }, [notebook]);
+  }, [editor]);
 
   // The browser keeps the caret above the keyboard, where the bar is.
   useEffect(() => {
-    if (bottom === undefined) return;
+    if (bottom === undefined || !editor.scroller) return;
     const reveal = (options?: Parameters<typeof keepCaretAbove>[2]) => {
-      const target = editingTarget(notebook);
+      const target = editor.target();
       if (target) keepCaretAbove(bottom - BAR_HEIGHT, target, options);
     };
     const onSelection = () => reveal();
@@ -169,7 +184,7 @@ export function KeyboardBar({
     document.addEventListener('selectionchange', onSelection);
     // The notebook's scroller can get its new height after the visual
     // viewport has: until it has, it can't scroll far enough.
-    const scroller = notebook.outerNode;
+    const scroller = editor.scroller();
     let observer: ResizeObserver | undefined;
     if (scroller && typeof ResizeObserver !== 'undefined') {
       let { clientHeight } = scroller;
@@ -185,13 +200,13 @@ export function KeyboardBar({
       document.removeEventListener('selectionchange', onSelection);
       observer?.disconnect();
     };
-  }, [notebook, bottom]);
+  }, [editor, bottom]);
 
   if (bottom === undefined) return null;
   return (
     <div className="keyboard-bar" role="toolbar" aria-label="Keys" style={{ top: bottom }}>
       <div className="keyboard-bar-keys">
-        {BAR_KEYS.map(key => (
+        {editor.keys.map(key => (
           <button
             key={key.label}
             type="button"
@@ -210,7 +225,7 @@ export function KeyboardBar({
                 setMods(next);
                 return;
               }
-              pressBarKey(notebook, commands, key, mods);
+              pressBarKey(editor, key, mods);
               if (mods.size) setMods(new Set());
             }}
           >
@@ -227,9 +242,7 @@ export function KeyboardBar({
         onPointerDown={e => e.preventDefault()}
         onMouseDown={e => e.preventDefault()}
         onClick={() => {
-          // Leaving edit mode takes the focus out of the editor, and the
-          // keyboard with it.
-          void commands.execute('command-mode');
+          editor.hide();
           if (mods.size) setMods(new Set());
         }}
       >

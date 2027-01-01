@@ -434,6 +434,8 @@ export function App() {
   textOfRef.current = textOf;
   /** The open text file's document, while its pane shows (#1488). */
   const [textDoc, setTextDoc] = useState<TextDocument>();
+  /** Whether the text file's editor is typed in, for the app's form bar. */
+  const [editingText, setEditingText] = useState(false);
   const textDocRef = useRef<TextDocument>(undefined);
   const onTextDocument = useCallback((doc: TextDocument | undefined) => {
     textDocRef.current = doc;
@@ -2557,6 +2559,7 @@ export function App() {
       accessWanted: JSON.parse(accessKey) as string[],
       cellType: shown?.cellType ?? null,
       editingCell: shown?.editingCell ?? false,
+      editingText,
       wrapCode: wrapped,
       emmetTab,
       typeErrors,
@@ -2604,6 +2607,7 @@ export function App() {
     openPath,
     dirty,
     shown,
+    editingText,
     openFailed,
     specs,
     places,
@@ -2943,6 +2947,7 @@ export function App() {
                     onRenameNotice={onRenameNotice}
                     onOpenAt={openDefinition}
                     takePosition={takePosition}
+                    onEditingChange={setEditingText}
                     onShowData={
                       dataKind(openPath)
                         ? () => openNotebook(openPath).catch(console.error)

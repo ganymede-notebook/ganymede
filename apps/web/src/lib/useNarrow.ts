@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TOUCH_QUERY } from './touch-query';
 
 /**
  * Below 720px the sidebar floats over the notebook instead of beside it.
@@ -7,8 +8,7 @@ import { useEffect, useState } from 'react';
  */
 export const NARROW_QUERY = '(max-width: 719.98px)';
 
-/** A touch screen: the cells get their own controls (#200). */
-export const TOUCH_QUERY = '(hover: none), (pointer: coarse)';
+export { TOUCH_QUERY };
 
 /** Whether `query` matches, live (an iPad split view can cross a width). */
 export function useMedia(query: string): boolean {

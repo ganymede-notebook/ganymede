@@ -96,6 +96,16 @@ final class PageStateTests: XCTestCase {
         XCTAssertNil(PageState(body: older)?.editingCell)
     }
 
+    func testReadsWhetherTheTextEditorIsTypedIn() {
+        let body: [String: Any] = ["dirty": false, "kernelMissing": false, "trusted": true,
+                                   "kernels": [Any](), "editingText": true]
+        XCTAssertEqual(PageState(body: body)?.editingText, true)
+        var older = body
+        older["editingText"] = nil
+        XCTAssertNotNil(PageState(body: older), "decoded")
+        XCTAssertNil(PageState(body: older)?.editingText)
+    }
+
     func testReadsTheNotebookTitle() {
         let body: [String: Any] = [
             "path": "moons/Io.ipynb", "title": "Io moons", "dirty": false,

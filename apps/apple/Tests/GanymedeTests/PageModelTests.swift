@@ -495,6 +495,28 @@ final class PageModelTests: XCTestCase {
         window.isHidden = true
     }
 
+    func testTheFormBarGoesWhileThePagesTextEditorIsTypedIn() {
+        let (page, _) = phonePage()
+        let web = PageWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        page.webView = web
+        var typing = connected
+        typing.editingText = true
+        page.update(typing)
+        XCTAssertFalse(web.hidesFormBar, "a hardware keyboard keeps its bar")
+        page.keyboardOverlapChanged(346)
+        XCTAssertTrue(web.hidesFormBar)
+        XCTAssertTrue(page.showsPhoneBars, "the app's bars stay")
+        // The keyboard going leaves it out.
+        page.keyboardOverlapChanged(0)
+        XCTAssertTrue(web.hidesFormBar)
+        var done = typing
+        done.editingText = false
+        page.update(done)
+        XCTAssertFalse(web.hidesFormBar)
+        page.keyboardOverlapChanged(346)
+        XCTAssertFalse(web.hidesFormBar, "the keyboard is another field's")
+    }
+
     /// The notification's frame is the screen's; the web view's window says
     /// how much of itself that covers.
     func testTheKeyboardsNotificationIsMeasuredAgainstTheWebViewsWindow() {
