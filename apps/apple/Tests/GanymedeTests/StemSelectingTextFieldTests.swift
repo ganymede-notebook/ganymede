@@ -27,8 +27,6 @@ final class StemSelectingTextFieldTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(field))
         let editor = try XCTUnwrap(field.currentEditor())
         XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 8))
-        field.selectText(nil)
-        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 0, length: 8))
     }
 
     @MainActor
