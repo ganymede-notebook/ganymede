@@ -243,6 +243,27 @@ describe('writing', () => {
     expect(made.read('c.py')).toContain('plume');
   });
 
+  it('stops at a file whose machine the mount hasn’t mounted (#1614)', async () => {
+    const made = await ready();
+    const why = 'No machine "abc" is mounted';
+    const unmounted = await ServerConnection.ResponseError.create(
+      new Response(JSON.stringify({ message: why }), { status: 404 }),
+    );
+    const get = made.contents.get.getMockImplementation()!;
+    made.contents.get.mockImplementation(async (path, options) => {
+      if (path === 'b.py') throw unmounted;
+      return get(path, options);
+    });
+    const applied = await writeFiles(made.backend, made.files, go);
+    expect(applied).toMatchObject({
+      written: ['a.py'],
+      failed: { path: 'b.py', why },
+      left: ['c.py'],
+    });
+    expect(applied.failed!.unsure).toBeFalsy();
+    expect(made.contents.save).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [409, 'it changed on disk.'],
     [500, 'No room'],

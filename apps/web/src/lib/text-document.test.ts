@@ -1,6 +1,11 @@
 // The cases of apps/apple's EditorDocument.swift, over a contents API held in
 // memory, and the ones the web's backends add (#1488).
-import { ContentsManager, type Contents, type ServiceManager } from '@jupyterlab/services';
+import {
+  ContentsManager,
+  ServerConnection,
+  type Contents,
+  type ServiceManager,
+} from '@jupyterlab/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBackend } from '../test/fakes';
 import { textFiles } from '../test/text-files';
@@ -735,5 +740,64 @@ describe('a save nothing answers', () => {
     vi.useRealTimers();
     expect(await doc.save()).toBe(true);
     expect(doc.lastSave).toBe('written');
+  });
+});
+
+describe('a machine the mount hasn’t mounted (#1614)', () => {
+  const MESSAGE = 'No machine "abc" is mounted';
+  const unmounted = () =>
+    ServerConnection.ResponseError.create(
+      new Response(JSON.stringify({ message: MESSAGE }), { status: 404 }),
+    );
+
+  it('says so on a read', async () => {
+    const { disk, doc, state } = open();
+    disk.contents.get.mockRejectedValueOnce(await unmounted());
+    await doc.load();
+    expect(state().problem).toBe(MESSAGE);
+  });
+
+  it('keeps the edits unsaved, and Try Again saves once it answers', async () => {
+    const { disk, doc, state } = await loaded();
+    doc.edited(() => 'two');
+    disk.contents.get.mockRejectedValueOnce(await unmounted());
+    expect(await doc.save()).toBe(false);
+    expect(state()).toMatchObject({
+      problem: `The file could not be saved: ${MESSAGE}`,
+      conflict: undefined,
+      dirty: true,
+    });
+    expect(disk.contents.save).not.toHaveBeenCalled();
+    await doc.retry();
+    expect(disk.contents.save).toHaveBeenCalledTimes(1);
+    expect(disk.read(PATH)).toBe('two');
+    expect(state()).toMatchObject({ problem: undefined, dirty: false });
+  });
+
+  it('doesn’t write a deleted file again (Save Mine)', async () => {
+    const { disk, doc, state } = await loaded();
+    disk.remove(PATH);
+    doc.edited(() => 'mine');
+    await doc.save();
+    disk.contents.get.mockRejectedValueOnce(await unmounted());
+    expect(await doc.overwrite()).toBe(false);
+    expect(state().problem).toBe(`The file could not be saved: ${MESSAGE}`);
+    expect(disk.contents.save).not.toHaveBeenCalled();
+  });
+
+  it('is not what the browser’s storage says of a file that is gone', async () => {
+    const { disk, doc, state } = await loaded('one\n', { kind: 'browser' });
+    disk.contents.get.mockRejectedValue(
+      new ServerConnection.ResponseError(
+        new Response(null, { status: 404, statusText: 'Not Found' }),
+        `Path ${PATH} does not exist.`,
+      ),
+    );
+    await doc.load();
+    expect(state().problem).toBe('The file no longer exists.');
+    doc.edited(() => 'mine');
+    expect(await doc.save()).toBe(false);
+    expect(state().conflict).toBe('deleted');
+    expect(disk.contents.save).not.toHaveBeenCalled();
   });
 });
