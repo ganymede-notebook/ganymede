@@ -396,12 +396,17 @@ describe('writtenNotes', () => {
 
   it('drops whole items at the limit, and keeps the link and the marker', () => {
     const item = i => `- Item ${i} ${'x'.repeat(190)}. (#1)`;
-    const notes = written(`## Apps\n${Array.from({ length: 30 }, (_, i) => item(i)).join('\n')}`);
+    const told = [];
+    const notes = written(`## Apps\n${Array.from({ length: 30 }, (_, i) => item(i)).join('\n')}`, {
+      log: line => told.push(line),
+    });
     expect(notes.length).toBeLessThanOrEqual(MAX_LENGTH);
     expect(notes.endsWith(end)).toBe(true);
     const shown = notes.match(/^- Item/gm).length;
     expect(notes).toContain(`\n- and ${30 - shown} more\n`);
     expect(shown).toBeGreaterThan(15);
+    expect(told).toHaveLength(30 - shown);
+    expect(told[0]).toMatch(`Over ${MAX_LENGTH} characters: - Item ${shown} `);
   });
 
   it('takes an item as only about the Mac from its first sentence', () => {
@@ -410,6 +415,9 @@ describe('writtenNotes', () => {
       '- Interrupting a cell keeps its handlers. A Mac battery change is heard. (#1)',
       '- Works on your Mac and on iPads. (#1)',
       '- On Mac, iPhones and iPads, tabs reopen. (#1)',
+      '- Works on your Mac and on iPhones. (#1)',
+      '- The same on macOS and iOS. (#1)',
+      '- The same on macOS and iPadOS. (#1)',
     ];
     const dropped = [
       '- On the Mac, a menu. (#1)',
@@ -427,6 +435,10 @@ describe('writtenNotes', () => {
   it.each([
     ['**bold `code` bold**', 'bold code bold'],
     ['*Find* and _this_, ***both***', 'Find and this, both'],
+    [
+      'A `long code\n  span`, **two\n  lines**, *and\n  more*',
+      'A long code\n  span, two\n  lines, and\n  more',
+    ],
     ['`*a*` and `` `b` ``', '*a* and `b`'],
     ['snake_case_name, 2 * 3 * 4, \\*not\\*', 'snake_case_name, 2 * 3 * 4, *not*'],
   ])('gives %s as plain text', (markdown, text) => {
@@ -467,7 +479,7 @@ describe('main', () => {
     `All:\n- App.\n\nAll changes: https://github.com/ganymede-notebook/ganymede/releases/tag/v1.2.0\n\nBuilt from ${sha}.`;
   const list = () => `Changes since v1.1.0:\n- An app change (#6)\n\nBuilt from ${sha}.`;
   // The notes that a run with these variables sets on the build.
-  const set = async env => {
+  const set = async (env, warn = () => {}) => {
     const sent = [];
     await main({
       args: [],
@@ -486,13 +498,17 @@ describe('main', () => {
         setWhatToTest: async (id, notes) => sent.push([id, notes]),
       }),
       log: () => {},
-      warn: () => {},
+      warn,
     });
     return sent;
   };
 
-  it("sets a release's written notes", async () => {
-    expect(await set({ RELEASE_TAG: 'v1.2.0' })).toEqual([['b', written()]]);
+  it("sets a release's written notes, and logs what it left out", async () => {
+    const told = [];
+    expect(await set({ RELEASE_TAG: 'v1.2.0' }, line => told.push(line))).toEqual([
+      ['b', written()],
+    ]);
+    expect(told).toEqual(['Not for iPad and iPhone: - Server. (#5)']);
   });
 
   it('sets the list of changes without a saved file or a release', async () => {

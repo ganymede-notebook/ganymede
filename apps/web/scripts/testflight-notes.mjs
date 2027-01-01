@@ -143,13 +143,13 @@ function plainText(markdown) {
     .split('\n')
     .filter(line => !/^\s*(```|~~~)/.test(line))
     .join('\n')
-    .replace(/\\([\\`*_{}[\]()#+.!-])|(`+)(.+?)\2(?!`)/g, (_, escaped, ticks, code) =>
+    .replace(/\\([\\`*_{}[\]()#+.!-])|(`+)(.+?)\2(?!`)/gs, (_, escaped, ticks, code) =>
       keep(escaped ?? code.replace(/^ (.*`.*) $/, '$1')),
     )
     .replace(/^[*+](?=\s)/gm, '-')
-    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
-    .replace(/(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])/g, '$1')
-    .replace(/(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)/g, '$1')
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/gs, '$2')
+    .replace(/(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])/gs, '$1')
+    .replace(/(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)/gs, '$1')
     .replace(/\0(\d+)\0/g, (_, i) => kept[i]);
 }
 
