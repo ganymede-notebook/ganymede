@@ -51,8 +51,10 @@ ganymede execute "12 Parameters and Results.ipynb" --kernel cdp-node -p amount=2
 ```
 
 The app's own kernel runs only in the app, so this names one that you
-[install](https://ganymede-notebook.com/docs/install). The command prints the results, one line of JSON each. Shortcuts' **Run Notebook**
-action, `ganymede://run` links and other notebooks can pass parameters too.
+[install](https://ganymede-notebook.com/docs/install). The command prints one
+line of JSON for the notebook, with its results by name. Shortcuts' **Run
+Notebook** action, `ganymede://run` links and other notebooks can pass
+parameters too.
 [Notebooks as programs](https://ganymede-notebook.com/docs/programs) has each
 way.
 
