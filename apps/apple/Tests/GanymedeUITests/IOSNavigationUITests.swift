@@ -440,16 +440,19 @@ final class IOSNavigationUITests: GanymedeUITestCase {
 
     /// Types `(` with the key row, then puts the keyboard away with it.
     private func typeASymbolAndHide(_ editor: XCUIElement, hide: XCUIElement) {
-        // On the iPhone the symbols are past the keys that show: swipe the
-        // row to them.
+        // On the iPhone the symbols are past the keys that show: drag the row
+        // to them. By coordinates: XCTest finds no visible frame for a key.
         let symbol = app.webViews.buttons["("].firstMatch
-        let arrow = app.webViews.buttons["Left"].firstMatch
-        waitFor(arrow, timeout: 10)
-        for _ in 0..<3 where !(symbol.exists && symbol.isHittable) {
-            arrow.swipeLeft()
-        }
         waitFor(symbol, timeout: 10)
-        symbol.tap()
+        let middle = CGVector(dx: 0.5, dy: 0.5)
+        for _ in 0..<4 where symbol.frame.maxX > hide.frame.minX {
+            let end = hide.coordinate(withNormalizedOffset: middle)
+            end.withOffset(CGVector(dx: -60, dy: 0))
+                .press(forDuration: 0.05, thenDragTo: end.withOffset(CGVector(dx: -260, dy: 0)))
+            _ = waitUntil(timeout: 3) { symbol.frame.maxX <= hide.frame.minX }
+        }
+        XCTAssertLessThanOrEqual(symbol.frame.maxX, hide.frame.minX, "the row didn't scroll to (")
+        symbol.coordinate(withNormalizedOffset: middle).tap()
         XCTAssertTrue(
             waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("(") },
             "the symbol key typed nothing")
