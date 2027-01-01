@@ -62,7 +62,7 @@ final class MachineFolderTests: XCTestCase {
                 ],
             ] as [String: Any])
         )
-        let source = MachineFileSource(id: id, server: server, send: { stub.respond($0) })
+        let source = MachineFileSource(id: id, server: server, send: { try stub.respond($0) })
         let start = try machineURL("work/missing")
 
         do {
@@ -88,7 +88,7 @@ final class MachineFolderTests: XCTestCase {
         let stub = MachineFileSourceTests.Stub(
             (200, ["type": "notebook", "path": "Io.ipynb"])
         )
-        let source = MachineFileSource(id: id, server: server, send: { stub.respond($0) })
+        let source = MachineFileSource(id: id, server: server, send: { try stub.respond($0) })
         let start = try machineURL("Io.ipynb")
 
         do {
