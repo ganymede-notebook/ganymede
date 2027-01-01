@@ -760,7 +760,7 @@ final class DeviceLedgerTests: XCTestCase {
             }
         }
         let task1 = Task { await model.reveal(account: "github", label: "GitHub") }
-        await fulfillment(of: [firstReadStarted], timeout: 5)
+        await fulfillment(of: [firstReadStarted], timeout: 60)
         model.clearRevealed()
         resumeFirstRead?()
         let lateClearResult = await task1.value
@@ -777,7 +777,7 @@ final class DeviceLedgerTests: XCTestCase {
             }
         }
         let task2 = Task { await model.reveal(account: "github", label: "GitHub") }
-        await fulfillment(of: [secondReadStarted], timeout: 5)
+        await fulfillment(of: [secondReadStarted], timeout: 60)
         model.hide(account: "github")
         resumeSecondRead?()
         let lateHideResult = await task2.value

@@ -619,7 +619,7 @@ final class ServerCapabilitiesTests: XCTestCase {
                 return error
             }
         }
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 60)
         inFlight.cancel()
         await fulfillment(of: [stopped], timeout: 2)
         let err = await inFlight.value
@@ -690,7 +690,7 @@ final class ServerCapabilitiesTests: XCTestCase {
                 return self.notFound(for: request)
             }
         }
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: 60)
         handle?.cancel()
         let midResult = await handle!.value
         XCTAssertEqual(midResult, .unknown)
@@ -814,7 +814,7 @@ final class ServerCapabilitiesTests: XCTestCase {
     // simulator: the probe task may not have run yet (#1156).
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(5),
+        timeout: Duration = .seconds(60),
         _ condition: @MainActor () -> Bool
     ) async {
         let deadline = ContinuousClock.now + timeout

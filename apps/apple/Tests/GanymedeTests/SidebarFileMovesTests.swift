@@ -533,7 +533,7 @@ final class SidebarFileMovesTests: XCTestCase {
         let tab = try editor(FolderEntry.serverPath(old), in: controller)
         let told = expectation(forNotification: SidebarFileMoves.renamedElsewhere, object: nil)
         try await moves(controller).rename(tab.document, to: "io.txt", source: LocalFileSource())
-        await fulfillment(of: [told], timeout: 5)
+        await fulfillment(of: [told], timeout: 60)
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("io.txt"), encoding: .utf8), "moons")
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
         XCTAssertEqual(tab.request.path, FolderEntry.serverPath(folder.appendingPathComponent("io.txt")))

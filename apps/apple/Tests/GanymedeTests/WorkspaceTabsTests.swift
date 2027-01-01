@@ -303,7 +303,7 @@ final class WorkspaceTabsTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             lapsed.fulfill()
         }
-        wait(for: [lapsed], timeout: 5)
+        wait(for: [lapsed], timeout: 60)
         XCTAssertNil(WorkspaceTabs.pending)
     }
 

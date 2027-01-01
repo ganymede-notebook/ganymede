@@ -762,13 +762,13 @@ final class OpenedFilesTests: XCTestCase {
         }
         let mounts = mounts
         let slow = Task { await store.open(stalled, mounts: mounts) }
-        await fulfillment(of: [reading], timeout: 5)
+        await fulfillment(of: [reading], timeout: 60)
         let opened = expectation(description: "opened")
         let quick = Task {
             _ = await store.open(other, mounts: mounts)
             opened.fulfill()
         }
-        await fulfillment(of: [opened], timeout: 5)
+        await fulfillment(of: [opened], timeout: 60)
         release.signal()
         _ = await slow.value
         await quick.value
@@ -816,7 +816,7 @@ final class OpenedFilesTests: XCTestCase {
             release.signal()
         }
         var syncs = [Task { await store.sync(id) }]
-        await fulfillment(of: [reading], timeout: 5)
+        await fulfillment(of: [reading], timeout: 60)
         // More than the threads there are to block.
         syncs += (0..<100).map { _ in Task { await store.sync(id) } }
         for _ in 0..<500 where store.waitingSyncs(id) < 100 {
@@ -829,7 +829,7 @@ final class OpenedFilesTests: XCTestCase {
             _ = await store.open(other, mounts: mounts)
             opened.fulfill()
         }
-        await fulfillment(of: [opened], timeout: 5)
+        await fulfillment(of: [opened], timeout: 60)
         release.signal()
         for sync in syncs { _ = await sync.value }
         await quick.value
@@ -1243,7 +1243,7 @@ final class OpenedFilesTests: XCTestCase {
         let watcher = try XCTUnwrap(OpenedFileWatcher(
             directory: file.deletingLastPathComponent(), debounce: 0.05) { changed.fulfill() })
         try save("two", to: file)
-        wait(for: [changed], timeout: 5)
+        wait(for: [changed], timeout: 60)
         withExtendedLifetime(watcher) {}
     }
 

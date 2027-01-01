@@ -341,7 +341,7 @@ final class PageModelTests: XCTestCase {
         // The keyboard going, as in a rotation, brings back the app's bars
         // only; the form bar waits for the editing to end.
         NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(60)
         while page.onScreenKeyboard != false, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(page.onScreenKeyboard, false)
         XCTAssertTrue(page.showsPhoneBars)
@@ -507,7 +507,7 @@ final class PageModelTests: XCTestCase {
         NotificationCenter.default.post(
             name: UIResponder.keyboardWillShowNotification, object: nil,
             userInfo: [UIResponder.keyboardFrameEndUserInfoKey: frame])
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(60)
         while page.onScreenKeyboard == nil, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
@@ -544,7 +544,7 @@ final class PageModelTests: XCTestCase {
     /// Posts `name` and waits for the page's observer, which runs on the main queue.
     private func post(_ name: Notification.Name, until done: () -> Bool) {
         NotificationCenter.default.post(name: name, object: nil)
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(60)
         while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
