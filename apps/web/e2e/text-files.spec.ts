@@ -1,7 +1,7 @@
 // Text files open in an editor in the page (#1488): highlighted by name,
 // saved to disk, watched for changes there, and asked about before unsaved
 // edits are lost.
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { ROOT_DIR } from './env';
@@ -66,6 +66,30 @@ test('makes a new text file from the sidebar, and saves what is typed', async ({
   await page.keyboard.press('ControlOrMeta+s');
   await expect(unsaved(page)).toHaveText('');
   expect(read('notes.html')).toBe('Io is a moon');
+});
+
+test('a click away cancels a new text file, and lands on what was pressed', async ({ page }) => {
+  writeFileSync(at('io.html'), HTML);
+  await openWithToken(page);
+  const row = sidebarItem(page, 'io.html');
+  await expect(row).toBeVisible();
+  await page.getByRole('button', { name: 'New Text File…', exact: true }).click();
+  const field = page.getByRole('textbox', { name: 'Name of the new text file' });
+  await expect(field).toBeFocused();
+  await page.keyboard.type('notes');
+
+  // Where the row is with the draft above it: taking the draft away on the
+  // press would move another row under the pointer, and lose the click.
+  const box = (await row.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(field).not.toBeFocused();
+  await expect(field).toBeVisible();
+  await page.mouse.up();
+
+  await expect(editor(page, 'io.html')).toBeVisible();
+  await expect(field).toHaveCount(0);
+  expect(existsSync(at('notes.txt'))).toBe(false);
 });
 
 test('opens an HTML file highlighted, and saves an edit to disk', async ({ page }) => {

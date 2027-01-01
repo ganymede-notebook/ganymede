@@ -247,8 +247,13 @@ export function Sidebar({
   }>();
   /** The item whose name is being edited. */
   const [renaming, setRenaming] = useState<string>();
-  /** The folder a new text file is being named in ('' for the root). */
-  const [drafting, setDrafting] = useState<string>();
+  /**
+   * The new text file being named: the folder it goes in ('' for the root),
+   * and which draft this is, so that one started over another is its own.
+   */
+  const [drafting, setDrafting] = useState<{ folder: string; id: number }>();
+  const drafts = useRef(0);
+  const dropDraft = (id: number) => setDrafting(d => (d?.id === id ? undefined : d));
 
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
@@ -362,7 +367,7 @@ export function Sidebar({
   useEffect(() => {
     setMenu(undefined);
     setRenaming(r => (r && parentOf(r) === dir ? r : undefined));
-    setDrafting(d => (d === dir ? d : undefined));
+    setDrafting(d => (d?.folder === dir ? d : undefined));
   }, [dir]);
   useEffect(() => {
     setMenu(undefined);
@@ -432,14 +437,14 @@ export function Sidebar({
   // A row to name the new file in, at the top of its folder.
   const draftIn = (folder: string) => {
     if (folder !== dir) setDir(folder);
-    setDrafting(folder);
+    setDrafting({ folder, id: ++drafts.current });
   };
 
-  const createTextFile = (folder: string, input: string) =>
+  const createTextFile = (folder: string, input: string) => {
     attempt('make a text file', async () => {
-      setDrafting(undefined);
       await onNewTextFile?.(folder, input);
     }).catch(console.error);
+  };
 
   const menuItems = (item: Contents.IModel): MenuItem[] => {
     if (!actions) return [];
@@ -685,17 +690,18 @@ export function Sidebar({
           aria-label="Files"
           hidden={searching || !inTab('files')}
         >
-          {drafting === dir && (
-            <li className="file-item">
+          {drafting?.folder === dir && (
+            <li key={`draft-${drafting.id}`} className="file-item">
               <div className="source-item selected">
                 <FileIcon />
                 <RenameField
                   name={NEW_TEXT_FILE_NAME}
                   label="Name of the new text file"
-                  blurNeedsChange
-                  onDone={input =>
-                    input === undefined ? setDrafting(undefined) : createTextFile(dir, input)
-                  }
+                  enterOnly
+                  onDone={input => {
+                    dropDraft(drafting.id);
+                    if (input !== undefined) createTextFile(dir, input);
+                  }}
                 />
               </div>
             </li>
@@ -772,7 +778,7 @@ export function Sidebar({
               </li>
             );
           })}
-          {services && !items.length && !error && drafting !== dir && (
+          {services && !items.length && !error && drafting?.folder !== dir && (
             <li className="source-empty">No files</li>
           )}
           {error && <li className="source-empty">{error}</li>}
@@ -939,22 +945,64 @@ export function Sidebar({
 }
 
 /**
+ * Calls `then` once the pointer press going on is over and its click has been
+ * delivered, or at once with no press: taking a row away in the middle of a
+ * press would move the rows under the pointer, and the click would be lost.
+ */
+function useAfterPress() {
+  const pressed = useRef(false);
+  const waiting = useRef<() => void>(undefined);
+  const timer = useRef<number>(undefined);
+  useEffect(() => {
+    const down = () => {
+      pressed.current = true;
+    };
+    const up = () => {
+      pressed.current = false;
+      const then = waiting.current;
+      waiting.current = undefined;
+      // The click follows the release at once; a turn later it has run.
+      if (then) timer.current = window.setTimeout(then);
+    };
+    // A touch's mouse events come after its pointer is up, so both kinds.
+    const events = [
+      ['pointerdown', down],
+      ['mousedown', down],
+      ['pointerup', up],
+      ['pointercancel', up],
+      ['mouseup', up],
+    ] as const;
+    for (const [type, listener] of events) window.addEventListener(type, listener, true);
+    return () => {
+      for (const [type, listener] of events) window.removeEventListener(type, listener, true);
+      clearTimeout(timer.current);
+    };
+  }, []);
+  return (then: () => void) => {
+    if (pressed.current) waiting.current = then;
+    else then();
+  };
+}
+
+/**
  * The name field of a row being renamed or made: Enter or a blur is done,
- * Escape cancels. With `blurNeedsChange` a blur of the untouched name cancels.
+ * Escape cancels. With `enterOnly` a blur cancels instead, once the press
+ * that caused it is over.
  */
 function RenameField({
   name,
   label = `New name for ${name}`,
-  blurNeedsChange = false,
+  enterOnly = false,
   onDone,
 }: {
   name: string;
   label?: string;
-  blurNeedsChange?: boolean;
+  enterOnly?: boolean;
   onDone(input?: string): void;
 }) {
   const field = useRef<HTMLInputElement>(null);
   const done = useRef(false);
+  const afterPress = useAfterPress();
   useEffect(() => {
     const f = field.current;
     if (!f) return;
@@ -987,8 +1035,9 @@ function RenameField({
         }
       }}
       onBlur={e => {
-        const { value } = e.currentTarget;
-        finish(blurNeedsChange && value === name ? undefined : value);
+        if (!enterOnly) finish(e.currentTarget.value);
+        // Still the focused element: the window lost the focus, not the field.
+        else if (document.activeElement !== e.currentTarget) afterPress(() => finish());
       }}
     />
   );

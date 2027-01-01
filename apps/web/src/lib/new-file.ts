@@ -1,6 +1,7 @@
 /**
  * New Text File (#1599): the path from the name the user typed, and the
- * empty file made there through the contents API. It never replaces a file.
+ * empty file made there through the contents API, which has no create-only
+ * save (`createTextFile`).
  */
 import type { Contents } from '@jupyterlab/services';
 import { checkName, lookUp, takenMessage } from './rename';
@@ -25,7 +26,8 @@ export function newFilePath(dir: string, input: string): string | undefined {
 /**
  * Makes an empty text file named `input` in `dir` and resolves with its path,
  * or undefined when nothing was typed. Refuses a name that is taken, matching
- * case as the disk does.
+ * case as the disk does. The look-up and the save are two requests, so on a
+ * server a file made there in between may be replaced.
  */
 export async function createTextFile(
   contents: Contents.IManager,

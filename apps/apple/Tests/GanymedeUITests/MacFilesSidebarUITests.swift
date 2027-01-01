@@ -95,6 +95,39 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
                       "it opens in a tab")
     }
 
+    /// #1599: File > New Text File… makes the file in the sidebar's folder,
+    /// and a data file opens in the text editor, not the data view: what is
+    /// typed there saves to it.
+    func testFileMenuNewTextFileOpensADataFileInTheEditor() throws {
+        _ = try openTree()
+        let tabs = elements("workspace-tab").count
+
+        app.menuBars.menuBarItems["File"].click()
+        let item = app.menuBars.menuBarItems["File"].menuItems["New Text File…"].firstMatch
+        waitFor(item, timeout: 5)
+        waitForEnabled(item, timeout: 5)
+        item.click()
+        let field = app.dialogs.textFields.firstMatch.exists
+            ? app.dialogs.textFields.firstMatch : app.sheets.textFields.firstMatch
+        waitFor(field, timeout: 5)
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("rows.csv")
+        app.buttons["Create"].firstMatch.click()
+
+        let made = rootDir.appendingPathComponent("rows.csv")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "rows.csv is made")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.elements("workspace-tab").count == tabs + 1 },
+                      "it opens in a tab")
+        let editor = editorText
+        waitFor(editor, timeout: 20)
+        editor.click()
+        app.typeText("moon,radius")
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(waitUntil(timeout: 15) { (try? String(contentsOf: made, encoding: .utf8)) == "moon,radius" },
+                      "the editor saves the file")
+    }
+
     func testArrowKeysAndReturnActOnTheSelectedRow() throws {
         let sidebar = try openTree()
         let alpha = waitFor(sidebarRow("Alpha", in: sidebar), timeout: 10)

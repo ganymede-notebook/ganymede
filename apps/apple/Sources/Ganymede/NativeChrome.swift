@@ -1152,18 +1152,18 @@ struct NewTextFileCommand: View {
         Button("New Text File…") {
             if let controller { newTextFile(in: controller) }
         }
-        .disabled(!enabled)
+        .disabled(controller.flatMap({ destination(in: $0) }) == nil)
     }
 
-    /// Not with no window, nor while its machine doesn't answer.
-    private var enabled: Bool {
-        guard let controller, controller.activeSession != nil else { return false }
-        return PlaceReachability.shared.isReachable(controller.activePlace(using: { model.place(for: $0) }))
+    private func destination(in controller: WorkspaceTabController)
+        -> WorkspaceTabController.NewTextFileDestination?
+    {
+        controller.newTextFileDestination(using: { model.place(for: $0) }, reachability: .shared)
     }
 
     private func newTextFile(in controller: WorkspaceTabController) {
-        guard let folder = controller.activeSession?.sidebarRoot else { return }
-        let place = controller.activePlace(using: { model.place(for: $0) })
+        guard let destination = destination(in: controller) else { return }
+        let place = destination.place
         func show(_ error: Error) {
             let alert = NSAlert()
             alert.messageText = FileSourceError.message(
@@ -1181,7 +1181,7 @@ struct NewTextFileCommand: View {
         guard let name = askNewTextFileName() else { return }
         Task {
             do {
-                let url = try await source.newTextFile(in: folder, named: name)
+                let url = try await source.newTextFile(in: destination.folder, named: name)
                 // Every sidebar lists its folders again.
                 NotificationCenter.default.post(name: SidebarFileMoves.renamedElsewhere, object: nil)
                 let request = EditorRequest(path: source.serverPath(url), place: place)

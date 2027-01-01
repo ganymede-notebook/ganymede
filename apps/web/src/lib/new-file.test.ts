@@ -45,7 +45,7 @@ describe('createTextFile (#1599)', () => {
     });
   });
 
-  it('never replaces a file', async () => {
+  it('refuses a name that is taken', async () => {
     const d = disk({ 'notes.txt': 'keep' });
     await expect(createTextFile(d.manager, '', 'notes.txt')).rejects.toThrow(
       '“notes.txt” already exists. Choose another name.',
@@ -72,6 +72,16 @@ describe('createTextFile (#1599)', () => {
     );
     await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow('Bad gateway');
     expect(d.contents.save).not.toHaveBeenCalled();
+  });
+
+  it('answers with the path the server gives', async () => {
+    const d = disk();
+    const real = d.contents.save.getMockImplementation()!;
+    d.contents.save.mockImplementation(async (path, body) => ({
+      ...(await real(path, body)),
+      path: 'elsewhere/a.txt',
+    }));
+    expect(await createTextFile(d.manager, '', 'a.txt')).toBe('elsewhere/a.txt');
   });
 
   it('does nothing for nothing typed', async () => {

@@ -705,6 +705,25 @@ final class WorkspaceTabController {
         return .thisDevice
     }
 
+    /// Where File › New Text File… makes its file (#1599).
+    struct NewTextFileDestination: Equatable {
+        var folder: URL
+        var place: Place
+    }
+
+    /// The active tab's sidebar folder and its place. Nil, which turns the
+    /// item off, with no active tab, while the place's machine doesn't
+    /// answer, and when the folder isn't one of that place, such as a
+    /// machine's tab whose sidebar folder is still this device's.
+    func newTextFileDestination(
+        using placeResolver: (WindowTarget) -> Place, reachability: PlaceReachability
+    ) -> NewTextFileDestination? {
+        guard let folder = activeSession?.sidebarRoot else { return nil }
+        let place = activePlace(using: placeResolver)
+        guard reachability.isReachable(place), FolderEntry.isLocation(folder, in: place) else { return nil }
+        return NewTextFileDestination(folder: folder, place: place)
+    }
+
     struct NewNotebookDestination: Equatable {
         let target: WindowTarget
         let serverFolder: String

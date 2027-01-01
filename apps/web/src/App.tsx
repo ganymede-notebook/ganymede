@@ -1382,9 +1382,13 @@ export function App() {
    */
   const makeTextFile = useCallback(
     async (dir: string, name: string): Promise<boolean> => {
-      if (!backend || backendRef.current !== backend) return false;
+      if (!backend) return false;
       const targetDir = dir || (pickWritableMount(mountsState.current.mounts) ?? '');
       setNewError(undefined);
+      // What shows now, and what was last asked for: a change of either while
+      // the file is made means the person has moved on.
+      const asked = closeTry.current;
+      const shown = openPathRef.current;
       let path;
       try {
         path = await createTextFile(backend.services.contents, targetDir, name);
@@ -1393,8 +1397,10 @@ export function App() {
         if (backendRef.current !== backend) return false;
         throw e;
       }
-      if (path === undefined || backendRef.current !== backend) return false;
-      setReference(undefined);
+      if (path === undefined) return false;
+      // The file stays made; it isn't opened over what they went to, which
+      // another server is too: switching bumps `closeTry`.
+      if (closeTry.current !== asked || openPathRef.current !== shown) return false;
       // As a click in the sidebar does, but as text for a data file too.
       if (!editsFiles) return openNotebook(path, true);
       openFile(path);

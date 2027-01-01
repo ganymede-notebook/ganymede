@@ -450,6 +450,35 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         }
     }
 
+    /// #1599: the sidebar's + › New Text File… asks for the name, makes the
+    /// empty file and opens it in a text editor tab.
+    func testIPadNewTextFileFromTheSidebarMenu() throws {
+        try XCTSkipUnless(isPad, "iPad-only: the sidebar and editor tabs")
+        try writeNotebook(relativePath: "nb.ipynb", cells: [codeCell("const a = 1;")])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "nb.ipynb")
+        waitForNotebookOpen(timeout: 35)
+
+        let plusMenu = app.navigationBars.buttons["New"].firstMatch
+        waitFor(plusMenu, timeout: 10)
+        plusMenu.tap()
+        waitFor(app.buttons["New Text File…"].firstMatch, timeout: 5).tap()
+        let field = app.alerts["New Text File"].textFields.firstMatch
+        waitFor(field, timeout: 5)
+        // The cursor at the end, then the whole suggested name deleted.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let old = field.value as? String ?? ""
+        XCTAssertEqual(old, "untitled.txt")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + "rows.csv")
+        app.alerts.buttons["Create"].firstMatch.tap()
+
+        let made = rootDir.appendingPathComponent("rows.csv")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "rows.csv is made")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.elements("ipad-tab").count == 2 }, "it opens in a tab")
+        waitFor(editorText, timeout: 20)
+    }
+
     private func openSidebarItem(_ name: String) {
         let stem = name.hasSuffix(".ipynb") ? String(name.dropLast(6)) : name
         let sidebar = app.collectionViews["navigator-sidebar"]

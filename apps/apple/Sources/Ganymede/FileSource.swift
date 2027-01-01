@@ -12,9 +12,11 @@ protocol FileSource: Sendable {
     /// the server names it, and returns it.
     func newFolder(in parent: URL) async throws -> URL
     /// Makes an empty text file named `name` in `parent` and returns it.
-    /// Never replaces an item: a name that is taken, compared as the disk
-    /// does, throws `FileSourceError.nameTaken`. A name `NewTextFile`
-    /// refuses throws its error.
+    /// A name that is taken, compared as the disk does, throws
+    /// `FileSourceError.nameTaken`, and a name `NewTextFile` refuses throws
+    /// its error. This device never replaces an item. On a machine the
+    /// check and the write are two requests, so a file something else makes
+    /// there between them is replaced.
     func newTextFile(in parent: URL, named name: String) async throws -> URL
     /// Renames the item to `name` (no slash) in its own folder; returns its
     /// new location.

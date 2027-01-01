@@ -1526,9 +1526,10 @@ describe('Sidebar New Text File (#1599)', () => {
     remove: vi.fn(async () => {}),
     newFolder: vi.fn(async () => 'Untitled Folder'),
   });
-  const render1 = (props: Partial<Parameters<typeof Sidebar>[0]> = {}) => {
+  const render1 = (props: Partial<Parameters<typeof Sidebar>[0]> = {}, tree?: object) => {
     const onNewTextFile = vi.fn<(dir: string, name: string) => Promise<void>>(async () => {});
-    return { onNewTextFile, ...renderSidebar({ actions: actions(), onNewTextFile, ...props }) };
+    const all = { actions: actions(), onNewTextFile, ...props };
+    return { onNewTextFile, ...renderSidebar(all, tree as typeof TREE | undefined) };
   };
   const button = () => screen.findByRole('button', { name: 'New Text File…' });
   const field = () => screen.findByRole('textbox', { name: 'Name of the new text file' });
@@ -1554,25 +1555,93 @@ describe('Sidebar New Text File (#1599)', () => {
     noField();
   });
 
-  it('Escape and a blur of the untouched name make nothing', async () => {
+  it('Escape cancels', async () => {
     const { onNewTextFile } = render1();
     await screen.findByText('Saturn');
     await userEvent.click(await button());
     await userEvent.keyboard('{Escape}');
     noField();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  const blur = () => act(() => (document.activeElement as HTMLElement).blur());
+
+  it.each(['', 'io'])('a blur cancels, with “%s” typed', async typed => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
     await userEvent.click(await button());
-    act(() => void (document.activeElement as HTMLElement).blur());
+    if (typed) await userEvent.keyboard(typed);
+    blur();
     noField();
     expect(onNewTextFile).not.toHaveBeenCalled();
   });
 
-  it('a blur of a changed name makes it', async () => {
+  it('stays when the window loses the focus, not the field', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = await field();
+    fireEvent.blur(input);
+    expect(input).toBeInTheDocument();
+    await userEvent.keyboard('io{Enter}');
+    expect(onNewTextFile).toHaveBeenCalledWith('', 'io.txt');
+  });
+
+  it.each([
+    ['pointerDown', 'pointerUp'],
+    ['pointerDown', 'pointerCancel'],
+    // A touch: its mouse events come after the pointer is up.
+    ['mouseDown', 'mouseUp'],
+  ] as const)('keeps the row from %s until %s and a turn', async (down, up) => {
+    render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = await field();
+    fireEvent[down](document.body);
+    blur();
+    expect(input).toBeInTheDocument();
+    fireEvent[up](document.body);
+    // The click comes now, before the row goes.
+    expect(input).toBeInTheDocument();
+    await waitFor(noField);
+  });
+
+  it('starts over from the button pressed while naming one', async () => {
     const { onNewTextFile } = render1();
     await screen.findByText('Saturn');
     await userEvent.click(await button());
     await userEvent.keyboard('io');
-    act(() => void (document.activeElement as HTMLElement).blur());
-    expect(onNewTextFile).toHaveBeenCalledWith('', 'io.txt');
+    await userEvent.click(await button());
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+    const input = (await field()) as HTMLInputElement;
+    expect(input.value).toBe('untitled.txt');
+    expect(input).toHaveFocus();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('leaves no listeners behind', async () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const pointer = (spy: typeof add) =>
+      spy.mock.calls
+        .filter(([type]) => /^(pointer|mouse)/.test(type))
+        .map(([type, l]) => [type, l]);
+    render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await field();
+    expect(pointer(add).length).toBeGreaterThan(0);
+    await userEvent.keyboard('{Escape}');
+    expect(pointer(remove)).toEqual(expect.arrayContaining(pointer(add)));
+    add.mockRestore();
+    remove.mockRestore();
+  });
+
+  it('doesn’t say a folder is empty while a file is named in it', async () => {
+    render1({}, { '': [] });
+    expect(await screen.findByText('No files')).toBeInTheDocument();
+    await userEvent.click(await button());
+    expect(screen.queryByText('No files')).not.toBeInTheDocument();
   });
 
   it('goes in the folder from its menu, and beside a file from a file’s', async () => {
