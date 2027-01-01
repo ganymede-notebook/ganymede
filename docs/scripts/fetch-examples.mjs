@@ -15,10 +15,10 @@
 // as math. HTML renders in place, its own styles kept to it, or, when it has
 // a script, in a sandboxed iframe. HTML that can't be shown in place as it is
 // stops the build. A Plotly figure is drawn in the browser from its saved
-// JSON (theme/plotly.ts), with its text summary until then. A widget needs a
-// kernel, so the page shows the HTML saved with it, or says so. Only pages
-// whose notebook has a widget's state as of its own cell run theirs: the
-// cell API's (fetch-cell-api.mjs) and the app guides' (fetch-app-docs.mjs).
+// JSON (theme/plotly.ts), with its text summary until then. A widget whose
+// state as of its own cell is saved with it (apps/web/scripts/examples.mjs
+// does that) runs on the page with no kernel behind it. Another shows the
+// HTML saved with it, or says that it needs a kernel.
 //
 //   npm run fetch-examples
 import { createHash } from "node:crypto";
@@ -265,6 +265,9 @@ export function widgetModel(o, widgets) {
   return { ...saved, ...snapshot, state: { ...fixed, ...snapshot.state } };
 }
 
+/** What a page says under a widget that runs with no kernel. */
+const widgetNote = '\n\n<p class="nb-note">Running from the saved notebook, with no kernel behind this page.</p>';
+
 /**
  * One output as Markdown. Images go in `files`, keyed by their path under
  * examples/, and the Markdown links them. `widgets` is the notebook's
@@ -281,10 +284,11 @@ export function output(o, slug, files, widgets = {}) {
     const model = widgetModel(o, widgets);
     // An anywidget with a snapshot runs on the page (theme/widgets.ts),
     // against that state, with no kernel behind it. cdp-kernel's docs
-    // runner and apps/web/scripts/examples.mjs, for a guide, write snapshots.
+    // runner and apps/web/scripts/examples.mjs write snapshots.
     if (model?.model_module === "anywidget" && typeof model.state?._esm === "string") {
       const sent = model.view_sent ? `As the kernel left it after the docs build sent ${attr(model.view_sent)} from the view. ` : "";
-      return `<div class="nb-widget" v-pre data-model="${attr(JSON.stringify(model))}"></div>\n\n<p class="nb-note">${sent}Running from the saved notebook, with no kernel behind this page.</p>`;
+      const note = widgetNote.replace("Running", () => `${sent}Running`);
+      return `<div class="nb-widget" v-pre data-model="${attr(JSON.stringify(model))}"></div>${note}`;
     }
     // A widget may say in HTML what it shows with no kernel, such as a form's
     // table of fields: that renders like any other HTML output.
@@ -367,11 +371,17 @@ export function render(nb, file, intro = appIntro(file)) {
         parts.push(raw(src));
       }
     } else if (cell.cell_type === "code") {
-      if (src.trim()) parts.push(fence(src, lang));
+      // A SQL cell in a TypeScript notebook.
+      if (src.trim()) parts.push(fence(src, /^%%sql(\s|$)/.test(src) ? "sql" : lang));
+      const shown = [];
       for (const o of cell.outputs ?? []) {
         const md = inNotebook(file, () => output(o, slug, files, widgets));
-        if (md) parts.push(md);
+        // A row of controls says once, under the last, that no kernel runs.
+        if (md.startsWith('<div class="nb-widget"') && shown.at(-1)?.startsWith('<div class="nb-widget"') && shown.at(-1).endsWith(widgetNote))
+          shown.push(shown.pop().slice(0, -widgetNote.length));
+        if (md) shown.push(md);
       }
+      parts.push(...shown);
     }
   }
   return { markdown: onceEach(`${parts.join("\n\n")}\n`), files };

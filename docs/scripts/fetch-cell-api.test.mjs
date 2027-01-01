@@ -89,8 +89,7 @@ test("an anywidget saved with its state runs on the page, as of its own cell", a
   const model = JSON.parse(html.match(/data-model="([^"]*)"/)[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"));
   assert.deepEqual(model.state, { _esm: "export default {}", count: 1 });
   assert.deepEqual(model.buffers, []);
-  // Without saved state, or without a snapshot (the example pages'
-  // notebooks), there's nothing to start from, so the note stays.
+  // Without saved state, or without a snapshot, there's nothing to start from, so the note stays.
   assert.match(output(o, "p", new Map(), {}), /needs a running kernel/);
   assert.match(output({ ...o, metadata: {} }, "p", new Map(), saved), /needs a running kernel/);
 });

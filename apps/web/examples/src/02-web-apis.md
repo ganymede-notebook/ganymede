@@ -105,6 +105,10 @@ try {
 
 ## Your own API
 
-To try another API, change the URL. If it needs a key, keep the key out of
-the notebook: on iPhone and iPad, `device.ui.prompt` can ask for it (see
-**08 Device**).
+To try another API, change the URL. **10 Explore an API** has tools for
+finding out how one behaves.
+
+If it needs a key, keep the key out of the notebook. In the apps,
+`device.secrets` keeps it in the keychain (see **08 Device**). On any
+kernel, `prompt("API key", "", { password: true })` asks for it when the
+cell runs and hides what you type.

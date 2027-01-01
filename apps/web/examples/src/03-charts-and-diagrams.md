@@ -2,7 +2,7 @@
 
 Cells run in a Web Worker, which has no DOM, so the charts here are drawn
 as SVG in the kernel. `ganymede.chart` does that for Vega-Lite and
-Observable Plot; d3's scales and shapes and Graphviz compiled to
+Observable Plot, and shows Plotly figures, which draw in the output; d3's scales and shapes and Graphviz compiled to
 WebAssembly build SVG text that `ganymede.svg` shows.
 
 ## Data
@@ -92,6 +92,24 @@ ganymede.chart({
 });
 ```
 
+Color can carry the number. A heatmap of the average high, by month and
+year:
+
+```ts
+ganymede.chart({
+  title: "Seattle: average daily high (°C)",
+  width: 520,
+  height: 140,
+  data: { values: days },
+  mark: "rect",
+  encoding: {
+    x: { timeUnit: "month", field: "date", type: "ordinal", title: null, axis: { labelAngle: 0 } },
+    y: { timeUnit: "year", field: "date", type: "ordinal", title: null },
+    color: { aggregate: "mean", field: "temp_max", type: "quantitative", scale: { scheme: "goldorange" }, title: "°C" },
+  },
+});
+```
+
 ## Observable Plot
 
 [Observable Plot](https://observablehq.com/plot/) builds a chart from
@@ -110,6 +128,71 @@ ganymede.chart(Plot, {
   x: { tickFormat: (m: number) => "JFMAMJJASOND"[m] },
   y: { grid: true, label: null },
   marks: [Plot.boxY(days, { x: d => d.date.getUTCMonth(), y: "temp_max" })],
+});
+```
+
+## A chart with controls
+
+`ganymede.controls.interact` draws a chart again when a control changes. Run
+the cell, then pick another year or measure.
+
+```ts
+const measures = [
+  { label: "High (°C)", value: "temp_max" },
+  { label: "Low (°C)", value: "temp_min" },
+  { label: "Rain (mm)", value: "precipitation" },
+  { label: "Wind (m/s)", value: "wind" },
+];
+const explorer = await ganymede.controls.interact(
+  ({ year, measure, smooth }) => ganymede.chart(Plot, {
+    title: `Seattle, ${year}: ${measures.find(m => m.value === measure)!.label}`,
+    width: 640,
+    height: 260,
+    y: { grid: true, label: null },
+    marks: [
+      Plot.dot(days.filter(d => d.date.getUTCFullYear() === year), { x: "date", y: measure, r: 1.5, fill: "#8888" }),
+      Plot.lineY(days.filter(d => d.date.getUTCFullYear() === year), Plot.windowY(smooth, { x: "date", y: measure, stroke: "#4f7cac", strokeWidth: 2 })),
+    ],
+  }),
+  {
+    year: ganymede.controls.dropdown({ label: "Year", options: [2012, 2013, 2014, 2015].map(y => ({ label: String(y), value: y })), value: 2015 }),
+    measure: ganymede.controls.dropdown({ label: "Measure", options: measures }),
+    smooth: ganymede.controls.slider({ label: "Days averaged", min: 1, max: 60, value: 14 }),
+  },
+);
+```
+
+## 3D with Plotly
+
+Give `ganymede.chart` a [Plotly](https://plotly.com/javascript/) figure, its
+`data` and `layout`, for a surface you can turn. Here, the hours of daylight
+at each latitude through the year. The output loads Plotly from its CDN.
+
+```ts
+const latitudes = Array.from({ length: 37 }, (_, i) => -90 + i * 5);
+const dates = Array.from({ length: 53 }, (_, i) => new Date(Date.UTC(2027, 0, 1 + i * 7)));
+const radians = Math.PI / 180;
+const daylight = (latitude: number, dayOfYear: number) => {
+  const tilt = -23.44 * Math.cos((2 * Math.PI * (dayOfYear + 10)) / 365);
+  // Past -1 or 1 the Sun doesn't set, or doesn't rise.
+  const cosine = -Math.tan(latitude * radians) * Math.tan(tilt * radians);
+  return Number(((24 / Math.PI) * Math.acos(Math.min(1, Math.max(-1, cosine)))).toFixed(2));
+};
+ganymede.chart({
+  data: [{
+    type: "surface",
+    x: dates.map(d => d.toISOString().slice(0, 10)),
+    y: latitudes,
+    z: latitudes.map(l => dates.map((_, i) => daylight(l, 1 + i * 7))),
+    colorscale: "YlOrBr",
+    reversescale: true,
+    colorbar: { title: { text: "Hours" } },
+  }],
+  layout: {
+    title: { text: "Hours of daylight" },
+    height: 480,
+    scene: { xaxis: { title: { text: "" } }, yaxis: { title: { text: "Latitude" } }, zaxis: { title: { text: "Hours" } } },
+  },
 });
 ```
 
@@ -146,3 +229,8 @@ dot(`digraph {
   ${moons.map((m, i) => `${i === 0 ? "Jupiter" : moons[i - 1]} -> ${m};`).join(" ")}
 }`);
 ```
+
+## More charts
+
+The [chart gallery](https://cdp-kernel.org/docs/charts) has about thirty
+more, each with its code.

@@ -228,6 +228,14 @@ html.dark :is(.gm-probe, .gm-probe-form) .bad {
 .vp-doc .nb-widget :is(details, summary) {
   margin-block: 0;
 }
+/* The site's reset takes the edges off form controls. Put the browser's back,
+   at no more weight than the reset, so a widget's own styles still win. */
+:where(.vp-doc .nb-widget) :is(select, input) {
+  appearance: revert;
+  border: revert;
+  padding: revert;
+  background: revert;
+}
 .vp-doc .nb-widget-failed {
   font-size: 0.875rem;
   color: var(--vp-c-danger-1);

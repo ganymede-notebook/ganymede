@@ -24,7 +24,11 @@ test('06 Widgets: after Run All a tap reaches the kernel and a kernel set reache
   await waitForReady(page);
 
   // Saved state, before any cell runs.
-  const frame = page.locator('.gn-AnyWidget iframe').first();
+  // The counter's: the ready-made controls come before it.
+  const frame = page
+    .locator('.jp-CodeCell')
+    .filter({ hasText: 'const counter = ganymede.widget' })
+    .locator('.gn-AnyWidget iframe');
   await expect(frame.contentFrame().getByRole('button', { name: 'Clicked 10 times' })).toBeVisible({
     timeout: 60_000,
   });

@@ -6,7 +6,8 @@ first use (`src/lib/example-notebooks.ts`).
 
 Edit the sources in [`src/`](src/), not the notebooks. A source is
 Markdown: each ` ```ts ` fence is a code cell and the text between fences
-is a Markdown cell (`<!-- cell -->` splits one in two). A fence written
+is a Markdown cell (`<!-- cell -->` splits one in two). A ` ```sql ` fence is
+a SQL cell, and its first line is `%%sql`. A fence written
 ` ```ts no-run ` is saved without outputs, for cells that need the app,
 such as `device` calls; ` ```ts error ` is meant to fail. The first
 heading names the notebook: `01-start-here.md` with `# Start Here` is
@@ -42,9 +43,9 @@ runtimes differ, a cell picks its way at run time: DuckDB uses its
 WebAssembly build in the apps and its native build, `@duckdb/node-api`,
 elsewhere; Generative Art draws on `OffscreenCanvas` in the apps and on
 `@napi-rs/canvas` where that has no 2D context. Device is for the apps
-only: all its cells are `no-run`. Document an API is for the apps only for
-now: it imports the `probe` package, which is not on npm yet, so
-`examples-kernels.mjs` skips it (`APP_ONLY`). `examples.mjs --run` serves the
+only: all its cells are `no-run`. Document an API and Explore an API are for
+the apps only for now: they import the `probe` package, which is not on npm yet, so
+`examples-kernels.mjs` skips them (`APP_ONLY`). `examples.mjs --run` serves the
 package from `packages/probe`, as the app does.
 
 To check them, with `ganymede` on `PATH` and the kernelspecs installed

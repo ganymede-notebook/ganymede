@@ -16,6 +16,13 @@ test("Markdown cells are kept from Vue, and the source note follows the title", 
   assert.match(markdown, /\[The notebook\]\(https:\/\/github\.com\/ganymede-notebook\/ganymede\/blob\/main\/apps\/web\/examples\/01%20A\.ipynb\)/);
 });
 
+test("a SQL cell is highlighted as SQL", () => {
+  const code = (source) => ({ cell_type: "code", source, outputs: [] });
+  const { markdown } = render(nb([code("%%sql --out a\nselect 1"), code("a.rows; // not %%sql")]), "01 A.ipynb");
+  assert.match(markdown, /```sql\n%%sql --out a\nselect 1\n```/);
+  assert.match(markdown, /```ts\na\.rows/);
+});
+
 test("outputs", () => {
   const { markdown, files } = render(
     nb([
@@ -297,4 +304,25 @@ test("a widget with no snapshot shows its bundle's HTML, when it has one", async
   assert.match(output(widget({ "text/html": "<table><tr><td>kind</td></tr></table>" }), "p", files), /^<div class="nb-output" v-pre>\n<table>/);
   assert.match(output(widget({ "text/html": "<style>b{}</style><b>x</b>" }), "p", files), /<div class="nb-output nb-html vp-raw /);
   assert.match(output(widget({}), "p", files), /^::: info Widget\n/);
+});
+
+test("a cell's row of widgets says once that no kernel runs", () => {
+  const view = "application/vnd.jupyter.widget-view+json";
+  const state = (id) => ({ [id]: { model_module: "anywidget", state: { _esm: "export default {}" } } });
+  const control = (id) => ({ output_type: "display_data", data: { [view]: { model_id: id } }, metadata: { docs: { state: {} } } });
+  const result = { output_type: "display_data", data: { "text/plain": "result" }, metadata: {} };
+  const nb = (...outputs) => ({
+    metadata: { widgets: { "application/vnd.jupyter.widget-state+json": { state: { ...state("a"), ...state("b") } } } },
+    cells: [{ cell_type: "code", source: "x", outputs }],
+  });
+  const notes = (...outputs) => {
+    const { markdown } = render(nb(...outputs), "n.ipynb");
+    assert.equal(markdown.match(/<div class="nb-widget"/g).length, 2);
+    return markdown.match(/<p class="nb-note">/g).length;
+  };
+  assert.equal(notes(control("a"), control("b"), result), 1);
+  assert.equal(notes(control("a"), result, control("b")), 2);
+  const clicked = control("a");
+  clicked.metadata.docs.view_sent = "a click";
+  assert.equal(notes(clicked, control("b")), 2, "a note with more to say stays");
 });

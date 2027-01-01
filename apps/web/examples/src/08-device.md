@@ -1,8 +1,9 @@
 # Device
 
 In the Ganymede apps, TypeScript cells can use the device they run on
-through a global named `device`: the clipboard, haptics, dialogs, the share
-sheet, files, photos and sounds. The app answers each call from Swift.
+through a global named `device`: the clipboard, haptics, dialogs, files,
+photos, maps, the calendar, secrets and more. The app answers each call from
+Swift.
 
 This notebook has no saved outputs, because the answers depend on your
 device. Run the cells one at a time: several open a dialog or a picker.
@@ -153,6 +154,32 @@ if (Array.isArray(photos) && photos[0]) {
 } else photos;
 ```
 
+## Text and codes in a picture
+
+The device reads the text in a picture itself: nothing leaves it. Pick a
+photo of a sign, a receipt or a page.
+
+```ts no-run
+const pictures = await where("photos.pick", () => device.photos.pick({ limit: 1 }));
+const reading = Array.isArray(pictures) && pictures[0]
+  ? await where("vision.recognizeText", () => device.vision.recognizeText(pictures[0]))
+  : pictures;
+typeof reading === "object" && "blocks" in reading
+  ? ganymede.table(reading.blocks.map(b => ({ text: b.text, confidence: Number(b.confidence.toFixed(2)) })), { title: "Text in the picture" })
+  : reading;
+```
+
+QR codes and barcodes in the same picture:
+
+```ts no-run
+const codes = Array.isArray(pictures) && pictures[0]
+  ? await where("vision.barcodes", () => device.vision.barcodes(pictures[0]))
+  : pictures;
+codes;
+```
+
+## Save a file
+
 Save something the notebook made, with the system's save panel or document
 picker:
 
@@ -172,3 +199,82 @@ await where("share", () => device.share({ text: "Notebooks on my phone, with no 
 ```ts no-run
 await where("openURL", () => device.openURL("https://en.wikipedia.org/wiki/Ganymede_(moon)", { inApp: true }));
 ```
+
+## Places
+
+Apple Maps finds places and how long it takes to get there. It needs the
+network, and no permission: it uses only the places that you give it.
+
+```ts no-run
+const powells = { latitude: 45.5231, longitude: -122.6813 };
+const cafes = await where("maps.search", () => device.maps.search("coffee", { near: { ...powells, radiusMeters: 1500 }, limit: 5 }));
+if (Array.isArray(cafes)) {
+  const rows = [];
+  for (const place of cafes) {
+    const walk = await device.maps.travelTime(powells, place, { transport: "walking" });
+    rows.push({ name: place.name, address: place.address, walk_min: Math.round(walk.expectedTravelTimeSeconds / 60) });
+  }
+  ganymede.table(rows, { title: "Coffee near Powell's Books, Portland" });
+} else cafes;
+```
+
+## Calls that ask first
+
+Location, notifications, the calendar and secrets are yours to give. The
+first call asks you, for this notebook only, and **Settings › Device** lists
+your answers. This helper also says so when the answer was no.
+
+```ts no-run
+async function asking<T>(method: string, use: () => Promise<T>): Promise<T | string> {
+  try {
+    return await where(method, use);
+  } catch (e) {
+    if ((e as { code?: string }).code === "denied") return `${method} was not allowed.`;
+    throw e;
+  }
+}
+```
+
+Where you are, to the nearest block, and what is there:
+
+```ts no-run
+await asking("location.current", async () => {
+  const fix = await device.location.current({ accuracy: "block" });
+  const [here] = await device.location.reverseGeocode(fix);
+  return [here?.city, here?.region, here?.country].filter(Boolean).join(", ") || "Somewhere without a name.";
+});
+```
+
+A notification, which arrives even if you close the notebook:
+
+```ts no-run
+await asking("notifications.schedule", async () => {
+  await device.notifications.schedule("Sent from a cell.", { title: "Ganymede", delay: 10 });
+  return "Look for it in 10 seconds.";
+});
+```
+
+The next seven days of your calendar. The output is saved in the notebook, so
+clear it before you share this one.
+
+```ts no-run
+const week = await asking("calendar.events", () =>
+  device.calendar.events({ start: new Date(), end: new Date(Date.now() + 7 * 86_400_000) }));
+Array.isArray(week) ? ganymede.table(week, { title: "The next 7 days", columns: ["start", "end", "title"] }) : week;
+```
+
+## Secrets
+
+A key for an API belongs in the keychain, not in a cell. `device.secrets.get`
+asks whether this notebook may read one, by name. If you haven't saved it
+yet, the same prompt takes it.
+
+```ts no-run
+await asking("secrets.get", async () => {
+  const key = await device.secrets.get("example-api");
+  // Use the key here, in a request. Don't print it: outputs are saved.
+  return key === null ? "No secret has that name." : `Got a key of ${key.length} characters.`;
+});
+```
+
+If you saved one to try this, **Settings › Device › Secrets** deletes it.
