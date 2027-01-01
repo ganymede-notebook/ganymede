@@ -345,6 +345,9 @@ describe('the mount’s 404 for a machine it hasn’t mounted (#1612)', () => {
   it('is known by its own form alone', () => {
     expect(isNotMounted('No machine "abc" is mounted')).toBe(true);
     expect(isNotMounted('No machine abc is mounted\n')).toBe(true);
+    // Only the start, then only the end, tells these apart from it.
+    expect(isNotMounted('no such file or directory: notes/disk is mounted')).toBe(false);
+    expect(isNotMounted('No machine logs.ipynb')).toBe(false);
     expect(isNotMounted('no such file or directory: notes/No machine logs.ipynb')).toBe(false);
     expect(isNotMounted('Not Found')).toBe(false);
     expect(isNotMounted(undefined)).toBe(false);

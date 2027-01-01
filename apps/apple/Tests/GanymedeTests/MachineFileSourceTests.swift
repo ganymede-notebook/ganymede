@@ -606,6 +606,8 @@ final class MachineFileSourceTests: XCTestCase {
         XCTAssertTrue(FileSourceError.isNotMounted(#"No machine "abc" is mounted"#))
         XCTAssertTrue(FileSourceError.isNotMounted("No machine abc is mounted\n"))
         XCTAssertFalse(FileSourceError.isNotMounted("no such file or directory: notes/No machine logs.ipynb"))
+        XCTAssertFalse(FileSourceError.isNotMounted("no such file or directory: notes/disk is mounted"))
+        XCTAssertFalse(FileSourceError.isNotMounted("No machine logs.ipynb"))
         XCTAssertFalse(FileSourceError.isNotMounted(nil))
         let missing = FileSourceError.server(status: 404, message: "no such file or directory: No machine logs.ipynb")
         XCTAssertEqual(
