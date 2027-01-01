@@ -247,6 +247,94 @@ html.dark :is(.gm-probe, .gm-probe-form) .bad {
   color: var(--vp-c-text-2);
 }
 
+/* Controls, drawn locked with the output they gave (fetch-examples.mjs), in
+   one light panel in both themes. */
+.vp-doc .nb-panel {
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background: #fff;
+  color: #1b1f24;
+  color-scheme: light;
+  /* What an output inside takes from the page, as in the light theme. */
+  --vp-c-text-1: #141a30;
+  --vp-c-text-2: #4b5269;
+  --vp-c-divider: #e0d9cb;
+  --vp-c-brand-1: #8f5100;
+  --vp-c-brand-2: #7f4800;
+  --vp-code-color: #8f5100;
+  --vp-code-bg: #f3eee4;
+}
+.vp-doc .nb-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+}
+.vp-doc .nb-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5em;
+  min-width: 0;
+  max-width: 100%;
+}
+.vp-doc .nb-label,
+.vp-doc .nb-readout {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.vp-doc .nb-readout {
+  font-variant-numeric: tabular-nums;
+}
+/* The browser's own look, which the site's reset takes off. */
+.vp-doc .nb-control :is(select, input) {
+  appearance: revert;
+  border: revert;
+  padding: revert;
+  background: revert;
+  color: revert;
+  max-width: 100%;
+  min-width: 0;
+}
+.vp-doc .nb-control input[type="range"] {
+  width: 12em;
+}
+/* The value is what the page is there to show, so not the browser's faint
+   disabled text. */
+.vp-doc .nb-control :is(select, input[type="text"]) {
+  color: #4b5269;
+  opacity: 1;
+}
+.vp-doc .nb-panel .nb-note {
+  margin: 8px 0 0;
+  line-height: 1.5;
+  font-style: normal;
+  color: #4b5269;
+}
+.vp-doc .nb-panel .nb-note:not(:last-child) {
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+/* The panel is the output's frame. */
+.vp-doc .nb-panel :is(.nb-output, .nb-plotly) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.vp-doc .nb-panel > :last-child,
+.vp-doc .nb-panel > div > :last-child {
+  margin-bottom: 0;
+}
+.vp-doc .nb-panel .nb-plotly-summary {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
 /* Plotly figures (theme/plotly.ts): drawn for a light notebook, so they keep
    a light panel in dark mode like .nb-output. The text summary shows until
    the figure draws, and stays if plotly.js can't load. */

@@ -67,7 +67,7 @@ test("outputs drawn in the page's colours have no panel of their own", () => {
   root.walkDecls("background", (d) => {
     if (d.value === "#fff" && d.parent.selector.includes(".nb-")) light.push(d.parent.selector);
   });
-  assert.deepEqual(light, [".vp-doc :is(p, iframe).nb-output", ".vp-doc .nb-widget", ".vp-doc .nb-plotly"]);
+  assert.deepEqual(light, [".vp-doc :is(p, iframe).nb-output", ".vp-doc .nb-widget", ".vp-doc .nb-panel", ".vp-doc .nb-plotly"]);
   assert.equal(rule(".vp-doc .nb-output:not(.nb-html) tr").background, "none");
   assert.equal(rule(".vp-doc .nb-output:not(.nb-html) th").background, "none");
   const form = rule(".vp-doc .nb-widget:has(.gm-probe-form)");
@@ -75,6 +75,19 @@ test("outputs drawn in the page's colours have no panel of their own", () => {
   const phone = root.nodes.find((n) => n.type === "atrule" && n.params === "(max-width: 640px)" && n.toString().includes(".nb-output"));
   assert.ok(phone, "a rule for phones");
   assert.equal(rule(".vp-doc .nb-output:not(.nb-html) table", phone).width, "max-content");
+});
+
+// The controls' panel is white in both themes, so its text can't take the
+// dark theme's colours.
+test("a controls panel's text is at least 4.5:1 on white", () => {
+  const root = postcss.parse(css);
+  const value = (selector, prop) => root.nodes.find((n) => n.selector === selector).nodes.findLast((d) => d.prop === prop).value;
+  const note = value(".vp-doc .nb-panel .nb-note", "color");
+  const colors = [value(".vp-doc .nb-panel", "color"), note];
+  for (const name of ["--vp-c-text-1", "--vp-c-text-2", "--vp-c-brand-1", "--vp-c-brand-2", "--vp-code-color"])
+    colors.push(value(".vp-doc .nb-panel", name));
+  for (const c of colors) assert.ok(contrast(c, "#ffffff") >= 4.5, `${c} is ${contrast(c, "#ffffff").toFixed(2)}:1`);
+  assert.ok(contrast(value(".vp-doc .nb-panel", "--vp-code-color"), value(".vp-doc .nb-panel", "--vp-code-bg")) >= 4.5);
 });
 
 // VitePress's reset takes the edges off a control. The rule that puts them back

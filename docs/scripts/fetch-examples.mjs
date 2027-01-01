@@ -18,7 +18,9 @@
 // JSON (theme/plotly.ts), with its text summary until then. A widget whose
 // state as of its own cell is saved with it (apps/web/scripts/examples.mjs
 // does that) runs on the page with no kernel behind it. Another shows the
-// HTML saved with it, or says that it needs a kernel.
+// HTML saved with it, or says that it needs a kernel. A ready-made control
+// (ganymede.controls) doesn't run: it is drawn locked, showing its value, in
+// a panel with the output that follows it.
 //
 //   npm run fetch-examples
 import { createHash } from "node:crypto";
@@ -266,7 +268,123 @@ export function widgetModel(o, widgets) {
 }
 
 /** What a page says under a widget that runs with no kernel. */
-const widgetNote = '\n\n<p class="nb-note">Running from the saved notebook, with no kernel behind this page.</p>';
+const widgetNote = '\n\n<p class="nb-note">This widget runs on this page alone: what you change doesn\'t reach the notebook\'s code.</p>';
+
+// The note's start, for a model whose view the docs build clicked.
+const sentNote = (what) => `As the kernel left it after the docs build sent ${attr(what)} from the view. `;
+
+/** Deep equality of JSON values, as a dropdown's view compares them. */
+function jsonEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && jsonEqual(a[k], b[k]));
+}
+
+const isOption = (o) => typeof o === "string" || (o !== null && typeof o === "object" && typeof o.label === "string" && "value" in o);
+
+// A control's text: a CR would end a line of the Markdown too.
+const escaped = (s) => attr(s.replace(/\r\n?/g, "\n"));
+
+/**
+ * The locked form of a control with state `s`, as `{ input, before, after }`:
+ * the disabled element (given its other attributes), whether the label text
+ * follows it, and what is shown after it. Undefined for a state that isn't
+ * one of cdp-kernel's controls (its runtime/controls.mjs).
+ */
+function lockedControl(s) {
+  const readout = (value) => `<span class="nb-readout">${escaped(String(value))}</span>`;
+  if (Array.isArray(s.options) && s.options.every(isOption)) {
+    const options = s.options.map((o) => (typeof o === "string" ? { label: o, value: o } : o));
+    const chosen = options.find((o) => jsonEqual(o.value, s.value))?.label ?? JSON.stringify(s.value) ?? "";
+    return { input: (a) => `<select disabled${a}><option>${escaped(chosen)}</option></select>` };
+  }
+  const { min, max, value } = s;
+  if ([min, max, value].every(Number.isFinite) && min < max && !(s.scale === "log" && min <= 0)) {
+    let [low, high, at] = [min, max, value];
+    if (s.scale === "log") {
+      // The position controls.mjs gives it, on a range of 0 to 1000.
+      const position = ((Math.log10(value) - Math.log10(min)) / (Math.log10(max) - Math.log10(min))) * 1000;
+      [low, high, at] = [0, 1000, value > 0 ? Math.round(Math.min(1000, Math.max(0, position))) : 0];
+    }
+    // step="any", or the browser would move the value to a step.
+    return {
+      input: (a) => `<input type="range" disabled${a} min="${low}" max="${high}" step="any" value="${at}">`,
+      after: readout(Number(value.toPrecision(12))),
+    };
+  }
+  if (typeof value === "boolean") {
+    return { input: (a) => `<input type="checkbox" disabled${a}${value ? " checked" : ""}>`, before: true };
+  }
+  if (typeof value === "string" && typeof s.placeholder === "string") {
+    return { input: (a) => `<input type="text" disabled${a} value="${escaped(value)}" placeholder="${escaped(s.placeholder)}">` };
+  }
+  if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) && s.placeholder === undefined) {
+    return { input: (a) => `<input type="color" disabled${a} value="${value}">`, after: readout(value) };
+  }
+}
+
+/**
+ * Widget output `o` as a locked control, `{ html, sent }`, when it is one of
+ * ganymede.controls (a `.cdpk-control` stylesheet and a known state). Drawn
+ * from its state as of its own cell, or else as the notebook saved it.
+ */
+function controlOf(o, widgets) {
+  if (!o.data?.[viewMime]) return undefined;
+  const model = widgetModel(o, widgets) ?? widgets[o.data[viewMime].model_id];
+  const state = model?.state;
+  if (!state || !String(state._css ?? "").includes(".cdpk-control")) return undefined;
+  const control = lockedControl(state);
+  if (!control) return undefined;
+  const label = typeof state.label === "string" ? state.label : "";
+  const name = label ? `<span class="nb-label">${escaped(label)}</span>` : "";
+  const input = control.input(label ? "" : ' aria-label="Control"');
+  const parts = control.before ? [input, name] : [name, input, control.after];
+  return { html: `<label class="nb-control">${parts.filter(Boolean).join(" ")}</label>`, sent: model.view_sent };
+}
+
+/** A row of locked controls, why they are locked, and `result`, what they gave. */
+function panel(controls, result, link) {
+  const sent = [...new Set(controls.map((c) => c.sent).filter(Boolean))].map(sentNote).join("");
+  const how = link ? `open <a href="${attr(link)}" target="_blank" rel="noreferrer">the notebook</a> in Ganymede` : "run this code in a notebook";
+  const head = [
+    '<div class="nb-panel">',
+    '<div class="nb-controls" v-pre>',
+    ...controls.map((c) => c.html),
+    "</div>",
+    `<p class="nb-note" v-pre>${sent}This page shows saved output, so its controls are locked. To move them, ${how}.</p>`,
+  ].join("\n");
+  // The blank lines let `result` be the Markdown it is.
+  return result ? `${head}\n\n${result}\n\n</div>` : `${head}\n</div>`;
+}
+
+/**
+ * A cell's outputs as blocks of Markdown, with output()'s `slug`, `files`
+ * and `widgets`. Consecutive controls share a panel with the output after
+ * them, unless that is a stream, an error or a widget. `link` is the
+ * notebook to open to move them, if there is one.
+ */
+export function cellOutputs(outputs, slug, files, widgets, link) {
+  const shown = [];
+  for (let i = 0; i < outputs.length; i++) {
+    const controls = [];
+    for (let c; i < outputs.length && (c = controlOf(outputs[i], widgets)); i++) controls.push(c);
+    if (controls.length) {
+      const next = outputs[i];
+      const joins = next && next.output_type !== "stream" && next.output_type !== "error" && !next.data?.[viewMime];
+      shown.push(panel(controls, joins ? output(next, slug, files, widgets) : "", link));
+      if (!joins) i--;
+      continue;
+    }
+    const md = output(outputs[i], slug, files, widgets);
+    // A row of widgets has one note, under the last.
+    if (md.startsWith('<div class="nb-widget"') && shown.at(-1)?.startsWith('<div class="nb-widget"') && shown.at(-1).endsWith(widgetNote))
+      shown.push(shown.pop().slice(0, -widgetNote.length));
+    if (md) shown.push(md);
+  }
+  return shown;
+}
 
 /**
  * One output as Markdown. Images go in `files`, keyed by their path under
@@ -286,8 +404,8 @@ export function output(o, slug, files, widgets = {}) {
     // against that state, with no kernel behind it. cdp-kernel's docs
     // runner and apps/web/scripts/examples.mjs write snapshots.
     if (model?.model_module === "anywidget" && typeof model.state?._esm === "string") {
-      const sent = model.view_sent ? `As the kernel left it after the docs build sent ${attr(model.view_sent)} from the view. ` : "";
-      const note = widgetNote.replace("Running", () => `${sent}Running`);
+      const sent = model.view_sent ? sentNote(model.view_sent) : "";
+      const note = widgetNote.replace("This widget", () => `${sent}This widget`);
       return `<div class="nb-widget" v-pre data-model="${attr(JSON.stringify(model))}"></div>${note}`;
     }
     // A widget may say in HTML what it shows with no kernel, such as a form's
@@ -349,9 +467,10 @@ export function inNotebook(notebook, make) {
 
 /**
  * The page for notebook `nb` (parsed .ipynb), named `file` in
- * apps/web/examples/. Returns the Markdown and the images it links.
+ * apps/web/examples/. `source` is where its locked controls' note links.
+ * Returns the Markdown and the images it links.
  */
-export function render(nb, file, intro = appIntro(file)) {
+export function render(nb, file, intro = appIntro(file), source = appSource(file)) {
   const slug = slugOf(file);
   const files = new Map();
   const lang = nb.metadata?.language_info?.name === "typescript" ? "ts" : (nb.metadata?.language_info?.name ?? "");
@@ -373,15 +492,7 @@ export function render(nb, file, intro = appIntro(file)) {
     } else if (cell.cell_type === "code") {
       // A SQL cell in a TypeScript notebook.
       if (src.trim()) parts.push(fence(src, /^%%sql(\s|$)/.test(src) ? "sql" : lang));
-      const shown = [];
-      for (const o of cell.outputs ?? []) {
-        const md = inNotebook(file, () => output(o, slug, files, widgets));
-        // A row of controls says once, under the last, that no kernel runs.
-        if (md.startsWith('<div class="nb-widget"') && shown.at(-1)?.startsWith('<div class="nb-widget"') && shown.at(-1).endsWith(widgetNote))
-          shown.push(shown.pop().slice(0, -widgetNote.length));
-        if (md) shown.push(md);
-      }
-      parts.push(...shown);
+      parts.push(...inNotebook(file, () => cellOutputs(cell.outputs ?? [], slug, files, widgets, source)));
     }
   }
   return { markdown: onceEach(`${parts.join("\n\n")}\n`), files };
@@ -396,9 +507,12 @@ export function titleOf(nb, file) {
   return file.replace(/\.ipynb$/, "").replace(/^\d+\s+/, "");
 }
 
+const appSource = (file) => `https://github.com/${repo}/blob/main/apps/web/examples/${encodeURIComponent(file)}`;
+const journalSource = (name) => `https://github.com/ganymede-notebook/ganymede/tree/main/examples/journals/${name}`;
+
 /** What follows the title of one of the apps' notebooks. */
 function appIntro(file) {
-  const source = `https://github.com/${repo}/blob/main/apps/web/examples/${encodeURIComponent(file)}`;
+  const source = appSource(file);
   return `> [!NOTE]\n> One of the notebooks the apps' **Open Example Notebooks** copies, shown with the outputs saved in it. [The notebook](${source}) is in apps/web/examples/.`;
 }
 
@@ -407,7 +521,7 @@ function appIntro(file) {
  * it came from, and its prompts.md without the heading.
  */
 export function journalIntro(name, prompts) {
-  const source = `https://github.com/ganymede-notebook/ganymede/tree/main/examples/journals/${name}`;
+  const source = journalSource(name);
   const body = prompts.replace(/^# .*\n+/, "").trim();
   return [
     `> [!NOTE]\n> A journal Claude Code kept with the [ganymede-journal plugin](../agent-journals.md), shown with the outputs of its last run. [The notebook, its data script and its prompts](${source}) are in examples/journals/.`,
@@ -442,7 +556,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const nb = JSON.parse(readFileSync(join(journals, name, "journal", file), "utf8"));
     const prompts = readFileSync(join(journals, name, "prompts.md"), "utf8");
     const title = `Journal: ${prompts.match(/^# Prompts: (.+)$/m)?.[1] ?? name}`;
-    write(`journal-${name}`, title, render(nb, `journal-${name}.ipynb`, journalIntro(name, prompts)));
+    write(`journal-${name}`, title, render(nb, `journal-${name}.ipynb`, journalIntro(name, prompts), journalSource(name)));
   }
   writeFileSync(join(out, "pages.json"), `${JSON.stringify(pages, null, 2)}\n`);
 }

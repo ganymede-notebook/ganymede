@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileTemplate } from "vue/compiler-sfc";
-import { output, render, slugOf, titleOf } from "./fetch-examples.mjs";
+import { readdirSync, readFileSync } from "node:fs";
+import { cellOutputs, output, render, slugOf, titleOf, widgetsOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
 
@@ -306,7 +307,7 @@ test("a widget with no snapshot shows its bundle's HTML, when it has one", async
   assert.match(output(widget({}), "p", files), /^::: info Widget\n/);
 });
 
-test("a cell's row of widgets says once that no kernel runs", () => {
+test("a cell's row of widgets has one note", () => {
   const view = "application/vnd.jupyter.widget-view+json";
   const state = (id) => ({ [id]: { model_module: "anywidget", state: { _esm: "export default {}" } } });
   const control = (id) => ({ output_type: "display_data", data: { [view]: { model_id: id } }, metadata: { docs: { state: {} } } });
@@ -327,6 +328,135 @@ test("a cell's row of widgets says once that no kernel runs", () => {
   assert.equal(notes(clicked, control("b")), 2, "a note with more to say stays");
   assert.match(
     render(nb(clicked, control("b")), "n.ipynb").markdown,
-    /<p class="nb-note">As the kernel left it after the docs build sent a click from the view\. Running from the saved notebook, with no kernel behind this page\.<\/p>/,
+    /<p class="nb-note">As the kernel left it after the docs build sent a click from the view\. This widget runs on this page alone: what you change doesn't reach the notebook's code\.<\/p>/,
   );
+});
+
+// Controls (ganymede.controls, #1628): widgets whose stylesheet styles .cdpk-control.
+const viewType = "application/vnd.jupyter.widget-view+json";
+const controlCss = ".cdpk-control { display: inline-flex; }";
+const view = (id, snapshot) => ({ output_type: "display_data", data: { [viewType]: { model_id: id } }, metadata: snapshot ? { docs: snapshot } : {} });
+const models = (states) => Object.fromEntries(Object.entries(states).map(([id, state]) =>
+  [id, { model_module: "anywidget", state: { _esm: "export default {}", _css: controlCss, ...state } }]));
+/** The panel for one control with `state`. */
+const control = (state) => cellOutputs([view("c")], "p", new Map(), models({ c: state }), "https://x.test/n")[0];
+const label = (state) => control(state).match(/<label class="nb-control">(.*)<\/label>/)[1];
+const image = { output_type: "display_data", data: { "image/svg+xml": "<svg/>" } };
+const stream = { output_type: "stream", text: "out" };
+
+test("each kind of control is drawn locked, with its value", () => {
+  assert.equal(label({ label: "Wheel", options: [{ label: "30 teeth", value: 30 }, { label: "52 teeth", value: 52 }], value: 52 }),
+    '<span class="nb-label">Wheel</span> <select disabled><option>52 teeth</option></select>');
+  assert.match(label({ options: ["a", "b"], value: "b" }), /<select disabled aria-label="Control"><option>b<\/option>/);
+  // Deep equality, whatever the keys' order; a value no option has is JSON.
+  const options = [{ label: "first", value: { a: 1, b: [2] } }];
+  assert.match(label({ options, value: { b: [2], a: 1 } }), /<option>first<\/option>/);
+  assert.match(label({ options, value: { a: 1 } }), /<option>\{&quot;a&quot;:1\}<\/option>/);
+  assert.equal(label({ label: "x", min: -1.9, max: 1.9, step: 0.1, value: 0.1 + 0.3, scale: "linear" }),
+    `<span class="nb-label">x</span> <input type="range" disabled min="-1.9" max="1.9" step="any" value="${0.1 + 0.3}"> <span class="nb-readout">0.4</span>`);
+  assert.equal(label({ label: "Filled", value: true }), '<input type="checkbox" disabled checked> <span class="nb-label">Filled</span>');
+  assert.equal(label({ value: false }), '<input type="checkbox" disabled aria-label="Control">');
+  assert.equal(label({ label: "Title", value: "A ring", placeholder: "", continuous: false }),
+    '<span class="nb-label">Title</span> <input type="text" disabled value="A ring" placeholder="">');
+  // A placeholder makes it text, even when the value looks like a colour.
+  assert.match(label({ value: "#4f7cac", placeholder: "hex" }), /type="text"/);
+  assert.equal(label({ label: "Color", value: "#4f7cac" }),
+    '<span class="nb-label">Color</span> <input type="color" disabled value="#4f7cac"> <span class="nb-readout">#4f7cac</span>');
+});
+
+test("a log slider sits where the live one would", () => {
+  // log10 of 0.001..1 is -3..0, so 0.1 is two thirds along.
+  assert.match(label({ min: 0.001, max: 1, value: 0.1, scale: "log" }), /min="0" max="1000" step="any" value="667">.*>0\.1</);
+});
+
+test("a control's text is escaped, on one line", () => {
+  const nasty = '<b>"{{ x }}\r\n\n& y';
+  for (const state of [{ label: nasty, value: true }, { options: [nasty], value: nasty }, { value: nasty, placeholder: nasty }]) {
+    const md = control(state);
+    assert.ok(!md.includes("<b>") && !md.includes('"{{') && !md.includes("\n\n") && !md.includes("\r"), md);
+    assert.match(md, /&lt;b&gt;&quot;\{\{ x \}\}&#10;/);
+    assert.match(md, /<div class="nb-controls" v-pre>/);
+  }
+});
+
+test("a model of another shape runs as any widget does", () => {
+  for (const state of [{}, { value: 3 }, { value: "x" }, { options: [1, 2], value: 1 }, { min: 1, max: 1, value: 1 },
+    { min: 0, max: 1, value: 0.5, scale: "log" }]) {
+    const [md] = cellOutputs([view("c", { state: {} })], "p", new Map(), models({ c: state }));
+    assert.match(md, /^<div class="nb-widget"/, JSON.stringify(state));
+  }
+  // Without the controls' stylesheet it is someone's own widget.
+  const own = models({ c: { value: true, _css: "" } });
+  assert.match(cellOutputs([view("c", { state: {} })], "p", new Map(), own)[0], /^<div class="nb-widget"/);
+});
+
+test("a control is drawn as of its own cell, or else as saved", () => {
+  const widgets = models({ c: { value: true } });
+  const md = (o) => cellOutputs([o], "p", new Map(), widgets)[0];
+  assert.match(md(view("c")), /type="checkbox" disabled aria-label="Control" checked/);
+  assert.match(md(view("c", { state: { value: false } })), /type="checkbox" disabled aria-label="Control">/);
+});
+
+test("controls share a panel with what they gave, and one note", () => {
+  const widgets = { ...models({ a: { value: true }, b: { value: false } }), w: { model_module: "anywidget", state: { _esm: "x" } } };
+  const a = view("a");
+  const b = view("b");
+  const show = (...outputs) => cellOutputs(outputs, "p", new Map(), widgets, "https://x.test/n");
+
+  const withImage = show(a, b, image, stream);
+  assert.equal(withImage.length, 2);
+  assert.match(withImage[0], /^<div class="nb-panel">\n<div class="nb-controls" v-pre>\n<label.*\n<label.*\n<\/div>\n<p class="nb-note" v-pre>.*<\/p>\n\n<p class="nb-output"><img [^\n]*\n\n<\/div>$/);
+  assert.equal(withImage[0].match(/nb-note/g).length, 1);
+
+  // A stream, an error or a widget stays outside.
+  for (const next of [stream, { output_type: "error", ename: "E", evalue: "v" }, view("w", { state: {} })]) {
+    const blocks = show(a, next);
+    assert.equal(blocks.length, 2);
+    assert.match(blocks[0], /<\/p>\n<\/div>$/);
+    assert.ok(!blocks[1].includes("nb-panel"));
+  }
+  assert.equal(show(a, b).length, 1);
+  // Two runs of controls in a cell are two panels, each with its note.
+  const two = show(a, image, stream, b, image);
+  assert.deepEqual(two.map((m) => m.startsWith('<div class="nb-panel">')), [true, false, true]);
+});
+
+test("a panel's note says how to move the controls", () => {
+  const widgets = models({ a: { value: true } });
+  const note = (link, snapshot) => cellOutputs([view("a", snapshot)], "p", new Map(), widgets, link)[0].match(/<p class="nb-note" v-pre>(.*)<\/p>/)[1];
+  assert.equal(note("https://x.test/n"),
+    'This page shows saved output, so its controls are locked. To move them, open <a href="https://x.test/n" target="_blank" rel="noreferrer">the notebook</a> in Ganymede.');
+  assert.equal(note(undefined), "This page shows saved output, so its controls are locked. To move them, run this code in a notebook.");
+  assert.match(note(undefined, { state: { value: true }, view_sent: "a <click>" }), /^As the kernel left it after the docs build sent a &lt;click&gt; from the view\. This page shows/);
+});
+
+test("the note links the notebook its page's intro does, and a cell-api page's has none", async () => {
+  const saved = { widgets: { "application/vnd.jupyter.widget-state+json": { state: models({ a: { value: true } }) } } };
+  const cells = [{ cell_type: "code", source: "x", outputs: [view("a")] }];
+  const page = (...args) => render({ metadata: saved, cells }, ...args).markdown;
+  assert.match(page("01 A.ipynb"), /<a href="https:\/\/github\.com\/ganymede-notebook\/ganymede\/blob\/main\/apps\/web\/examples\/01%20A\.ipynb"/);
+  assert.match(page("journal-x.ipynb", "", "https://x.test/j"), /<a href="https:\/\/x\.test\/j"/);
+  const { withOutputs } = await import("./fetch-cell-api.mjs");
+  assert.match(withOutputs("```ts cell\nx\n```\nAfter.\n", { metadata: saved, cells }, "p", new Map()), /run this code in a notebook\.<\/p>\n<\/div>\n\nAfter\./);
+});
+
+test("no control in the example notebooks runs on a page, and the pages compile", () => {
+  const dir = new URL("../../apps/web/examples/", import.meta.url);
+  let controls = 0;
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".ipynb"))) {
+    const nb = JSON.parse(readFileSync(new URL(file, dir), "utf8"));
+    const saved = widgetsOf(nb);
+    const { markdown } = render(nb, file);
+    for (const [, model] of markdown.matchAll(/<div class="nb-widget" v-pre data-model="([^"]*)"/g)) {
+      assert.ok(!unescape(model).includes(".cdpk-control"), file);
+    }
+    const drawn = markdown.match(/<label class="nb-control">/g)?.length ?? 0;
+    const views = nb.cells.flatMap((c) => c.outputs ?? []).map((o) => o.data?.[viewType]).filter(Boolean);
+    assert.equal(drawn, views.filter((v) => String(saved[v.model_id]?.state._css).includes(".cdpk-control")).length, file);
+    controls += drawn;
+    for (const [panel] of markdown.matchAll(/<div class="nb-controls" v-pre>[\s\S]*?<\/p>/g)) {
+      assert.deepEqual(compileTemplate({ source: panel, filename: "p.vue", id: "p" }).errors, [], file);
+    }
+  }
+  assert.ok(controls > 10, `${controls} controls`);
 });

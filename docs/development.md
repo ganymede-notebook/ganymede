@@ -428,7 +428,8 @@ cdp-kernel's guides at cdp-kernel.org, and other links that leave the
 pages at GitHub. A cdp-kernel page that names a notebook gets, after
 each ```` ```ts cell ```` block, the outputs that cell saved in it, as on
 cdp-kernel.org: widgets saved with their state run on the page
-(`docs/.vitepress/theme/widgets.ts`, a copy of cdp-kernel's), and Plotly
+(`docs/.vitepress/theme/widgets.ts`, a copy of cdp-kernel's), except the
+ready-made controls (`ganymede.controls`), which are drawn locked; Plotly
 figures are drawn from their saved JSON, with plotly.js from its CDN
 (`theme/plotly.ts`, also a copy; the text summary shows if it can't
 load), here and on the examples pages. The site
