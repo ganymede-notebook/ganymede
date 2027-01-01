@@ -221,10 +221,7 @@ struct WorkspaceTabHost: View {
             if let view = responder as? NSView,
                !(view is NSTableView || view is NSOutlineView
                  || String(describing: type(of: view)).contains("TerminalView")) {
-                if let tv = view as? NSTextView, tv.delegate is FindNSTextField {
-                    return false
-                }
-                return !(view is FindNSTextField)
+                return true
             }
             return false
         }()

@@ -47,20 +47,12 @@ struct ReferenceNavigator: View {
         }
     }
 
-    /// The filter: the Mac's rounded field; on the iPad, a field above the
-    /// index list, drawn as the Find tab's field is.
+    /// The filter: on the Mac, the Find tab's field; on the iPad, a field
+    /// above the index list, drawn as the Find tab's field is.
     @ViewBuilder
     private var field: some View {
         #if os(macOS)
-        TextField("Filter", text: $query)
-            .textFieldStyle(.roundedBorder)
-            .interfaceText()
-            .interfaceControlSize()
-            .fixedSize(horizontal: false, vertical: fonts.size != nil)
-            .accessibilityIdentifier("reference-filter")
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+        ReferenceFilterField(query: $query)
         #else
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -150,3 +142,23 @@ struct ReferenceNavigator: View {
         .help(entry.title)
     }
 }
+
+#if os(macOS)
+/// The Mac's filter field. It is AppKit's, as Find's is: SwiftUI's rounded
+/// `TextField` may keep its old height after the text size changes (#1605).
+struct ReferenceFilterField: View {
+    @Binding var query: String
+
+    var body: some View {
+        // A tab switch or a terminal may take the keyboard from a filter.
+        FindField(
+            prompt: "Filter", text: $query, focusRequest: .constant(FindFocusRequest()),
+            keepsKeyboard: false
+        )
+        .accessibilityIdentifier("reference-filter")
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+}
+#endif

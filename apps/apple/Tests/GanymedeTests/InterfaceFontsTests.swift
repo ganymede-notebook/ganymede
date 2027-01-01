@@ -197,6 +197,43 @@ final class InterfaceFontsTests: XCTestCase {
         XCTAssertFalse(try hasTint(.standard, active: false))
     }
 
+    /// The Reference tab's filter is as tall as its text needs, both when the
+    /// size changes while it shows and when it is set before (#1605).
+    func testTheReferenceFilterIsAsTallAsItsText() {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        setSize(nil)
+        let window = open(ReferenceFilter())
+        defer { window.close() }
+        XCTAssertTrue(pump(window) { fieldHeight(in: window) > 0 })
+        let standard = fieldHeight(in: window)
+
+        setSize(CodeFont.maxSize)
+        assertTall(window, over: standard, "changed while showing")
+
+        let large = open(ReferenceFilter())
+        defer { large.close() }
+        assertTall(large, over: standard, "set before showing")
+    }
+
+    /// A tab switch or a terminal may take the keyboard from the Reference
+    /// tab's filter, but not from Find's field.
+    func testOnlyFindsFieldKeepsTheKeyboard() throws {
+        func keeps(_ view: some View) throws -> Bool {
+            let window = open(view)
+            defer { window.close() }
+            XCTAssertTrue(pump(window) { field(in: window) != nil })
+            let shown = try XCTUnwrap(field(in: window))
+            XCTAssertTrue(window.makeFirstResponder(shown))
+            // The field editor has the keyboard, as while typing.
+            XCTAssertTrue(window.firstResponder is NSTextView)
+            return WorkspaceTabs.isFindFieldResponder(in: window)
+        }
+        XCTAssertFalse(try keeps(ReferenceFilter()))
+        XCTAssertTrue(
+            try keeps(FindField(prompt: "Find", text: .constant(""), focusRequest: .constant(FindFocusRequest()))))
+    }
+
     /// While no size is set a row keeps the line limit of its place.
     func testAnUnsizedRowKeepsItsLineLimit() {
         func height(_ title: String) -> CGFloat {
@@ -252,6 +289,36 @@ final class InterfaceFontsTests: XCTestCase {
             }
             .followingInterfaceSize($fonts)
         }
+    }
+
+    private struct ReferenceFilter: View {
+        @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
+        @State private var query = ""
+
+        var body: some View {
+            VStack {
+                ReferenceFilterField(query: $query)
+                Spacer()
+            }
+            .followingInterfaceSize($fonts)
+        }
+    }
+
+    private func fieldHeight(in window: NSWindow) -> CGFloat {
+        field(in: window)?.frame.height ?? 0
+    }
+
+    /// The field is well over `standard` tall, and as tall as it asks to be.
+    private func assertTall(_ window: NSWindow, over standard: CGFloat, _ when: String) {
+        XCTAssertTrue(
+            pump(window) {
+                guard let shown = field(in: window) else { return false }
+                return shown.frame.height >= standard * 1.5
+                    && abs(shown.frame.height - shown.intrinsicContentSize.height) <= 1
+            },
+            "\(when): \(fieldHeight(in: window)), \(standard) with no size set")
+        XCTAssertEqual(
+            fieldHeight(in: window), field(in: window)?.intrinsicContentSize.height ?? 0, accuracy: 1, when)
     }
 
     private func setSize(_ size: Double?) {

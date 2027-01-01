@@ -270,12 +270,15 @@ enum WorkspaceTabs {
         controller(for: window)?.select(editorDocument: editorDocument)
     }
 
-    /// Whether the sidebar's `FindField` currently owns keyboard input in `window`.
+    /// Whether a `FindField` that keeps the keyboard (Find's, not a filter)
+    /// currently owns keyboard input in `window`.
     static func isFindFieldResponder(in window: NSWindow) -> Bool {
-        if window.firstResponder is FindNSTextField { return true }
+        if let field = window.firstResponder as? FindNSTextField {
+            return field.keepsKeyboard
+        }
         if let textView = window.firstResponder as? NSTextView,
-           textView.delegate is FindNSTextField {
-            return true
+           let field = textView.delegate as? FindNSTextField {
+            return field.keepsKeyboard
         }
         return false
     }
