@@ -3,7 +3,9 @@ name: PR links an issue
 # Every pull request traces back to an issue: its body must say
 # "Closes #N", "Fixes #N", "Resolves #N", or "Refs #N". One that changes
 # code also changes a test, or says "No test: <reason>"
-# (scripts/check-pr-tests.mjs).
+# (scripts/check-pr-tests.mjs). One that releases a new version has its
+# written notes, or says "No written notes: <reason>"
+# (scripts/check-pr-release-notes.mjs).
 
 on:
   pull_request:
@@ -41,3 +43,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
         run: node scripts/check-pr-tests.mjs
+      - name: Check a release has its written notes
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-pr-release-notes.mjs

@@ -69,7 +69,8 @@ the first from this repository alone.
 
    Before merging it, also save the release's written notes on the
    branch ([Before a release](#before-a-release)). The script starts a
-   preview of them there once the pull request is open.
+   preview of them there once the pull request is open. A check blocks
+   the merge until they are saved.
 
    Before merging it, remove the docs' "Unreleased" notes on that branch
    ([Development](development.md#this-site)): the release ships everything
@@ -634,6 +635,22 @@ before the merge; CI checks it again. `release.yml` puts it at the top of
 the release page, with the `CHANGELOG.md` section folded under "All pull
 requests", and in the [update feed](#updates).
 `node scripts/release-notes.mjs page vX.Y.Z` prints the page.
+
+The `PR links an issue` check fails a pull request that changes the
+workspace version, unless the version is a prerelease, until
+`release-notes/vX.Y.Z.md` is saved and not empty
+(`scripts/check-pr-release-notes.mjs`), so it blocks the merge. Save the
+notes before asking for a review: the reviewer skips a pull request with
+a failed check. To release without written notes, when the model is down,
+add a line to the pull request's description with a reason of at least 10
+characters:
+
+```
+No written notes: <reason>
+```
+
+The Mac app's update window then lists pull request titles, and can't be
+changed after the release.
 
 ### After a release
 
