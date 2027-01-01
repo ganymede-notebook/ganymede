@@ -16,16 +16,33 @@ colors, by the same rules (`AgentEmbeddedCode.swift`).
   tag is read from the text before the template.
 - A string still open at the end of a reply is an error to tree-sitter. The
   open strings, holes and brackets are closed, the code parsed again, and
-  the result cut back to the code.
+  the result cut back to the code. Not when closing them takes more than 64
+  characters: 600 templates left open took seconds, on the main thread, for
+  each chunk.
+- The CSS grammar loses the rest of a block at an empty declaration (`;;`,
+  or the `;` after a mixin), and reads a `{` in a string as a selector's. So
+  those are blanked before parsing, and an open comment, string or
+  parenthesis is closed.
 
 What still differs from the web, found by comparing colors per character on
-about 80 samples:
+about 200 samples:
 
 - The first character of a hole (`$`, or `{` in Python) keeps the host's
   color. On the web it takes the color of the embedded text around it.
-- A string that is still open colors its opening quote as a string, where
-  the web uses its second string color.
-- `:` in an embedded JSON or TypeScript script is uncolored.
+- A template's quotes, and an f-string's still open, are the string color,
+  not the second string color. That is the host's code, as before.
+- In a format spec (`{x!r:>{width}}`), `!r` and the spec's braces are
+  uncolored.
+- The web reads no hole after a backslash (`f"\{x}"`); the apps do.
 - The web leaves `jupyter.sql.query?.<Row>(…)` a string; the apps color it.
-- Odd HTML (a raw Python string with `\"` in attributes) is recovered
-  differently by the two parsers.
+- `:` in an embedded JSON or TypeScript script is uncolored, and so are the
+  tags in a `text/typescript-jsx` one.
+- A CSS string still open is a string to the apps, and a value to the web.
+- After `${mixin};` at the start of a template the web's parser misreads the
+  next rule; the apps color it.
+- A `"` or `'` left open with more code after its line stays as the host
+  colors it. The web colors the rest of the line.
+- A raw Python string with `\"` in HTML attributes is recovered differently
+  by the two parsers.
+- Text left open more than about 20 templates deep isn't colored until it
+  closes.

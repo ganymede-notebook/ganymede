@@ -19,6 +19,8 @@ enum AgentEmbeddedCode {
 
     /// Above this many ranges a string stays a string, as on the web.
     static let maxRanges = 2500
+    /// The most text that closes what is open at the end of a reply.
+    static let maxClosers = 64
 
     /// A range of the host's text that is embedded text. With `standIn`, its
     /// last unit is a hole's first, which the embedded parser reads as `x`.
@@ -64,7 +66,10 @@ enum AgentEmbeddedCode {
         // close what is open, parse that, and keep what is within the code.
         if hostRoot.hasError {
             let closers = closers(units, python: python)
-            if !closers.isEmpty, let closed = parse(code + closers), let root = closed.tree.rootNode {
+            // Not for text left open many levels deep, whose second parse
+            // takes seconds, and a reply is parsed again for each chunk.
+            if !closers.isEmpty, closers.utf16.count <= maxClosers,
+               let closed = parse(code + closers), let root = closed.tree.rootNode {
                 let closedUnits = Array((code + closers).utf16)
                 func count(_ embeddings: [Embedding]) -> Int { embeddings.reduce(0) { $0 + $1.pieces.count } }
                 // Only for what closing them finds.
@@ -127,7 +132,9 @@ enum AgentEmbeddedCode {
         var result: [AgentCodeHighlightSpan] = []
         for span in spans {
             var ranges = subtract(cut, from: span.range)
-            if let hole = holesByStart[span.range.location], hole.string.length == span.range.length,
+            // A string still open ends past the code, where its span is cut.
+            if let hole = holesByStart[span.range.location],
+               min(hole.string.location + hole.string.length, units.count) - span.range.location == span.range.length,
                span.name.split(separator: ".").first == "string" {
                 ranges = ranges.flatMap { subtract(hole.holes, from: $0) }
             }
@@ -205,6 +212,7 @@ enum AgentEmbeddedCode {
 
         var found: [Embedding] = []
         var holes: [Holes] = []
+        var openers: [Int: Int]?
         func add(_ language: Language, _ strings: [(pieces: [Piece], holes: Holes)]) {
             let pieces = strings.flatMap(\.pieces).filter { $0.to > $0.from }
             guard !pieces.isEmpty, pieces.count <= maxRanges else { return }
@@ -215,7 +223,8 @@ enum AgentEmbeddedCode {
             if python {
                 guard let (language, parts) = pythonCall(node, units: units) else { continue }
                 add(language, parts.compactMap { pythonText($0, units: units) })
-            } else if let language = templateLanguage(node, units: units, commentStarts: commentStarts) {
+            } else if let language = templateLanguage(
+                node, units: units, commentStarts: commentStarts, openers: &openers) {
                 add(language, [templateText(node, language, units: units)])
             }
         }
@@ -256,7 +265,9 @@ enum AgentEmbeddedCode {
 
     /// The language of a template: tagged `sql`, `html` or `css` (`a.b.sql`,
     /// `sql<Row>`), or passed first to `….sql.query(…)`.
-    private static func templateLanguage(_ node: Node, units: [UInt16], commentStarts: [Int: Int]) -> Language? {
+    private static func templateLanguage(
+        _ node: Node, units: [UInt16], commentStarts: [Int: Int], openers: inout [Int: Int]?
+    ) -> Language? {
         if let arguments = node.parent, arguments.nodeType == "arguments" {
             if firstArgument(arguments)?.range == node.range {
                 return isSQLQuery(arguments.parent, units: units) ? .sql : nil
@@ -278,17 +289,10 @@ enum AgentEmbeddedCode {
         }
         skipBack()
         if index > 0, units[index - 1] == 0x3E { // `>`, a type argument's
-            if index >= 2, units[index - 2] == 0x3D { return nil } // `=>`
-            var depth = 0
-            // A type argument is short, which keeps this linear.
-            let lowest = max(0, index - 200)
-            while index > lowest {
-                index -= 1
-                if units[index] == 0x3E, index == 0 || units[index - 1] != 0x3D { depth += 1 }
-                if units[index] == 0x3C { depth -= 1 }
-                if depth == 0 { break }
-            }
-            guard depth == 0 else { return nil }
+            let matched = openers ?? typeOpeners(units)
+            openers = matched
+            guard let opener = matched[index - 1] else { return nil }
+            index = opener
             skipBack()
         }
         let end = index
@@ -297,9 +301,31 @@ enum AgentEmbeddedCode {
         return tags[text(NSRange(location: index, length: end - index), units)]
     }
 
+    /// Where each `>` was opened, an arrow's aside: one pass for all the
+    /// templates, however long a type argument is.
+    private static func typeOpeners(_ units: [UInt16]) -> [Int: Int] {
+        var open: [Int] = []
+        var result: [Int: Int] = [:]
+        for (index, unit) in units.enumerated() {
+            if unit == 0x3C {
+                open.append(index)
+            } else if unit == 0x3E, index == 0 || units[index - 1] != 0x3D, let start = open.popLast() {
+                result[index] = start
+            }
+        }
+        return result
+    }
+
     private static func isSQLQuery(_ call: Node?, units: [UInt16]) -> Bool {
         guard let call, call.nodeType == "call_expression",
-              let method = call.child(byFieldName: "function"), method.nodeType == "member_expression",
+              var method = call.child(byFieldName: "function")
+        else { return false }
+        // With type arguments, `await x.sql.query<Row>(…)` calls `await x.sql.query`.
+        while ["await_expression", "unary_expression"].contains(method.nodeType),
+              let inner = children(method).last {
+            method = inner
+        }
+        guard method.nodeType == "member_expression",
               let name = method.child(byFieldName: "property"), text(name.range, units) == "query",
               var object = method.child(byFieldName: "object")
         else { return false }
@@ -352,7 +378,9 @@ enum AgentEmbeddedCode {
         let opening = text(start.range, units)
         let quote = opening.drop { $0.isLetter }
         let prefix = opening.prefix { $0.isLetter }.lowercased()
-        guard !quote.isEmpty, !prefix.contains("t") else { return nil }
+        // The grammar reads a t-string's `t` as a name of its own, so one is
+        // never a call's string here.
+        guard !quote.isEmpty else { return nil }
         let raw = prefix.contains("r")
         let format = prefix.contains("f")
         let end = node.range.location + node.range.length
@@ -366,7 +394,6 @@ enum AgentEmbeddedCode {
             if format, unit == 0x7B || unit == 0x7D, next == 0x7B || next == 0x7D { return (true, 2) }
             guard !raw, unit == 0x5C else { return (false, 1) }
             if [0x5C, 0x27, 0x22, 0x0D, 0x0A].contains(next) { return (true, 2) }
-            if format, next == 0x7B || next == 0x7D { return (false, 1) }
             return (false, 2)
         }
     }
@@ -430,8 +457,6 @@ enum AgentEmbeddedCode {
         while index > lower, isSpace(units[index - 1]) { index -= 1 }
         if index > lower, [0x3A, 0x2C, 0x3D].contains(units[index - 1]) { return false } // : , =
         var after = end
-        while after < upper, blank(units[after]) { after += 1 }
-        if after < upper, units[after] == 0x3B { after += 1 } // ;
         while after < upper, blank(units[after]) { after += 1 }
         if after < upper, units[after] != 0x0A, !(units[after] == 0x0D && after + 1 < upper && units[after + 1] == 0x0A) {
             return false
@@ -501,7 +526,8 @@ enum AgentEmbeddedCode {
             }
             // A regex literal, where a value can't have just ended, so that a
             // quote in it opens nothing.
-            if !python, unit == 0x2F,
+            // Not in `</b>` or `/>`, which are JSX.
+            if !python, unit == 0x2F, at(index + 1) != 0x3E, index == 0 || units[index - 1] != 0x3C,
                significant == 0 || "(,=:[!&|?{};+-*%<>~^".utf16.contains(significant) {
                 index += 1
                 var inClass = false
@@ -638,6 +664,7 @@ enum AgentEmbeddedCode {
         (at_keyword) @keyword
         (from) @keyword
         (to) @keyword
+        (keyword_query) @keyword
         (important) @keyword
         ["not" "only"] @keyword
         ["and" "or"] @operator
@@ -686,34 +713,92 @@ enum AgentEmbeddedCode {
     private static let urlFunctions: Set<String> = ["url", "url-prefix", "domain", "regexp"]
     private static let numberParts = try? NSRegularExpression(pattern: #"([0-9]*\.?[0-9]+)([A-Za-z%]*)|(/)|([A-Za-z%]+)(?=/)"#)
 
+    /// `text` as the grammar can read it: empty declarations and braces in
+    /// strings blanked, and what is still open at the end closed. Nothing
+    /// moves, and a string is colored whole.
+    private static func cssSource(_ text: String) -> String {
+        var units = Array(text.utf16)
+        var braces = 0
+        var parens = 0
+        var quote: UInt16 = 0
+        var opened = 0
+        var comment = false
+        /// The last `{`, `;`, `}` or other unit outside comments and space.
+        var last: UInt16 = 0
+        /// Where a declaration that is a bare name so far begins.
+        var bare: Int?
+        func starts(_ unit: UInt16) -> Bool { unit == 0 || unit == 0x7B || unit == 0x3B || unit == 0x7D }
+        var index = 0
+        while index < units.count {
+            let unit = units[index]
+            let next: UInt16 = index + 1 < units.count ? units[index + 1] : 0
+            if comment {
+                if unit == 0x2A, next == 0x2F {
+                    comment = false
+                    index += 1
+                }
+            } else if quote != 0 {
+                if unit == 0x5C {
+                    index += 1
+                } else if unit == quote {
+                    quote = 0
+                } else if unit == 0x0A {
+                    // A quote with no partner on its line loses the grammar
+                    // for all that follows.
+                    units[opened] = 0x20
+                    quote = 0
+                } else if unit == 0x7B || unit == 0x7D {
+                    // The grammar looks ahead for a `{` to tell a selector
+                    // from a declaration, into strings too.
+                    units[index] = 0x20
+                }
+            } else if unit == 0x2F, next == 0x2A {
+                comment = true
+                index += 1
+            } else if !isSpace(unit) {
+                func inWord(_ unit: UInt16) -> Bool { isName(unit) || unit == 0x2D }
+                if unit == 0x3B, starts(last) || bare != nil {
+                    // `;;`, and the `x;` a mixin reads as: errors to the
+                    // grammar for the rest of the block.
+                    units[index] = 0x20
+                    if var at = bare {
+                        while at < index, inWord(units[at]) {
+                            units[at] = 0x20
+                            at += 1
+                        }
+                        bare = nil
+                    }
+                } else {
+                    if starts(last), inWord(unit) {
+                        bare = index
+                    } else if bare != nil, !inWord(unit) || isSpace(units[index - 1]) {
+                        bare = nil
+                    }
+                    switch unit {
+                    case 0x22, 0x27: (quote, opened) = (unit, index)
+                    case 0x28: parens += 1
+                    case 0x29: parens -= 1
+                    case 0x7B: braces += 1
+                    case 0x7D: braces -= 1
+                    default: break
+                    }
+                    last = unit
+                }
+            }
+            index += 1
+        }
+        var result = String(decoding: units, as: UTF16.self)
+        if comment { result += "*/" }
+        if quote != 0 { result += String(decoding: [quote], as: UTF16.self) }
+        // Blocks left open would make errors of the rules before them.
+        return result + String(repeating: ")", count: max(0, parens)) + String(repeating: "}", count: max(0, braces))
+    }
+
     /// CSS's spans. A `style` attribute is a list of declarations, which the
     /// grammar only takes inside a rule, so `inRule` parses it in one.
     private static func css(_ text: String, inRule: Bool = false) -> [AgentCodeHighlightSpan] {
         guard let cssGrammar else { return [] }
-        var source = inRule ? "x{" + text : text
-        let units = Array(source.utf16)
-        // Blocks left open would make errors of the rules before them.
-        var depth = 0
-        var quote: UInt16 = 0
-        var index = 0
-        while index < units.count {
-            let unit = units[index]
-            if quote != 0 {
-                if unit == 0x5C { index += 1 } else if unit == quote || unit == 0x0A { quote = 0 }
-            } else if unit == 0x22 || unit == 0x27 {
-                quote = unit
-            } else if unit == 0x2F, index + 1 < units.count, units[index + 1] == 0x2A {
-                index += 2
-                while index + 1 < units.count, !(units[index] == 0x2A && units[index + 1] == 0x2F) { index += 1 }
-                index += 1
-            } else if unit == 0x7B {
-                depth += 1
-            } else if unit == 0x7D {
-                depth -= 1
-            }
-            index += 1
-        }
-        if depth > 0 { source += String(repeating: "}", count: depth) }
+        let source = cssSource(inRule ? "x{" + text : text)
         guard let parsed = captures(source, cssGrammar) else { return [] }
         let string = source as NSString
         var spans: [AgentCodeHighlightSpan] = []
