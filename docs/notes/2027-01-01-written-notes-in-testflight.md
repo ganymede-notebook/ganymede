@@ -7,8 +7,9 @@
   `release-notes/vX.Y.Z.md`, in `testflight-notes.mjs`. Without the file, or
   with nothing in it for iPad and iPhone, the list is as before.
 - **What testers see:** an item stays when a pull request it cites changes
-  the iPad and iPhone app, by the rule the list already used. Items and
-  sections that name only the Mac go. The prompt asks for Mac-only changes
+  the iPad and iPhone app, by the rule the list already used. An item
+  whose first sentence names only the Mac goes, and so does a section for
+  the Mac; `--release` and the release's log name what was left out. The prompt asks for Mac-only changes
   in bullets of their own. cdp-kernel's items stay, since the app has that
   kernel, though some are about Node only.
 - **Plain text**, since TestFlight shows Markdown's marks, and whole items

@@ -4,7 +4,7 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   MAX_LENGTH,
   appChanges,
@@ -16,8 +16,8 @@ import {
   formatNotes,
   parseLog,
   lastTag,
+  main,
   previousPoint,
-  releaseNotes,
   shipsInApp,
   token,
   writtenNotes,
@@ -404,27 +404,33 @@ describe('writtenNotes', () => {
     expect(shown).toBeGreaterThan(15);
   });
 
-  it('reads the saved file of a release, and is null without one', () => {
-    const root = mkdtempSync(join(tmpdir(), 'testflight-written-'));
-    const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });
-    const commit = (file, message) => {
-      mkdirSync(join(root, file, '..'), { recursive: true });
-      writeFileSync(join(root, file), message);
-      git('add', '.');
-      git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-m', message);
-    };
-    try {
-      git('init');
-      commit('a', 'Release 1.1.0 (#4)');
-      git('tag', 'v1.1.0');
-      commit('crates/x.rs', 'A server change (#5)');
-      commit('apps/web/src/x.ts', 'An app change (#6)');
-      commit('release-notes/v1.2.0.md', '## All\n- Server. (#5)\n- App. (#6)\n');
-      expect(releaseNotes('v1.2.0', head, root)).toBe(`All:\n- App.${end}`);
-      expect(releaseNotes('v1.3.0', head, root)).toBeNull();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+  it('takes an item as only about the Mac from its first sentence', () => {
+    const kept = [
+      '- Text files open in the editor. On the Mac, a tab follows a rename. (#1)',
+      '- Interrupting a cell keeps its handlers. A Mac battery change is heard. (#1)',
+      '- Works on your Mac and on iPads. (#1)',
+      '- On Mac, iPhones and iPads, tabs reopen. (#1)',
+    ];
+    const dropped = [
+      '- On the Mac, a menu. (#1)',
+      '- Settings › Kernels on the Mac lists servers. It can add one. (#1)',
+      '- Macs only: a menu. (#1)',
+    ];
+    const told = [];
+    const notes = written(`## Apps\n${[...kept, ...dropped].join('\n')}`, {
+      log: line => told.push(line),
+    });
+    expect(notes).toBe(`Apps:\n${kept.join('\n').replaceAll(' (#1)', '')}${end}`);
+    expect(told).toEqual(dropped.map(item => `Not for iPad and iPhone: ${item}`));
+  });
+
+  it.each([
+    ['**bold `code` bold**', 'bold code bold'],
+    ['*Find* and _this_, ***both***', 'Find and this, both'],
+    ['`*a*` and `` `b` ``', '*a* and `b`'],
+    ['snake_case_name, 2 * 3 * 4, \\*not\\*', 'snake_case_name, 2 * 3 * 4, *not*'],
+  ])('gives %s as plain text', (markdown, text) => {
+    expect(written(`## Apps\n- ${markdown}`)).toBe(`Apps:\n- ${text}${end}`);
   });
 
   it('is asked for by release.yml alone: other builds have the last version too', () => {
@@ -432,6 +438,83 @@ describe('writtenNotes', () => {
       readFileSync(join(import.meta.dirname, '../../../.github/workflows', name), 'utf8');
     expect(workflow('release.yml')).toContain('RELEASE_TAG: v${{ needs.version.outputs.version }}');
     expect(workflow('apple-testflight.yml')).not.toContain('RELEASE_TAG');
+  });
+});
+
+describe('main', () => {
+  let root;
+  let sha;
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const commit = (file, text, message) => {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), text);
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', message);
+  };
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'testflight-main-'));
+    git('init', '-q');
+    commit('a', 'a', 'Release 1.1.0 (#4)');
+    git('tag', 'v1.1.0');
+    commit('crates/x.rs', 'x', 'A server change (#5)');
+    commit('apps/web/src/x.ts', 'x', 'An app change (#6)');
+    commit('release-notes/v1.2.0.md', '## All\n- Server. (#5)\n- App. (#6)\n', 'Notes (#7)');
+    sha = git('rev-parse', 'HEAD').slice(0, 12);
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  const written = () =>
+    `All:\n- App.\n\nAll changes: https://github.com/ganymede-notebook/ganymede/releases/tag/v1.2.0\n\nBuilt from ${sha}.`;
+  const list = () => `Changes since v1.1.0:\n- An app change (#6)\n\nBuilt from ${sha}.`;
+  // The notes that a run with these variables sets on the build.
+  const set = async env => {
+    const sent = [];
+    await main({
+      args: [],
+      env: {
+        VERSION: '1.2.0',
+        APPSTORE_API_KEY_P8: 'k',
+        APPSTORE_API_KEY_ID: 'i',
+        APPSTORE_API_ISSUER_ID: 's',
+        ...env,
+      },
+      root,
+      connect: () => ({
+        appId: async () => 'app',
+        build: async () => ({ id: 'b', attributes: { processingState: 'VALID' } }),
+        recentBuilds: async () => [],
+        setWhatToTest: async (id, notes) => sent.push([id, notes]),
+      }),
+      log: () => {},
+      warn: () => {},
+    });
+    return sent;
+  };
+
+  it("sets a release's written notes", async () => {
+    expect(await set({ RELEASE_TAG: 'v1.2.0' })).toEqual([['b', written()]]);
+  });
+
+  it('sets the list of changes without a saved file or a release', async () => {
+    expect(await set({ RELEASE_TAG: 'v1.3.0' })).toEqual([['b', list()]]);
+    expect(await set({})).toEqual([['b', list()]]);
+  });
+
+  it('prints the written notes with --release, and says what it left out', async () => {
+    const out = [];
+    const err = [];
+    const run = tag =>
+      main({
+        args: ['--release', tag],
+        env: {},
+        root,
+        log: l => out.push(l),
+        warn: l => err.push(l),
+      });
+    await run('v1.2.0');
+    expect(out).toEqual([written()]);
+    expect(err).toEqual(['Not for iPad and iPhone: - Server. (#5)']);
+    await expect(run('v1.3.0')).rejects.toThrow('release-notes/v1.3.0.md is missing');
   });
 });
 

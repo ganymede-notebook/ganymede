@@ -461,7 +461,8 @@ release's: as plain text, without pull request numbers, the introduction,
 what is only about the Mac, and items whose pull requests don't change the
 iPad and iPhone app. Items from cdp-kernel's notes stay. A link to the
 release page follows. To preview them on the release branch, run
-`node apps/web/scripts/testflight-notes.mjs --release vX.Y.Z`.
+`node apps/web/scripts/testflight-notes.mjs --release vX.Y.Z`; it also names
+each item it left out.
 
 Without written notes, and for [builds without a
 release](#testflight-builds-without-a-release), they have one line per pull request (squash subjects, or a merge commit's
