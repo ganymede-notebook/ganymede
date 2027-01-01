@@ -159,19 +159,27 @@ TypeScript notebooks into a new `Examples` folder in the folder the
 sidebar shows, and opens the first. On iPhone and iPad the app's own
 folder gets a copy on first launch (or the first after updating), so they
 show without this step. They run on the TypeScript kernel and
-were saved with their outputs, marked trusted:
+were saved with their outputs, marked trusted.
 
-| Notebook               | What it shows                                                       |
-| :--------------------- | :------------------------------------------------------------------ |
-| 01 Start Here          | Cells, state, and every kind of output                              |
-| 02 Web APIs            | `fetch` from public APIs, tables, progress that updates in place    |
-| 03 Charts and Diagrams | `ganymede.chart` with Vega-Lite and Observable Plot, d3, Graphviz   |
-| 04 DuckDB              | `ganymede.sql` over CSV and Parquet by URL, shown as tables, charts |
-| 05 Generative Art      | Seeded randomness, `OffscreenCanvas` and SVG, animation             |
-| 06 Widgets             | `ganymede.widget` (anywidget): controls that talk to the kernel     |
-| 07 UI Frameworks       | React, Preact and Lit components as output                          |
-| 08 Device              | The `device` API, each call checked with `device.has`               |
-| 09 Document an API     | A guide to a public API, with `probe`: calls, checks and a form     |
+> [!NOTE]
+> **Unreleased.** 10 Explore an API, 11 Math and 12 Parameters and Results,
+> and the SQL cells and controls in the others, are available only from a
+> build of `main` (HEAD), not in the latest release.
+
+| Notebook                  | What it shows                                                              |
+| :------------------------ | :------------------------------------------------------------------------- |
+| 01 Start Here             | Cells, state, and every kind of output                                     |
+| 02 Web APIs               | `fetch` from public APIs, tables, progress that updates in place           |
+| 03 Charts and Diagrams    | `ganymede.chart` with Vega-Lite, Plot and Plotly, d3, Graphviz             |
+| 04 DuckDB                 | `%%sql` cells over CSV and Parquet by URL, shown as tables, charts         |
+| 05 Generative Art         | Seeded randomness, `OffscreenCanvas` and SVG, animation, controls          |
+| 06 Widgets                | `ganymede.controls`, `interact`, and your own views with `ganymede.widget` |
+| 07 UI Frameworks          | React, Preact and Lit components as output                                 |
+| 08 Device                 | The `device` API, each call checked with `device.has`                      |
+| 09 Document an API        | A guide to a public API, with `probe`: calls, checks and a form            |
+| 10 Explore an API         | Finding out how an API behaves with `probe`, then SQL and a chart          |
+| 11 Math                   | `ganymede.tex`, symbolic math, 3D surfaces, controls to try values         |
+| 12 Parameters and Results | `ganymede.params`, `ganymede.result` and the host API                      |
 
 They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how

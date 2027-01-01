@@ -159,7 +159,8 @@ test("Start Here's formula keeps its backslash, in its page and its Markdown cop
   const { markdown } = render(JSON.parse(readFileSync(new URL(`../../apps/web/examples/${file}`, import.meta.url), "utf8")), file);
   assert.match(markdown, /^Kepler's third law: .*\$T\^2 \\propto a\^3\$\.$/m);
   const page = html(markdown);
-  assert.deepEqual(drawn(page), ["T^2 \\propto a^3"]);
+  // The Markdown's formula, then the next cell's `ganymede.tex`.
+  assert.deepEqual(drawn(page), ["T^2 \\propto a^3", "T = 2\\pi \\sqrt{\\frac{a^3}{G M}}"]);
   assert.match(page, /<mo>∝<\/mo>/);
 });
 

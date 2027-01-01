@@ -12,13 +12,16 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | :--- | :--- |
 | 01 Start Here | Cells, state, and the kinds of output a cell can show |
 | 02 Web APIs | `fetch` from public APIs, tables, progress that updates in place |
-| 03 Charts and Diagrams | `ganymede.chart` with Vega-Lite and Observable Plot, d3, Graphviz |
-| 04 DuckDB | SQL in the notebook with `ganymede.sql`, results as tables and charts |
-| 05 Generative Art | Seeded randomness, canvas and SVG, animation |
-| 06 Widgets | Sliders and buttons that talk to the kernel |
+| 03 Charts and Diagrams | `ganymede.chart` with Vega-Lite, Observable Plot and Plotly, d3, Graphviz |
+| 04 DuckDB | SQL cells over files and the notebook's own data, results as tables and charts |
+| 05 Generative Art | Seeded randomness, canvas and SVG, animation, controls |
+| 06 Widgets | Ready-made controls, and views of your own that talk to the kernel |
 | 07 UI Frameworks | React, Preact and Lit components as output |
-| 08 Device | The `device` API: clipboard, haptics, dialogs, share and files |
+| 08 Device | The `device` API: clipboard, dialogs, files, maps, text in pictures, secrets |
 | 09 Document an API | A guide to a public API: calls, checks and a form |
+| 10 Explore an API | Finding out how an API behaves, then its data in SQL and a chart |
+| 11 Math | TeX, symbolic math, 3D surfaces, and controls to try values |
+| 12 Parameters and Results | A notebook that takes values in and gives named results |
 
 ## Cells keep their state
 
@@ -61,6 +64,12 @@ ganymede.md`Kepler's third law: the square of the period grows with the cube of 
 Callisto's period is ${(moons[3].orbitDays / moons[0].orbitDays).toFixed(1)} times Io's.`;
 ```
 
+`ganymede.tex` shows math written in TeX. Write backslashes as TeX does.
+
+```ts
+ganymede.tex`T = 2\pi \sqrt{\frac{a^3}{G M}}`;
+```
+
 `ganymede.svg` draws with no library at all.
 
 ```ts
@@ -91,6 +100,42 @@ MIME bundle with `raw: true`; JSON shows as a tree you can fold.
 ```ts
 await ganymede.display({ "application/json": { moons }, "text/plain": JSON.stringify(moons) }, { raw: true });
 ```
+
+Your own classes can choose how they show. Give one a method named
+`[ganymede.$display]` that returns a MIME bundle.
+
+```ts
+class Phase {
+  lit: number;
+  constructor(lit: number) {
+    this.lit = lit;
+  }
+  [ganymede.$display]() {
+    const bulge = (60 * Math.abs(1 - 2 * this.lit)).toFixed(1);
+    return {
+      "image/svg+xml": `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="-70 -70 140 140">
+        <circle r="60" fill="#3a4256"/>
+        <path d="M0,-60 A60,60 0 0 1 0,60 A${bulge},60 0 0 ${this.lit > 0.5 ? 1 : 0} 0,-60" fill="#f0e6c8"/>
+      </svg>`,
+      "text/plain": `A moon, ${Math.round(this.lit * 100)}% lit`,
+    };
+  }
+}
+new Phase(0.7);
+```
+
+## Controls
+
+A control in the output runs code in the kernel when you move it.
+`interact` shows the controls, then what the function returns, and calls it
+again on each change. Run the cell, then drag the slider.
+
+```ts
+const lit = ganymede.controls.slider({ label: "Lit", min: 0, max: 1, step: 0.01, value: 0.25 });
+const phase = await ganymede.controls.interact(({ lit }) => new Phase(lit), { lit });
+```
+
+**06 Widgets** has the other controls.
 
 ## Output that updates
 

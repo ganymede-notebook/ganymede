@@ -108,6 +108,15 @@ test('the example widgets render from their saved state', async ({ page }) => {
   await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
   // The counter as the kernel left it when the notebook was saved.
   await expect(
-    widgetFrames(page).first().contentFrame().getByRole('button', { name: 'Clicked 10 times' }),
+    page
+      .locator('.jp-CodeCell')
+      .filter({ hasText: 'const counter = ganymede.widget' })
+      .locator('.gn-AnyWidget iframe')
+      .contentFrame()
+      .getByRole('button', { name: 'Clicked 10 times' }),
   ).toBeVisible({ timeout: 60_000 });
+  // And the slider of ganymede.controls.
+  await expect(widgetFrames(page).first().contentFrame().getByRole('slider')).toHaveValue(/.+/, {
+    timeout: 60_000,
+  });
 });

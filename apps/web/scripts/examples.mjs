@@ -7,7 +7,8 @@
  * fences a Markdown cell. A line `<!-- cell -->` splits Markdown into two
  * cells. A fence written ```ts no-run is kept without outputs (a cell that
  * needs the app, such as one that calls `device`); one written ```ts error
- * is meant to fail, to show an error.
+ * is meant to fail, to show an error. A ```sql fence is a SQL cell: its first
+ * line is `%%sql`, with any options.
  *
  *   node scripts/examples.mjs           # sources to notebooks, keeping outputs
  *                                       # of cells whose source is unchanged
@@ -59,17 +60,20 @@ export function parseSource(text) {
   };
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   for (let i = 0; i < lines.length; i++) {
-    const open = /^```ts(?: (no-run|error))?\s*$/.exec(lines[i]);
+    const open = /^```(ts|sql)(?: (no-run|error))?\s*$/.exec(lines[i]);
     if (open) {
+      const [, lang, mode] = open;
       flush();
       const code = [];
       for (i++; i < lines.length && lines[i] !== '```'; i++) code.push(lines[i]);
-      if (i >= lines.length) throw new Error('A ```ts fence is not closed.');
+      if (i >= lines.length) throw new Error(`A \`\`\`${lang} fence is not closed.`);
+      if (lang === 'sql' && !/^%%sql(\s|$)/.test(code[0] ?? ''))
+        throw new Error('A ```sql fence starts with a %%sql line.');
       cells.push({
         cell_type: 'code',
         source: code.join('\n'),
-        run: open[1] !== 'no-run',
-        error: open[1] === 'error',
+        run: mode !== 'no-run',
+        error: mode === 'error',
       });
     } else if (lines[i].trim() === '<!-- cell -->') {
       flush();
@@ -318,6 +322,18 @@ export function widgetCollector() {
   };
 }
 
+/**
+ * Saves each widget output's state with it, and with the first what the page
+ * sent from its view.
+ */
+export function snapshotViews(views, widgets, { sent, sends } = {}) {
+  for (const [i, o] of views.entries())
+    o.metadata.docs = {
+      ...widgets.snapshot(o.data[WIDGET_VIEW].model_id),
+      ...(sends && i === 0 && { view_sent: sent, view_sends: sends }),
+    };
+}
+
 /** iopub messages to nbformat outputs, as a frontend would keep them. */
 export function toOutputs(messages, displays, widgetMessage = () => {}) {
   const outputs = [];
@@ -428,7 +444,8 @@ async function runAll(selected) {
           [c.source, 120_000],
         );
         outputs[i] = toOutputs(messages, displays, widgets.message);
-        const view = outputs[i].find(o => o.data?.[WIDGET_VIEW]);
+        const views = outputs[i].filter(o => o.data?.[WIDGET_VIEW]);
+        const [view] = views;
         if (c.sends) {
           if (!view) throw new Error(`${stem}: a cell has \`view sends\` but shows no widget.`);
           const answer = await page.evaluate(
@@ -437,12 +454,8 @@ async function runAll(selected) {
           );
           toOutputs(answer, displays, widgets.message);
         }
-        // A guide's widgets run on its page.
-        if (view && one.path)
-          view.metadata.docs = {
-            ...widgets.snapshot(view.data[WIDGET_VIEW].model_id),
-            ...(c.sends && { view_sent: c.sent, view_sends: c.sends }),
-          };
+        // The docs site runs each widget from its state as of this cell.
+        snapshotViews(views, widgets, c);
         const err = outputs[i].find(o => o.output_type === 'error');
         const first = c.source.split('\n')[0];
         console.log(

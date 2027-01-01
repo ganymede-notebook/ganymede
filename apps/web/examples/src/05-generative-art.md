@@ -48,7 +48,7 @@ Each square gets one of two quarter-circle tiles, at random. The arcs join
 across tiles into long winding paths.
 
 ```ts
-function truchet(seed: number, n = 16, size = 32) {
+function truchet(seed: number, n = 16, size = 32, color = "#e3974a") {
   const random = rng(seed);
   const paths: string[] = [];
   for (let row = 0; row < n; row++) {
@@ -62,10 +62,24 @@ function truchet(seed: number, n = 16, size = 32) {
   const side = n * size;
   return ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}">
     <rect width="${side}" height="${side}" fill="#1d2433"/>
-    <path d="${paths.join(" ")}" fill="none" stroke="#e3974a" stroke-width="5" stroke-linecap="round"/>
+    <path d="${paths.join(" ")}" fill="none" stroke="${color}" stroke-width="${size / 6}" stroke-linecap="round"/>
   </svg>`;
 }
 truchet(7);
+```
+
+Controls make it quicker to look for a picture you like. Run the cell, then
+move the sliders.
+
+```ts
+const tiles = await ganymede.controls.interact(
+  ({ seed, across, color }) => truchet(seed, across, 512 / across, color),
+  {
+    seed: ganymede.controls.slider({ label: "Seed", min: 1, max: 200, value: 8 }),
+    across: ganymede.controls.slider({ label: "Tiles across", min: 4, max: 32, value: 12 }),
+    color: ganymede.controls.color({ label: "Color", value: "#2a9d8f" }),
+  },
+);
 ```
 
 ## A flow field
@@ -169,5 +183,5 @@ for (let frame = 0; frame < 40; frame++) {
 ## Your turn
 
 Change a seed, a palette or a constant and run the cell again. Every
-function here takes its seed as an argument, so `truchet(8)` or
-`flowField(1)` draws something new.
+function here takes its seed as an argument, so `pack(12)` or
+`flowField(1)` draws something new, and any of them can go in `interact`.

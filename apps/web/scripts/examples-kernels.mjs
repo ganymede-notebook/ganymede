@@ -47,9 +47,12 @@ function check(code, results) {
 /**
  * Examples that only run in the apps for now. The probe package isn't on
  * npm yet, and only the apps serve it, so these kernels can't import it.
- * Remove the entry once it is published.
+ * Remove the entries once it is published.
  */
-const APP_ONLY = { '09-document-an-api': 'the probe package is not on npm yet' };
+const APP_ONLY = {
+  '09-document-an-api': 'the probe package is not on npm yet',
+  '10-explore-an-api': 'the probe package is not on npm yet',
+};
 
 const selected = sources().filter(s => !filter || s.stem.includes(filter));
 if (!selected.length) throw new Error(`No example matches "${filter}".`);

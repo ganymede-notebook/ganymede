@@ -8,7 +8,16 @@ import { NOTEBOOKS } from './example-notebooks';
 // @ts-expect-error: a plain .mjs script, with no types.
 import * as script from '../../scripts/examples.mjs';
 
-const { guides, notebookName, parseGuide, rebuild, serialize, sources } = script;
+const {
+  guides,
+  notebookName,
+  parseGuide,
+  parseSource,
+  rebuild,
+  serialize,
+  snapshotViews,
+  sources,
+} = script;
 
 type Cell = {
   cell_type: string;
@@ -55,6 +64,35 @@ describe('the example notebooks', () => {
     expect(nb.cells.slice(1).map((c: { outputs?: unknown }) => c.outputs)).toEqual(
       was.cells.map((c: { outputs?: unknown }) => c.outputs),
     );
+  });
+
+  it('save a snapshot with every widget, for the docs site', () => {
+    const view = 'application/vnd.jupyter.widget-view+json';
+    for (const name of exampleNames(NOTEBOOKS)) {
+      const outputs = read(name).cells.flatMap(c => c.outputs ?? []) as {
+        data?: Record<string, unknown>;
+        metadata?: { docs?: { state?: object } };
+      }[];
+      for (const o of outputs.filter(o => o.data?.[view]))
+        expect(o.metadata?.docs?.state, name).toBeTypeOf('object');
+    }
+  });
+
+  it("snapshot each of a cell's widgets, and what was sent to the first", () => {
+    const view = (model_id: string) => ({
+      data: { 'application/vnd.jupyter.widget-view+json': { model_id } },
+      metadata: {} as { docs?: unknown },
+    });
+    const views = [view('a'), view('b')];
+    snapshotViews(
+      views,
+      { snapshot: (id: string) => ({ state: { id } }) },
+      { sent: 'a click', sends: { type: 'send' } },
+    );
+    expect(views.map(v => v.metadata.docs)).toEqual([
+      { state: { id: 'a' }, view_sent: 'a click', view_sends: { type: 'send' } },
+      { state: { id: 'b' } },
+    ]);
   });
 
   it('show no build-server URLs in tracebacks', () => {
@@ -129,6 +167,20 @@ describe('the notebooks behind the guides', () => {
       { source: 'c' },
     ]);
     expect(() => parseGuide('<!-- view sends for a click: {} -->')).toThrow('no cell before it');
+  });
+});
+
+describe('a source', () => {
+  it('takes a ```sql fence as a code cell, and only with its %%sql line', () => {
+    const source = 'A query:\n\n```sql\n%%sql --out rows\nselect 1\n```\n\n```ts\nrows;\n```\n';
+    expect(parseSource(source)).toMatchObject([
+      { cell_type: 'markdown' },
+      { cell_type: 'code', source: '%%sql --out rows\nselect 1', run: true, error: false },
+      { cell_type: 'code', source: 'rows;' },
+    ]);
+    expect(parseSource('```sql no-run\n%%sql\nselect 1\n```')[0]).toMatchObject({ run: false });
+    expect(() => parseSource('```sql\nselect 1\n```')).toThrow('starts with a %%sql line');
+    expect(() => parseSource('```sql\n%%sql\nselect 1')).toThrow('```sql fence is not closed');
   });
 });
 

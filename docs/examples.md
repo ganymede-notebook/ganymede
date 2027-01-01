@@ -26,20 +26,28 @@ The Mac, iPad and iPhone apps copy these TypeScript notebooks into a
 folder of your choice with **Open Example Notebooks**. They run on the
 TypeScript kernel bundled with the apps, with no external server.
 
+> [!NOTE]
+> **Unreleased.** Explore an API, Math, and Parameters and Results,
+> and the SQL cells and controls in the others, are available only from a
+> build of `main` (HEAD), not in the latest release.
+
 | Notebook | What it shows |
 | :--- | :--- |
 | [Start Here](examples/01-start-here.md) | Cells, state, and the kinds of output a cell can show |
 | [Web APIs](examples/02-web-apis.md) | `fetch` from public APIs, tables, progress that updates in place |
-| [Charts and Diagrams](examples/03-charts-and-diagrams.md) | `ganymede.chart` with Vega-Lite and Observable Plot, d3, Graphviz |
-| [DuckDB](examples/04-duckdb.md) | `ganymede.sql` over CSV and Parquet by URL, results as tables and charts |
-| [Generative Art](examples/05-generative-art.md) | Seeded randomness, canvas and SVG, animation |
-| [Widgets](examples/06-widgets.md) | Sliders and buttons that talk to the kernel |
+| [Charts and Diagrams](examples/03-charts-and-diagrams.md) | `ganymede.chart` with Vega-Lite, Observable Plot and Plotly, d3, Graphviz |
+| [DuckDB](examples/04-duckdb.md) | SQL cells over CSV and Parquet by URL, results as tables and charts |
+| [Generative Art](examples/05-generative-art.md) | Seeded randomness, canvas and SVG, animation, controls |
+| [Widgets](examples/06-widgets.md) | Ready-made controls, and views of your own that talk to the kernel |
 | [UI Frameworks](examples/07-ui-frameworks.md) | React, Preact and Lit components as output |
-| [Device](examples/08-device.md) | The `device` API: clipboard, haptics, dialogs, share and files |
+| [Device](examples/08-device.md) | The `device` API: clipboard, dialogs, files, maps, text in pictures, secrets |
 | [Document an API](examples/09-document-an-api.md) | A guide to a public API, with `probe`: calls, checks and a form |
+| [Explore an API](examples/10-explore-an-api.md) | Finding out how an API behaves, then its data in SQL and a chart |
+| [Math](examples/11-math.md) | TeX, symbolic math, 3D surfaces, and controls to try values |
+| [Parameters and Results](examples/12-parameters-and-results.md) | A notebook that takes values in and gives named results |
 
 The pages are built from the notebooks in
 [`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),
-as they were last saved. A widget needs a running kernel, so its
-page says so instead of showing it, and the Device notebook has no
+as they were last saved. Widgets show as they were left, with no kernel
+behind the page to answer them. The Device notebook has no
 outputs, since its calls need the app.

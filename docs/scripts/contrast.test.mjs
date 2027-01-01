@@ -77,6 +77,19 @@ test("outputs drawn in the page's colours have no panel of their own", () => {
   assert.equal(rule(".vp-doc .nb-output:not(.nb-html) table", phone).width, "max-content");
 });
 
+// VitePress's reset takes the edges off a control. The rule that puts them back
+// weighs as much as the reset (one element), so a widget's own CSS still wins.
+test("a widget's form controls look like controls", () => {
+  const rules = postcss.parse(css).nodes.filter((n) => n.selector?.includes(".nb-widget") && /\bselect\b/.test(n.selector));
+  assert.deepEqual(rules.map((r) => r.selector), [":where(.vp-doc .nb-widget) :is(select, input)"]);
+  assert.deepEqual(Object.fromEntries(rules[0].nodes.map((d) => [d.prop, d.value])), {
+    appearance: "revert",
+    border: "revert",
+    padding: "revert",
+    background: "revert",
+  });
+});
+
 // text-3 is the code blocks' language label and line numbers, which sit on
 // bg-alt (#1210).
 for (const [theme, selector] of [["light", ":root"], ["dark", ".dark"]]) {
