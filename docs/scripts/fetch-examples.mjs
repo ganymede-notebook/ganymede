@@ -530,6 +530,16 @@ export function journalIntro(name, prompts) {
 }
 
 // Run as a script, not imported by the test.
+/**
+ * The page of journal `name`, from its notebook and its prompts.md: its
+ * title, and what render() returns, with the locked controls' note linking
+ * the journal.
+ */
+export function journalPage(name, nb, prompts) {
+  const title = `Journal: ${prompts.match(/^# Prompts: (.+)$/m)?.[1] ?? name}`;
+  return { title, page: render(nb, `journal-${name}.ipynb`, journalIntro(name, prompts), journalSource(name)) };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dir = join(docs, "..", "apps", "web", "examples");
   rmSync(out, { recursive: true, force: true });
@@ -554,9 +564,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const name of readdirSync(journals, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
     const [file] = readdirSync(join(journals, name, "journal")).filter((f) => f.endsWith(".ipynb"));
     const nb = JSON.parse(readFileSync(join(journals, name, "journal", file), "utf8"));
-    const prompts = readFileSync(join(journals, name, "prompts.md"), "utf8");
-    const title = `Journal: ${prompts.match(/^# Prompts: (.+)$/m)?.[1] ?? name}`;
-    write(`journal-${name}`, title, render(nb, `journal-${name}.ipynb`, journalIntro(name, prompts), journalSource(name)));
+    const { title, page } = journalPage(name, nb, readFileSync(join(journals, name, "prompts.md"), "utf8"));
+    write(`journal-${name}`, title, page);
   }
   writeFileSync(join(out, "pages.json"), `${JSON.stringify(pages, null, 2)}\n`);
 }

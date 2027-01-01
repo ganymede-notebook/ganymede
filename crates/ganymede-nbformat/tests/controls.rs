@@ -8,7 +8,7 @@ const CSS: &str = ".cdpk-control { display: inline-flex; }";
 const VIEW: &str = "application/vnd.jupyter.widget-view+json";
 const NOTE: &str = "This page shows saved output, so its controls are locked. To move them, open the notebook in Ganymede.";
 const MD_NOTE: &str =
-    "*Saved output with these settings. To change them, open the notebook in Ganymede.*";
+    "*Controls at their saved values. To change them, open the notebook in Ganymede.*";
 const WIDGET_NOTE: &str = "An interactive widget. To use it, open the notebook in Ganymede.";
 
 /// A widget output, with its `text/plain` as cdp-kernel writes it.
@@ -288,4 +288,59 @@ fn widgets_that_are_not_controls() {
     let bad = notebook(vec![view], &[]);
     assert!(html(&bad).contains(WIDGET_NOTE));
     assert_eq!(markdown(&bad), WIDGET_NOTE);
+}
+
+#[test]
+fn an_outputs_own_state_is_the_one_shown() {
+    let mut view = widget("a");
+    view["metadata"]["docs"] = json!({"state": {"label": "R", "value": 2, "min": 0, "max": 9}});
+    let model = json!({"label": "R", "value": 7, "min": 0, "max": 9});
+    let nb = notebook(vec![view, stream(), widget("a")], &[("a", model.clone())]);
+    let md = markdown(&nb);
+    assert!(
+        md.starts_with("R: **2**") && md.contains("R: **7**"),
+        "{md}"
+    );
+    let page = html(&nb);
+    assert!(page.contains("value=\"2\"") && page.contains("value=\"7\""));
+
+    // As the docs site: an output's state without a value gives no control,
+    // and the saved one doesn't fill it in.
+    let mut view = widget("a");
+    view["metadata"]["docs"] = json!({"state": {"label": "R"}});
+    assert_eq!(
+        markdown(&notebook(vec![view], &[("a", model)])),
+        WIDGET_NOTE
+    );
+}
+
+// 06 Widgets' Radius: 1820 in the first cell, 2630 once the last had run.
+#[test]
+fn the_widgets_example_shows_each_cells_own_radius() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/web/examples/06 Widgets.ipynb"
+    );
+    let nb: Notebook = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let md = to_markdown(&nb, "n").body;
+    assert!(md.contains("Radius (km): **1820**"), "{md}");
+    assert!(!md.contains("**2630**"), "{md}");
+    let page = to_html(&nb, "n", &HtmlOptions::default()).body;
+    assert!(page.contains("<span class=\"value\">1820</span>"));
+    assert!(!page.contains("<span class=\"value\">2630</span>"));
+}
+
+#[test]
+fn markdown_escapes_each_mark_and_joins_lines() {
+    let nb = notebook(
+        vec![widget("t")],
+        &[(
+            "t",
+            json!({"label": "a&b ~c~ $d$ e|f", "value": "g\rh", "placeholder": ""}),
+        )],
+    );
+    assert_eq!(
+        markdown(&nb),
+        format!("a\\&b \\~c\\~ \\$d\\$ e\\|f: **g h**\n\n{MD_NOTE}")
+    );
 }

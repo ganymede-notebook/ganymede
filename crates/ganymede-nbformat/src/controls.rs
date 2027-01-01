@@ -1,16 +1,57 @@
 //! Reading the widget controls (`ganymede.controls` in cdp-kernel) an output
-//! shows from the notebook's saved widget state, for the HTML and Markdown
-//! exports, which show them locked at their saved values (ganymede#1628).
+//! shows, for the HTML and Markdown exports, which show them locked at their
+//! saved values (ganymede#1628).
 //!
-//! A control is a widget view whose saved state has `.cdpk-control` in its
-//! `_css` and one of the shapes in [`Kind`]. Only `label` and the fields
-//! `Kind` holds are read: never the view's code.
+//! A control is a widget view whose model has `.cdpk-control` in its `_css`
+//! and one of the shapes in [`Kind`]. The model's state comes from the
+//! notebook's saved widget state. An output with a state of its own, in
+//! `metadata.docs.state` (the model once the output's cell had run), gives
+//! it instead, over the saved model's fixed keys ([`FIXED_KEYS`]), as the
+//! docs site's `widgetModel` does. Only `label` and the fields `Kind` holds
+//! are read besides `_css`: never the view's code.
 
 use crate::{MimeBundle, Notebook, Output};
 use serde_json::{Map, Value};
 
 const WIDGET_VIEW: &str = "application/vnd.jupyter.widget-view+json";
 const WIDGET_STATE: &str = "application/vnd.jupyter.widget-state+json";
+
+/// State keys a model never changes, which an output's own state leaves out:
+/// `fixedKeys` in `docs/scripts/fetch-examples.mjs`.
+const FIXED_KEYS: &[&str] = &[
+    "_esm",
+    "_css",
+    "_anywidget_id",
+    "_model_name",
+    "_model_module",
+    "_model_module_version",
+    "_view_name",
+    "_view_module",
+    "_view_module_version",
+];
+
+/// A widget model's state: the saved one, or an output's own over the saved
+/// model's fixed keys.
+#[derive(Clone, Copy)]
+struct State<'a> {
+    saved: &'a Map<String, Value>,
+    /// The output's `metadata.docs`.
+    own: Option<&'a Map<String, Value>>,
+}
+
+impl<'a> State<'a> {
+    fn get(self, key: &str) -> Option<&'a Value> {
+        let Some(own) = self.own else {
+            return self.saved.get(key);
+        };
+        own.get("state").and_then(|s| s.get(key)).or_else(|| {
+            FIXED_KEYS
+                .contains(&key)
+                .then(|| self.saved.get(key))
+                .flatten()
+        })
+    }
+}
 
 /// What an export shows for a widget it has nothing else to show for.
 pub(crate) const WIDGET_NOTE: &str =
@@ -96,11 +137,20 @@ pub(crate) fn joins_panel(output: &Output) -> bool {
     data(output).is_some_and(|d| !is_widget(d))
 }
 
-/// The control `output` shows, when the notebook has its saved state and it
-/// has a control's shape.
+/// The metadata of an output that has a bundle.
+fn metadata(output: &Output) -> Option<&Map<String, Value>> {
+    match output {
+        Output::DisplayData(d) => Some(&d.metadata),
+        Output::ExecuteResult(r) => Some(&r.metadata),
+        _ => None,
+    }
+}
+
+/// The control `output` shows, when the notebook has its model saved and the
+/// model has a control's shape.
 pub(crate) fn control<'a>(nb: &'a Notebook, output: &'a Output) -> Option<Control<'a>> {
     let id = model_id(data(output)?)?;
-    let state = nb
+    let saved = nb
         .metadata
         .get("widgets")?
         .get(WIDGET_STATE)?
@@ -108,6 +158,8 @@ pub(crate) fn control<'a>(nb: &'a Notebook, output: &'a Output) -> Option<Contro
         .get(id)?
         .get("state")?
         .as_object()?;
+    let own = metadata(output)?.get("docs").and_then(Value::as_object);
+    let state = State { saved, own };
     if !state.get("_css")?.as_str()?.contains(".cdpk-control") {
         return None;
     }
@@ -117,7 +169,7 @@ pub(crate) fn control<'a>(nb: &'a Notebook, output: &'a Output) -> Option<Contro
     })
 }
 
-fn kind(state: &Map<String, Value>) -> Option<Kind<'_>> {
+fn kind(state: State<'_>) -> Option<Kind<'_>> {
     let value = state.get("value")?;
     if let Some(options) = state.get("options").and_then(Value::as_array) {
         let options: Option<Vec<(&str, Option<&Value>)>> = options
@@ -139,11 +191,10 @@ fn kind(state: &Map<String, Value>) -> Option<Kind<'_>> {
             return Some(Kind::Dropdown { chosen, value });
         }
     }
-    let number = |v: &Value| v.as_f64().filter(|n| n.is_finite());
     if let (Some(min), Some(max), Some(value)) = (
-        state.get("min").and_then(number),
-        state.get("max").and_then(number),
-        number(value),
+        state.get("min").and_then(Value::as_f64),
+        state.get("max").and_then(Value::as_f64),
+        value.as_f64(),
     ) {
         let log = state.get("scale").and_then(Value::as_str) == Some("log");
         if min < max && (!log || min > 0.0) {
@@ -217,8 +268,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn saved(state: &Value) -> State<'_> {
+        State {
+            saved: state.as_object().unwrap(),
+            own: None,
+        }
+    }
+
     fn of(state: Value) -> Option<String> {
-        kind(state.as_object().unwrap()).map(|k| format!("{k:?}"))
+        kind(saved(&state)).map(|k| format!("{k:?}"))
     }
 
     #[test]
@@ -241,6 +299,7 @@ mod tests {
             json!({"value": "plain"}),
             json!({"value": "#abc"}),
             json!({"value": "x", "placeholder": 1}),
+            json!({"value": "#000000", "placeholder": 1}),
             json!({"options": [1], "value": 1}),
             json!({"options": [{"label": "a"}], "value": 1}),
             json!({"min": 1, "max": 1, "value": 1}),
@@ -256,12 +315,24 @@ mod tests {
         let state = json!({"options": [{"label": "one", "value": {"a": [1.0], "b": null}}],
             "value": {"b": null, "a": [1]}});
         assert!(matches!(
-            kind(state.as_object().unwrap()),
+            kind(saved(&state)),
             Some(Kind::Dropdown {
                 chosen: Some("one"),
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn json_of_another_size_or_type_is_not_equal() {
+        for (a, b) in [
+            (json!({"a": 1}), json!({"a": 1, "b": 2})),
+            (json!([1]), json!([1, 2])),
+            (json!([1]), json!({"0": 1})),
+        ] {
+            assert!(!json_equal(&a, &b), "{a} {b}");
+            assert!(!json_equal(&b, &a), "{b} {a}");
+        }
     }
 
     #[test]

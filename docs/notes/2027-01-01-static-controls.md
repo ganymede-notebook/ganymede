@@ -3,7 +3,7 @@
 A page with no kernel drew `ganymede.controls` as live widgets: moving one
 changed nothing below it. Now the docs site and published HTML show each
 control locked at its saved value, in one panel with the output it gave and
-a note on why, with no script; published Markdown gives the values as text.
+a note on why, with no script; the Markdown export gives the values as text.
 
 The docs site draws them in `docs/scripts/fetch-examples.mjs`
 (`cellOutputs`, which the cell API pages share), and the exporters in

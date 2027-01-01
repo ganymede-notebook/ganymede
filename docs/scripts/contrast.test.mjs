@@ -78,16 +78,33 @@ test("outputs drawn in the page's colours have no panel of their own", () => {
 });
 
 // The controls' panel is white in both themes, so its text can't take the
-// dark theme's colours.
-test("a controls panel's text is at least 4.5:1 on white", () => {
+// dark theme's colours, and nor can what VitePress draws an output with:
+// table rows, code blocks, blockquotes, links and custom blocks.
+test("a controls panel's text is at least 4.5:1 on its light backgrounds", () => {
   const root = postcss.parse(css);
-  const value = (selector, prop) => root.nodes.find((n) => n.selector === selector).nodes.findLast((d) => d.prop === prop).value;
-  const note = value(".vp-doc .nb-panel .nb-note", "color");
-  const colors = [value(".vp-doc .nb-panel", "color"), note];
-  for (const name of ["--vp-c-text-1", "--vp-c-text-2", "--vp-c-brand-1", "--vp-c-brand-2", "--vp-code-color"])
-    colors.push(value(".vp-doc .nb-panel", name));
-  for (const c of colors) assert.ok(contrast(c, "#ffffff") >= 4.5, `${c} is ${contrast(c, "#ffffff").toFixed(2)}:1`);
-  assert.ok(contrast(value(".vp-doc .nb-panel", "--vp-code-color"), value(".vp-doc .nb-panel", "--vp-code-bg")) >= 4.5);
+  const value = (selector, prop) => {
+    const found = root.nodes.find((n) => n.selector === selector)?.nodes.findLast((d) => d.prop === prop);
+    assert.ok(found, `${selector} sets ${prop}`);
+    return found.value;
+  };
+  const panel = (name) => value(".vp-doc .nb-panel", name);
+  const colors = [panel("color"), value(".vp-doc .nb-panel .nb-note", "color")];
+  for (const name of ["--vp-c-text-1", "--vp-c-text-2", "--vp-c-text-3", "--vp-c-brand-1", "--vp-c-brand-2",
+    "--vp-code-color", "--vp-code-block-color", "--vp-code-lang-color", "--vp-code-link-color", "--vp-code-link-hover-color",
+    "--vp-c-warning-1", "--vp-c-danger-1", "--vp-c-important-1",
+    ...["info", "note", "tip", "important", "warning", "danger", "caution", "details"].map((k) => `--vp-custom-block-${k}-text`)])
+    colors.push(panel(name));
+  const backgrounds = ["#ffffff", panel("--vp-c-bg"), panel("--vp-c-bg-soft"), panel("--vp-code-bg"), panel("--vp-code-block-bg")];
+  for (const c of colors)
+    for (const bg of backgrounds) assert.ok(contrast(c, bg) >= 4.5, `${c} on ${bg} is ${contrast(c, bg).toFixed(2)}:1`);
+  // The browser draws the controls for a light page, and a fenced block's
+  // tokens take Shiki's light colours.
+  assert.equal(panel("color-scheme"), "light");
+  assert.equal(value("html.dark .vp-doc .nb-panel .vp-code span", "color"), "var(--shiki-light, inherit)");
+  // A disabled control's text is what the page shows, so not faint.
+  const disabled = '.vp-doc .nb-control :is(select, input[type="text"])';
+  assert.equal(value(disabled, "opacity"), "1");
+  assert.ok(contrast(value(disabled, "color"), "#ffffff") >= 4.5);
 });
 
 // VitePress's reset takes the edges off a control. The rule that puts them back

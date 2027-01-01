@@ -377,7 +377,7 @@ fn output_block(
 
 /// What follows a row of controls.
 const LOCKED_NOTE: &str =
-    "*Saved output with these settings. To change them, open the notebook in Ganymede.*";
+    "*Controls at their saved values. To change them, open the notebook in Ganymede.*";
 
 /// A control as `label: **value**`, or the value alone with no label.
 fn control_text(control: &Control) -> String {

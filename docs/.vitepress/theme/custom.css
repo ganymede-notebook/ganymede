@@ -257,14 +257,49 @@ html.dark :is(.gm-probe, .gm-probe-form) .bad {
   background: #fff;
   color: #1b1f24;
   color-scheme: light;
-  /* What an output inside takes from the page, as in the light theme. */
+  /* What an output inside takes from the page, as in the light theme.
+     VitePress works out its --vp-code-* and --vp-custom-block-* colours on
+     the root, so those are set here too. */
+  --vp-c-bg: #fbf9f5;
+  --vp-c-bg-alt: #f3eee4;
+  --vp-c-bg-soft: #f3eee4;
+  --vp-c-border: #d3cab7;
+  --vp-c-divider: #e0d9cb;
+  --vp-c-gutter: #e0d9cb;
   --vp-c-text-1: #141a30;
   --vp-c-text-2: #4b5269;
-  --vp-c-divider: #e0d9cb;
+  --vp-c-text-3: #62687e;
   --vp-c-brand-1: #8f5100;
   --vp-c-brand-2: #7f4800;
+  --vp-c-warning-1: #915930;
+  --vp-c-danger-1: #b8272c;
+  --vp-c-important-1: #6f42c1;
   --vp-code-color: #8f5100;
+  --vp-code-link-color: #8f5100;
+  --vp-code-link-hover-color: #7f4800;
   --vp-code-bg: #f3eee4;
+  --vp-code-block-bg: #f3eee4;
+  --vp-code-block-color: #4b5269;
+  --vp-code-block-divider-color: #e0d9cb;
+  --vp-code-lang-color: #62687e;
+  --vp-code-line-highlight-color: rgba(142, 150, 170, 0.14);
+  --vp-code-copy-code-bg: #f3eee4;
+  --vp-code-copy-code-border-color: #e0d9cb;
+  --vp-code-copy-code-hover-bg: #fbf9f5;
+  --vp-code-copy-code-hover-border-color: #e0d9cb;
+  --vp-code-copy-code-active-text: #4b5269;
+  --vp-custom-block-info-text: #141a30;
+  --vp-custom-block-note-text: #141a30;
+  --vp-custom-block-tip-text: #141a30;
+  --vp-custom-block-important-text: #141a30;
+  --vp-custom-block-warning-text: #141a30;
+  --vp-custom-block-danger-text: #141a30;
+  --vp-custom-block-caution-text: #141a30;
+  --vp-custom-block-details-text: #141a30;
+}
+/* A fenced block's tokens, which take Shiki's dark colours in the dark theme. */
+html.dark .vp-doc .nb-panel .vp-code span {
+  color: var(--shiki-light, inherit);
 }
 .vp-doc .nb-controls {
   display: flex;

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileTemplate } from "vue/compiler-sfc";
 import { readdirSync, readFileSync } from "node:fs";
-import { cellOutputs, output, render, slugOf, titleOf, widgetsOf } from "./fetch-examples.mjs";
+import { cellOutputs, journalPage, output, render, slugOf, titleOf, widgetsOf } from "./fetch-examples.mjs";
 
 const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, cells });
 
@@ -352,6 +352,10 @@ test("each kind of control is drawn locked, with its value", () => {
   const options = [{ label: "first", value: { a: 1, b: [2] } }];
   assert.match(label({ options, value: { b: [2], a: 1 } }), /<option>first<\/option>/);
   assert.match(label({ options, value: { a: 1 } }), /<option>\{&quot;a&quot;:1\}<\/option>/);
+  // Fewer or more keys, another length, and an array against an object.
+  for (const [theirs, value] of [[{ a: 1 }, { a: 1, b: 2 }], [{ a: 1, b: 2 }, { a: 1 }], [[1], [1, 2]], [[1, 2], [1]], [[1], { 0: 1 }], [{ 0: 1 }, [1]]]) {
+    assert.doesNotMatch(label({ options: [{ label: "no", value: theirs }], value }), />no</, JSON.stringify([theirs, value]));
+  }
   assert.equal(label({ label: "x", min: -1.9, max: 1.9, step: 0.1, value: 0.1 + 0.3, scale: "linear" }),
     `<span class="nb-label">x</span> <input type="range" disabled min="-1.9" max="1.9" step="any" value="${0.1 + 0.3}"> <span class="nb-readout">0.4</span>`);
   assert.equal(label({ label: "Filled", value: true }), '<input type="checkbox" disabled checked> <span class="nb-label">Filled</span>');
@@ -367,6 +371,10 @@ test("each kind of control is drawn locked, with its value", () => {
 test("a log slider sits where the live one would", () => {
   // log10 of 0.001..1 is -3..0, so 0.1 is two thirds along.
   assert.match(label({ min: 0.001, max: 1, value: 0.1, scale: "log" }), /min="0" max="1000" step="any" value="667">.*>0\.1</);
+  // Outside the scale, or with no logarithm, the thumb stops at an end.
+  for (const [value, at] of [[0.0001, 0], [5, 1000], [0, 0], [-1, 0]]) {
+    assert.match(label({ min: 0.001, max: 1, value, scale: "log" }), new RegExp(`value="${at}">.*>${value}<`), String(value));
+  }
 });
 
 test("a control's text is escaped, on one line", () => {
@@ -381,13 +389,13 @@ test("a control's text is escaped, on one line", () => {
 
 test("a model of another shape runs as any widget does", () => {
   for (const state of [{}, { value: 3 }, { value: "x" }, { options: [1, 2], value: 1 }, { min: 1, max: 1, value: 1 },
-    { min: 0, max: 1, value: 0.5, scale: "log" }]) {
-    const [md] = cellOutputs([view("c", { state: {} })], "p", new Map(), models({ c: state }));
+    { min: 0, max: 1, value: 0.5, scale: "log" }, { value: "#4f7cac", placeholder: 1 }]) {
+    const [md] = cellOutputs([view("c", { state })], "p", new Map(), models({ c: state }));
     assert.match(md, /^<div class="nb-widget"/, JSON.stringify(state));
   }
   // Without the controls' stylesheet it is someone's own widget.
   const own = models({ c: { value: true, _css: "" } });
-  assert.match(cellOutputs([view("c", { state: {} })], "p", new Map(), own)[0], /^<div class="nb-widget"/);
+  assert.match(cellOutputs([view("c", { state: { value: true } })], "p", new Map(), own)[0], /^<div class="nb-widget"/);
 });
 
 test("a control is drawn as of its own cell, or else as saved", () => {
@@ -430,12 +438,21 @@ test("a panel's note says how to move the controls", () => {
   assert.match(note(undefined, { state: { value: true }, view_sent: "a <click>" }), /^As the kernel left it after the docs build sent a &lt;click&gt; from the view\. This page shows/);
 });
 
+test("a panel says once what the docs build sent", () => {
+  const widgets = models({ a: { value: true }, b: { value: false } });
+  const snapshot = (value) => ({ state: { value }, view_sent: "a click" });
+  const [md] = cellOutputs([view("a", snapshot(true)), view("b", snapshot(false))], "p", new Map(), widgets);
+  assert.equal(md.match(/sent a click/g).length, 1, md);
+});
+
 test("the note links the notebook its page's intro does, and a cell-api page's has none", async () => {
   const saved = { widgets: { "application/vnd.jupyter.widget-state+json": { state: models({ a: { value: true } }) } } };
   const cells = [{ cell_type: "code", source: "x", outputs: [view("a")] }];
   const page = (...args) => render({ metadata: saved, cells }, ...args).markdown;
   assert.match(page("01 A.ipynb"), /<a href="https:\/\/github\.com\/ganymede-notebook\/ganymede\/blob\/main\/apps\/web\/examples\/01%20A\.ipynb"/);
-  assert.match(page("journal-x.ipynb", "", "https://x.test/j"), /<a href="https:\/\/x\.test\/j"/);
+  const journal = journalPage("x", { metadata: saved, cells }, "# Prompts: X\n\nDo it.");
+  assert.equal(journal.title, "Journal: X");
+  assert.match(journal.page.markdown, /<a href="https:\/\/github\.com\/ganymede-notebook\/ganymede\/tree\/main\/examples\/journals\/x"[^>]*>the notebook</);
   const { withOutputs } = await import("./fetch-cell-api.mjs");
   assert.match(withOutputs("```ts cell\nx\n```\nAfter.\n", { metadata: saved, cells }, "p", new Map()), /run this code in a notebook\.<\/p>\n<\/div>\n\nAfter\./);
 });

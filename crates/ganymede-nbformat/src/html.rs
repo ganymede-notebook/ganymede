@@ -5,9 +5,9 @@
 //! The page holds the notebook's content and nothing else: cell sources
 //! and outputs, never cell or notebook metadata beyond the kernel's
 //! display name, for a journal, who kept it, and, from the saved widget
-//! state, the label, chosen option and value of each control an output
-//! shows. It makes no network requests and runs no script from the
-//! notebook:
+//! state or an output's own `metadata.docs.state`, the label, chosen option
+//! and value of each control an output shows. It makes no network requests
+//! and runs no script from the notebook:
 //!
 //! - Markdown is rendered with raw HTML escaped, links limited to
 //!   `http`, `https`, `mailto` and relative targets, and images limited
@@ -20,9 +20,9 @@
 //! - Table output (`application/vnd.dataresource+json`, from cdp-kernel's
 //!   `jupyter.table` and `jupyter.sql`) is drawn from its JSON rows as a
 //!   plain HTML table, every value escaped.
-//! - Widget controls (cdp-kernel's `jupyter.controls`) are drawn from
-//!   their saved state as disabled native inputs, in a panel with the
-//!   output after them.
+//! - Widget controls (cdp-kernel's `ganymede.controls`) are drawn from
+//!   their state as disabled native inputs, in a panel with the output
+//!   after them.
 //! - Outputs that need JavaScript to show (Vega-Lite, other widgets) fall
 //!   back to another entry in their bundle, or to a short note.
 //!
