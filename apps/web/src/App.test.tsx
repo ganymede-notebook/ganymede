@@ -2159,6 +2159,31 @@ describe('App', () => {
     vi.unstubAllGlobals();
   });
 
+  it('tells the app when the page’s own text editor is typed in (ganymede#1624)', async () => {
+    const states: Record<string, unknown>[] = [];
+    vi.stubGlobal('webkit', {
+      messageHandlers: { state: { postMessage: (s: Record<string, unknown>) => states.push(s) } },
+    });
+    // Another server's files open in the page (#1488).
+    localStorage.setItem('ganymede-ui:backend', JSON.stringify({ kind: 'ganymede', url: '' }));
+    const tree = { '': [{ name: 'notes.txt', type: 'file' as const, content: 'one' }] };
+    mocks.connect.mockResolvedValue(
+      fakeBackend(fakeServices(tree).services, {
+        kind: 'ganymede',
+        url: 'http://io:8888',
+        token: '',
+      }),
+    );
+    render(<App />);
+    await userEvent.click(await screen.findByText('notes.txt'));
+    const editor = await screen.findByRole('textbox', { name: 'notes.txt' }, { timeout: 10_000 });
+    act(() => editor.focus());
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ editingText: true }));
+    act(() => editor.blur());
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ editingText: false }));
+    vi.unstubAllGlobals();
+  });
+
   it('tells the app the Wrap Code switch, for its text editor (ganymede#1502)', async () => {
     const states: Record<string, unknown>[] = [];
     vi.stubGlobal('webkit', {

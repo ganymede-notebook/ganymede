@@ -553,6 +553,22 @@ sidebar and Open as Text go to those instead. Those windows show
 (see [Apple apps](#apple-apps)). On a server connected by address, and on the
 in-browser backend, the page's editor opens.
 
+> [!NOTE]
+> **Unreleased.** The key row over a text file's keyboard is available only
+> from a build of `main` (HEAD), not in the latest release.
+
+The [row of keys](shortcuts.md#in-a-text-file) over the on-screen keyboard is
+`KeyRow` (`src/components/KeyboardBar.tsx`) over a `BarEditor`
+(`src/lib/keyboard-bar.ts`), made from a notebook or a file editor. The row
+covers the bottom of what shows the file, so that makes room under the editor
+and CodeMirror keeps the cursor in it: `TextPane` gives the editor a bottom
+margin, and `file.html` pads the page. `file.html` loads the row on a touch
+screen only (`lib/file-keys.ts`). It tells the app `typing` while the editor
+is typed in, and the iPhone app, which follows the keyboard's frame
+(`KeyboardOverlap.swift`), answers with `keyboard` and leaves the system's
+form bar out meanwhile (`FileEditorWebView.hidesFormBar`). The page's own
+text pane posts `PageState.editingText` for the same.
+
 In the web UI, `useServerUpdate` (`src/lib/update-notice.ts`) checks
 `GET /api/update` on non-machine Ganymede server connections and renders
 `UpdateNotice` (`src/components/UpdateNotice.tsx`) at the foot of the content

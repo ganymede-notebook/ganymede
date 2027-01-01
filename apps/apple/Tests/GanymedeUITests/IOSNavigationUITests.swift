@@ -397,6 +397,71 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         XCTAssertTrue(element("phone-bottom-bar").exists)
     }
 
+    /// A text file has the key row too, and no system form bar over it
+    /// (ganymede#1624).
+    func testIPhoneTextFileHasTheKeyRow() throws {
+        try XCTSkipIf(isPad, "iPhone-only")
+
+        _ = try writeTextFile(relativePath: "keys-row.txt", contents: "KEY_ROW_TEXT")
+        XCUIDevice.shared.orientation = .portrait
+        launchApp()
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'keys-row' OR title CONTAINS 'keys-row'"))
+            .firstMatch
+        waitFor(row, timeout: 25)
+        row.tap()
+
+        let editor = app.webViews.matching(identifier: "editor-text-view")
+            .descendants(matching: .textView).firstMatch
+        let hide = try editShowingKeyboard(editor)
+        // The system's form bar, with its arrows and checkmark.
+        waitForDisappear(app.toolbars["Toolbar"].buttons["Done"], timeout: 10)
+
+        typeASymbolAndHide(editor, hide: hide)
+    }
+
+    /// The iPad's text file has the key row as well, though the app says
+    /// nothing of the keyboard there and the page measures it.
+    func testIPadTextFileHasTheKeyRow() throws {
+        try XCTSkipUnless(isPad, "iPad-only")
+
+        try writeNotebook(relativePath: "keys-host.ipynb", cells: [codeCell("console.log('keys-host');")])
+        _ = try writeTextFile(relativePath: "keys-row.txt", contents: "KEY_ROW_TEXT")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "keys-host.ipynb")
+        waitForNotebookOpen(timeout: 35)
+        waitFor(element("sidebar-tab-files"), timeout: 10)
+        openSidebarItem("keys-row.txt")
+
+        let editor = editorText
+        let hide = try editShowingKeyboard(editor)
+        typeASymbolAndHide(editor, hide: hide)
+    }
+
+    /// Types `(` with the key row, then puts the keyboard away with it.
+    private func typeASymbolAndHide(_ editor: XCUIElement, hide: XCUIElement) {
+        // On the iPhone the symbols are past the keys that show: drag the row
+        // to them. By coordinates: XCTest finds no visible frame for a key.
+        let symbol = app.webViews.buttons["("].firstMatch
+        waitFor(symbol, timeout: 10)
+        let middle = CGVector(dx: 0.5, dy: 0.5)
+        for _ in 0..<4 where symbol.frame.maxX > hide.frame.minX {
+            let end = hide.coordinate(withNormalizedOffset: middle)
+            end.withOffset(CGVector(dx: -60, dy: 0))
+                .press(forDuration: 0.05, thenDragTo: end.withOffset(CGVector(dx: -260, dy: 0)))
+            _ = waitUntil(timeout: 3) { symbol.frame.maxX <= hide.frame.minX }
+        }
+        XCTAssertLessThanOrEqual(symbol.frame.maxX, hide.frame.minX, "the row didn't scroll to (")
+        symbol.coordinate(withNormalizedOffset: middle).tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 15) { (editor.value as? String ?? "").contains("(") },
+            "the symbol key typed nothing")
+
+        hide.tap()
+        waitForDisappear(app.keyboards.firstMatch, timeout: 10)
+        waitForDisappear(hide, timeout: 10)
+    }
+
     private func openOnPhone(_ stem: String, orientation: UIDeviceOrientation) {
         XCUIDevice.shared.orientation = orientation
         launchApp()

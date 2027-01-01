@@ -30,6 +30,11 @@ nothing is downloaded (unsaved edits are still saved). It isn't offered
 with no Ganymede server; on a connection to a Jupyter server, whose
 export replaces nothing, the sheet refuses its page the same way.
 
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release: the page shows widget controls
+> (`ganymede.controls`) locked at their saved values.
+
 ## Running with parameters
 
 **Run with Parameters…** (Cell menu on the Mac, the Run Cell menu on the iPad
@@ -59,3 +64,8 @@ the images. The server makes the file from the saved notebook, so
 unsaved edits are saved first. Unlike a published page, nothing is
 replaced: like Download Notebook, the file holds what the notebook does.
 Export needs a server connection, Ganymede or Jupyter.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release: a Ganymede server's Markdown export writes widget
+> controls as their labels and saved values.

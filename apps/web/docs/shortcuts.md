@@ -108,6 +108,10 @@ symbols code needs most. tab, esc and the arrows do what the keys do: tab
 completes or indents, esc leaves edit mode. Swipe the bar sideways for
 more symbols.
 
+> [!NOTE]
+> **Unreleased.** A [text file](#in-a-text-file) has this bar too, from a
+> build of `main`; in the latest release only cells have it.
+
 The key at the end of the bar, which stays put as the others swipe, hides
 the keyboard: it leaves edit mode. In the iPhone app, while a cell is
 edited with the on-screen keyboard, only the navigation bar is above the
@@ -156,6 +160,18 @@ With a [language server](apps-code.md#language-servers-in-text-files) for the
 file, `⌘`-click / `Ctrl`-click and `F12` go to the definition, `F2` renames,
 `⇧F12` / `Shift+F12` lists the references, `⌥⇧F` / `Alt+Shift+F` formats the
 file or the selection, and `Tab` after some text completes it.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+While you edit a text file with the on-screen keyboard, the
+[bar of keys](#on-a-touch-screen) shows above the keyboard too, without Run,
+and the cursor stays above it. esc is the Escape key: it closes completions.
+tab does what `Tab` does, after esc too, rather than move the focus out of the
+editor. The key at the end hides the keyboard. The find and replace fields and a read-only file show no
+bar, and neither does a hardware keyboard. In the iPhone app the system's
+arrows and checkmark are hidden while the bar shows.
 
 ## Changing a shortcut
 

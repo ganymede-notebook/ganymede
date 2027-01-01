@@ -496,6 +496,10 @@ struct PageState: Decodable, Equatable {
     /// hides its bars under an on-screen keyboard; absent from a page older
     /// than that.
     var editingCell: Bool?
+    /// Whether the page's own text editor has the focus and can show the key
+    /// row (ganymede#1624), when the iPhone leaves out the system's form bar;
+    /// absent from a page older than that.
+    var editingText: Bool?
     /// The cells' Wrap Code switch, which text files follow too (#1502);
     /// absent from a page older than that.
     var wrapCode: Bool?

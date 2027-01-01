@@ -160,17 +160,19 @@ final class PageModel {
     /// read as the keyboard going and change the bar again, without end.
     @ObservationIgnored private var changesFormBar = false
 
-    /// The web view's system form bar goes with the app's bars, and comes
-    /// back when the cell's editing ends, not when only the keyboard goes: a
+    /// The web view's system form bar goes with the app's bars, and while the
+    /// page's text editor has its key row (ganymede#1624). It comes back when
+    /// the editing ends, not when only the keyboard goes: a
     /// rotation takes the keyboard away and back, and a bar removed again
     /// while it shows leaves WebKit with the frame that had the bar.
     private func applyFormBar() {
         #if os(iOS)
         guard let web = webView as? PageWebView else { return }
-        if web.hidesFormBar, state.editingCell == true, onScreenKeyboard == false { return }
+        let typingText = state.editingText == true
+        if web.hidesFormBar, state.editingCell == true || typingText, onScreenKeyboard == false { return }
         changesFormBar = true
         defer { changesFormBar = false }
-        web.hidesFormBar = !showsPhoneBars
+        web.hidesFormBar = !showsPhoneBars || (typingText && onScreenKeyboard == true)
         #endif
     }
 
@@ -216,38 +218,14 @@ final class PageModel {
                 }
             }
         }
-        if followsOnScreenKeyboard { watchKeyboard() }
+        if followsOnScreenKeyboard {
+            // Kept, and removed, with the window activity's observers.
+            activityObservers += observeKeyboardOverlap(
+                window: { [weak self] in self?.webView?.window },
+                changed: { [weak self] overlap in self?.keyboardOverlapChanged(overlap) })
+        }
         #endif
     }
-
-    #if os(iOS)
-    /// Follows the on-screen keyboard's end frame (ganymede#1241). Its
-    /// observers are kept, and removed, with the window activity's.
-    private func watchKeyboard() {
-        let names: [Notification.Name] = [
-            UIResponder.keyboardWillShowNotification,
-            UIResponder.keyboardWillChangeFrameNotification,
-            UIResponder.keyboardWillHideNotification,
-        ]
-        activityObservers += names.map { name in
-            let hides = name == UIResponder.keyboardWillHideNotification
-            return NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if hides {
-                        self.keyboardOverlapChanged(0)
-                    } else if let frame, let window = self.webView?.window {
-                        // The frame is the screen's.
-                        let inWindow = window.convert(frame, from: window.screen.coordinateSpace)
-                        self.keyboardOverlapChanged(
-                            PhoneEditingChrome.overlap(keyboard: inWindow, window: window.bounds))
-                    }
-                }
-            }
-        }
-    }
-    #endif
 
     // `webView` is weak, so it going away doesn't reach its `didSet`: the
     // observers are removed here, and a page that gets another web view

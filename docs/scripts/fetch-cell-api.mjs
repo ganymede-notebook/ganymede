@@ -13,8 +13,9 @@
 // A cdp-kernel page that names a notebook (<!-- notebook: … -->) shows,
 // after each of its ```ts cell blocks, the outputs that cell saved there,
 // as cdp-kernel.org does: images go in cell-api/images/, and widgets saved
-// with their state run on the page (theme/widgets.ts), and Plotly figures
-// are drawn from their saved JSON (theme/plotly.ts).
+// with their state run on the page (theme/widgets.ts), ready-made controls
+// are drawn locked, and Plotly figures are drawn from their saved JSON
+// (theme/plotly.ts).
 //
 // Links between the pages follow the renames. A link to a cdp-kernel guide
 // goes to cdp-kernel.org; any other relative link goes to its repository on
@@ -27,7 +28,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inNotebook, onceEach, output, text, widgetsOf } from "./fetch-examples.mjs";
+import { cellOutputs, inNotebook, onceEach, text, widgetsOf } from "./fetch-examples.mjs";
 
 const docs = new URL("../", import.meta.url).pathname;
 const out = join(docs, "cell-api");
@@ -170,10 +171,8 @@ export function withOutputs(markdown, nb, slug, files) {
     if (at >= 0) next = at + 1;
     if (!cell) throw new Error(`${slug}: a \`cell\` block isn't in its notebook as written:\n${source}`);
     out.push(`${indent}${fence}${lang}${rest.replace(/^\s+cell\b/, "")}`, ...body, lines[j] ?? fence);
-    for (const o of cell.outputs ?? []) {
-      const md = inNotebook(notebookOf(markdown) ?? slug, () => output(o, slug, files, widgets));
-      if (md) out.push("", ...md.split("\n"));
-    }
+    const shown = inNotebook(notebookOf(markdown) ?? slug, () => cellOutputs(cell.outputs ?? [], slug, files, widgets));
+    for (const md of shown) out.push("", ...md.split("\n"));
     // An HTML output runs to the next blank line, so prose right after the
     // block would join it.
     if ((cell.outputs ?? []).length && lines[j + 1]?.trim()) out.push("");
