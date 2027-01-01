@@ -116,6 +116,59 @@ final class MachineFileSourceTests: XCTestCase {
         }
     }
 
+    // MARK: New text file
+
+    func testNewTextFileAsksForThePathThenPutsAnEmptyFile() async throws {
+        let stub = Stub(
+            (404, ["message": "No such file or directory: moons/notes.txt"]),
+            (201, ["type": "file", "path": "moons/notes.txt"]))
+        let made = try await source(stub).newTextFile(in: url("moons"), named: " notes.txt ")
+        XCTAssertEqual(made, url("moons/notes.txt"))
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "PUT"])
+        XCTAssertEqual(
+            stub.requests.map { $0.url?.path },
+            Array(repeating: "/machines/\(id)/api/contents/moons/notes.txt", count: 2))
+        XCTAssertEqual(query(stub.requests[0])["content"], "0")
+        XCTAssertEqual(try body(stub.requests[1]), ["type": "file", "format": "text", "content": ""])
+    }
+
+    func testNewTextFileDoesNotPutOverAnItem() async throws {
+        let stub = Stub((200, ["type": "file", "path": "notes.txt"]))
+        do {
+            _ = try await source(stub).newTextFile(in: url(""), named: "notes.txt")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? FileSourceError, .nameTaken("notes.txt"))
+        }
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET"])
+    }
+
+    func testNewTextFileDoesNotPutWhenItCannotTellTheNameIsFree() async throws {
+        let unmounted = "No machine \"\(id)\" is mounted"
+        let answers: [(Int, String)] = [(404, unmounted), (502, "Bad gateway"), (403, "Forbidden")]
+        for (status, message) in answers {
+            let stub = Stub((status, ["message": message]))
+            do {
+                _ = try await source(stub).newTextFile(in: url(""), named: "notes.txt")
+                XCTFail("expected an error for \(status)")
+            } catch {
+                XCTAssertEqual(error as? FileSourceError, .server(status: status, message: message))
+            }
+            XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET"], "\(status)")
+        }
+    }
+
+    func testNewTextFileRefusesABadNameWithoutAsking() async {
+        let stub = Stub()
+        do {
+            _ = try await source(stub).newTextFile(in: url(""), named: "x.ipynb")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? FileSourceError, .notebookName)
+        }
+        XCTAssertTrue(stub.requests.isEmpty)
+    }
+
     // MARK: Operations
 
     func testNamesThatClimbOutOfTheFolderAreDropped() async throws {

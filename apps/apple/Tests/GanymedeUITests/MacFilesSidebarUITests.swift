@@ -72,6 +72,29 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         waitForDisappear(app.menuItems["Show in Finder"].firstMatch, timeout: 5)
     }
 
+    /// #1599: New Text File Here… selects `untitled`, so typing keeps
+    /// `.txt`; the empty file opens in a tab of its own.
+    func testNewTextFileHereMakesTheFileAndOpensIt() throws {
+        let sidebar = try openTree()
+        let alpha = waitFor(sidebarRow("Alpha", in: sidebar), timeout: 10)
+        let tabs = elements("workspace-tab").count
+
+        alpha.rightClick()
+        waitFor(app.menuItems["New Text File Here…"].firstMatch, timeout: 5).click()
+        let field = app.dialogs.textFields.firstMatch.exists
+            ? app.dialogs.textFields.firstMatch : app.sheets.textFields.firstMatch
+        waitFor(field, timeout: 5)
+        app.typeText("notes")
+        app.buttons["Create"].firstMatch.click()
+
+        let made = rootDir.appendingPathComponent("Alpha/notes.txt")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "Alpha/notes.txt is made")
+        XCTAssertEqual(try Data(contentsOf: made), Data())
+        XCTAssertTrue(waitUntil(timeout: 15) { self.elements("workspace-tab").count == tabs + 1 },
+                      "it opens in a tab")
+    }
+
     func testArrowKeysAndReturnActOnTheSelectedRow() throws {
         let sidebar = try openTree()
         let alpha = waitFor(sidebarRow("Alpha", in: sidebar), timeout: 10)

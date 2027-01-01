@@ -3,6 +3,8 @@ import type { Contents } from '@jupyterlab/services';
 import type { Backend } from '../lib/backends';
 import { useSignals } from '../lib/useSignal';
 import { parentOf } from '../lib/launch';
+import { NEW_TEXT_FILE_NAME } from '../lib/new-file';
+import { selectStem } from '../lib/rename';
 import { dataKind } from '../lib/data-files';
 import { type FileActions, deletePrompt, within } from '../lib/file-actions';
 import { useFileSearch } from '../lib/search';
@@ -26,6 +28,7 @@ import {
   FileIcon,
   FolderIcon,
   MoreIcon,
+  NewFileIcon,
   NotebookIcon,
   PowerIcon,
   ServerIcon,
@@ -45,6 +48,11 @@ type Props = {
   /** Opens a file that isn't a notebook; without it, such files can't be opened. */
   onOpenFile?(path: string): void;
   onNew(dir: string): void;
+  /**
+   * Makes a text file named `name` in `dir` and opens it (#1599), rejecting
+   * with why it couldn't; without it there is no New Text File.
+   */
+  onNewTextFile?(dir: string, name: string): Promise<unknown>;
   /** Told the folder shown, each time it changes. */
   onDirChange?(dir: string): void;
   /** Told whether the shown folder accepts new files/notebooks (`listing.writable`). */
@@ -151,6 +159,7 @@ export function Sidebar({
   onOpen,
   onOpenFile,
   onNew,
+  onNewTextFile,
   onDirChange,
   onDirWritableChange,
   onMountsChange,
@@ -238,6 +247,8 @@ export function Sidebar({
   }>();
   /** The item whose name is being edited. */
   const [renaming, setRenaming] = useState<string>();
+  /** The folder a new text file is being named in ('' for the root). */
+  const [drafting, setDrafting] = useState<string>();
 
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
@@ -351,10 +362,12 @@ export function Sidebar({
   useEffect(() => {
     setMenu(undefined);
     setRenaming(r => (r && parentOf(r) === dir ? r : undefined));
+    setDrafting(d => (d === dir ? d : undefined));
   }, [dir]);
   useEffect(() => {
     setMenu(undefined);
     setRenaming(undefined);
+    setDrafting(undefined);
   }, [services]);
   useEffect(() => {
     if (!services) return;
@@ -416,6 +429,18 @@ export function Sidebar({
       },
     };
 
+  // A row to name the new file in, at the top of its folder.
+  const draftIn = (folder: string) => {
+    if (folder !== dir) setDir(folder);
+    setDrafting(folder);
+  };
+
+  const createTextFile = (folder: string, input: string) =>
+    attempt('make a text file', async () => {
+      setDrafting(undefined);
+      await onNewTextFile?.(folder, input);
+    }).catch(console.error);
+
   const menuItems = (item: Contents.IModel): MenuItem[] => {
     if (!actions) return [];
     const isDir = item.type === 'directory';
@@ -453,6 +478,9 @@ export function Sidebar({
     const create: MenuItem[] = canCreate
       ? [
           { label: `New Notebook${inFolder}`, onSelect: () => onNew(folder) },
+          ...(onNewTextFile
+            ? [{ label: `New Text File${inFolder}…`, onSelect: () => draftIn(folder) }]
+            : []),
           {
             label: `New Folder${inFolder}`,
             onSelect: () =>
@@ -606,6 +634,29 @@ export function Sidebar({
                 Read-only
               </span>
             )}
+            {onNewTextFile && (
+              <button
+                className="icon-button"
+                title={
+                  services && !effectiveDirWritable
+                    ? dir === '' && isMultiRoot
+                      ? 'Open a folder to create a text file'
+                      : 'This folder is read-only'
+                    : 'New Text File…'
+                }
+                aria-label={
+                  services && !effectiveDirWritable
+                    ? dir === '' && isMultiRoot
+                      ? 'New Text File (open a folder first)'
+                      : 'New Text File (read-only folder)'
+                    : 'New Text File…'
+                }
+                disabled={!services || !effectiveDirWritable}
+                onClick={() => draftIn(dir)}
+              >
+                <NewFileIcon width={16} height={16} />
+              </button>
+            )}
             <button
               className="icon-button"
               title={
@@ -634,6 +685,21 @@ export function Sidebar({
           aria-label="Files"
           hidden={searching || !inTab('files')}
         >
+          {drafting === dir && (
+            <li className="file-item">
+              <div className="source-item selected">
+                <FileIcon />
+                <RenameField
+                  name={NEW_TEXT_FILE_NAME}
+                  label="Name of the new text file"
+                  blurNeedsChange
+                  onDone={input =>
+                    input === undefined ? setDrafting(undefined) : createTextFile(dir, input)
+                  }
+                />
+              </div>
+            </li>
+          )}
           {items.map(item => {
             const isNb = item.type === 'notebook';
             const isDir = item.type === 'directory';
@@ -706,7 +772,9 @@ export function Sidebar({
               </li>
             );
           })}
-          {services && !items.length && !error && <li className="source-empty">No files</li>}
+          {services && !items.length && !error && drafting !== dir && (
+            <li className="source-empty">No files</li>
+          )}
           {error && <li className="source-empty">{error}</li>}
         </ul>
         {actionError && (
@@ -870,17 +938,28 @@ export function Sidebar({
   );
 }
 
-/** The name field of a row being renamed: Enter or a blur renames, Escape cancels. */
-function RenameField({ name, onDone }: { name: string; onDone(input?: string): void }) {
+/**
+ * The name field of a row being renamed or made: Enter or a blur is done,
+ * Escape cancels. With `blurNeedsChange` a blur of the untouched name cancels.
+ */
+function RenameField({
+  name,
+  label = `New name for ${name}`,
+  blurNeedsChange = false,
+  onDone,
+}: {
+  name: string;
+  label?: string;
+  blurNeedsChange?: boolean;
+  onDone(input?: string): void;
+}) {
   const field = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   useEffect(() => {
     const f = field.current;
     if (!f) return;
     f.focus();
-    // The name without its extension, as Finder selects it.
-    const dot = f.value.lastIndexOf('.');
-    f.setSelectionRange(0, dot > 0 ? dot : f.value.length);
+    selectStem(f);
   }, []);
   const finish = (input?: string) => {
     if (done.current) return;
@@ -891,7 +970,7 @@ function RenameField({ name, onDone }: { name: string; onDone(input?: string): v
     <input
       ref={field}
       className="rename-field"
-      aria-label={`New name for ${name}`}
+      aria-label={label}
       defaultValue={name}
       spellCheck={false}
       autoCapitalize="off"
@@ -907,7 +986,10 @@ function RenameField({ name, onDone }: { name: string; onDone(input?: string): v
           finish();
         }
       }}
-      onBlur={e => finish(e.currentTarget.value)}
+      onBlur={e => {
+        const { value } = e.currentTarget;
+        finish(blurNeedsChange && value === name ? undefined : value);
+      }}
     />
   );
 }

@@ -1518,3 +1518,151 @@ describe('Sidebar searchFocus on a machine (#1226)', () => {
     expect(screen.getByRole('searchbox')).not.toHaveFocus();
   });
 });
+
+describe('Sidebar New Text File (#1599)', () => {
+  const actions = () => ({
+    rename: vi.fn(async () => true),
+    duplicate: vi.fn(async () => {}),
+    remove: vi.fn(async () => {}),
+    newFolder: vi.fn(async () => 'Untitled Folder'),
+  });
+  const render1 = (props: Partial<Parameters<typeof Sidebar>[0]> = {}) => {
+    const onNewTextFile = vi.fn<(dir: string, name: string) => Promise<void>>(async () => {});
+    return { onNewTextFile, ...renderSidebar({ actions: actions(), onNewTextFile, ...props }) };
+  };
+  const button = () => screen.findByRole('button', { name: 'New Text File…' });
+  const field = () => screen.findByRole('textbox', { name: 'Name of the new text file' });
+  const noField = () =>
+    expect(
+      screen.queryByRole('textbox', { name: 'Name of the new text file' }),
+    ).not.toBeInTheDocument();
+  const pick = async (row: string, item: string) => {
+    await userEvent.click(await screen.findByRole('button', { name: `Actions for ${row}` }));
+    await userEvent.click(screen.getByRole('menuitem', { name: item }));
+  };
+
+  it('names it in place, with the stem selected, and Enter makes it', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = (await field()) as HTMLInputElement;
+    expect(input).toHaveFocus();
+    expect(input.value).toBe('untitled.txt');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'untitled'.length]);
+    await userEvent.keyboard('{Enter}');
+    expect(onNewTextFile).toHaveBeenCalledWith('', 'untitled.txt');
+    noField();
+  });
+
+  it('Escape and a blur of the untouched name make nothing', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await userEvent.keyboard('{Escape}');
+    noField();
+    await userEvent.click(await button());
+    act(() => void (document.activeElement as HTMLElement).blur());
+    noField();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('a blur of a changed name makes it', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await userEvent.keyboard('io');
+    act(() => void (document.activeElement as HTMLElement).blur());
+    expect(onNewTextFile).toHaveBeenCalledWith('', 'io.txt');
+  });
+
+  it('goes in the folder from its menu, and beside a file from a file’s', async () => {
+    const { onNewTextFile } = render1();
+    await pick('moons', 'New Text File in “moons”…');
+    // The folder is shown, and the draft stays through the change.
+    expect(await screen.findByText('Io')).toBeInTheDocument();
+    await userEvent.clear(await field());
+    await userEvent.keyboard('a.md{Enter}');
+    expect(onNewTextFile).toHaveBeenLastCalledWith('moons', 'a.md');
+    await pick('Io', 'New Text File…');
+    await userEvent.clear(await field());
+    await userEvent.keyboard('b.md{Enter}');
+    expect(onNewTextFile).toHaveBeenLastCalledWith('moons', 'b.md');
+  });
+
+  it('drops the draft when another folder is shown', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    // Not through the blur: the folder changes under the field.
+    fireEvent.click(screen.getByText('moons'));
+    expect(await screen.findByText('Io')).toBeInTheDocument();
+    noField();
+    // Nor is it there on the way back.
+    await userEvent.click(screen.getByRole('button', { name: 'moons' }));
+    expect(await screen.findByText('Saturn')).toBeInTheDocument();
+    noField();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('drops the draft when the server changes', async () => {
+    const { rerender, onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await field();
+    rerender(
+      <Sidebar
+        backend={fakeBackend(fakeServices(structuredClone(TREE)).services)}
+        connecting={false}
+        onNewTextFile={onNewTextFile}
+        onOpen={vi.fn()}
+        onNew={vi.fn()}
+        onConnect={vi.fn()}
+      />,
+    );
+    await waitFor(noField);
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('shows why it couldn’t be made, once, in the sidebar', async () => {
+    const { onNewTextFile } = render1();
+    onNewTextFile.mockRejectedValue(new Error('“notes.txt” already exists. Choose another name.'));
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await field();
+    await userEvent.keyboard('notes{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t make a text file: “notes.txt” already exists. Choose another name.',
+    );
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('is off in a read-only folder and at a multi-root server’s root', async () => {
+    const onNewTextFile = vi.fn(async () => {});
+    const fake = fakeServices(structuredClone(TREE));
+    const get = fake.contents.get;
+    fake.contents.get = vi.fn(async (path: string) => ({ ...(await get(path)), writable: false }));
+    const show = (mounts?: Mount[]) =>
+      render(
+        <Sidebar
+          backend={fakeBackend(fake.services)}
+          connecting={false}
+          actions={actions()}
+          mounts={mounts}
+          onNewTextFile={onNewTextFile}
+          onOpen={vi.fn()}
+          onNew={vi.fn()}
+          onConnect={vi.fn()}
+        />,
+      );
+    const first = show();
+    const off = await screen.findByRole('button', { name: 'New Text File (read-only folder)' });
+    await waitFor(() => expect(off).toBeDisabled());
+    // A file there has nothing to offer, so no menu.
+    expect(screen.queryByRole('button', { name: 'Actions for notes.txt' })).not.toBeInTheDocument();
+    first.unmount();
+    show([{ name: 'moons', writable: true }]);
+    expect(
+      await screen.findByRole('button', { name: 'New Text File (open a folder first)' }),
+    ).toBeDisabled();
+  });
+});

@@ -83,6 +83,12 @@ links, the command line tool and the background server.
   (⌥⌘N) a window of its own, and Rename… renames the open notebook (saving it
   first; its kernel keeps running) or the open text file (keeping its unsaved
   edits without saving them).
+- File > New Text File… makes a text file in the front tab's folder and
+  opens it in the editor ([New Text File](#new-text-file)).
+
+  > **Unreleased.** Available only from a build of `main` (HEAD), not in
+  > the latest release.
+
 - Downloads from the page (links with a `download` attribute, files an
   output offers) ask where to save, starting in Downloads.
 - Quitting shuts every kernel down. When other devices are using this
@@ -106,9 +112,12 @@ hidden, its tab and its expanded folders across launches.
 
 - **Files** lists the window's folder as a tree. Click a folder's name
   to expand or collapse it. Right-click an item to
-  open it in a new tab, show it in the Finder, make a notebook or folder
-  there, or move it to the Trash. A dot marks notebooks whose kernel is
-  running.
+  open it in a new tab, show it in the Finder, make a notebook,
+  [text file](#new-text-file) or folder there, or move it to the Trash. A
+  dot marks notebooks whose kernel is running.
+
+  > **Unreleased.** New Text File is available only from a build of `main`
+  > (HEAD), not in the latest release.
 
   With the sidebar focused, ↑ and ↓ move the selection, → expands and
   ← collapses the selected folder, and Return opens the selected file or
@@ -544,6 +553,35 @@ save that fails keeps the file open and says why. Closing the page asks too.
 Duplicating the file, and renaming it to `.ipynb`, save it first. A file over 10 MB or one that isn't UTF-8 text
 says so and isn't opened, and a file the server won't let you write opens
 read-only. Files over a million characters open without highlighting.
+
+### New Text File
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
+**New Text File…** asks for a file's whole name, starting from
+`untitled.txt` with `untitled` selected where the field allows it, so you
+can give it any extension or none. It makes an empty file and opens it in
+the editor, a `.csv` or `.json` too, which otherwise opens as a
+[data file](#data-files).
+
+- **Browser:** the button beside New Notebook at the top of the sidebar's
+  list; **New Text File…** in a folder's or file's menu, for in that folder
+  or beside that file; and the command palette, for the folder the sidebar
+  shows.
+- **Mac:** File > New Text File…, for the front tab's folder; the sidebar's
+  menu; and a folder's **New Text File Here…**.
+- **iPad and iPhone:** the sidebar's `+` menu, a section's menu, a folder's
+  **New Text File Here…**, and the command palette. The whole name is filled
+  in, without `untitled` selected.
+
+It never replaces a file: a name that is taken is refused, compared as the
+disk does. So is a name with `/` or `\`, one that starts with `.` (the
+sidebar hides those) and one that ends in `.ipynb` (New Notebook makes
+notebooks). An empty name makes nothing. In the browser it is off in a
+read-only folder and at the root of a multi-root server; the Mac, iPad and
+iPhone menu items are off while a machine doesn't answer.
 
 ## Data files
 

@@ -164,7 +164,7 @@ final class SidebarSizeTests: XCTestCase {
         FolderActions(
             openPath: nil, isRunning: { _ in false }, isExpanded: { _ in .constant(false) }, select: { _ in },
             listed: { _, _ in }, open: { _ in }, openByClick: { _ in }, openInNewTab: { _ in },
-            newNotebook: { _ in }, newFolder: { _ in }, reveal: { _ in }, rename: { _ in },
+            newNotebook: { _ in }, newTextFile: { _ in }, newFolder: { _ in }, reveal: { _ in }, rename: { _ in },
             duplicate: { _ in }, trash: { _ in })
     }
 
@@ -178,6 +178,7 @@ final class SidebarSizeTests: XCTestCase {
         func readText(_ url: URL) async throws -> String? { nil }
         func serverPath(_ url: URL) -> String { FolderEntry.serverPath(url) }
         func newFolder(in parent: URL) async throws -> URL { parent }
+        func newTextFile(in parent: URL, named name: String) async throws -> URL { parent }
         func rename(_ url: URL, to name: String) async throws -> URL { url }
         func duplicate(_ url: URL) async throws -> URL { url }
         func delete(_ url: URL) async throws -> URL? { nil }

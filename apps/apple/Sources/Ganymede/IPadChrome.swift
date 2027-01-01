@@ -75,6 +75,9 @@ struct IPadSidebar: View {
     @State private var generation = 0
     @State private var renaming: FolderEntry?
     @State private var newName = ""
+    /// The folder New Text File is asking a name for, and the name so far.
+    @State private var newTextFileFolder: URL?
+    @State private var newTextFileName = ""
     @State private var deleting: FolderEntry?
     @State private var removingFolder: FolderMount?
     @State private var failure: String?
@@ -156,6 +159,8 @@ struct IPadSidebar: View {
         Menu {
             Button { newNotebook(in: primaryFolder) } label: { Label("New Notebook", systemImage: "doc.badge.plus") }
                 .disabled(!reachable)
+            Button { askTextFileName(in: primaryFolder) } label: { Label("New Text File…", systemImage: "doc.text") }
+                .disabled(!canChange)
             Button { newFolder(in: primaryFolder) } label: { Label("New Folder", systemImage: "folder.badge.plus") }
                 .disabled(!canChange)
             if place.isThisDevice, let onAddFolder {
@@ -179,6 +184,8 @@ struct IPadSidebar: View {
     // checker.
     var body: some View {
         watched
+            .modifier(NewTextFileAlert(
+                folder: $newTextFileFolder, name: $newTextFileName, create: newTextFile(in:named:)))
             .alert("Rename", isPresented: renamingShown, presenting: renaming) { entry in
                 TextField("Name", text: $newName)
                     .textInputAutocapitalization(.never)
@@ -893,6 +900,8 @@ struct IPadSidebar: View {
         if let url = mount.url {
             Button { newNotebook(in: url) } label: { Label("New Notebook", systemImage: "doc.badge.plus") }
                 .disabled(!reachable)
+            Button { askTextFileName(in: url) } label: { Label("New Text File…", systemImage: "doc.text") }
+                .disabled(!canChange)
             Button { newFolder(in: url) } label: { Label("New Folder", systemImage: "folder.badge.plus") }
                 .disabled(!canChange)
         }
@@ -1096,6 +1105,7 @@ struct IPadSidebar: View {
                 if tabbed, entry.opensInPage { returnKeyboardToPage() }
             },
             newNotebook: newNotebook(in:),
+            newTextFile: askTextFileName(in:),
             newFolder: newFolder(in:),
             rename: { entry in
                 newName = entry.isNotebook ? entry.title : entry.name
@@ -1226,6 +1236,22 @@ struct IPadSidebar: View {
         opened()
     }
 
+    private func askTextFileName(in dir: URL) {
+        newTextFileName = NewTextFile.initialName
+        newTextFileFolder = dir
+    }
+
+    /// Makes the file and opens it in the editor, a data file too (`open`
+    /// would show its data view).
+    private func newTextFile(in dir: URL, named input: String) {
+        guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let source = source
+        exclusively {
+            let url = try await source.newTextFile(in: dir, named: input)
+            openFile(source.serverPath(url))
+        }
+    }
+
     private func newFolder(in parent: URL) {
         let source = source
         exclusively { _ = try await source.newFolder(in: parent) }
@@ -1311,6 +1337,27 @@ struct IPadSidebar: View {
     }
 }
 
+/// New Text File's alert (#1599), a modifier of its own for the type checker.
+private struct NewTextFileAlert: ViewModifier {
+    @Binding var folder: URL?
+    @Binding var name: String
+    let create: @MainActor (URL, String) -> Void
+
+    private var shown: Binding<Bool> {
+        Binding(get: { folder != nil }, set: { if !$0 { folder = nil } })
+    }
+
+    func body(content: Content) -> some View {
+        content.alert("New Text File", isPresented: shown, presenting: folder) { folder in
+            TextField("Name", text: $name)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Create") { create(folder, name) }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
 /// What the sidebar watches: the machine answering again, the Journals poll
 /// and whether the list shows. A modifier of its own for the type checker.
 private struct SidebarWatchers: ViewModifier {
@@ -1323,6 +1370,7 @@ private struct SidebarWatchers: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: reachable) { if reachable { relist() } }
+            .onReceive(NotificationCenter.default.publisher(for: NewTextFile.openedByPage)) { _ in relist() }
             .task(id: pollID) { await poll() }
             .onAppear { shown = true }
             .onDisappear { shown = false }
@@ -1535,6 +1583,7 @@ struct IPadFolderActions {
     /// A tap opened the file: `open`, then the keyboard goes to the page (#791).
     var openByTap: (FolderEntry) -> Void
     var newNotebook: (URL) -> Void
+    var newTextFile: (URL) -> Void
     var newFolder: (URL) -> Void
     var rename: (FolderEntry) -> Void
     var duplicate: (FolderEntry) -> Void
@@ -1642,6 +1691,8 @@ private struct IPadFolderContents: View {
         if entry.isDirectory {
             Button { actions.newNotebook(entry.url) } label: { Label("New Notebook Here", systemImage: "doc.badge.plus") }
                 .disabled(actions.offline)
+            Button { actions.newTextFile(entry.url) } label: { Label("New Text File Here…", systemImage: "doc.text") }
+                .disabled(!actions.canChange)
             Button { actions.newFolder(entry.url) } label: { Label("New Folder Here", systemImage: "folder.badge.plus") }
                 .disabled(!actions.canChange)
         } else {

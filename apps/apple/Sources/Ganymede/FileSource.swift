@@ -11,6 +11,11 @@ protocol FileSource: Sendable {
     /// Makes a folder in `parent`, named "untitled folder" (locally) or as
     /// the server names it, and returns it.
     func newFolder(in parent: URL) async throws -> URL
+    /// Makes an empty text file named `name` in `parent` and returns it.
+    /// Never replaces an item: a name that is taken, compared as the disk
+    /// does, throws `FileSourceError.nameTaken`. A name `NewTextFile`
+    /// refuses throws its error.
+    func newTextFile(in parent: URL, named name: String) async throws -> URL
     /// Renames the item to `name` (no slash) in its own folder; returns its
     /// new location.
     func rename(_ url: URL, to name: String) async throws -> URL
@@ -44,6 +49,14 @@ enum FileSourceError: LocalizedError, Equatable {
     case foldersCantBeDuplicated
     /// The app's server, which passes a machine's requests on, isn't running.
     case serverStopped
+    /// A new file's name is an item's already.
+    case nameTaken(String)
+    /// A new file's name has a `/` or a `\`.
+    case nameHasSlash
+    /// A new file's name starts with a dot.
+    case nameStartsWithDot
+    /// A new text file's name ends in `.ipynb`.
+    case notebookName
 
     var errorDescription: String? {
         switch self {
@@ -55,6 +68,10 @@ enum FileSourceError: LocalizedError, Equatable {
         case .notThisMachine: "That isn’t on this machine."
         case .foldersCantBeDuplicated: "Folders can’t be duplicated on a machine."
         case .serverStopped: "The app’s server isn’t running."
+        case .nameTaken(let name): "“\(name)” already exists. Choose another name."
+        case .nameHasSlash: "A name can’t contain “/” or “\\”."
+        case .nameStartsWithDot: "A name can’t start with “.”."
+        case .notebookName: "New Notebook makes notebooks. Choose another extension."
         }
     }
 
@@ -124,6 +141,30 @@ enum FileSourceError: LocalizedError, Equatable {
         default:
             return false
         }
+    }
+}
+
+/// New Text File's name rules, as the web's (`newFilePath`).
+enum NewTextFile {
+    /// The name the dialog starts with.
+    static let initialName = "untitled.txt"
+
+    /// Posted when a page opens a file in the editor: its command palette may
+    /// have just made it, so the sidebars list their folders again.
+    static let openedByPage = Notification.Name("NewTextFile.openedByPage")
+
+    /// The file's name from what was typed, trimmed; nil when nothing was,
+    /// which makes nothing.
+    static func name(from input: String) throws -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return nil }
+        // By scalar: a combining mark after "/" or "." makes one Character of both.
+        if name.unicodeScalars.contains(where: { $0 == "/" || $0 == "\\" }) {
+            throw FileSourceError.nameHasSlash
+        }
+        if name.unicodeScalars.first == "." { throw FileSourceError.nameStartsWithDot }
+        if name.lowercased().hasSuffix(".ipynb") { throw FileSourceError.notebookName }
+        return name
     }
 }
 
@@ -252,6 +293,17 @@ struct LocalFileSource: FileSource {
             n += 1
         }
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
+        return url
+    }
+
+    func newTextFile(in parent: URL, named input: String) async throws -> URL {
+        guard let name = try NewTextFile.name(from: input) else { throw FileSourceError.badName(input) }
+        let url = parent.appendingPathComponent(name)
+        do {
+            try Data().write(to: url, options: .withoutOverwriting)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            throw FileSourceError.nameTaken(name)
+        }
         return url
     }
 
@@ -398,6 +450,25 @@ struct MachineFileSource: FileSource {
     func newFolder(in parent: URL) async throws -> URL {
         let created = try await json(request(machinePath(of: parent), method: "POST", body: ["type": "directory"]))
         return try location(of: created, "a new folder")
+    }
+
+    /// The contents API has no create that refuses a taken name, so the
+    /// path is asked for first, and written only when the server says
+    /// nothing is there.
+    func newTextFile(in parent: URL, named input: String) async throws -> URL {
+        guard let name = try NewTextFile.name(from: input) else { throw FileSourceError.badName(input) }
+        let path = Self.join(try machinePath(of: parent), name)
+        do {
+            _ = try await json(request(path, query: [("content", "0")]))
+            throw FileSourceError.nameTaken(name)
+        } catch let FileSourceError.server(status, message)
+            where status == 404 && !FileSourceError.isNotMounted(message)
+        {
+            // Nothing there.
+        }
+        let created = try await json(request(
+            path, method: "PUT", body: ["type": "file", "format": "text", "content": ""]))
+        return try location(of: created, "a new file")
     }
 
     func rename(_ url: URL, to name: String) async throws -> URL {

@@ -42,11 +42,17 @@ share (Settings, Shortcuts, links, files), and Tailscale SSH.
 
 - **Files** lists **Ganymede** and each folder you added as its own section tree;
   tap a folder to expand or collapse it, use a section's `⋯` menu (or
-  long-press) to make a notebook or folder there or remove an added folder,
+  long-press) to make a notebook,
+  [text file](apps-mac.md#new-text-file) or folder there or remove an added folder,
   and tap **Add Folder…** at the bottom of the list (or in the `+` and `⋯`
   menus) to add another folder. Long-press any item to rename, duplicate or
-  delete it, or make a notebook or folder in it. A dot marks notebooks whose
-  kernel is running, and the open row carries a quiet neutral highlight.
+  delete it, or make a notebook, text file or folder in it. A dot marks
+  notebooks whose kernel is running, and the open row carries a quiet neutral
+  highlight.
+
+  > **Unreleased.** New Text File, also in the `+` menu, is available only
+  > from a build of `main` (HEAD), not in the latest release.
+
 - **Find** (`⌘2`, `⌘4`, or `⌘⇧F` to focus the field) combines the notebook
   outline and search in one tab, matching the Mac. While the field is empty
   it lists the open notebook's headings, indented by level with the current

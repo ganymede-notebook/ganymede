@@ -589,3 +589,83 @@ describe('text files in the page (#1488)', () => {
     expect(await screen.findByTestId('data-pane')).toHaveAttribute('data-large', String(app));
   });
 });
+
+describe('New Text File (#1599)', () => {
+  /** Runs the page's command once the backend is connected, and answers with it. */
+  const make = async (name?: string) => {
+    let made: unknown;
+    await act(async () => {
+      made = await window.ganymede!.command('new-text-file', name);
+    });
+    return made;
+  };
+  const connected = async () => {
+    const made = server({ 'notes.txt': 'one\n' });
+    render(<App />);
+    await screen.findByRole('button', { name: 'notes.txt' });
+    return made;
+  };
+  const fromSidebar = async (name: string) => {
+    await userEvent.click(within(sidebar()).getByRole('button', { name: 'New Text File…' }));
+    await within(sidebar()).findByRole('textbox', { name: 'Name of the new text file' });
+    // Typing replaces the stem, which is selected.
+    await userEvent.keyboard(`${name}{Enter}`);
+  };
+
+  it('makes an empty file from the sidebar and opens it in the editor', async () => {
+    const { disk } = await connected();
+    await fromSidebar('made');
+    await shows('');
+    expect(document.title).toBe('made.txt');
+    expect(disk.read('made.txt')).toBe('');
+  });
+
+  it('opens a data file as text, not in the data view', async () => {
+    const { disk } = await connected();
+    expect(await make('a.json')).toBe(true);
+    await shows('');
+    expect(location.search).toContain('view=text');
+    expect(screen.queryByTestId('data-pane')).toBeNull();
+    expect(disk.exists('a.json')).toBe(true);
+  });
+
+  it('opens in the app’s own editor where there is one', async () => {
+    const opened: unknown[] = [];
+    vi.stubGlobal('webkit', {
+      messageHandlers: { openFile: { postMessage: (m: unknown) => opened.push(m) } },
+    });
+    await connected();
+    expect(await make('a.csv')).toBe(true);
+    expect(opened).toEqual([{ path: 'a.csv' }]);
+    expect(editorView()).toBeUndefined();
+  });
+
+  it('says why a command couldn’t make it, and keeps the file that is there', async () => {
+    const { disk } = await connected();
+    expect(await make('notes.txt')).toBe(false);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t make a text file: “notes.txt” already exists. Choose another name.',
+    );
+    expect(disk.read('notes.txt')).toBe('one\n');
+  });
+
+  it('asks for the name in the palette when the command has none', async () => {
+    const { disk } = await connected();
+    expect(await make()).toBe(true);
+    const field = within(await screen.findByRole('dialog')).getByRole<HTMLInputElement>('textbox');
+    expect(field.value).toBe('untitled.txt');
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 'untitled'.length]);
+    await userEvent.keyboard('made{Enter}');
+    await shows('');
+    expect(disk.exists('made.txt')).toBe(true);
+  });
+
+  it('asks about unsaved edits before opening it, and keeps the file if cancelled', async () => {
+    const { disk } = await openText();
+    type('x');
+    await fromSidebar('made');
+    await choose('Cancel');
+    expect(editorText()).toBe('xone\n');
+    expect(disk.exists('made.txt')).toBe(true);
+  });
+});

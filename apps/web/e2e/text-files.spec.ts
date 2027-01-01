@@ -7,7 +7,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { ROOT_DIR } from './env';
 import { openWithToken, removeFromServer, sidebarItem } from './helpers';
 
-const NAMES = ['io.html', 'europa.py', 'crlf.txt', 'locked.txt', 'long.py', 'moons.csv'];
+const NAMES = [
+  'io.html',
+  'europa.py',
+  'crlf.txt',
+  'locked.txt',
+  'long.py',
+  'moons.csv',
+  'notes.html',
+];
 const HTML = '<!doctype html>\n<title>Io</title>\n<p class="moon">Io</p>\n';
 
 const at = (name: string) => join(ROOT_DIR, name);
@@ -36,6 +44,28 @@ async function addToFirstLine(page: Page, name: string, added: string) {
 
 test.afterEach(async () => {
   await removeFromServer(...NAMES);
+});
+
+test('makes a new text file from the sidebar, and saves what is typed', async ({ page }) => {
+  await openWithToken(page);
+  await page.getByRole('button', { name: 'New Text File…', exact: true }).click();
+  const field = page.getByRole('textbox', { name: 'Name of the new text file' });
+  await expect(field).toBeFocused();
+  // The stem is selected, so typing leaves the extension to replace it with.
+  await page.keyboard.type('notes');
+  await expect(field).toHaveValue('notes.txt');
+  await field.fill('notes.html');
+  await field.press('Enter');
+  await expect(editor(page, 'notes.html')).toBeVisible();
+  expect(read('notes.html')).toBe('');
+
+  await editor(page, 'notes.html').click();
+  // No markup: the editor would close the tags itself.
+  await page.keyboard.type('Io is a moon');
+  await expect(unsaved(page)).toHaveText('Unsaved changes');
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(unsaved(page)).toHaveText('');
+  expect(read('notes.html')).toBe('Io is a moon');
 });
 
 test('opens an HTML file highlighted, and saves an edit to disk', async ({ page }) => {

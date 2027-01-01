@@ -10,6 +10,23 @@ import { status } from './saver';
 
 const EXT = '.ipynb';
 
+/** Throws when `name` can't be a file's or folder's name, saying why. */
+export function checkName(name: string): void {
+  if (name.includes('/') || name.includes('\\')) {
+    throw new Error('A name can’t contain “/” or “\\”.');
+  }
+  if (name.startsWith('.')) throw new Error('A name can’t start with “.”.');
+}
+
+/** The message for a name that is taken. */
+export const takenMessage = (name: string) => `“${name}” already exists. Choose another name.`;
+
+/** Selects a field's name without its extension, as Finder does. */
+export function selectStem(field: HTMLInputElement): void {
+  const dot = field.value.lastIndexOf('.');
+  field.setSelectionRange(0, dot > 0 ? dot : field.value.length);
+}
+
 /**
  * The path `input` renames `path` to, in the same folder, or undefined when
  * it names the file as it is (or nothing). A notebook's name is shown and
@@ -20,10 +37,7 @@ export function renamedPath(path: string, input: string, notebook = true): strin
   const name = input.trim();
   const shown = notebook ? titleFor(path) : (path.split('/').pop() ?? path);
   if (!name || name === shown) return undefined;
-  if (name.includes('/') || name.includes('\\')) {
-    throw new Error('A name can’t contain “/” or “\\”.');
-  }
-  if (name.startsWith('.')) throw new Error('A name can’t start with “.”.');
+  checkName(name);
   const file = !notebook || name.endsWith(EXT) ? name : name + EXT;
   const dir = parentOf(path);
   const next = dir ? `${dir}/${file}` : file;
@@ -71,7 +85,7 @@ export async function renameFile(
       self.last_modified === there.last_modified &&
       self.name.toLowerCase() === there.name.toLowerCase();
     if (!same) {
-      throw new Error(`“${next.split('/').pop()}” already exists. Choose another name.`);
+      throw new Error(takenMessage(next.split('/').pop()!));
     }
   }
   return contents.rename(path, next);
