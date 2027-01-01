@@ -30,8 +30,10 @@ export function newFilePath(dir: string, input: string): string | undefined {
  *
  * On a server the file is made untitled and renamed, as Ganymede's rename
  * never replaces; a standard Jupyter server checks first, so a file made at
- * the same moment may be replaced. With `inBrowser` (browser storage) it is
- * saved straight to the name, as that drive's rename replaces.
+ * the same moment may be replaced. If the rename fails, the untitled file is
+ * deleted only when the rename can't have landed or nothing is at the name.
+ * With `inBrowser` (browser storage) the file is saved straight to the name,
+ * as that drive's rename replaces.
  */
 export async function createTextFile(
   contents: Contents.IManager,
@@ -52,25 +54,57 @@ export async function createTextFile(
     return (await contents.rename(made.path, path)).path;
   } catch (e) {
     const conflict = status(e) === 409;
-    const why = conflict ? taken() : e;
-    try {
-      await contents.delete(made.path);
-    } catch (left) {
-      if (!notFound(left)) {
-        const first = why instanceof Error ? why.message : String(why);
-        const end = /[.!?]$/.test(first) ? '' : '.';
-        throw new Error(`${first}${end} An untitled file may have been left: “${made.name}”.`, {
-          cause: left,
-        });
+    return cleanUp(contents, made, path, conflict ? taken() : e, conflict);
+  }
+}
+
+/**
+ * After renaming `untitled` to `path` failed with `why`: resolves with `path`
+ * when the rename turns out to have landed, and otherwise deletes the untitled
+ * file and throws `why`. A `conflict` (409) means the rename didn't land.
+ *
+ * Otherwise only its answer may have been lost, and another client may have
+ * made a new file of the untitled name since, so the name is looked up before
+ * anything is deleted.
+ */
+async function cleanUp(
+  contents: Contents.IManager,
+  untitled: Contents.IModel,
+  path: string,
+  why: unknown,
+  conflict: boolean,
+): Promise<string> {
+  if (!conflict) {
+    const there = await lookUp(contents, path).catch((e: unknown) => {
+      throw mayBeLeft(why, untitled.name, e);
+    });
+    if (there) {
+      // On a disk that ignores case, the untitled file itself answers.
+      if (path.toLowerCase() === untitled.path.toLowerCase()) {
+        throw mayBeLeft(why, untitled.name, why);
       }
-      // It is gone: the rename may have landed and only its answer was lost.
-      if (conflict) throw why;
+      return path;
+    }
+  }
+  try {
+    await contents.delete(untitled.path);
+  } catch (e) {
+    if (!notFound(e)) throw mayBeLeft(why, untitled.name, e);
+    // It is gone: the rename may have landed after the look-up.
+    if (!conflict) {
       const there = await lookUp(contents, path).catch(() => {
         // Safe to drop: the rename's failure is thrown below.
         return undefined;
       });
       if (there) return path;
     }
-    throw why;
   }
+  throw why;
+}
+
+/** `why`, saying that the untitled file `name` may still be there. */
+function mayBeLeft(why: unknown, name: string, cause: unknown): Error {
+  const first = why instanceof Error ? why.message : String(why);
+  const end = /[.!?]$/.test(first) ? '' : '.';
+  return new Error(`${first}${end} An untitled file may have been left: “${name}”.`, { cause });
 }

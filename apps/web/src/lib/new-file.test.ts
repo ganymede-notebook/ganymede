@@ -158,10 +158,44 @@ describe('createTextFile (#1599)', () => {
     expect(d.exists('moons/untitled.txt')).toBe(false);
   });
 
-  it('says why the rename failed when the look-up after it fails too', async () => {
-    const d = answerLost(d => d.contents.get.mockRejectedValue(httpError(502, 'Not there')));
-    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(/^Failed to fetch$/);
-    expect(d.exists('a.txt')).toBe(true);
+  it('deletes nothing when the rename landed and another client made an untitled file', async () => {
+    const d = answerLost(d => d.write('untitled.txt', 'theirs'));
+    expect(await createTextFile(d.manager, '', 'a.txt')).toBe('a.txt');
+    expect(d.contents.delete).not.toHaveBeenCalled();
+    expect(d.read('untitled.txt')).toBe('theirs');
+  });
+
+  it.each([
+    ['a lost answer', 'a 502', new TypeError('Failed to fetch'), httpError(502, 'Bad gateway')],
+    ['a lost answer', 'no answer', new TypeError('Failed to fetch'), new TypeError('Gone')],
+    ['a 500', 'a 502', httpError(500, 'Disk error'), httpError(502, 'Bad gateway')],
+    ['a 500', 'a 403', httpError(500, 'Disk error'), httpError(403, 'Permission denied')],
+  ])(
+    'deletes nothing after %s when the look-up gets %s, and says one may be left',
+    async (_, __, error, lookUpError) => {
+      const d = disk();
+      d.contents.rename.mockImplementation(async () => {
+        d.contents.get.mockRejectedValue(lookUpError);
+        throw error;
+      });
+      await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(
+        `${error.message}. An untitled file may have been left: “untitled.txt”.`,
+      );
+      expect(d.contents.delete).not.toHaveBeenCalled();
+      expect(d.exists('untitled.txt')).toBe(true);
+    },
+  );
+
+  it('answers with the path when the rename lands after the look-up', async () => {
+    const d = disk();
+    d.contents.rename.mockRejectedValue(new TypeError('Failed to fetch'));
+    d.contents.delete.mockImplementation(async path => {
+      d.move(path, 'a.txt');
+      throw httpError(404, 'No such file');
+    });
+    expect(await createTextFile(d.manager, '', 'a.txt')).toBe('a.txt');
+    // Before making, before the delete and after it.
+    expect(d.contents.get).toHaveBeenCalledTimes(3);
   });
 
   it('says why the rename failed when the untitled file is gone and nothing is there', async () => {
@@ -172,6 +206,16 @@ describe('createTextFile (#1599)', () => {
     });
     await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(/^Disk error$/);
     expect(d.exists('a.txt')).toBe(false);
+  });
+
+  it('says why the rename failed when the untitled file is gone and it can’t look', async () => {
+    const d = disk();
+    d.contents.rename.mockRejectedValue(httpError(500, 'Disk error'));
+    d.contents.delete.mockImplementation(async () => {
+      d.contents.get.mockRejectedValue(httpError(502, 'Bad gateway'));
+      throw httpError(404, 'No such file');
+    });
+    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(/^Disk error$/);
   });
 
   it('says the name is taken, whatever is there, when the untitled file is gone', async () => {
@@ -186,6 +230,18 @@ describe('createTextFile (#1599)', () => {
     );
     // Only the look-up before making.
     expect(d.contents.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('doesn’t take the untitled file in another case as the renamed one', async () => {
+    const d = disk();
+    // A case-insensitive disk answers for either case.
+    const real = d.contents.get.getMockImplementation()!;
+    d.contents.get.mockImplementation((path, options) => real(path.toLowerCase(), options));
+    d.contents.rename.mockRejectedValue(httpError(500, 'Disk error'));
+    await expect(createTextFile(d.manager, '', 'Untitled.txt')).rejects.toThrow(
+      'Disk error. An untitled file may have been left: “untitled.txt”.',
+    );
+    expect(d.contents.delete).not.toHaveBeenCalled();
   });
 
   it('says one may have been left when neither rename nor delete answers', async () => {
