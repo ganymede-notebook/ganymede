@@ -11,6 +11,7 @@ import type { Backend } from './backends';
 import { megabytes, modelBytes } from './data-read';
 import { downloadFile } from './download';
 import { messageOf } from './problems';
+import { notFound } from './rename';
 import { isSaveUnconfirmed, SAVE_TIMEOUT_MS, status } from './saver';
 
 /** Files over this are refused: the whole text is held, and saved whole. */
@@ -105,7 +106,7 @@ export function within<T>(promise: Promise<T>, what: string): Promise<T> {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-/** The file without its content; undefined when it is gone. */
+/** The file without its content; undefined when it is gone, not merely unmounted. */
 export async function statFile(
   { contents }: FileBackend['services'],
   path: string,
@@ -113,7 +114,7 @@ export async function statFile(
   try {
     return await within(contents.get(path, { content: false }), 'the save');
   } catch (e) {
-    if (status(e) !== 404) throw e;
+    if (!notFound(e)) throw e;
     return undefined;
   }
 }
@@ -352,7 +353,7 @@ export class TextDocument {
     } catch (e) {
       this.unreadable = seen;
       this.failedSave = false;
-      this.set({ problem: status(e) === 404 ? 'The file no longer exists.' : messageOf(e) });
+      this.set({ problem: notFound(e) ? 'The file no longer exists.' : messageOf(e) });
       return;
     }
     if (keepingEdits && this.state.dirty) {
