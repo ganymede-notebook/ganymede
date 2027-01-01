@@ -107,7 +107,7 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         waitFor(element("ipad-tab-strip"), timeout: 10)
 
         // Run cell in alpha so we can verify its output stays live across tab switches.
-        element("run-button").tap()
+        tapRunWhenReady()
         waitForTextInWebView("ALPHA_LIVE_42", timeout: 30)
 
         // Open beta.ipynb from the sidebar: opens as a second tab alongside alpha.
@@ -164,7 +164,7 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         waitForNotebookOpen(timeout: newPageTimeout)
         waitForPageText("Hide Alpha", timeout: newPageTimeout)
         waitFor(element("ipad-tab-strip"), timeout: 10)
-        element("run-button").tap()
+        tapRunWhenReady()
         waitForPageText("HIDE_ALPHA_LIVE_42", timeout: newPageTimeout)
         // The app wrote the kernel log a failed test prints (#1249).
         XCTAssertTrue(
@@ -452,7 +452,7 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         waitFor(element("phone-header-strip"), timeout: 10)
         waitFor(element("phone-bottom-bar"), timeout: 10)
 
-        element("run-button").tap()
+        tapRunWhenReady()
         waitForTextInWebView("KEEP_KERNEL_42", timeout: 30)
 
         // Edge-swipe back to the folder list, then tap counter.ipynb again: outputs stay (#357).

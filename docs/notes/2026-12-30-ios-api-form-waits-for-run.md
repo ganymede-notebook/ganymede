@@ -15,3 +15,10 @@ That wait wasn't enough: on the branch the iPad tapped an enabled Run and the
 cell still never ran, and the run on main at a63033e failed the same way. The
 test now also prints the kernel chip's label when the form doesn't come, so
 the next failure says whether the kernel started.
+
+On 2027-01-01 the nightly run at a1cce46 failed on the iPhone in the
+connected machine test the same way: it tapped Run as soon as the device
+cell's text showed, and the cell's output never came. Every iOS test that taps
+Run now calls `tapRunWhenReady()`, which waits up to 60 seconds for Run to be
+enabled first: the probe form test, the connected machine test's two cells,
+and three navigation tests.

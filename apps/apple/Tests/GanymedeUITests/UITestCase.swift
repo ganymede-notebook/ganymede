@@ -207,7 +207,7 @@ class GanymedeUITestCase: XCTestCase {
     /// What the app's windows held when an element didn't come. A run's
     /// screenshots can't be read from CI's log, so without this a timeout
     /// says only what was missing, not what was there instead (the Mac
-    /// down-remote test lost its kernel chip twice with nothing to go on).
+    /// down-remote test of #1617 lost its kernel chip with nothing to go on).
     func printWindows(missing element: XCUIElement) {
         guard let app, app.state == .runningForeground || app.state == .runningBackground else {
             print("==== WINDOWS when \(element) didn't come: the app isn't running")
@@ -222,6 +222,18 @@ class GanymedeUITestCase: XCTestCase {
         }
         print("==== WINDOWS END")
     }
+
+    #if os(iOS)
+    /// Taps Run once it is enabled. Run is dimmed until the notebook's
+    /// kernel is ready, and a tap before then runs nothing, so a test that
+    /// tapped at once waited in vain for the cell's output (the probe form
+    /// on the iPad, the connected machine's device cell on the iPhone).
+    func tapRunWhenReady(timeout: TimeInterval = 60, file: StaticString = #filePath, line: UInt = #line) {
+        let run = element("run-button")
+        waitForEnabled(run, timeout: timeout, file: file, line: line)
+        run.tap()
+    }
+    #endif
 
     func waitForEnabled(_ element: XCUIElement, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
         let predicate = NSPredicate(format: "exists == true AND enabled == true")

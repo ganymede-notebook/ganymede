@@ -88,7 +88,7 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         devRow.tap()
         waitForNotebookOpen(timeout: 30)
         waitForTextInWebView("invokeRemoteDevice", timeout: 25)
-        element("run-button").tap()
+        tapRunWhenReady()
         waitForTextInWebView("IOS_DEVICE_ERR:unavailable", timeout: 30)
 
         // Verify #868 ganymede:// links & refusal alert.
@@ -102,7 +102,7 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         linksRow.tap()
         waitForNotebookOpen(timeout: 30)
         waitForTextInWebView("jupyter.display", timeout: 25)
-        element("run-button").tap()
+        tapRunWhenReady()
 
         let web = selectedWebView(timeout: 25)
         waitFor(web.links["RefusedRun"], timeout: 25)

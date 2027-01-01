@@ -78,11 +78,7 @@ final class IOSApiFormUITests: GanymedeUITestCase {
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         launchApp(openPath: "form.ipynb")
         waitForNotebookOpen(timeout: 60)
-        // As on the Mac: Run is dimmed until the kernel is ready, and a tap
-        // on it then runs nothing, so the form never comes.
-        let run = element("run-button")
-        waitForEnabled(run, timeout: 60)
-        run.tap()
+        tapRunWhenReady()
         checkApiForm(press: { $0.tap() }, type: { field, text in field.typeText(text) })
     }
 }
