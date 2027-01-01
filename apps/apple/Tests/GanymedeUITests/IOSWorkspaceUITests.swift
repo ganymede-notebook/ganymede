@@ -498,7 +498,8 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         XCTAssertTrue(typeShortcut("p", modifierFlags: [.command, .shift], retries: 10) { command.exists },
                       "the palette's field")
         app.typeText("New Text File")
-        waitFor(web.matching(NSPredicate(format: "label BEGINSWITH 'New Text File'")).firstMatch, timeout: 15).tap()
+        // With the …, so it is the command's row and not the text just typed.
+        waitFor(web.matching(NSPredicate(format: "label BEGINSWITH 'New Text File…'")).firstMatch, timeout: 15).tap()
         waitFor(web.matching(NSPredicate(format: "value == 'untitled.txt'")).firstMatch, timeout: 10)
         app.typeText("palette-made\n")
         waitFor(row("palette-made.txt"), timeout: 20)
