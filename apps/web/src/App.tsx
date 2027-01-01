@@ -162,6 +162,7 @@ import {
   recentsKey,
   useRecents,
 } from './lib/recents';
+import { createTextFile } from './lib/new-file';
 import { type PaletteContext, type PaletteEntry, paletteEntries } from './lib/palette';
 import {
   liveMarkdownEnabled,
@@ -1369,6 +1370,56 @@ export function App() {
     [backend, consoleTab, guardClose, revealPath],
   );
 
+  // The Apple apps edit other files in their own editor, on their own
+  // server or its mount of a connected machine: the one this page came
+  // from, whatever it mounts (#855).
+  const editsFiles = canOpenFiles() && !!backend && isAppOrMountedServer(backend.config);
+
+  /**
+   * Makes an empty text file in `dir` and opens it in the text editor
+   * (#1599). Resolves true once it opens, false when nothing was typed or it
+   * didn't open; rejects when the file couldn't be made.
+   */
+  const makeTextFile = useCallback(
+    async (dir: string, name: string): Promise<boolean> => {
+      if (!backend) return false;
+      const targetDir = dir || (pickWritableMount(mountsState.current.mounts) ?? '');
+      setNewError(undefined);
+      // What shows now, and what was last asked for: a change of either while
+      // the file is made means the person has moved on.
+      const asked = closeTry.current;
+      const shown = openPathRef.current;
+      let path;
+      try {
+        path = await createTextFile(backend.services.contents, targetDir, name, {
+          inBrowser: backend.config.kind === 'browser',
+        });
+      } catch (e) {
+        // Not once the person is on another server.
+        if (backendRef.current !== backend) return false;
+        throw e;
+      }
+      if (path === undefined) return false;
+      // The file stays made; it isn't opened over what they went to, which
+      // another server is too: switching bumps `closeTry`.
+      if (closeTry.current !== asked || openPathRef.current !== shown) return false;
+      // As a click in the sidebar does, but as text for a data file too.
+      if (!editsFiles) return openNotebook(path, true);
+      openFile(path);
+      return true;
+    },
+    [backend, editsFiles, openNotebook],
+  );
+  /** `makeTextFile` for a command: a failure shows the page's notice. */
+  const newTextFile = useCallback(
+    (dir: string, name: string): Promise<boolean> =>
+      makeTextFile(dir, name).catch((e: unknown) => {
+        setNewError(`Couldn’t make a text file: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }),
+    [makeTextFile],
+  );
+
   const resolveMountsFor = useCallback(
     async (b: Backend): Promise<readonly Mount[] | null | undefined> => {
       if (mountsState.current.backend === b && mountsState.current.mounts !== null) {
@@ -1646,6 +1697,17 @@ export function App() {
         if (!backend) return false;
         // A failure shows the page's notice (#195) and returns false.
         return newNotebook(clean(arg ?? ''));
+      case 'new-text-file': {
+        if (!backend) return false;
+        if (arg !== undefined) return newTextFile(effectiveFolder, arg);
+        // Without a name, the palette asks for one.
+        if (otherSheetShown.current || paletteOpenRef.current) return false;
+        const entry = paletteEntries(paletteContextRef.current()).find(p => p.id === id);
+        if (!entry || entry.disabled) return false;
+        setPaletteStart(entry);
+        setPaletteOpen(true);
+        return true;
+      }
       case 'set-dir':
         setFolder(clean(arg ?? ''));
         return true;
@@ -2107,11 +2169,6 @@ export function App() {
       }),
     [resolveMountsFor],
   );
-  // The Apple apps edit other files in their own editor, on their own
-  // server or its mount of a connected machine: the one this page came
-  // from, whatever it mounts (#855).
-  const editsFiles = canOpenFiles() && !!backend && isAppOrMountedServer(backend.config);
-
   const dirty =
     !!shownText?.dirty || (!!openPath && controller?.path === openPath && controller.dirty);
   useEffect(() => postDocument({ path: openPath ?? null, dirty }), [openPath, dirty]);
@@ -2786,6 +2843,11 @@ export function App() {
             }}
             // Closes once the notebook opens, so a failure leaves the sidebar up.
             onNew={dir => void newNotebook(dir).then(opened => opened && afterPick())}
+            onNewTextFile={(dir, name) =>
+              makeTextFile(dir, name).then(opened => {
+                if (opened) afterPick();
+              })
+            }
             onDirChange={setFolder}
             onDirWritableChange={setFolderWritable}
             mounts={mounts}

@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn<(name: string, text: string) => void>(),
   mountEvent: undefined as undefined | ((event: { action: string; name: string }) => void),
   connect: vi.fn<(c: BackendConfig) => Promise<Backend>>(),
+  /** The server's mounts, when it has some. */
+  mounts: null as null | { name: string; writable: boolean }[],
   signedInHere: vi.fn<() => Promise<boolean>>(),
 }));
 vi.mock('./lib/backends', async importOriginal => ({
@@ -30,21 +32,24 @@ vi.mock('./lib/mounts', async importOriginal => ({
   useMounts: (backend: unknown, onEvent: typeof mocks.mountEvent) => {
     // The sidebar asks too, of no backend, when the page gives it the mounts.
     if (backend) mocks.mountEvent = onEvent;
-    return null;
+    return mocks.mounts;
   },
 }));
 vi.mock('./components/DataPane', () => ({
   DataPane: ({
     path,
     onOpenAsText,
+    onOpenNotebook,
     opensLargeText,
   }: {
     path: string;
     onOpenAsText?(): void;
+    onOpenNotebook(path: string): void;
     opensLargeText?: boolean;
   }) => (
     <div data-testid="data-pane" data-path={path} data-large={String(!!opensLargeText)}>
       <button onClick={onOpenAsText}>Open as Text</button>
+      <button onClick={() => onOpenNotebook('notes.ipynb')}>New Notebook from File</button>
     </div>
   ),
 }));
@@ -60,6 +65,7 @@ const { App } = await import('./App');
 let narrow = false;
 beforeEach(() => {
   narrow = false;
+  mocks.mounts = null;
   mocks.signedInHere.mockReset().mockResolvedValue(false);
   mocks.download.mockReset();
   localStorage.clear();
@@ -101,6 +107,7 @@ function server(files: Record<string, string>, config?: BackendConfig) {
       : disk.contents.get(path, options),
   );
   contents.save = disk.contents.save;
+  contents.newUntitled = disk.contents.newUntitled;
   contents.rename = vi.fn(async (from: string, to: string) => {
     disk.move(from, to);
     return disk.contents.get(to, { content: false });
@@ -587,5 +594,243 @@ describe('text files in the page (#1488)', () => {
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: 'moons.csv' }));
     expect(await screen.findByTestId('data-pane')).toHaveAttribute('data-large', String(app));
+  });
+});
+
+describe('New Text File (#1599)', () => {
+  /** Runs the page's command once the backend is connected, and answers with it. */
+  const make = async (name?: string) => {
+    let made: unknown;
+    await act(async () => {
+      made = await window.ganymede!.command('new-text-file', name);
+    });
+    return made;
+  };
+  const connected = async () => {
+    const made = server({ 'notes.txt': 'one\n' });
+    render(<App />);
+    await screen.findByRole('button', { name: 'notes.txt' });
+    return made;
+  };
+  const fromSidebar = async (name: string) => {
+    await userEvent.click(within(sidebar()).getByRole('button', { name: 'New Text File…' }));
+    await within(sidebar()).findByRole('textbox', { name: 'Name of the new text file' });
+    // Typing replaces the stem, which is selected.
+    await userEvent.keyboard(`${name}{Enter}`);
+  };
+
+  it('makes an empty file from the sidebar and opens it in the editor', async () => {
+    const { disk } = await connected();
+    await fromSidebar('made');
+    await shows('');
+    expect(document.title).toBe('made.txt');
+    expect(disk.read('made.txt')).toBe('');
+  });
+
+  it('saves straight to the name in browser storage, whose untitled names replace', async () => {
+    const { disk, contents } = server({}, { kind: 'browser' });
+    render(<App />);
+    // Connected once the listing shows.
+    await screen.findByText('No files');
+    expect(await make('a.txt')).toBe(true);
+    expect(disk.exists('a.txt')).toBe(true);
+    expect(contents.newUntitled).not.toHaveBeenCalled();
+  });
+
+  it('opens a data file as text, not in the data view', async () => {
+    const { disk } = await connected();
+    expect(await make('a.json')).toBe(true);
+    await shows('');
+    expect(location.search).toContain('view=text');
+    expect(screen.queryByTestId('data-pane')).toBeNull();
+    expect(disk.exists('a.json')).toBe(true);
+  });
+
+  it('opens in the app’s own editor where there is one', async () => {
+    const opened: unknown[] = [];
+    vi.stubGlobal('webkit', {
+      messageHandlers: { openFile: { postMessage: (m: unknown) => opened.push(m) } },
+    });
+    await connected();
+    expect(await make('a.csv')).toBe(true);
+    expect(opened).toEqual([{ path: 'a.csv' }]);
+    expect(editorView()).toBeUndefined();
+  });
+
+  it('says why a command couldn’t make it, and keeps the file that is there', async () => {
+    const { disk } = await connected();
+    expect(await make('notes.txt')).toBe(false);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t make a text file: “notes.txt” already exists. Choose another name.',
+    );
+    expect(disk.read('notes.txt')).toBe('one\n');
+  });
+
+  it('asks for the name in the palette when the command has none', async () => {
+    const { disk } = await connected();
+    expect(await make()).toBe(true);
+    const field = within(await screen.findByRole('dialog')).getByRole<HTMLInputElement>('textbox');
+    expect(field.value).toBe('untitled.txt');
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 'untitled'.length]);
+    await userEvent.keyboard('made{Enter}');
+    await shows('');
+    expect(disk.exists('made.txt')).toBe(true);
+  });
+
+  it('asks about unsaved edits before opening it, and keeps the file if cancelled', async () => {
+    const { disk } = await openText();
+    type('x');
+    await fromSidebar('made');
+    await choose('Cancel');
+    expect(editorText()).toBe('xone\n');
+    expect(disk.exists('made.txt')).toBe(true);
+  });
+
+  /** Runs the command with the save held; `finish` lets it go and answers. */
+  const held = async (contents: Record<string, ReturnType<typeof vi.fn>>, name = 'made.txt') => {
+    const release = holdCall(contents.newUntitled!);
+    const made = window.ganymede!.command('new-text-file', name);
+    await waitFor(() => expect(contents.newUntitled).toHaveBeenCalled());
+    return async () => {
+      let answer: unknown;
+      await act(async () => {
+        release();
+        answer = await made;
+      });
+      return answer;
+    };
+  };
+
+  it('makes the palette’s file in the folder the sidebar shows', async () => {
+    const { disk, contents } = server({});
+    const get = contents.get!.getMockImplementation() as (...args: unknown[]) => unknown;
+    contents.get!.mockImplementation((async (path: string, options?: unknown) => {
+      if (path !== '' && path !== 'moons') return get(path, options);
+      const content = path ? [] : [entry({ name: 'moons', type: 'directory' })];
+      return entry({ name: path, path, type: 'directory', content });
+    }) as never);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'moons' }));
+    await screen.findByText('No files');
+    expect(await make()).toBe(true);
+    await screen.findByRole('dialog');
+    await userEvent.keyboard('made{Enter}');
+    await shows('');
+    expect(disk.exists('moons/made.txt')).toBe(true);
+    expect(disk.exists('made.txt')).toBe(false);
+  });
+
+  it('makes it in a writable mount at a multi-root server’s root', async () => {
+    mocks.mounts = [
+      { name: 'Archive', writable: false },
+      { name: 'Ganymede', writable: true },
+    ];
+    const { disk } = await connected();
+    expect(await make('made.txt')).toBe(true);
+    expect(disk.exists('Ganymede/made.txt')).toBe(true);
+    expect(disk.exists('made.txt')).toBe(false);
+  });
+
+  it.each(['a click on a file', 'New Notebook from File'])(
+    'isn’t opened over what %s showed while it was made',
+    async what => {
+      const { disk, contents } = server({ 'notes.txt': 'one\n', 'moons.csv': 'a,b\n' });
+      render(<App />);
+      await userEvent.click(await screen.findByRole('button', { name: 'moons.csv' }));
+      await screen.findByTestId('data-pane');
+      const finish = await held(contents);
+      if (what === 'a click on a file') {
+        await userEvent.click(row('notes.txt'));
+        await shows('one\n');
+      } else {
+        await userEvent.click(screen.getByRole('button', { name: what }));
+        await screen.findByTestId('pane');
+      }
+      const shown = document.title;
+      expect(await finish()).toBe(false);
+      expect(document.title).toBe(shown);
+      expect(disk.exists('made.txt')).toBe(true);
+    },
+  );
+
+  it('leaves the Unsaved question of a file picked while it was made', async () => {
+    const { contents } = await openText({ 'notes.txt': 'one\n', 'other.txt': 'two\n' });
+    const finish = await held(contents);
+    type('x');
+    await userEvent.click(row('other.txt'));
+    await screen.findByRole('dialog');
+    expect(await finish()).toBe(false);
+    await choose('Don’t Save');
+    await shows('two\n');
+  });
+
+  it.each(['succeeds', 'fails'])(
+    'does nothing on the next server when a create that %s was held',
+    async how => {
+      const { contents, backend } = await connected();
+      if (how === 'fails') {
+        // What the held create goes on to do.
+        contents.newUntitled!.mockImplementation((async () => {
+          throw new Error('disk full');
+        }) as never);
+      }
+      const finish = await held(contents);
+      mocks.connect.mockResolvedValue(fakeBackend(backend.services, { kind: 'browser' }));
+      await act(() => window.ganymede!.command('connect'));
+      await userEvent.click(await screen.findByRole('radio', { name: /This browser/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await screen.findByRole('button', { name: 'notes.txt' });
+      expect(await finish()).toBe(false);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(editorView()).toBeUndefined();
+    },
+  );
+
+  it('closes a floating sidebar once the file opens', async () => {
+    narrow = true;
+    await connected();
+    await act(() => window.ganymede!.command('toggle-sidebar'));
+    const open = () => !document.querySelector('.window')!.matches('.sidebar-collapsed');
+    expect(open()).toBe(true);
+    await fromSidebar('made');
+    await shows('');
+    await waitFor(() => expect(open()).toBe(false));
+  });
+
+  it('clears the last failure’s notice as it makes the next', async () => {
+    // The app's own editor: the page's open path, which also clears it, stays.
+    vi.stubGlobal('webkit', { messageHandlers: { openFile: { postMessage: () => {} } } });
+    await connected();
+    expect(await make('notes.txt')).toBe(false);
+    await screen.findByRole('alert');
+    expect(await make('made.txt')).toBe(true);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['show-settings', 'command-palette'])(
+    'doesn’t ask for a name over what %s shows',
+    async command => {
+      await connected();
+      await act(() => window.ganymede!.command(command));
+      await screen.findByRole('dialog');
+      expect(await make()).toBe(false);
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    },
+  );
+
+  it('doesn’t ask for a name in a read-only folder', async () => {
+    const { contents } = server({ 'notes.txt': 'one\n' });
+    const get = contents.get!.getMockImplementation() as (...args: unknown[]) => unknown;
+    contents.get!.mockImplementation((async (path: string, options?: unknown) => {
+      const model = (await get(path, options)) as Contents.IModel;
+      return path === '' ? { ...model, writable: false } : model;
+    }) as never);
+    render(<App />);
+    await screen.findByRole('button', { name: 'New Text File (read-only folder)' });
+    // The page hears of it in an effect after the sidebar shows it.
+    await act(async () => {});
+    expect(await make()).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

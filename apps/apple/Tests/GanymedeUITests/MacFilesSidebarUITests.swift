@@ -72,6 +72,97 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
         waitForDisappear(app.menuItems["Show in Finder"].firstMatch, timeout: 5)
     }
 
+    /// #1599: New Text File Here… selects `untitled`, so typing keeps
+    /// `.txt`; the empty file opens in a tab of its own.
+    func testNewTextFileHereMakesTheFileAndOpensIt() throws {
+        let sidebar = try openTree()
+        let alpha = waitFor(sidebarRow("Alpha", in: sidebar), timeout: 10)
+        let tabs = elements("workspace-tab").count
+
+        alpha.rightClick()
+        waitFor(app.menuItems["New Text File Here…"].firstMatch, timeout: 5).click()
+        let field = app.dialogs.textFields.firstMatch.exists
+            ? app.dialogs.textFields.firstMatch : app.sheets.textFields.firstMatch
+        waitFor(field, timeout: 5)
+        app.typeText("notes")
+        app.buttons["Create"].firstMatch.click()
+
+        let made = rootDir.appendingPathComponent("Alpha/notes.txt")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "Alpha/notes.txt is made")
+        XCTAssertEqual(try Data(contentsOf: made), Data())
+        XCTAssertTrue(waitUntil(timeout: 15) { self.elements("workspace-tab").count == tabs + 1 },
+                      "it opens in a tab")
+    }
+
+    /// #1599: File > New Text File… makes the file in the sidebar's folder,
+    /// and a data file opens in the text editor, not the data view: what is
+    /// typed there saves to it.
+    func testFileMenuNewTextFileOpensADataFileInTheEditor() throws {
+        _ = try openTree()
+        let tabs = elements("workspace-tab").count
+
+        app.menuBars.menuBarItems["File"].click()
+        let item = app.menuBars.menuBarItems["File"].menuItems["New Text File…"].firstMatch
+        waitFor(item, timeout: 5)
+        waitForEnabled(item, timeout: 5)
+        item.click()
+        let field = app.dialogs.textFields.firstMatch.exists
+            ? app.dialogs.textFields.firstMatch : app.sheets.textFields.firstMatch
+        waitFor(field, timeout: 5)
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("rows.csv")
+        app.buttons["Create"].firstMatch.click()
+
+        let made = rootDir.appendingPathComponent("rows.csv")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "rows.csv is made")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.elements("workspace-tab").count == tabs + 1 },
+                      "it opens in a tab")
+        let editor = editorText
+        waitFor(editor, timeout: 20)
+        editor.click()
+        app.typeText("moon,radius")
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(waitUntil(timeout: 15) { (try? String(contentsOf: made, encoding: .utf8)) == "moon,radius" },
+                      "the editor saves the file")
+    }
+
+    /// #1599: a file made from the command palette, and one from the
+    /// sidebar's background menu, show in the sidebar. With no notebook
+    /// open, only the page's open message lists the folder again for the
+    /// palette's.
+    func testNewTextFileFromThePaletteAndTheSidebarsMenu() throws {
+        launchApp(windowSize: "1000x700")
+        if !element("navigator-sidebar").waitForExistence(timeout: 20) { setSidebarVisible(true) }
+        let sidebar = waitFor(element("folder-sidebar"), timeout: 10)
+        let web = app.webViews.descendants(matching: .any)
+        let field = web.matching(
+            NSPredicate(format: "label == 'Command' OR placeholderValue == 'Type a command'")
+        ).firstMatch
+        XCTAssertTrue(typeShortcut("p", modifierFlags: [.command, .shift], retries: 10) { field.exists },
+                      "the palette's field")
+        app.typeText("New Text File")
+        waitFor(web.matching(NSPredicate(format: "title BEGINSWITH 'New Text File'")).firstMatch, timeout: 15)
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        waitFor(web.matching(NSPredicate(format: "value == 'untitled.txt'")).firstMatch, timeout: 10)
+        app.typeText("palette-made\r")
+        waitFor(sidebarRow("palette-made.txt", in: sidebar), timeout: 20)
+
+        // Below the rows.
+        sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).rightClick()
+        let items = app.menuItems.matching(NSPredicate(format: "title == 'New Text File…'"))
+        XCTAssertTrue(waitUntil(timeout: 5) { items.allElementsBoundByIndex.contains { $0.isHittable } },
+                      "the sidebar's menu has New Text File…")
+        items.allElementsBoundByIndex.first { $0.isHittable }?.click()
+        let name = app.dialogs.textFields.firstMatch.exists
+            ? app.dialogs.textFields.firstMatch : app.sheets.textFields.firstMatch
+        waitFor(name, timeout: 5)
+        app.typeText("menu-made")
+        app.buttons["Create"].firstMatch.click()
+        waitFor(sidebarRow("menu-made.txt", in: sidebar), timeout: 20)
+    }
+
     func testArrowKeysAndReturnActOnTheSelectedRow() throws {
         let sidebar = try openTree()
         let alpha = waitFor(sidebarRow("Alpha", in: sidebar), timeout: 10)

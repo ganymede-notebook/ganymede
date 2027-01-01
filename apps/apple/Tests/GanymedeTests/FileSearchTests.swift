@@ -134,6 +134,7 @@ final class FileSearchTests: XCTestCase {
         func readText(_ url: URL) async throws -> String? { nil }
         func serverPath(_ url: URL) -> String { FolderEntry.serverPath(url) }
         func newFolder(in parent: URL) async throws -> URL { parent }
+        func newTextFile(in parent: URL, named name: String) async throws -> URL { parent }
         func rename(_ url: URL, to name: String) async throws -> URL { url }
         func duplicate(_ url: URL) async throws -> URL { url }
         func delete(_ url: URL) async throws -> URL? { nil }
@@ -167,6 +168,7 @@ final class FileSearchTests: XCTestCase {
 
         func serverPath(_ url: URL) -> String { FolderEntry.serverPath(url) }
         func newFolder(in parent: URL) async throws -> URL { parent }
+        func newTextFile(in parent: URL, named name: String) async throws -> URL { parent }
         func rename(_ url: URL, to name: String) async throws -> URL { url }
         func duplicate(_ url: URL) async throws -> URL { url }
         func delete(_ url: URL) async throws -> URL? { nil }

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type PaletteEntry, filterEntries } from '../lib/palette';
+import { selectStem } from '../lib/rename';
 
 type Props = {
   entries: PaletteEntry[];
@@ -56,8 +57,11 @@ export function CommandPalette({ entries, onRun, onClose, startWith }: Props) {
   }, []);
 
   useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
+    const f = field.current;
+    if (!f) return;
+    f.focus();
+    if (asking?.selectStem) selectStem(f);
+    else f.select();
   }, [asking]);
 
   // The active row stays in view as ↑ and ↓ move it.

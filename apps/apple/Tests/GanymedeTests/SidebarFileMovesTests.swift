@@ -473,7 +473,7 @@ final class SidebarFileMovesTests: XCTestCase {
             id: "this-mac", server: server, localRoot: serversRoot,
             send: { request in
                 try FileManager.default.moveItem(at: file, to: renamed)
-                return stub.respond(request)
+                return try stub.respond(request)
             },
             onMoved: { _, _, _ in })
         let controller = window("Other.ipynb")
@@ -496,7 +496,7 @@ final class SidebarFileMovesTests: XCTestCase {
         let tab = try editor("a/notes.txt", machine: "lab", in: controller)
         try await moves(controller, place: .machine("lab")).rename(
             tab.document, to: "io.txt",
-            source: MachineFileSource(id: "lab", server: server, send: { stub.respond($0) }))
+            source: MachineFileSource(id: "lab", server: server, send: { try stub.respond($0) }))
         XCTAssertEqual(stub.requests.map(\.httpMethod), ["PATCH"])
         XCTAssertEqual(stub.last.url?.path, "/machines/lab/api/contents/a/notes.txt")
         let body = try XCTUnwrap(stub.last.httpBody)

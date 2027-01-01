@@ -100,6 +100,8 @@ struct FolderSidebar: View {
                 }
             }
             .disabled(!reachable)
+            Button("New Text File…") { newTextFile(in: folder) }
+                .disabled(!canChange)
             Button("New Folder") { newFolder(in: folder) }
                 .disabled(!canChange)
         }
@@ -122,6 +124,9 @@ struct FolderSidebar: View {
             generation += 1
         }
         .onReceive(NotificationCenter.default.publisher(for: SidebarFileMoves.renamedElsewhere)) { _ in
+            generation += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NewTextFile.openedByPage)) { _ in
             generation += 1
         }
     }
@@ -193,6 +198,7 @@ struct FolderSidebar: View {
                     onNewNotebook(serverFolder)
                 }
             },
+            newTextFile: newTextFile(in:),
             newFolder: newFolder(in:),
             reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) },
             rename: rename,
@@ -242,6 +248,21 @@ struct FolderSidebar: View {
         Task {
             await work()
             busy = false
+        }
+    }
+
+    /// Asks for the name, makes the file and opens it in the editor, a data
+    /// file too (`open` would show its data view).
+    private func newTextFile(in parent: URL) {
+        guard let name = askNewTextFileName() else { return }
+        exclusively {
+            do {
+                let url = try await source.newTextFile(in: parent, named: name)
+                generation += 1
+                openFile(source.serverPath(url))
+            } catch {
+                show(error)
+            }
         }
     }
 
@@ -1087,6 +1108,7 @@ struct NewCommands: View {
             }
         }
         .keyboardShortcut(AppMenuShortcut.newNotebook)
+        NewTextFileCommand(model: model)
         // A DuckDB prompt for this folder (#679), as a tab of its own with
         // a new engine (#729): the notebook in the front tab stays open.
         Button("New DuckDB Console") {
@@ -1119,20 +1141,94 @@ struct NewCommands: View {
     }
 }
 
+/// File > New Text File… (#1599): in the folder of the front window's
+/// active tab, in its place.
+struct NewTextFileCommand: View {
+    var model: AppModel
+    @FocusedValue(\.workspaceTabController) private var controller
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("New Text File…") {
+            if let controller { newTextFile(in: controller) }
+        }
+        .disabled(controller.flatMap({ destination(in: $0) }) == nil)
+    }
+
+    private func destination(in controller: WorkspaceTabController)
+        -> WorkspaceTabController.NewTextFileDestination?
+    {
+        controller.newTextFileDestination(using: { model.place(for: $0) }, reachability: .shared)
+    }
+
+    private func newTextFile(in controller: WorkspaceTabController) {
+        guard let destination = destination(in: controller) else { return }
+        let place = destination.place
+        func show(_ error: Error) {
+            let alert = NSAlert()
+            alert.messageText = FileSourceError.message(
+                error, place: place, machineName: place.machineID.flatMap(model.machineName(_:)))
+            alert.runModal()
+        }
+        let source: any FileSource
+        do {
+            source = try SidebarFileMoves.source(
+                for: place, server: model.serverURL, root: model.thisMacRoot(for: place))
+        } catch {
+            show(error)
+            return
+        }
+        guard let name = askNewTextFileName() else { return }
+        Task {
+            do {
+                let url = try await source.newTextFile(in: destination.folder, named: name)
+                // Every sidebar lists its folders again.
+                NotificationCenter.default.post(name: SidebarFileMoves.renamedElsewhere, object: nil)
+                let request = EditorRequest(path: source.serverPath(url), place: place)
+                WorkspaceTabs.openEditor(request, preferredWindow: controller.hostWindow) {
+                    openWindow(value: $0)
+                }
+            } catch {
+                show(error)
+            }
+        }
+    }
+}
+
 /// Asks for a new name, starting from `current`; nil when cancelled or
 /// left empty.
 @MainActor
 func askName(for current: String) -> String? {
+    askName(title: "Rename “\(current)”", button: "Rename", initial: current)
+}
+
+/// New Text File's name, `untitled` selected so typing keeps the extension.
+@MainActor
+func askNewTextFileName() -> String? {
+    askName(title: "New Text File", button: "Create", initial: NewTextFile.initialName, selectsStem: true)
+}
+
+/// A name asked for in an alert: nil when cancelled or left empty. With
+/// `selectsStem`, the part before the extension starts selected, not all.
+@MainActor
+func askName(title: String, button: String, initial: String, selectsStem: Bool = false) -> String? {
     let alert = NSAlert()
-    alert.messageText = "Rename “\(current)”"
-    alert.addButton(withTitle: "Rename")
+    alert.messageText = title
+    alert.addButton(withTitle: button)
     alert.addButton(withTitle: "Cancel")
-    let field = NSTextField(string: current)
+    let field: NSTextField
+    if selectsStem {
+        let stemField = StemSelectingTextField(string: initial)
+        stemField.stemLength = (initial as NSString).deletingPathExtension.utf16.count
+        field = stemField
+    } else {
+        field = NSTextField(string: initial)
+    }
     field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
     alert.accessoryView = field
     alert.window.initialFirstResponder = field
     guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-    let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+    let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     return name.isEmpty ? nil : name
 }
 

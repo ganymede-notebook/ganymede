@@ -18,6 +18,7 @@ struct FolderActions {
     var openByClick: (FolderEntry) -> Void
     var openInNewTab: (FolderEntry) -> Void
     var newNotebook: (URL) -> Void
+    var newTextFile: (URL) -> Void
     var newFolder: (URL) -> Void
     var reveal: (FolderEntry) -> Void
     var rename: (FolderEntry) -> Void
@@ -139,6 +140,8 @@ struct FolderContents: View {
             Button("Open in New Tab") { actions.openInNewTab(entry) }
             Button("New Notebook Here") { actions.newNotebook(entry.url) }
                 .disabled(actions.offline)
+            Button("New Text File Here…") { actions.newTextFile(entry.url) }
+                .disabled(!actions.canChange)
             Button("New Folder Here") { actions.newFolder(entry.url) }
                 .disabled(!actions.canChange)
         } else {

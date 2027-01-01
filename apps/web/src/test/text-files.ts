@@ -41,6 +41,25 @@ export function textFiles(initial: Record<string, string | Uint8Array> = {}) {
   };
 
   const contents = {
+    // As a server does: the first free `untitled` name in the folder.
+    newUntitled: vi.fn(async ({ path: dir = '', ext = '' }: Contents.ICreateOptions) => {
+      let name = `untitled${ext}`;
+      for (let n = 1; files.has(dir ? `${dir}/${name}` : name); n++) name = `untitled${n}${ext}`;
+      const path = dir ? `${dir}/${name}` : name;
+      write(path, '');
+      return model(path, files.get(path)!);
+    }),
+    // Ganymede's rename, which never replaces.
+    rename: vi.fn(async (from: string, to: string) => {
+      if (files.has(to)) throw httpError(409, `File already exists: ${to}`);
+      files.set(to, found(from));
+      files.delete(from);
+      return model(to, files.get(to)!);
+    }),
+    delete: vi.fn(async (path: string) => {
+      found(path);
+      files.delete(path);
+    }),
     get: vi.fn(async (path: string, options?: Contents.IFetchOptions) => {
       const file = found(path);
       const out = model(path, file);

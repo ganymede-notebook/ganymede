@@ -416,6 +416,15 @@ describe('paletteEntries', () => {
     expect(find('Move cells up')).toMatchObject({ id: 'move-up', group: 'Command mode' });
     expect(find('Change Kernel to TypeScript')).toMatchObject({ id: 'change-kernel', arg: 'cdp' });
     expect(find('New Notebook')).toMatchObject({ id: 'new-notebook', arg: 'moons' });
+    // Asks for the name; the page knows the folder (#1599).
+    expect(find('New Text File…')).toMatchObject({
+      id: 'new-text-file',
+      group: 'File',
+      prompt: 'File name',
+      initial: 'untitled.txt',
+      selectStem: true,
+      disabled: false,
+    });
     expect(find('New DuckDB Console')).toMatchObject({
       id: 'new-duckdb-console',
       arg: 'moons',
@@ -473,6 +482,12 @@ describe('paletteEntries', () => {
     expect(find('Open Io', none)).toBeDefined();
     expect(find('New Notebook', { ...none, connected: false })?.disabled).toBe(true);
     expect(find('New Notebook', { ...none, canCreate: false })?.disabled).toBe(true);
+    expect(find('New Text File…', none)?.disabled).toBe(false);
+    expect(find('New Text File…', { ...none, connected: false })?.disabled).toBe(true);
+    expect(find('New Text File…', { ...none, canCreate: false })).toMatchObject({
+      disabled: true,
+      title: 'Open a writable folder to create a text file',
+    });
     expect(find('Open Example Notebooks', { ...none, canCreate: false })?.disabled).toBe(false);
   });
 });

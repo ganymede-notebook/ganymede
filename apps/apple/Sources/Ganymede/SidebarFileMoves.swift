@@ -158,7 +158,7 @@ struct SidebarFileMoves {
         NotificationCenter.default.post(name: Self.renamedElsewhere, object: nil)
     }
 
-    /// A file was renamed from outside the sidebars, which list it again.
+    /// A file was renamed or made from outside the sidebars, which list it again.
     static let renamedElsewhere = Notification.Name("SidebarFileMoves.renamedElsewhere")
 
     /// Tells each page of a trash, and closes the file in those that show it.

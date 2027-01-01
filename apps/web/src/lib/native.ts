@@ -86,6 +86,9 @@ export type NativeHooks = {
  * `watch-memory` takes `on` or `off`: whether the app's Running list shows,
  * so the page asks the server for each kernel's memory and posts it in
  * `RunningSession.memory` (#241).
+ * `new-text-file` makes an empty text file, named by its argument, in the
+ * page's current folder and opens it in the text editor (#1599); without an
+ * argument it asks for the name in the command palette.
  * `open-examples` copies the example notebooks into a new folder in the
  * folder it takes, and opens the first (#414).
  * `new-duckdb-console` opens the DuckDB console in the page, for the folder
@@ -151,6 +154,7 @@ export const PAGE_COMMANDS = {
   'shutdown-kernel': 'arg',
   'shutdown-others': '',
   'new-notebook': 'arg',
+  'new-text-file': 'arg',
   'open-examples': 'arg',
   'new-duckdb-console': 'arg',
   'open-console': 'arg',

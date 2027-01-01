@@ -1304,6 +1304,7 @@ extension WebViewCoordinator {
               !path.isEmpty
         else { return }
         onOpenFile?(path)
+        NotificationCenter.default.post(name: NewTextFile.openedByPage, object: nil)
     }
 }
 

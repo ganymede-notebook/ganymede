@@ -1518,3 +1518,235 @@ describe('Sidebar searchFocus on a machine (#1226)', () => {
     expect(screen.getByRole('searchbox')).not.toHaveFocus();
   });
 });
+
+describe('Sidebar New Text File (#1599)', () => {
+  const actions = () => ({
+    rename: vi.fn(async () => true),
+    duplicate: vi.fn(async () => {}),
+    remove: vi.fn(async () => {}),
+    newFolder: vi.fn(async () => 'Untitled Folder'),
+  });
+  const render1 = (props: Partial<Parameters<typeof Sidebar>[0]> = {}, tree?: object) => {
+    const onNewTextFile = vi.fn<(dir: string, name: string) => Promise<void>>(async () => {});
+    const all = { actions: actions(), onNewTextFile, ...props };
+    return { onNewTextFile, ...renderSidebar(all, tree as typeof TREE | undefined) };
+  };
+  const button = () => screen.findByRole('button', { name: 'New Text File…' });
+  const field = () => screen.findByRole('textbox', { name: 'Name of the new text file' });
+  const noField = () =>
+    expect(
+      screen.queryByRole('textbox', { name: 'Name of the new text file' }),
+    ).not.toBeInTheDocument();
+  const pick = async (row: string, item: string) => {
+    await userEvent.click(await screen.findByRole('button', { name: `Actions for ${row}` }));
+    await userEvent.click(screen.getByRole('menuitem', { name: item }));
+  };
+
+  it('names it in place, with the stem selected, and Enter makes it', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = (await field()) as HTMLInputElement;
+    expect(input).toHaveFocus();
+    expect(input.value).toBe('untitled.txt');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'untitled'.length]);
+    await userEvent.keyboard('{Enter}');
+    expect(onNewTextFile).toHaveBeenCalledWith('', 'untitled.txt');
+    noField();
+  });
+
+  it('Escape cancels', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await userEvent.keyboard('{Escape}');
+    noField();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  const blur = () => act(() => (document.activeElement as HTMLElement).blur());
+
+  it.each(['', 'io'])('a blur cancels, with “%s” typed', async typed => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    if (typed) await userEvent.keyboard(typed);
+    blur();
+    noField();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('stays when the window loses the focus, not the field', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = await field();
+    fireEvent.blur(input);
+    expect(input).toBeInTheDocument();
+    await userEvent.keyboard('io{Enter}');
+    expect(onNewTextFile).toHaveBeenCalledWith('', 'io.txt');
+  });
+
+  it.each([
+    ['pointerDown', 'pointerUp'],
+    ['pointerDown', 'pointerCancel'],
+    // A touch: its mouse events come after the pointer is up.
+    ['mouseDown', 'mouseUp'],
+  ] as const)('keeps the row from %s until %s and a turn', async (down, up) => {
+    render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = await field();
+    fireEvent[down](document.body);
+    blur();
+    expect(input).toBeInTheDocument();
+    fireEvent[up](document.body);
+    // The click comes now, before the row goes.
+    expect(input).toBeInTheDocument();
+    await waitFor(noField);
+  });
+
+  it('starts over from the button pressed while naming one', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await userEvent.keyboard('io');
+    await userEvent.click(await button());
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 10)));
+    const input = (await field()) as HTMLInputElement;
+    expect(input.value).toBe('untitled.txt');
+    expect(input).toHaveFocus();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('leaves no listeners behind', async () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const pointer = (spy: typeof add) =>
+      spy.mock.calls
+        .filter(([type]) => /^(pointer|mouse)/.test(type))
+        .map(([type, l]) => [type, l]);
+    render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await field();
+    expect(pointer(add).length).toBeGreaterThan(0);
+    await userEvent.keyboard('{Escape}');
+    expect(pointer(remove)).toEqual(expect.arrayContaining(pointer(add)));
+    add.mockRestore();
+    remove.mockRestore();
+  });
+
+  it.each([
+    ['Enter', { isComposing: true }],
+    ['Escape', { isComposing: true }],
+    // Safari's Enter, after the composition has ended.
+    ['Enter', { keyCode: 229 }],
+  ])('leaves an input method its %s (%o)', async (key, how) => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = await field();
+    fireEvent.keyDown(input, { key, ...how });
+    expect(input).toBeInTheDocument();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t say a folder is empty while a file is named in it', async () => {
+    render1({}, { '': [] });
+    expect(await screen.findByText('No files')).toBeInTheDocument();
+    await userEvent.click(await button());
+    expect(screen.queryByText('No files')).not.toBeInTheDocument();
+  });
+
+  it('goes in the folder from its menu, and beside a file from a file’s', async () => {
+    const { onNewTextFile } = render1();
+    await pick('moons', 'New Text File in “moons”…');
+    // The folder is shown, and the draft stays through the change.
+    expect(await screen.findByText('Io')).toBeInTheDocument();
+    await userEvent.clear(await field());
+    await userEvent.keyboard('a.md{Enter}');
+    expect(onNewTextFile).toHaveBeenLastCalledWith('moons', 'a.md');
+    await pick('Io', 'New Text File…');
+    await userEvent.clear(await field());
+    await userEvent.keyboard('b.md{Enter}');
+    expect(onNewTextFile).toHaveBeenLastCalledWith('moons', 'b.md');
+  });
+
+  it('drops the draft when another folder is shown', async () => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    // Not through the blur: the folder changes under the field.
+    fireEvent.click(screen.getByText('moons'));
+    expect(await screen.findByText('Io')).toBeInTheDocument();
+    noField();
+    // Nor is it there on the way back.
+    await userEvent.click(screen.getByRole('button', { name: 'moons' }));
+    expect(await screen.findByText('Saturn')).toBeInTheDocument();
+    noField();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('drops the draft when the server changes', async () => {
+    const { rerender, onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await field();
+    rerender(
+      <Sidebar
+        backend={fakeBackend(fakeServices(structuredClone(TREE)).services)}
+        connecting={false}
+        onNewTextFile={onNewTextFile}
+        onOpen={vi.fn()}
+        onNew={vi.fn()}
+        onConnect={vi.fn()}
+      />,
+    );
+    await waitFor(noField);
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
+  it('shows why it couldn’t be made, once, in the sidebar', async () => {
+    const { onNewTextFile } = render1();
+    onNewTextFile.mockRejectedValue(new Error('“notes.txt” already exists. Choose another name.'));
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    await field();
+    await userEvent.keyboard('notes{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t make a text file: “notes.txt” already exists. Choose another name.',
+    );
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('is off in a read-only folder and at a multi-root server’s root', async () => {
+    const onNewTextFile = vi.fn(async () => {});
+    const fake = fakeServices(structuredClone(TREE));
+    const get = fake.contents.get;
+    fake.contents.get = vi.fn(async (path: string) => ({ ...(await get(path)), writable: false }));
+    const show = (mounts?: Mount[]) =>
+      render(
+        <Sidebar
+          backend={fakeBackend(fake.services)}
+          connecting={false}
+          actions={actions()}
+          mounts={mounts}
+          onNewTextFile={onNewTextFile}
+          onOpen={vi.fn()}
+          onNew={vi.fn()}
+          onConnect={vi.fn()}
+        />,
+      );
+    const first = show();
+    const off = await screen.findByRole('button', { name: 'New Text File (read-only folder)' });
+    await waitFor(() => expect(off).toBeDisabled());
+    // A file there has nothing to offer, so no menu.
+    expect(screen.queryByRole('button', { name: 'Actions for notes.txt' })).not.toBeInTheDocument();
+    first.unmount();
+    show([{ name: 'moons', writable: true }]);
+    expect(
+      await screen.findByRole('button', { name: 'New Text File (open a folder first)' }),
+    ).toBeDisabled();
+  });
+});

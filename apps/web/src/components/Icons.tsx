@@ -111,6 +111,12 @@ export const ComposeIcon = (p: P) => (
     <path d="m14.2 3.3 2.5 2.5L10 12.5l-3.2.7.7-3.2z" />
   </svg>
 );
+export const NewFileIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M10.5 2.5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h3M10.5 2.5 16 8v2M10.5 2.5V8H16" />
+    <path d="M14.5 12.5v5M12 15h5" />
+  </svg>
+);
 export const ServerIcon = (p: P) => (
   <svg {...base(p)}>
     <rect x="3" y="3.5" width="14" height="5.5" rx="1.8" />

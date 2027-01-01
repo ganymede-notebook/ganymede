@@ -1047,6 +1047,57 @@ final class WorkspaceTabStoreTests: XCTestCase {
         XCTAssertEqual(controller.sessions[1].referenceTab?.sidebarRoot, root)
     }
 
+    /// #1599: File › New Text File… makes its file in the active tab's
+    /// sidebar folder and place, and is off without one.
+    func testNewTextFileDestinationFollowsTheActiveTab() throws {
+        let root = URL(fileURLWithPath: "/Users/tester/Notebooks", isDirectory: true)
+        let other = URL(fileURLWithPath: "/Users/tester/Other", isDirectory: true)
+        let machineID = "3F2B8C1E-AAAA-4BBB-8CCC-0123456789AB"
+        let reachability = PlaceReachability()
+        let controller = WorkspaceTabController(target: .folder(root), root: root)
+        func destination() -> WorkspaceTabController.NewTextFileDestination? {
+            controller.newTextFileDestination(using: { $0.place }, reachability: reachability)
+        }
+
+        // A page tab.
+        XCTAssertEqual(destination()?.folder.path, root.path)
+        XCTAssertEqual(destination()?.place, .thisDevice)
+
+        _ = controller.addEditorTab(
+            request: EditorRequest(path: "Users/tester/Other/readme.md", machine: nil),
+            machineName: nil,
+            sidebarRoot: other
+        )
+        XCTAssertEqual(destination(), .init(folder: other, place: .thisDevice))
+
+        _ = controller.addTerminalTab(target: .local(folder: root), sidebarRoot: root)
+        XCTAssertEqual(destination(), .init(folder: root, place: .thisDevice))
+
+        // A machine's tab.
+        let machinePage = try XCTUnwrap(WindowTarget.machine(machineID, path: "/notes", isFolder: true))
+        _ = controller.addPageTab(target: machinePage, place: .machine(machineID), machineName: "mini")
+        XCTAssertEqual(destination()?.place, .machine(machineID))
+        XCTAssertEqual(destination().map { FolderEntry.serverPath($0.folder) }, "notes")
+
+        // Its machine doesn't answer.
+        reachability.recorded(false, for: machineID)
+        XCTAssertNil(destination())
+        reachability.recorded(true, for: machineID)
+        XCTAssertNotNil(destination())
+
+        // A machine's tab whose sidebar folder is this device's.
+        _ = controller.addEditorTab(
+            request: EditorRequest(path: "notes/readme.md", machine: machineID),
+            machineName: "mini",
+            sidebarRoot: root
+        )
+        XCTAssertNil(destination())
+
+        // No tab.
+        let empty = WorkspaceTabController(sessions: [], selectedID: UUID())
+        XCTAssertNil(empty.newTextFileDestination(using: { $0.place }, reachability: reachability))
+    }
+
     func testActivePlaceResolvesPageEditorTerminalAndBackgroundServerSidebar() throws {
         let root = URL(fileURLWithPath: "/Users/tester/Notebooks", isDirectory: true)
         let machineID = "3F2B8C1E-AAAA-4BBB-8CCC-0123456789AB"

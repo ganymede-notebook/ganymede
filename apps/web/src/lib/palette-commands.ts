@@ -35,6 +35,7 @@ export type PaletteCommand = {
 
 export const PALETTE_COMMANDS: readonly PaletteCommand[] = [
   { id: 'new-notebook', label: 'New Notebook', group: 'File' },
+  { id: 'new-text-file', label: 'New Text File…', group: 'File' },
   { id: 'open-examples', label: 'Open Example Notebooks', group: 'File' },
   { id: 'new-duckdb-console', label: 'New DuckDB Console', group: 'File' },
   { id: 'clear-recent-consoles', label: 'Clear Recent Consoles', group: 'File' },

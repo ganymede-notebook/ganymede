@@ -11,6 +11,12 @@ protocol FileSource: Sendable {
     /// Makes a folder in `parent`, named "untitled folder" (locally) or as
     /// the server names it, and returns it.
     func newFolder(in parent: URL) async throws -> URL
+    /// Makes an empty text file named `name` in `parent` and returns it.
+    /// A name that is taken, compared as the disk does, throws
+    /// `FileSourceError.nameTaken`, and a name `NewTextFile` refuses throws
+    /// its error. This device and Ganymede's server never replace an item; a
+    /// stock Jupyter server checks and then renames.
+    func newTextFile(in parent: URL, named name: String) async throws -> URL
     /// Renames the item to `name` (no slash) in its own folder; returns its
     /// new location.
     func rename(_ url: URL, to name: String) async throws -> URL
@@ -44,6 +50,14 @@ enum FileSourceError: LocalizedError, Equatable {
     case foldersCantBeDuplicated
     /// The app's server, which passes a machine's requests on, isn't running.
     case serverStopped
+    /// A new file's name is an item's already.
+    case nameTaken(String)
+    /// A new file's name has a `/` or a `\`.
+    case nameHasSlash
+    /// A new file's name starts with a dot.
+    case nameStartsWithDot
+    /// A new text file's name ends in `.ipynb`.
+    case notebookName
 
     var errorDescription: String? {
         switch self {
@@ -55,6 +69,10 @@ enum FileSourceError: LocalizedError, Equatable {
         case .notThisMachine: "That isn’t on this machine."
         case .foldersCantBeDuplicated: "Folders can’t be duplicated on a machine."
         case .serverStopped: "The app’s server isn’t running."
+        case .nameTaken(let name): "“\(name)” already exists. Choose another name."
+        case .nameHasSlash: "A name can’t contain “/” or “\\”."
+        case .nameStartsWithDot: "A name can’t start with “.”."
+        case .notebookName: "New Notebook makes notebooks. Choose another extension."
         }
     }
 
@@ -71,6 +89,9 @@ enum FileSourceError: LocalizedError, Equatable {
     /// `machine` nil (no name known) reads "The machine".
     static func machineMessage(_ error: Error, machine: String?) -> String {
         let subject = machine.map { "“\($0)”" } ?? "The machine"
+        if let left = error as? UntitledFileLeft {
+            return left.adding(to: machineMessage(left.cause, machine: machine))
+        }
         if let error = error as? FileSourceError, case .server(let status, let message) = error {
             if [502, 503, 504].contains(status) { return "\(subject) didn’t answer." }
             if status == 404, isNotMounted(message) { return "\(subject) isn’t connected to this Mac." }
@@ -124,6 +145,47 @@ enum FileSourceError: LocalizedError, Equatable {
         default:
             return false
         }
+    }
+}
+
+/// New Text File failed on a machine, and the untitled file it had made
+/// couldn't be deleted either, so it may still be there.
+struct UntitledFileLeft: LocalizedError {
+    /// Why the new file wasn't made.
+    let cause: any Error
+    /// The untitled file's name.
+    let name: String
+
+    var errorDescription: String? { adding(to: cause.localizedDescription) }
+
+    /// `first`, the cause in words, with the file that may be left.
+    func adding(to first: String) -> String {
+        let end = first.last.map { ".!?".contains($0) } == true ? "" : "."
+        return "\(first)\(end) An untitled file may have been left: “\(name)”."
+    }
+}
+
+/// New Text File's name rules, as the web's (`newFilePath`).
+enum NewTextFile {
+    /// The name the dialog starts with.
+    static let initialName = "untitled.txt"
+
+    /// Posted when a page opens a file in the editor: its command palette may
+    /// have just made it, so the sidebars list their folders again.
+    static let openedByPage = Notification.Name("NewTextFile.openedByPage")
+
+    /// The file's name from what was typed, trimmed; nil when nothing was,
+    /// which makes nothing.
+    static func name(from input: String) throws -> String? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return nil }
+        // By scalar: a combining mark after "/" or "." makes one Character of both.
+        if name.unicodeScalars.contains(where: { $0 == "/" || $0 == "\\" }) {
+            throw FileSourceError.nameHasSlash
+        }
+        if name.unicodeScalars.first == "." { throw FileSourceError.nameStartsWithDot }
+        if name.lowercased().hasSuffix(".ipynb") { throw FileSourceError.notebookName }
+        return name
     }
 }
 
@@ -252,6 +314,17 @@ struct LocalFileSource: FileSource {
             n += 1
         }
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
+        return url
+    }
+
+    func newTextFile(in parent: URL, named input: String) async throws -> URL {
+        guard let name = try NewTextFile.name(from: input) else { throw FileSourceError.badName(input) }
+        let url = parent.appendingPathComponent(name)
+        do {
+            try Data().write(to: url, options: .withoutOverwriting)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            throw FileSourceError.nameTaken(name)
+        }
         return url
     }
 
@@ -398,6 +471,57 @@ struct MachineFileSource: FileSource {
     func newFolder(in parent: URL) async throws -> URL {
         let created = try await json(request(machinePath(of: parent), method: "POST", body: ["type": "directory"]))
         return try location(of: created, "a new folder")
+    }
+
+    /// The contents API has no create that takes a name, so the file is made
+    /// untitled and renamed, which Ganymede's server never does over an
+    /// item. The path is asked for first, so a name already taken makes
+    /// nothing.
+    func newTextFile(in parent: URL, named input: String) async throws -> URL {
+        guard let name = try NewTextFile.name(from: input) else { throw FileSourceError.badName(input) }
+        let folder = try machinePath(of: parent)
+        let path = Self.join(folder, name)
+        do {
+            _ = try await json(request(path, query: [("content", "0")]))
+            throw FileSourceError.nameTaken(name)
+        } catch let FileSourceError.server(status, message)
+            where status == 404 && !FileSourceError.isNotMounted(message)
+        {
+            // Nothing there.
+        }
+        let made = try await json(request(folder, method: "POST", body: ["type": "file", "ext": ".txt"]))
+        let untitled = try location(of: made, "a new file")
+        let untitledPath = try machinePath(of: untitled)
+        if untitledPath == path { return untitled }
+        do {
+            let moved = try await json(request(untitledPath, method: "PATCH", body: ["path": path]))
+            return try (try? location(of: moved, "the new file")) ?? machineURL(path)
+        } catch {
+            var cause: any Error = error
+            var conflict = false
+            if let failure = error as? FileSourceError, case .server(409, _) = failure {
+                cause = FileSourceError.nameTaken(name)
+                conflict = true
+            }
+            do {
+                _ = try await json(request(untitledPath, method: "DELETE"))
+            } catch let FileSourceError.server(status, message)
+                where status == 404 && !FileSourceError.isNotMounted(message)
+            {
+                // It is gone: the rename may have landed and only its answer was lost.
+                if !conflict {
+                    do {
+                        _ = try await json(request(path, query: [("content", "0")]))
+                        return try machineURL(path)
+                    } catch {
+                        // Not there, or can't tell: throw why the rename failed.
+                    }
+                }
+            } catch {
+                throw UntitledFileLeft(cause: cause, name: untitled.lastPathComponent)
+            }
+            throw cause
+        }
     }
 
     func rename(_ url: URL, to name: String) async throws -> URL {

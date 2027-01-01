@@ -450,6 +450,87 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         }
     }
 
+    /// #1599: the sidebar's + › New Text File… asks for the name, makes the
+    /// empty file and opens it in a text editor tab.
+    func testIPadNewTextFileFromTheSidebarMenu() throws {
+        try XCTSkipUnless(isPad, "iPad-only: the sidebar and editor tabs")
+        try writeNotebook(relativePath: "nb.ipynb", cells: [codeCell("const a = 1;")])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "nb.ipynb")
+        waitForNotebookOpen(timeout: 35)
+
+        let plusMenu = app.navigationBars.buttons["New"].firstMatch
+        waitFor(plusMenu, timeout: 10)
+        plusMenu.tap()
+        waitFor(app.buttons["New Text File…"].firstMatch, timeout: 5).tap()
+        nameNewTextFile("rows.csv")
+
+        let made = rootDir.appendingPathComponent("rows.csv")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "rows.csv is made")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.elements("ipad-tab").count == 2 }, "it opens in a tab")
+        waitFor(editorText, timeout: 20)
+    }
+
+    /// #1599: a file made from the command palette shows in the sidebar,
+    /// where with no notebook open only the page's open message lists the
+    /// folder again; then a section's menu and a folder's New Text File Here….
+    func testIPadNewTextFileFromThePaletteASectionAndAFolder() throws {
+        try XCTSkipUnless(isPad, "iPad-only: the sidebar and editor tabs")
+        _ = try writeTextFile(relativePath: "Sub/keep.txt", contents: "moon")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp()
+        let sidebar = app.collectionViews["navigator-sidebar"]
+        waitFor(sidebar, timeout: 30)
+        func row(_ name: String) -> XCUIElement {
+            sidebar.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, "\(name),"))
+                .firstMatch
+        }
+        waitFor(row("Sub"), timeout: 15)
+
+        // The page takes the keys once tapped; its lower part is blank.
+        selectedWebView(timeout: 20).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        let web = app.webViews.descendants(matching: .any)
+        let command = web.matching(
+            NSPredicate(format: "label == 'Command' OR placeholderValue == 'Type a command'")
+        ).firstMatch
+        XCTAssertTrue(typeShortcut("p", modifierFlags: [.command, .shift], retries: 10) { command.exists },
+                      "the palette's field")
+        app.typeText("New Text File")
+        // With the …, so it is the command's row and not the text just typed.
+        waitFor(web.matching(NSPredicate(format: "label BEGINSWITH 'New Text File…'")).firstMatch, timeout: 15).tap()
+        waitFor(web.matching(NSPredicate(format: "value == 'untitled.txt'")).firstMatch, timeout: 10)
+        app.typeText("palette-made\n")
+        waitFor(row("palette-made.txt"), timeout: 20)
+
+        let section = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'folder-section-menu-'")).firstMatch
+        waitFor(section, timeout: 10).tap()
+        waitFor(app.buttons["New Text File…"].firstMatch, timeout: 5).tap()
+        nameNewTextFile("section-made.txt")
+        waitFor(row("section-made.txt"), timeout: 20)
+
+        row("Sub").press(forDuration: 1.2)
+        waitFor(app.buttons["New Text File Here…"].firstMatch, timeout: 5).tap()
+        nameNewTextFile("folder-made.txt")
+        let made = rootDir.appendingPathComponent("Sub/folder-made.txt")
+        XCTAssertTrue(waitUntil(timeout: 15) { FileManager.default.fileExists(atPath: made.path) },
+                      "Sub/folder-made.txt is made")
+    }
+
+    /// Replaces the New Text File alert's suggested name with `name`.
+    private func nameNewTextFile(_ name: String) {
+        let field = app.alerts["New Text File"].textFields.firstMatch
+        waitFor(field, timeout: 5)
+        // The cursor at the end, then the whole suggested name deleted.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let old = field.value as? String ?? ""
+        XCTAssertEqual(old, "untitled.txt")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + name)
+        app.alerts.buttons["Create"].firstMatch.tap()
+    }
+
     private func openSidebarItem(_ name: String) {
         let stem = name.hasSuffix(".ipynb") ? String(name.dropLast(6)) : name
         let sidebar = app.collectionViews["navigator-sidebar"]

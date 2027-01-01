@@ -40,6 +40,68 @@ final class LocalFileSourceTests: XCTestCase {
         XCTAssertTrue(exists("untitled folder 3"))
     }
 
+    func testNewTextFileMakesAnEmptyFileWithAnyExtensionOrNone() async throws {
+        for name in ["notes.html", "Makefile", "notes.test.ts", "a.json"] {
+            let url = try await source.newTextFile(in: root, named: "  \(name)\n")
+            XCTAssertEqual(url.lastPathComponent, name)
+            XCTAssertEqual(try Data(contentsOf: url), Data(), name)
+        }
+    }
+
+    func testNewTextFileNeverReplacesAnItem() async throws {
+        try Data("kept".utf8).write(to: root.appendingPathComponent("notes.txt"))
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("moons"), withIntermediateDirectories: false)
+        for name in ["notes.txt", "moons"] {
+            do {
+                _ = try await source.newTextFile(in: root, named: name)
+                XCTFail("expected an error for \(name)")
+            } catch {
+                XCTAssertEqual(error as? FileSourceError, .nameTaken(name))
+            }
+        }
+        XCTAssertEqual(
+            try String(contentsOf: root.appendingPathComponent("notes.txt"), encoding: .utf8), "kept")
+    }
+
+    func testNewTextFileRefusesABadNameAndMakesNothing() async throws {
+        let refused: [(String, FileSourceError)] = [
+            ("a/b.txt", .nameHasSlash), ("a\\b.txt", .nameHasSlash), (".env", .nameStartsWithDot),
+            ("..", .nameStartsWithDot), ("x.IPynb", .notebookName),
+        ]
+        for (name, expected) in refused {
+            do {
+                _ = try await source.newTextFile(in: root, named: name)
+                XCTFail("expected an error for \(name)")
+            } catch {
+                XCTAssertEqual(error as? FileSourceError, expected, name)
+            }
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+    }
+
+    func testNewTextFileNameRulesAndMessages() throws {
+        XCTAssertEqual(NewTextFile.initialName, "untitled.txt")
+        XCTAssertNil(try NewTextFile.name(from: ""))
+        XCTAssertNil(try NewTextFile.name(from: " \n "))
+        XCTAssertEqual(try NewTextFile.name(from: " a.ipynb.txt "), "a.ipynb.txt")
+        // A combining mark after a slash or a dot hides neither.
+        XCTAssertThrowsError(try NewTextFile.name(from: "a/\u{301}")) {
+            XCTAssertEqual($0 as? FileSourceError, .nameHasSlash)
+        }
+        XCTAssertThrowsError(try NewTextFile.name(from: ".\u{301}")) {
+            XCTAssertEqual($0 as? FileSourceError, .nameStartsWithDot)
+        }
+        XCTAssertEqual(
+            FileSourceError.nameTaken("notes.txt").localizedDescription,
+            "“notes.txt” already exists. Choose another name.")
+        XCTAssertEqual(FileSourceError.nameHasSlash.localizedDescription, "A name can’t contain “/” or “\\”.")
+        XCTAssertEqual(FileSourceError.nameStartsWithDot.localizedDescription, "A name can’t start with “.”.")
+        XCTAssertEqual(
+            FileSourceError.notebookName.localizedDescription,
+            "New Notebook makes notebooks. Choose another extension.")
+    }
+
     func testRenameMovesTheItemInItsFolder() async throws {
         try Data("x".utf8).write(to: root.appendingPathComponent("Io.ipynb"))
         let moved = try await source.rename(root.appendingPathComponent("Io.ipynb"), to: "Europa.ipynb")

@@ -182,7 +182,7 @@ iPhone's page keeps it.
 Any command in the [command palette](#command-palette) can take a key too.
 The sheet lists them after the shortcuts above, in a section for each of the
 palette's groups (File, Cell, Kernel, View, Agent, Help and App), with no
-key until you add one (Keyboard Shortcuts, in Help, comes with `⌥⌘/`): New Notebook, Rename Notebook…, Run All Cells, Restart Kernel,
+key until you add one (Keyboard Shortcuts, in Help, comes with `⌥⌘/`): New Notebook, New Text File…, Rename Notebook…, Run All Cells, Restart Kernel,
 Export as Markdown and Export as Script (one row each), Connect to a
 Server… and the rest (Settings… too, in a browser). The key runs the command, in command mode and in a cell, and shows
 beside the command in the palette. It does what picking the command does:
@@ -195,6 +195,10 @@ already has. In a cell, the editor's own keys (such as `Ctrl+/` for a comment or
 Outside the notebook's cells, in a text field such as the sidebar's search,
 a palette key needs ⌘ or ⌃ on a Mac (`Ctrl`, `Alt` or ⌘ elsewhere), since
 ⌥ types characters there.
+
+> [!NOTE]
+> **Unreleased.** New Text File is available only from a build of `main`
+> (HEAD), not in the latest release.
 
 In the Mac and iPad apps, Settings › Shortcuts also lists the app's own
 menu commands, after the palette's, in a section for each of the palette's

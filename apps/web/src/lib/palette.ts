@@ -1,6 +1,7 @@
 import { SHORTCUTS, formatKeys, isOwnedAppItem, keysFor } from './shortcuts';
 import { EXPORT_FORMATS } from './export';
 import { DEVICE_LABEL, DEVICE_MARK } from './kernel-device';
+import { NEW_TEXT_FILE_NAME } from './new-file';
 import { type AppCommand } from './native';
 import { PALETTE_COMMANDS, paletteRowId } from './palette-commands';
 
@@ -27,6 +28,8 @@ export type PaletteEntry = {
   prompt?: string;
   /** Typed text to start that prompt with. */
   initial?: string;
+  /** Selects `initial` up to its extension, not all of it. */
+  selectStem?: boolean;
   /** Accessible name when different from `label` (such as the ◆ device mark). */
   ariaLabel?: string;
   /** Tooltip text, if any. */
@@ -189,6 +192,16 @@ export function paletteEntries(context: PaletteContext): PaletteEntry[] {
       disabled: !context.connected || context.canCreate === false,
       ...(context.connected && context.canCreate === false
         ? { title: 'Open a writable folder to create a notebook' }
+        : {}),
+    }),
+    // Its argument is the name; it goes in the same folder (#1599).
+    fixed('new-text-file', {
+      prompt: 'File name',
+      initial: NEW_TEXT_FILE_NAME,
+      selectStem: true,
+      disabled: !context.connected || context.canCreate === false,
+      ...(context.connected && context.canCreate === false
+        ? { title: 'Open a writable folder to create a text file' }
         : {}),
     }),
     fixed('open-examples', {
