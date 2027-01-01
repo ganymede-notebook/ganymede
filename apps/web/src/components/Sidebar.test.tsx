@@ -1637,6 +1637,21 @@ describe('Sidebar New Text File (#1599)', () => {
     remove.mockRestore();
   });
 
+  it.each([
+    ['Enter', { isComposing: true }],
+    ['Escape', { isComposing: true }],
+    // Safari's Enter, after the composition has ended.
+    ['Enter', { keyCode: 229 }],
+  ])('leaves an input method its %s (%o)', async (key, how) => {
+    const { onNewTextFile } = render1();
+    await screen.findByText('Saturn');
+    await userEvent.click(await button());
+    const input = await field();
+    fireEvent.keyDown(input, { key, ...how });
+    expect(input).toBeInTheDocument();
+    expect(onNewTextFile).not.toHaveBeenCalled();
+  });
+
   it('doesn’t say a folder is empty while a file is named in it', async () => {
     render1({}, { '': [] });
     expect(await screen.findByText('No files')).toBeInTheDocument();

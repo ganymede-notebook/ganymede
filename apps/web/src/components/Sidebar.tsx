@@ -1026,6 +1026,9 @@ function RenameField({
       enterKeyHint="done"
       onKeyDown={e => {
         e.stopPropagation();
+        // An input method's Enter or Escape is about its conversion, not the
+        // name. Safari sends that Enter after the composition ends, as 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') {
           e.preventDefault();
           finish(e.currentTarget.value);

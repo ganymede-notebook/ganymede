@@ -107,6 +107,7 @@ function server(files: Record<string, string>, config?: BackendConfig) {
       : disk.contents.get(path, options),
   );
   contents.save = disk.contents.save;
+  contents.newUntitled = disk.contents.newUntitled;
   contents.rename = vi.fn(async (from: string, to: string) => {
     disk.move(from, to);
     return disk.contents.get(to, { content: false });
@@ -626,6 +627,16 @@ describe('New Text File (#1599)', () => {
     expect(disk.read('made.txt')).toBe('');
   });
 
+  it('saves straight to the name in browser storage, whose untitled names replace', async () => {
+    const { disk, contents } = server({}, { kind: 'browser' });
+    render(<App />);
+    // Connected once the listing shows.
+    await screen.findByText('No files');
+    expect(await make('a.txt')).toBe(true);
+    expect(disk.exists('a.txt')).toBe(true);
+    expect(contents.newUntitled).not.toHaveBeenCalled();
+  });
+
   it('opens a data file as text, not in the data view', async () => {
     const { disk } = await connected();
     expect(await make('a.json')).toBe(true);
@@ -677,9 +688,9 @@ describe('New Text File (#1599)', () => {
 
   /** Runs the command with the save held; `finish` lets it go and answers. */
   const held = async (contents: Record<string, ReturnType<typeof vi.fn>>, name = 'made.txt') => {
-    const release = holdCall(contents.save!);
+    const release = holdCall(contents.newUntitled!);
     const made = window.ganymede!.command('new-text-file', name);
-    await waitFor(() => expect(contents.save).toHaveBeenCalled());
+    await waitFor(() => expect(contents.newUntitled).toHaveBeenCalled());
     return async () => {
       let answer: unknown;
       await act(async () => {
@@ -754,12 +765,12 @@ describe('New Text File (#1599)', () => {
   });
 
   it.each(['succeeds', 'fails'])(
-    'does nothing on the next server when a save that %s was held',
+    'does nothing on the next server when a create that %s was held',
     async how => {
       const { contents, backend } = await connected();
       if (how === 'fails') {
-        // What the held save goes on to do.
-        contents.save!.mockImplementation((async () => {
+        // What the held create goes on to do.
+        contents.newUntitled!.mockImplementation((async () => {
           throw new Error('disk full');
         }) as never);
       }

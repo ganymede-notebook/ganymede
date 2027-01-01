@@ -577,12 +577,13 @@ Escape or clicking away cancels.
   **New Text File Here…**, and the command palette. The whole name is filled
   in, without `untitled` selected.
 
-A name that is taken is refused, compared as the disk does; on a server, a
-file that something else makes there at the same moment may be replaced. So is a name with `/` or `\`, one that starts with `.` (the
-sidebar hides those) and one that ends in `.ipynb` (New Notebook makes
-notebooks). An empty name makes nothing. In the browser it is off in a
-read-only folder and at the root of a multi-root server; the Mac, iPad and
-iPhone menu items are off while a machine doesn't answer.
+A name that is taken is refused, compared as the disk does. So is a name
+with `/` or `\`, one that starts with `.` (the sidebar hides those) and one
+that ends in `.ipynb` (New Notebook makes notebooks). An empty name makes
+nothing. In the browser it is off in a read-only folder and at the root of a
+multi-root server; the Mac, iPad and iPhone menu items are off while a
+machine doesn't answer. On a standard Jupyter server or in browser storage,
+a file made at the same moment may be replaced.
 
 ## Data files
 

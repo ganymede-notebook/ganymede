@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ContentsManager, ServerConnection } from '@jupyterlab/services';
-import { BrowserStorageDrive } from '@jupyterlite/services';
-import localforage from 'localforage';
+import { ServerConnection } from '@jupyterlab/services';
+import { memoryBrowserContents } from '../test/browser-drive';
 import { TooLarge, decodeText, parseContentRange, readBytes, readStream } from './data-read';
 
 const stream = (parts: string[], headers: Record<string, string> = {}, status = 200) =>
@@ -191,59 +190,9 @@ describe('decodeText', () => {
   });
 });
 
-/**
- * JupyterLite's real browser drive, over an in-memory localforage driver
- * (jsdom has no IndexedDB), so the browser backend reads what it stores.
- */
+/** The browser backend over JupyterLite's real drive. */
 async function browserBackend() {
-  const stores = new Map<string, Map<string, unknown>>();
-  const driver = {
-    _driver: 'memory',
-    _support: true,
-    _initStorage(options: { storeName: string }) {
-      const store = stores.get(options.storeName) ?? new Map<string, unknown>();
-      stores.set(options.storeName, store);
-      (this as unknown as { _store: Map<string, unknown> })._store = store;
-    },
-    clear: async () => {},
-    getItem: async function (this: { _store: Map<string, unknown> }, key: string) {
-      return this._store.get(key) ?? null;
-    },
-    setItem: async function (this: { _store: Map<string, unknown> }, key: string, v: unknown) {
-      this._store.set(key, v);
-      return v;
-    },
-    removeItem: async function (this: { _store: Map<string, unknown> }, key: string) {
-      this._store.delete(key);
-    },
-    length: async function (this: { _store: Map<string, unknown> }) {
-      return this._store.size;
-    },
-    key: async () => null,
-    keys: async function (this: { _store: Map<string, unknown> }) {
-      return [...this._store.keys()];
-    },
-    iterate: async function (
-      this: { _store: Map<string, unknown> },
-      fn: (v: unknown, k: string, n: number) => unknown,
-    ) {
-      let n = 1;
-      for (const [k, v] of this._store) {
-        const r = fn(v, k, n++);
-        if (r !== undefined) return r;
-      }
-    },
-  };
-  const lf = localforage.createInstance({ name: 'test' });
-  await localforage.defineDriver(driver as never);
-  void lf;
-  const drive = new BrowserStorageDrive({
-    localforage,
-    storageName: 'data-read-test',
-    storageDrivers: ['memory'],
-  });
-  await drive.initialize();
-  const contents = new ContentsManager({ defaultDrive: drive });
+  const contents = await memoryBrowserContents('data-read-test');
   return { contents, backend: { config: { kind: 'browser' }, services: { contents } } as never };
 }
 

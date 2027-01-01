@@ -1391,7 +1391,9 @@ export function App() {
       const shown = openPathRef.current;
       let path;
       try {
-        path = await createTextFile(backend.services.contents, targetDir, name);
+        path = await createTextFile(backend.services.contents, targetDir, name, {
+          inBrowser: backend.config.kind === 'browser',
+        });
       } catch (e) {
         // Not once the person is on another server.
         if (backendRef.current !== backend) return false;

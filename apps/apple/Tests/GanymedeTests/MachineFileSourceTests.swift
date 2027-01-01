@@ -118,44 +118,94 @@ final class MachineFileSourceTests: XCTestCase {
 
     // MARK: New text file
 
-    func testNewTextFileAsksForThePathThenPutsAnEmptyFile() async throws {
-        let stub = Stub(
-            (404, ["message": "No such file or directory: moons/notes.txt"]),
-            (201, ["type": "file", "path": "moons/notes.txt"]))
-        let made = try await source(stub).newTextFile(in: url("moons"), named: " notes.txt ")
-        XCTAssertEqual(made, url("moons/notes.txt"))
-        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "PUT"])
-        XCTAssertEqual(
-            stub.requests.map { $0.url?.path },
-            Array(repeating: "/machines/\(id)/api/contents/moons/notes.txt", count: 2))
-        XCTAssertEqual(query(stub.requests[0])["content"], "0")
-        XCTAssertEqual(try body(stub.requests[1]), ["type": "file", "format": "text", "content": ""])
+    private let absent: (Int, Any?) = (404, ["message": "No such file or directory"])
+
+    private func untitled(_ path: String = "moons/untitled.txt") -> (Int, Any?) {
+        (201, ["type": "file", "path": path])
     }
 
-    func testNewTextFileDoesNotPutOverAnItem() async throws {
-        let stub = Stub((200, ["type": "file", "path": "notes.txt"]))
+    private func failure(_ stub: Stub, named name: String = "notes.txt") async -> Error? {
         do {
-            _ = try await source(stub).newTextFile(in: url(""), named: "notes.txt")
+            _ = try await source(stub).newTextFile(in: url("moons"), named: name)
             XCTFail("expected an error")
+            return nil
         } catch {
-            XCTAssertEqual(error as? FileSourceError, .nameTaken("notes.txt"))
+            return error
         }
+    }
+
+    func testNewTextFileMakesAnUntitledFileAndRenamesIt() async throws {
+        let stub = Stub(absent, untitled(), (200, ["type": "file", "path": "moons/notes.csv"]))
+        let made = try await source(stub).newTextFile(in: url("moons"), named: " notes.csv ")
+        XCTAssertEqual(made, url("moons/notes.csv"))
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH"])
+        XCTAssertEqual(
+            stub.requests.map { $0.url?.path },
+            ["moons/notes.csv", "moons", "moons/untitled.txt"].map { "/machines/\(id)/api/contents/\($0)" })
+        XCTAssertEqual(query(stub.requests[0])["content"], "0")
+        XCTAssertEqual(try body(stub.requests[1]), ["type": "file", "ext": ".txt"])
+        XCTAssertEqual(try body(stub.requests[2]), ["path": "moons/notes.csv"])
+    }
+
+    func testNewTextFileNamedAsTheUntitledFileIsNotRenamed() async throws {
+        let stub = Stub(absent, untitled())
+        let made = try await source(stub).newTextFile(in: url("moons"), named: "untitled.txt")
+        XCTAssertEqual(made, url("moons/untitled.txt"))
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST"])
+    }
+
+    func testNewTextFileMakesNothingForATakenName() async {
+        let stub = Stub((200, ["type": "file", "path": "moons/notes.txt"]))
+        let error = await failure(stub)
+        XCTAssertEqual(error as? FileSourceError, .nameTaken("notes.txt"))
         XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET"])
     }
 
-    func testNewTextFileDoesNotPutWhenItCannotTellTheNameIsFree() async throws {
+    func testNewTextFileMakesNothingWhenItCannotTellTheNameIsFree() async {
         let unmounted = "No machine \"\(id)\" is mounted"
         let answers: [(Int, String)] = [(404, unmounted), (502, "Bad gateway"), (403, "Forbidden")]
         for (status, message) in answers {
             let stub = Stub((status, ["message": message]))
-            do {
-                _ = try await source(stub).newTextFile(in: url(""), named: "notes.txt")
-                XCTFail("expected an error for \(status)")
-            } catch {
-                XCTAssertEqual(error as? FileSourceError, .server(status: status, message: message))
-            }
+            let error = await failure(stub)
+            XCTAssertEqual(error as? FileSourceError, .server(status: status, message: message))
             XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET"], "\(status)")
         }
+    }
+
+    func testNewTextFileDeletesTheUntitledFileWhenTheRenameFails() async {
+        let cases: [(Int, FileSourceError)] = [
+            (409, .nameTaken("notes.txt")), (500, .server(status: 500, message: "boom")),
+        ]
+        for (status, expected) in cases {
+            let stub = Stub(absent, untitled(), (status, ["message": "boom"]), (204, nil))
+            let error = await failure(stub)
+            XCTAssertEqual(error as? FileSourceError, expected)
+            XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "DELETE"])
+            XCTAssertEqual(stub.last.url?.path, "/machines/\(id)/api/contents/moons/untitled.txt")
+        }
+    }
+
+    func testNewTextFileSaysWhichUntitledFileItCouldNotDelete() async throws {
+        let stub = Stub(absent, untitled(), (409, ["message": "exists"]), (500, ["message": "no"]))
+        let error = await failure(stub)
+        let left = try XCTUnwrap(error as? UntitledFileLeft)
+        XCTAssertEqual(left.cause as? FileSourceError, .nameTaken("notes.txt"))
+        XCTAssertEqual(
+            left.localizedDescription,
+            "“notes.txt” already exists. Choose another name. An untitled file was left: “untitled.txt”.")
+
+        // The machine going away keeps the machine's words.
+        let gone = Stub(absent, untitled(), (502, nil))
+        let lost = await failure(gone)
+        XCTAssertEqual(
+            FileSourceError.machineMessage(try XCTUnwrap(lost), machine: "mini"),
+            "“mini” didn’t answer. An untitled file was left: “untitled.txt”.")
+    }
+
+    func testNewTextFileTakesAnUntitledFileAlreadyGoneAsDeleted() async {
+        let stub = Stub(absent, untitled(), (500, ["message": "boom"]), absent)
+        let error = await failure(stub)
+        XCTAssertEqual(error as? FileSourceError, .server(status: 500, message: "boom"))
     }
 
     func testNewTextFileRefusesABadNameWithoutAsking() async {

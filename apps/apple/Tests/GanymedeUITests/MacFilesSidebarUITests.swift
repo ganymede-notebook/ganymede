@@ -128,6 +128,41 @@ final class MacFilesSidebarUITests: GanymedeUITestCase {
                       "the editor saves the file")
     }
 
+    /// #1599: a file made from the command palette, and one from the
+    /// sidebar's background menu, show in the sidebar. With no notebook
+    /// open, only the page's open message lists the folder again for the
+    /// palette's.
+    func testNewTextFileFromThePaletteAndTheSidebarsMenu() throws {
+        launchApp(windowSize: "1000x700")
+        if !element("navigator-sidebar").waitForExistence(timeout: 20) { setSidebarVisible(true) }
+        let sidebar = waitFor(element("folder-sidebar"), timeout: 10)
+        let web = app.webViews.descendants(matching: .any)
+        let field = web.matching(
+            NSPredicate(format: "label == 'Command' OR placeholderValue == 'Type a command'")
+        ).firstMatch
+        XCTAssertTrue(typeShortcut("p", modifierFlags: [.command, .shift], retries: 10) { field.exists },
+                      "the palette's field")
+        app.typeText("New Text File")
+        waitFor(web.matching(NSPredicate(format: "title BEGINSWITH 'New Text File'")).firstMatch, timeout: 15)
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        waitFor(web.matching(NSPredicate(format: "value == 'untitled.txt'")).firstMatch, timeout: 10)
+        app.typeText("palette-made\r")
+        waitFor(sidebarRow("palette-made.txt", in: sidebar), timeout: 20)
+
+        // Below the rows.
+        sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).rightClick()
+        let items = app.menuItems.matching(NSPredicate(format: "title == 'New Text File…'"))
+        XCTAssertTrue(waitUntil(timeout: 5) { items.allElementsBoundByIndex.contains { $0.isHittable } },
+                      "the sidebar's menu has New Text File…")
+        items.allElementsBoundByIndex.first { $0.isHittable }?.click()
+        let name = app.dialogs.textFields.firstMatch.exists
+            ? app.dialogs.textFields.firstMatch : app.sheets.textFields.firstMatch
+        waitFor(name, timeout: 5)
+        app.typeText("menu-made")
+        app.buttons["Create"].firstMatch.click()
+        waitFor(sidebarRow("menu-made.txt", in: sidebar), timeout: 20)
+    }
+
     func testArrowKeysAndReturnActOnTheSelectedRow() throws {
         let sidebar = try openTree()
         let alpha = waitFor(sidebarRow("Alpha", in: sidebar), timeout: 10)

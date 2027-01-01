@@ -1232,10 +1232,18 @@ func askName(title: String, button: String, initial: String, selectsStem: Bool =
     return name.isEmpty ? nil : name
 }
 
-/// A field that selects only its first `stemLength` UTF-16 units when it
-/// takes the keyboard, where a text field selects everything.
+/// A field that selects only its first `stemLength` UTF-16 units the first
+/// time it has the keyboard; after that it selects as a text field does.
 private final class StemSelectingTextField: NSTextField {
     var stemLength = 0
+    /// The keyboard has left the field once, as it does on Tab.
+    private var hasEndedEditing = false
+
+    override func textDidEndEditing(_ notification: Notification) {
+        // Before `super`, which gives a Tab's focus back to this field.
+        hasEndedEditing = true
+        super.textDidEndEditing(notification)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -1249,7 +1257,8 @@ private final class StemSelectingTextField: NSTextField {
     }
 
     private func selectStem() {
-        currentEditor()?.selectedRange = NSRange(location: 0, length: stemLength)
+        guard !hasEndedEditing, let editor = currentEditor() else { return }
+        editor.selectedRange = NSRange(location: 0, length: min(stemLength, editor.string.utf16.count))
     }
 }
 
