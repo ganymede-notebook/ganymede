@@ -78,7 +78,13 @@ async function cleanUp(
     const there = await lookUp(contents, path).catch((e: unknown) => {
       throw mayBeLeft(why, untitled.name, e);
     });
-    if (there) return path;
+    if (there) {
+      // On a disk that ignores case, the untitled file itself answers.
+      if (path.toLowerCase() === untitled.path.toLowerCase()) {
+        throw mayBeLeft(why, untitled.name, why);
+      }
+      return path;
+    }
   }
   try {
     await contents.delete(untitled.path);

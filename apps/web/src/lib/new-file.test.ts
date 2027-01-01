@@ -232,6 +232,18 @@ describe('createTextFile (#1599)', () => {
     expect(d.contents.get).toHaveBeenCalledTimes(1);
   });
 
+  it('doesn’t take the untitled file in another case as the renamed one', async () => {
+    const d = disk();
+    // A case-insensitive disk answers for either case.
+    const real = d.contents.get.getMockImplementation()!;
+    d.contents.get.mockImplementation((path, options) => real(path.toLowerCase(), options));
+    d.contents.rename.mockRejectedValue(httpError(500, 'Disk error'));
+    await expect(createTextFile(d.manager, '', 'Untitled.txt')).rejects.toThrow(
+      'Disk error. An untitled file may have been left: “untitled.txt”.',
+    );
+    expect(d.contents.delete).not.toHaveBeenCalled();
+  });
+
   it('says one may have been left when neither rename nor delete answers', async () => {
     const d = disk();
     d.contents.rename.mockRejectedValue(new TypeError('Failed to fetch'));

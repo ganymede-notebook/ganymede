@@ -247,6 +247,16 @@ final class MachineFileSourceTests: XCTestCase {
         }
     }
 
+    /// On a disk that ignores case, the untitled file answers for the name.
+    func testNewTextFileDoesNotTakeTheUntitledFileInAnotherCaseAsMade() async throws {
+        let itself: (Int, Any?) = (200, ["type": "file", "path": "moons/Untitled.txt"])
+        let stub = Stub(absent, untitled(), (500, ["message": "boom"]), itself)
+        let error = await failure(stub, named: "Untitled.txt")
+        let left = try XCTUnwrap(error as? UntitledFileLeft)
+        XCTAssertEqual(left.cause as? FileSourceError, .server(status: 500, message: "boom"))
+        XCTAssertEqual(stub.requests.map(\.httpMethod), ["GET", "POST", "PATCH", "GET"])
+    }
+
     func testNewTextFileIsMadeWhenTheRenameLandsAfterTheLookUp() async throws {
         // Not there, gone when deleted, then there.
         let stub = Stub(absent, untitled(), (0, nil), absent, absent, theirs)

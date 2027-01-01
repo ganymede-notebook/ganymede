@@ -29,15 +29,6 @@ final class StemSelectingTextFieldTests: XCTestCase {
         XCTAssertEqual(editor.selectedRange, NSRange(location: 0, length: 8))
     }
 
-    /// `selectText` with no focus change, so only the override selects.
-    @MainActor
-    func testSelectingTheTextBeforeAnyEditKeepsTheStem() throws {
-        let (window, field) = field("untitled.txt", stemLength: 8)
-        XCTAssertTrue(window.makeFirstResponder(field))
-        field.selectText(nil)
-        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 0, length: 8))
-    }
-
     @MainActor
     func testAfterAnEditEndsTheWholeTextIsSelected() throws {
         let (window, field) = field("untitled.txt", stemLength: 8)

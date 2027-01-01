@@ -517,7 +517,11 @@ struct MachineFileSource: FileSource {
             } catch {
                 throw left
             }
-            if there { return try machineURL(path) }
+            if there {
+                // On a disk that ignores case, the untitled file itself answers.
+                if path.lowercased() == untitledPath.lowercased() { throw left }
+                return try machineURL(path)
+            }
         }
         do {
             _ = try await json(request(untitledPath, method: "DELETE"))

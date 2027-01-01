@@ -20,11 +20,6 @@ final class StemSelectingTextField: NSTextField {
         return became
     }
 
-    override func selectText(_ sender: Any?) {
-        super.selectText(sender)
-        selectStem()
-    }
-
     private func selectStem() {
         guard !hasEndedEditing, let editor = currentEditor() else { return }
         editor.selectedRange = NSRange(location: 0, length: min(stemLength, editor.string.utf16.count))
