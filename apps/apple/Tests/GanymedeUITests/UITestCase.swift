@@ -423,6 +423,21 @@ class GanymedeUITestCase: XCTestCase {
     #endif
 
     #if os(iOS)
+    /// Taps a file or notebook in the iPad's sidebar.
+    func openSidebarItem(_ name: String) {
+        let stem = name.hasSuffix(".ipynb") ? String(name.dropLast(6)) : name
+        let sidebar = app.collectionViews["navigator-sidebar"]
+        waitFor(sidebar, timeout: 15)
+        let row = sidebar.buttons
+            .matching(NSPredicate(format: "label == %@ OR label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", name, stem, "\(name),", "\(stem),"))
+            .firstMatch
+        waitFor(row, timeout: 15)
+        if !row.isHittable {
+            sidebar.swipeDown()
+        }
+        row.tap()
+    }
+
     var isPad: Bool {
         UIDevice.current.userInterfaceIdiom == .pad
     }

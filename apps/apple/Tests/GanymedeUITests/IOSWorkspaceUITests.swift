@@ -531,20 +531,6 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         app.alerts.buttons["Create"].firstMatch.tap()
     }
 
-    private func openSidebarItem(_ name: String) {
-        let stem = name.hasSuffix(".ipynb") ? String(name.dropLast(6)) : name
-        let sidebar = app.collectionViews["navigator-sidebar"]
-        waitFor(sidebar, timeout: 15)
-        let row = sidebar.buttons
-            .matching(NSPredicate(format: "label == %@ OR label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", name, stem, "\(name),", "\(stem),"))
-            .firstMatch
-        waitFor(row, timeout: 15)
-        if !row.isHittable {
-            sidebar.swipeDown()
-        }
-        row.tap()
-    }
-
     private func openSettings() {
         if !isPad && element("phone-bottom-bar").exists {
             // Back to folder list on iPhone where `settings-button` lives.
