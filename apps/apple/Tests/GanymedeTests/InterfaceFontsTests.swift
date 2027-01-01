@@ -219,7 +219,9 @@ final class InterfaceFontsTests: XCTestCase {
     /// A tab switch or a terminal may take the keyboard from the Reference
     /// tab's filter, but not from Find's field.
     func testOnlyFindsFieldKeepsTheKeyboard() throws {
-        func keeps(_ view: some View) throws -> Bool {
+        /// Whether `view`'s field, while typed in, keeps the keyboard, and
+        /// whether a tab switch moves it on.
+        func typing(in view: some View) throws -> (keeps: Bool, tabSwitchMoves: Bool) {
             let window = open(view)
             defer { window.close() }
             XCTAssertTrue(pump(window) { field(in: window) != nil })
@@ -227,11 +229,41 @@ final class InterfaceFontsTests: XCTestCase {
             XCTAssertTrue(window.makeFirstResponder(shown))
             // The field editor has the keyboard, as while typing.
             XCTAssertTrue(window.firstResponder is NSTextView)
-            return WorkspaceTabs.isFindFieldResponder(in: window)
+            return (
+                WorkspaceTabs.isFindFieldResponder(in: window),
+                WorkspaceTabs.tabSwitchMovesKeyboard(
+                    from: window.firstResponder, in: window, ownedByOldTab: false))
         }
-        XCTAssertFalse(try keeps(ReferenceFilter()))
+        let filter = try typing(in: ReferenceFilter())
+        XCTAssertFalse(filter.keeps)
+        XCTAssertTrue(filter.tabSwitchMoves)
+        let find = try typing(
+            in: FindField(prompt: "Find", text: .constant(""), focusRequest: .constant(FindFocusRequest())))
+        XCTAssertTrue(find.keeps)
+        XCTAssertFalse(find.tabSwitchMoves)
+    }
+
+    /// The Reference tab's filter writes its query as it is typed in, Escape
+    /// empties both, and it shows a query set elsewhere.
+    func testTheReferenceFilterFollowsItsQuery() throws {
+        let query = Query()
+        let window = open(QueriedFilter(query: query))
+        defer { window.close() }
+        XCTAssertTrue(pump(window) { field(in: window) != nil })
+        let shown = try XCTUnwrap(field(in: window))
+        XCTAssertTrue(window.makeFirstResponder(shown))
+        let editor = try XCTUnwrap(shown.currentEditor() as? NSTextView)
+
+        editor.insertText("plot", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(pump(window) { query.text == "plot" }, query.text)
+
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         XCTAssertTrue(
-            try keeps(FindField(prompt: "Find", text: .constant(""), focusRequest: .constant(FindFocusRequest()))))
+            pump(window) { query.text.isEmpty && shown.stringValue.isEmpty },
+            "\(query.text), \(shown.stringValue)")
+
+        query.text = "axes"
+        XCTAssertTrue(pump(window) { shown.stringValue == "axes" }, shown.stringValue)
     }
 
     /// While no size is set a row keeps the line limit of its place.
@@ -301,6 +333,21 @@ final class InterfaceFontsTests: XCTestCase {
                 Spacer()
             }
             .followingInterfaceSize($fonts)
+        }
+    }
+
+    private final class Query: ObservableObject {
+        @Published var text = ""
+    }
+
+    private struct QueriedFilter: View {
+        @ObservedObject var query: Query
+
+        var body: some View {
+            VStack {
+                ReferenceFilterField(query: $query.text)
+                Spacer()
+            }
         }
     }
 

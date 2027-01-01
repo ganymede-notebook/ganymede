@@ -115,7 +115,6 @@ struct FindField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> FindNSTextField {
         let field = FindNSTextField()
-        field.keepsKeyboard = keepsKeyboard
         field.placeholderString = prompt
         field.stringValue = text
         field.bezelStyle = .roundedBezel

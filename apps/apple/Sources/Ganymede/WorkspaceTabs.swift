@@ -283,6 +283,23 @@ enum WorkspaceTabs {
         return false
     }
 
+    /// Whether a tab switch moves the keyboard on from `responder` to the new
+    /// tab. `ownedByOldTab` is asked only when the answer depends on it.
+    static func tabSwitchMovesKeyboard(
+        from responder: NSResponder?,
+        in window: NSWindow,
+        ownedByOldTab: @autoclosure () -> Bool
+    ) -> Bool {
+        if isFindFieldResponder(in: window) { return false }
+        if responder == nil || responder === window { return true }
+        if ownedByOldTab() { return true }
+        if let view = responder as? NSView {
+            return !(view is NSTableView || view is NSOutlineView
+                || String(describing: type(of: view)).contains("TerminalView"))
+        }
+        return false
+    }
+
     /// A new notebook window asked for by File › New Tab, New Window, or New
     /// Notebook (when no window is open): what it shows (a folder here, or a
     /// machine's), whether it opens as a window of its own, and an optional
