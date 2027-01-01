@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Backend } from '../lib/backends';
 import { expandAbbreviationIn, wrapWithAbbreviationIn } from '../lib/emmet/tab';
 import { createFileEditor, showPosition, type FileEditor } from '../lib/file-editor';
 import { createRendermime } from '../lib/jupyterlab';
+import { fileEditor } from '../lib/keyboard-bar';
 import {
   attachFileLanguage,
   type FileLanguage,
@@ -16,6 +17,7 @@ import { DISK_CHECK_INTERVAL_MS } from '../lib/saver';
 import { matches } from '../lib/shortcuts';
 import { TextDocument } from '../lib/text-document';
 import { TOUCH_QUERY } from '../lib/useNarrow';
+import { KeyRow } from './KeyboardBar';
 import { RenameSheet } from './RenameSheet';
 
 type Props = {
@@ -39,6 +41,8 @@ type Props = {
   onOpenAt?(path: string, position: Position): void;
   /** The position to show in the file, asked for once as it opens. */
   takePosition?(): Position | undefined;
+  /** Told when the editor can take the key row, or no longer (`KeyRow`). */
+  onEditingChange?(editing: boolean): void;
 };
 
 /** The cursor of the open file's editor. */
@@ -75,6 +79,7 @@ export function TextPane({
   onRenameNotice,
   onOpenAt,
   takePosition,
+  onEditingChange,
 }: Props) {
   const [doc] = useState(() => new TextDocument(backend, path));
   const state = useSyncExternalStore(doc.subscribe, doc.snapshot);
@@ -108,6 +113,42 @@ export function TextPane({
   const page = useRef(callbacks);
   page.current = callbacks;
   const { loaded, dirty, readOnly, conflict, problem, saving } = state;
+
+  // The key row over the on-screen keyboard (ganymede#1624). It covers the
+  // bottom of the pane, so the editor gets that much shorter: the cursor and
+  // the last line stay above the row.
+  const keys = useMemo(
+    () =>
+      fileEditor(
+        () => editor.current,
+        () => host.current,
+      ),
+    [],
+  );
+  const [rowTop, setRowTop] = useState<number>();
+  /** The visible height when the row last moved; undefined without the row. */
+  const visible = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    const outer = pane.current!;
+    const apply = () => {
+      const next =
+        rowTop === undefined ? 0 : Math.max(0, outer.getBoundingClientRect().bottom - rowTop);
+      host.current!.style.marginBottom = next ? `${next}px` : '';
+    };
+    apply();
+    // The cursor is shown as the row appears and as less can be seen, not as
+    // the page is only panned, which would take the scroll back.
+    const height = rowTop === undefined ? undefined : window.visualViewport!.height;
+    if (height !== undefined && (visible.current === undefined || height < visible.current)) {
+      editor.current?.revealCursor();
+    }
+    visible.current = height;
+    if (rowTop === undefined || typeof ResizeObserver === 'undefined') return;
+    // The pane's bottom moves when a list opens or closes under it.
+    const observer = new ResizeObserver(apply);
+    observer.observe(outer);
+    return () => observer.disconnect();
+  }, [rowTop]);
 
   useEffect(() => {
     onDocument(doc);
@@ -376,6 +417,7 @@ export function TextPane({
       {!loaded && !problem && <p className="subtle data-loading">Loading…</p>}
       {/* A file dropped here isn't pasted into this one (lib/file-drop.ts). */}
       <div className="file-editor" ref={host} data-refuses-files="" />
+      {loaded && <KeyRow editor={keys} onTop={setRowTop} onEditingChange={onEditingChange} />}
       {renaming && (
         <RenameSheet
           oldName={renaming.oldName}

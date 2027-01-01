@@ -1,12 +1,15 @@
 /**
- * The keys above the on-screen keyboard while a cell is edited (#209). An
- * iPhone's keyboard has no Tab, Esc or arrows, and its symbols are a layer
- * or two away; the bar puts them a tap away.
+ * The keys above the on-screen keyboard while a cell (#209) or a text file
+ * (ganymede#1624) is edited. An iPhone's keyboard has no Tab, Esc or
+ * arrows, and its symbols are a layer or two away; the bar puts them a tap
+ * away. What the bar types in is a `BarEditor`: a notebook's cell or a
+ * file's editor.
  *
  * Tab and the arrows go to the editor as key presses, so they do what the
  * hardware keys do (Tab indents or completes, an arrow moves the cursor).
- * Run and Esc run the notebook commands that Shift+Enter and Esc run. A
- * symbol is typed into the editor.
+ * For a cell, Run and Esc run the notebook commands that Shift+Enter and Esc
+ * run. A file has no Run, and its Esc is a key press (it closes
+ * completions). A symbol is typed into the editor.
  *
  * The on-screen keyboard has no ⌘, ⌥ or ⌃ (#1378), so the bar has them,
  * after tab (ctrl and alt where there is no ⌘). A tap latches one; the next
@@ -16,9 +19,15 @@
  * editor, so it takes the same path as a hardware one: the notebook's
  * Lumino bindings, the editor's keymap and the page's window keys.
  */
+import type { Transaction } from '@codemirror/state';
 import type { CommandRegistry } from '@lumino/commands';
+import { EditorView } from '@codemirror/view';
 import type { Notebook } from '@jupyterlab/notebook';
 import { IS_APPLE } from './apple-keys';
+import type { FileEditor } from './file-editor';
+
+/** The bar's height: 36 px keys and 6 px above and below. */
+export const BAR_HEIGHT = 48;
 
 /** A modifier the bar can latch. `meta` is ⌘, which only a Mac-like platform has. */
 export type Mod = 'ctrl' | 'alt' | 'meta';
@@ -89,6 +98,128 @@ export function barKeys(mac: boolean = IS_APPLE): readonly BarKey[] {
 
 /** The bar on this platform. */
 export const BAR_KEYS: readonly BarKey[] = barKeys();
+
+/** The bar for a text file: no Run, and Esc is the key. */
+export function fileBarKeys(mac: boolean = IS_APPLE): readonly BarKey[] {
+  return barKeys(mac)
+    .filter(key => !(key.kind === 'command' && key.primary))
+    .map(key =>
+      key.kind === 'command' && key.command === 'command-mode'
+        ? { kind: 'key', label: 'esc', title: 'Escape', key: 'Escape', keyCode: 27 }
+        : key,
+    );
+}
+
+/** What the bar types in. */
+export type BarEditor = {
+  keys: readonly BarKey[];
+  /** The focused element that takes the keys, while there is one. */
+  target(): HTMLElement | undefined;
+  /** Types `text` as a key would. */
+  type(text: string): void;
+  /** Runs the command of a `command` key. */
+  run?(command: string): void;
+  /** Told a named key the bar is about to send. */
+  beforeKey?(key: string): void;
+  /** Puts the keyboard away. */
+  hide(): void;
+  /** Calls `listener` when `target()` may have changed, besides on focus. */
+  onUpdate(listener: () => void): () => void;
+  /** Calls `listener` when latched modifiers no longer belong. */
+  onRelease?(listener: () => void): () => void;
+  /**
+   * The box the bar scrolls to keep the caret above itself
+   * (`keepCaretAbove`). Without one, whoever shows the bar makes room for it.
+   */
+  scroller?(): HTMLElement | undefined;
+};
+
+/** The cells of `notebook`, as what the bar types in. */
+export function notebookEditor(notebook: Notebook, commands: CommandRegistry): BarEditor {
+  return {
+    keys: BAR_KEYS,
+    target: () => editingTarget(notebook),
+    type: text => typeText(notebook.activeCell?.editor, text),
+    run: command => {
+      commands.execute(command).catch(console.error);
+    },
+    // Leaving edit mode takes the focus out of the editor, and the keyboard
+    // with it.
+    hide: () => {
+      commands.execute('command-mode').catch(console.error);
+    },
+    onUpdate(listener) {
+      const on = () => listener();
+      notebook.stateChanged.connect(on);
+      return () => {
+        notebook.stateChanged.disconnect(on);
+      };
+    },
+    // Another cell, or no longer editing.
+    onRelease(listener) {
+      const onCell = () => listener();
+      const onState = () => {
+        if (notebook.mode !== 'edit') listener();
+      };
+      notebook.activeCellChanged.connect(onCell);
+      notebook.stateChanged.connect(onState);
+      return () => {
+        notebook.activeCellChanged.disconnect(onCell);
+        notebook.stateChanged.disconnect(onState);
+      };
+    },
+    scroller: () => notebook.outerNode,
+  };
+}
+
+/**
+ * A text file's editor, as what the bar types in. `editor` is asked each
+ * time, as it may be made later; `host` is the element it is made in.
+ */
+export function fileEditor(
+  editor: () => FileEditor | undefined,
+  host: () => HTMLElement | null,
+): BarEditor {
+  /** The text, while it has the focus and can be typed in: not the find fields. */
+  const target = () => {
+    const view = editor()?.view;
+    if (!view || view.state.readOnly) return undefined;
+    return document.activeElement === view.contentDOM ? view.contentDOM : undefined;
+  };
+  return {
+    keys: fileBarKeys(),
+    target,
+    // Offered to the editor's input handlers first, as CodeMirror does with
+    // what is typed: brackets and quotes close there.
+    type: text => {
+      const view = editor()?.view;
+      if (!view || view.state.readOnly) return;
+      const { from, to } = view.state.selection.main;
+      let typed: Transaction | undefined;
+      const insert = () =>
+        (typed ??= view.state.update(view.state.replaceSelection(text), {
+          scrollIntoView: true,
+          userEvent: 'input.type',
+        }));
+      const handlers = view.state.facet(EditorView.inputHandler);
+      if (!handlers.some(handle => handle(view, from, to, text, insert))) view.dispatch(insert());
+    },
+    // After Escape, CodeMirror leaves the next Tab to the browser for two
+    // seconds, to move the focus: a tap on the bar's tab means indent.
+    beforeKey: key => {
+      if (key === 'Tab') editor()?.view.setTabFocusMode(false);
+    },
+    hide: () => editor()?.view.contentDOM.blur(),
+    // Read-only, which comes and goes with the focus where it was.
+    onUpdate(listener) {
+      const parent = host();
+      if (!parent) return () => {};
+      const observer = new MutationObserver(listener);
+      observer.observe(parent, { subtree: true, attributeFilter: ['contenteditable'] });
+      return () => observer.disconnect();
+    },
+  };
+}
 
 /** The window's last height at each width while nothing took typing. */
 const lastFree = new Map<number, number>();
@@ -371,11 +502,11 @@ function dispatchChord(target: HTMLElement, chord: Chord) {
 
 /**
  * Sends `key`, a character or a named key (`Enter`), with `mods` to the
- * editing cell as a chord; false if it has no key or no cell is edited.
+ * editor as a chord; false if it has no key or nothing is edited.
  */
-export function sendChord(notebook: Notebook, key: string, mods: ReadonlySet<Mod>): boolean {
+export function sendChord(editor: BarEditor, key: string, mods: ReadonlySet<Mod>): boolean {
   const chord = chordFor(key, mods);
-  const target = editingTarget(notebook);
+  const target = editor.target();
   if (!chord || !target) return false;
   dispatchChord(target, chord);
   return true;
@@ -451,21 +582,17 @@ export function interceptTyped(
 }
 
 /**
- * Do what `key` does, in the cell being edited; nothing when none is. With
+ * Do what `key` does, in the editor; nothing when none is edited. With
  * `mods` latched, a key or a character goes as a chord with them; the
  * caller releases them after any key but a modifier.
  */
-export function pressBarKey(
-  notebook: Notebook,
-  commands: CommandRegistry,
-  key: BarKey,
-  mods: ReadonlySet<Mod> = new Set(),
-) {
-  const target = editingTarget(notebook);
+export function pressBarKey(editor: BarEditor, key: BarKey, mods: ReadonlySet<Mod> = new Set()) {
+  const target = editor.target();
   if (!target) return;
   if (key.kind === 'command') {
-    void commands.execute(key.command);
+    editor.run?.(key.command);
   } else if (key.kind === 'key') {
+    editor.beforeKey?.(key.key);
     // Through the document's listeners first, as a hardware key goes:
     // Tab offers completions there.
     dispatchChord(target, {
@@ -482,9 +609,7 @@ export function pressBarKey(
     });
   } else if (key.kind === 'text') {
     // A character with no key of its own (none on the bar) types.
-    if (mods.size === 0 || !sendChord(notebook, key.text, mods)) {
-      typeText(notebook.activeCell?.editor, key.text);
-    }
+    if (mods.size === 0 || !sendChord(editor, key.text, mods)) editor.type(key.text);
   }
 }
 

@@ -46,6 +46,8 @@ export type FileMessage =
   | { type: 'history'; canUndo: boolean; canRedo: boolean }
   /** Open another file of the same server at a position: a definition's. */
   | ({ type: 'open'; path: string } & Position)
+  /** The key row can show, or no longer (`file.ts`, ganymede#1624). */
+  | { type: 'typing'; on: boolean }
   /** Something a language server's answer has to say to the person. */
   | { type: 'notice'; message: string };
 
