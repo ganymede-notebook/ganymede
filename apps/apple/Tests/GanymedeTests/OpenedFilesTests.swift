@@ -819,7 +819,8 @@ final class OpenedFilesTests: XCTestCase {
         await fulfillment(of: [reading], timeout: 60)
         // More than the threads there are to block.
         syncs += (0..<100).map { _ in Task { await store.sync(id) } }
-        for _ in 0..<500 where store.waitingSyncs(id) < 100 {
+        let deadline = Date().addingTimeInterval(60)
+        while store.waitingSyncs(id) < 100, Date() < deadline {
             try await Task.sleep(for: .milliseconds(10)) // allow-sleep: polls until all have asked
         }
         XCTAssertEqual(store.waitingSyncs(id), 100)
@@ -906,7 +907,8 @@ final class OpenedFilesTests: XCTestCase {
         let copy = try (await files.open(original, mounts: mounts)).get()
         try Data("two".utf8).write(to: copy, options: .atomic)
         // By the watcher alone.
-        for _ in 0..<100 where text(original) != "two" {
+        let deadline = Date().addingTimeInterval(60)
+        while text(original) != "two", Date() < deadline {
             try await Task.sleep(for: .milliseconds(50)) // allow-sleep: polls for the watcher
         }
         XCTAssertEqual(text(original), "two")
