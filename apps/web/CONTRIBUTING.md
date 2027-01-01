@@ -145,11 +145,12 @@ clear advisories that a dependency's own ranges don't allow:
   `^10.1.0`, which brings in `domutils` 3, and no 3.x release fixes its
   advisories, GHSA-42h4-gpjh-8xhf among them (#1240). linkedom only uses
   htmlparser2's `Parser`. The app ships linkedom for `jupyter.chart`.
-- `workbox-build` gets `glob` 15.0.5. `workbox-build` 7.4.1 asks for
+- `workbox-build` gets `glob` 15.0.20. `workbox-build` 7.4.1 asks for
   `glob ^11`, which carries GHSA-c6wh-w8c3-cv3g and GHSA-3g3m-2fjr-6pw4
   and pulls in a minimatch with GHSA-g3hv-75wg-m249 and
   GHSA-c859-jr93-m5j4. `workbox-build` only calls `globSync` with `cwd`,
-  `follow` and `ignore`, which glob 15 still takes.
+  `follow` and `ignore`, which glob 15 still takes. Keep `glob` at
+  15.0.14 or later: before that it has GHSA-w4g8-mp59-hhc3 (#1593).
 
 Drop an entry once the dependency's own range covers the fix. After any
 change here, run `npm audit` and check that `npm run build` lists the
@@ -157,7 +158,7 @@ same precache entries as before.
 
 `packages/jupyterlab-device` has its own lockfile, so its `package.json`
 repeats the `@jupyterlab/apputils` and `mermaid` overrides and gives
-`@jupyter/builder` `glob` 15.0.5 (1.4.0, its latest, asks for `glob ^13`).
+`@jupyter/builder` `glob` 15.0.20 (1.4.0, its latest, asks for `glob ^13`).
 `@jupyter/builder` only calls `glob.sync` with `cwd` and `absolute`, which
 glob 15 still takes. After a change there, run `npm audit` in that folder
 and check that `npm run build` writes the same code chunks, `style.js` and
