@@ -529,7 +529,6 @@ export function journalIntro(name, prompts) {
   ].join("\n\n");
 }
 
-// Run as a script, not imported by the test.
 /**
  * The page of journal `name`, from its notebook and its prompts.md: its
  * title, and what render() returns, with the locked controls' note linking
@@ -540,6 +539,7 @@ export function journalPage(name, nb, prompts) {
   return { title, page: render(nb, `journal-${name}.ipynb`, journalIntro(name, prompts), journalSource(name)) };
 }
 
+// Run as a script, not imported by the test.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dir = join(docs, "..", "apps", "web", "examples");
   rmSync(out, { recursive: true, force: true });
