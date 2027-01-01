@@ -26,6 +26,11 @@ The Mac, iPad and iPhone apps copy these TypeScript notebooks into a
 folder of your choice with **Open Example Notebooks**. They run on the
 TypeScript kernel bundled with the apps, with no external server.
 
+> [!NOTE]
+> **Unreleased.** Explore an API, Math, and Parameters and Results,
+> and the SQL cells and controls in the others, are available only from a
+> build of `main` (HEAD), not in the latest release.
+
 | Notebook | What it shows |
 | :--- | :--- |
 | [Start Here](examples/01-start-here.md) | Cells, state, and the kinds of output a cell can show |

@@ -44,13 +44,14 @@ ganymede.result("total_interest", Number(interest.toFixed(2)));
 
 ## Run it with other values
 
-On a Mac, from Terminal, with the `ganymede` command that comes with the app:
+From a terminal, with the `ganymede` command:
 
 ```sh
-ganymede execute "12 Parameters and Results.ipynb" -p amount=25000 -p years=5 --results
+ganymede execute "12 Parameters and Results.ipynb" --kernel cdp-node -p amount=25000 -p years=5 --results
 ```
 
-It prints the results, one line of JSON each. Shortcuts' **Run Notebook**
+The app's own kernel runs only in the app, so this names one that you
+[install](https://ganymede-notebook.com/docs/install). The command prints the results, one line of JSON each. Shortcuts' **Run Notebook**
 action, `ganymede://run` links and other notebooks can pass parameters too.
 [Notebooks as programs](https://ganymede-notebook.com/docs/programs) has each
 way.

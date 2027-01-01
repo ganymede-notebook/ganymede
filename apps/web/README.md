@@ -159,7 +159,12 @@ TypeScript notebooks into a new `Examples` folder in the folder the
 sidebar shows, and opens the first. On iPhone and iPad the app's own
 folder gets a copy on first launch (or the first after updating), so they
 show without this step. They run on the TypeScript kernel and
-were saved with their outputs, marked trusted:
+were saved with their outputs, marked trusted.
+
+> [!NOTE]
+> **Unreleased.** 10 Explore an API, 11 Math and 12 Parameters and Results,
+> and the SQL cells and controls in the others, are available only from a
+> build of `main` (HEAD), not in the latest release.
 
 | Notebook                  | What it shows                                                              |
 | :------------------------ | :------------------------------------------------------------------------- |

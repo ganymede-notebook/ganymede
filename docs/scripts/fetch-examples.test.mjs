@@ -325,4 +325,8 @@ test("a cell's row of widgets says once that no kernel runs", () => {
   const clicked = control("a");
   clicked.metadata.docs.view_sent = "a click";
   assert.equal(notes(clicked, control("b")), 2, "a note with more to say stays");
+  assert.match(
+    render(nb(clicked, control("b")), "n.ipynb").markdown,
+    /<p class="nb-note">As the kernel left it after the docs build sent a click from the view\. Running from the saved notebook, with no kernel behind this page\.<\/p>/,
+  );
 });

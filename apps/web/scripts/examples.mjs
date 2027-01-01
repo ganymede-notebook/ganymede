@@ -322,6 +322,18 @@ export function widgetCollector() {
   };
 }
 
+/**
+ * Saves each widget output's state with it, and with the first what the page
+ * sent from its view.
+ */
+export function snapshotViews(views, widgets, { sent, sends } = {}) {
+  for (const [i, o] of views.entries())
+    o.metadata.docs = {
+      ...widgets.snapshot(o.data[WIDGET_VIEW].model_id),
+      ...(sends && i === 0 && { view_sent: sent, view_sends: sends }),
+    };
+}
+
 /** iopub messages to nbformat outputs, as a frontend would keep them. */
 export function toOutputs(messages, displays, widgetMessage = () => {}) {
   const outputs = [];
@@ -443,11 +455,7 @@ async function runAll(selected) {
           toOutputs(answer, displays, widgets.message);
         }
         // The docs site runs each widget from its state as of this cell.
-        for (const o of views)
-          o.metadata.docs = {
-            ...widgets.snapshot(o.data[WIDGET_VIEW].model_id),
-            ...(c.sends && o === view && { view_sent: c.sent, view_sends: c.sends }),
-          };
+        snapshotViews(views, widgets, c);
         const err = outputs[i].find(o => o.output_type === 'error');
         const first = c.source.split('\n')[0];
         console.log(

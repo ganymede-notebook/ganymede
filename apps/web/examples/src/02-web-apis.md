@@ -109,6 +109,7 @@ To try another API, change the URL. **10 Explore an API** has tools for
 finding out how one behaves.
 
 If it needs a key, keep the key out of the notebook. In the apps,
-`device.secrets` keeps it in the keychain (see **08 Device**). On any
-kernel, `prompt("API key", "", { password: true })` asks for it when the
-cell runs and hides what you type.
+`device.secrets` keeps it in the keychain (see **08 Device**), and
+`device.ui.prompt("API key", { secure: true })` asks for it when the cell
+runs and hides what you type. On Node, Deno and Bun,
+`prompt("API key", "", { password: true })` does that.

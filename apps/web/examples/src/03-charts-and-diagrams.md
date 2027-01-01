@@ -1,9 +1,9 @@
 # Charts and Diagrams
 
-Cells run in a Web Worker, which has no DOM, so the charts here are drawn
+Cells run in a Web Worker, which has no DOM, so most charts here are drawn
 as SVG in the kernel. `ganymede.chart` does that for Vega-Lite and
-Observable Plot, and shows Plotly figures, which draw in the output; d3's scales and shapes and Graphviz compiled to
-WebAssembly build SVG text that `ganymede.svg` shows.
+Observable Plot. It also shows Plotly figures, which draw themselves in the
+output. d3 and Graphviz build SVG text, and `ganymede.svg` shows it.
 
 ## Data
 
@@ -64,7 +64,7 @@ ganymede.chart({
   data: { values: days },
   mark: "bar",
   encoding: {
-    x: { timeUnit: "month", field: "date", type: "ordinal", title: "Month" },
+    x: { timeUnit: "utcmonth", field: "date", type: "ordinal", title: "Month" },
     y: { aggregate: "count", type: "quantitative", title: "Days" },
     color: {
       field: "weather",
@@ -103,8 +103,8 @@ ganymede.chart({
   data: { values: days },
   mark: "rect",
   encoding: {
-    x: { timeUnit: "month", field: "date", type: "ordinal", title: null, axis: { labelAngle: 0 } },
-    y: { timeUnit: "year", field: "date", type: "ordinal", title: null },
+    x: { timeUnit: "utcmonth", field: "date", type: "ordinal", title: null, axis: { labelAngle: 0 } },
+    y: { timeUnit: "utcyear", field: "date", type: "ordinal", title: null },
     color: { aggregate: "mean", field: "temp_max", type: "quantitative", scale: { scheme: "goldorange" }, title: "°C" },
   },
 });
