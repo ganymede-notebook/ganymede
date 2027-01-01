@@ -755,6 +755,42 @@ final class FileEditorPageTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    /// Reloading the form bar sends keyboard notifications with the frame of
+    /// a moment, which must not read as the keyboard going.
+    func testReloadingTheFormBarIsNotTheKeyboardGoing() {
+        final class Content: UIView {
+            var onReload: (() -> Void)?
+            var reloads = 0
+            override var canBecomeFirstResponder: Bool { true }
+            override func reloadInputViews() {
+                reloads += 1
+                super.reloadInputViews()
+                if reloads < 20 { onReload?() }
+            }
+        }
+        let (page, told) = phonePage()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let content = Content()
+        page.webView.frame = window.bounds
+        page.webView.scrollView.addSubview(content)
+        window.addSubview(page.webView)
+        window.isHidden = false
+        typing(page, true)
+        XCTAssertTrue(content.becomeFirstResponder())
+        content.reloads = 0
+        content.onReload = { page.keyboardOverlapChanged(68) }
+        page.keyboardOverlapChanged(346)
+        XCTAssertEqual(content.reloads, 1)
+        XCTAssertTrue(page.webView.hidesFormBar)
+        XCTAssertEqual(page.onScreenKeyboard, true)
+        XCTAssertEqual(told.keyboard, [false, true])
+        content.onReload = nil
+        content.resignFirstResponder()
+        content.removeFromSuperview()
+        page.webView.removeFromSuperview()
+        window.isHidden = true
+    }
+
     func testAPageThatLoadsAgainIsNotBeingTypedIn() {
         let (page, _) = phonePage()
         typing(page, true)
@@ -762,6 +798,40 @@ final class FileEditorPageTests: XCTestCase {
         page.webViewWebContentProcessDidTerminate(page.webView)
         XCTAssertFalse(page.typing)
         XCTAssertFalse(page.webView.hidesFormBar)
+    }
+
+    /// A page can go without `close()`; its observers go with it.
+    func testAPageThatGoesTakesItsKeyboardObserversWithIt() {
+        final class Center: NotificationCenter, @unchecked Sendable {
+            var keyboard: [NSObjectProtocol] = []
+            override func addObserver(
+                forName name: NSNotification.Name?, object obj: Any?, queue: OperationQueue?,
+                using block: @escaping @Sendable (Notification) -> Void
+            ) -> NSObjectProtocol {
+                let token = super.addObserver(forName: name, object: obj, queue: queue, using: block)
+                if name?.rawValue.contains("Keyboard") == true { keyboard.append(token) }
+                return token
+            }
+            override func removeObserver(_ observer: Any) {
+                keyboard.removeAll { $0 === observer as AnyObject }
+                super.removeObserver(observer)
+            }
+        }
+        let center = Center()
+        autoreleasepool {
+            let document = EditorDocument(EditorRequest(path: "notes.txt"), local: { nil })
+            let page = FileEditorPage(
+                document: document, root: directory.appendingPathComponent("web"),
+                themeStore: ThemeStore(defaults: defaults, updatesGlobalSnapshot: false),
+                defaults: defaults, notificationCenter: center)
+            XCTAssertEqual(center.keyboard.count, 3)
+            withExtendedLifetime(page) {}
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while !center.keyboard.isEmpty, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(center.keyboard.count, 0)
     }
 
     func testAClosedPageNoLongerFollowsTheKeyboard() {

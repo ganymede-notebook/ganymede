@@ -417,7 +417,31 @@ final class IOSNavigationUITests: GanymedeUITestCase {
         // The system's form bar, with its arrows and checkmark.
         waitForDisappear(app.toolbars["Toolbar"].buttons["Done"], timeout: 10)
 
-        // The symbols are past the keys that show: swipe the row to them.
+        typeASymbolAndHide(editor, hide: hide)
+    }
+
+    /// The iPad's text file has the key row as well, though the app says
+    /// nothing of the keyboard there and the page measures it.
+    func testIPadTextFileHasTheKeyRow() throws {
+        try XCTSkipUnless(isPad, "iPad-only")
+
+        try writeNotebook(relativePath: "keys-host.ipynb", cells: [codeCell("console.log('keys-host');")])
+        _ = try writeTextFile(relativePath: "keys-row.txt", contents: "KEY_ROW_TEXT")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launchApp(openPath: "keys-host.ipynb")
+        waitForNotebookOpen(timeout: 35)
+        waitFor(element("sidebar-tab-files"), timeout: 10)
+        openSidebarItem("keys-row.txt")
+
+        let editor = editorText
+        let hide = try editShowingKeyboard(editor)
+        typeASymbolAndHide(editor, hide: hide)
+    }
+
+    /// Types `(` with the key row, then puts the keyboard away with it.
+    private func typeASymbolAndHide(_ editor: XCUIElement, hide: XCUIElement) {
+        // On the iPhone the symbols are past the keys that show: swipe the
+        // row to them.
         let symbol = app.webViews.buttons["("].firstMatch
         let arrow = app.webViews.buttons["Left"].firstMatch
         waitFor(arrow, timeout: 10)
