@@ -197,6 +197,75 @@ final class InterfaceFontsTests: XCTestCase {
         XCTAssertFalse(try hasTint(.standard, active: false))
     }
 
+    /// The Reference tab's filter is as tall as its text needs, both when the
+    /// size changes while it shows and when it is set before (#1605).
+    func testTheReferenceFilterIsAsTallAsItsText() {
+        let saved = CodeFont.setting
+        defer { CodeFont.setting = saved }
+        setSize(nil)
+        let window = open(ReferenceFilter())
+        defer { window.close() }
+        XCTAssertTrue(pump(window) { fieldHeight(in: window) > 0 })
+        let standard = fieldHeight(in: window)
+
+        setSize(CodeFont.maxSize)
+        assertTall(window, over: standard, "changed while showing")
+
+        let large = open(ReferenceFilter())
+        defer { large.close() }
+        assertTall(large, over: standard, "set before showing")
+    }
+
+    /// A tab switch or a terminal may take the keyboard from the Reference
+    /// tab's filter, but not from Find's field.
+    func testOnlyFindsFieldKeepsTheKeyboard() throws {
+        /// Whether `view`'s field, while typed in, keeps the keyboard, and
+        /// whether a tab switch moves it on.
+        func typing(in view: some View) throws -> (keeps: Bool, tabSwitchMoves: Bool) {
+            let window = open(view)
+            defer { window.close() }
+            XCTAssertTrue(pump(window) { field(in: window) != nil })
+            let shown = try XCTUnwrap(field(in: window))
+            XCTAssertTrue(window.makeFirstResponder(shown))
+            // The field editor has the keyboard, as while typing.
+            XCTAssertTrue(window.firstResponder is NSTextView)
+            return (
+                WorkspaceTabs.isFindFieldResponder(in: window),
+                WorkspaceTabs.tabSwitchMovesKeyboard(
+                    from: window.firstResponder, in: window, ownedByOldTab: false))
+        }
+        let filter = try typing(in: ReferenceFilter())
+        XCTAssertFalse(filter.keeps)
+        XCTAssertTrue(filter.tabSwitchMoves)
+        let find = try typing(
+            in: FindField(prompt: "Find", text: .constant(""), focusRequest: .constant(FindFocusRequest())))
+        XCTAssertTrue(find.keeps)
+        XCTAssertFalse(find.tabSwitchMoves)
+    }
+
+    /// The Reference tab's filter writes its query as it is typed in, Escape
+    /// empties both, and it shows a query set elsewhere.
+    func testTheReferenceFilterFollowsItsQuery() throws {
+        let query = Query()
+        let window = open(QueriedFilter(query: query))
+        defer { window.close() }
+        XCTAssertTrue(pump(window) { field(in: window) != nil })
+        let shown = try XCTUnwrap(field(in: window))
+        XCTAssertTrue(window.makeFirstResponder(shown))
+        let editor = try XCTUnwrap(shown.currentEditor() as? NSTextView)
+
+        editor.insertText("plot", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(pump(window) { query.text == "plot" }, query.text)
+
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertTrue(
+            pump(window) { query.text.isEmpty && shown.stringValue.isEmpty },
+            "\(query.text), \(shown.stringValue)")
+
+        query.text = "axes"
+        XCTAssertTrue(pump(window) { shown.stringValue == "axes" }, shown.stringValue)
+    }
+
     /// While no size is set a row keeps the line limit of its place.
     func testAnUnsizedRowKeepsItsLineLimit() {
         func height(_ title: String) -> CGFloat {
@@ -252,6 +321,51 @@ final class InterfaceFontsTests: XCTestCase {
             }
             .followingInterfaceSize($fonts)
         }
+    }
+
+    private struct ReferenceFilter: View {
+        @State private var fonts = InterfaceFonts(setting: CodeFont.setting)
+        @State private var query = ""
+
+        var body: some View {
+            VStack {
+                ReferenceFilterField(query: $query)
+                Spacer()
+            }
+            .followingInterfaceSize($fonts)
+        }
+    }
+
+    private final class Query: ObservableObject {
+        @Published var text = ""
+    }
+
+    private struct QueriedFilter: View {
+        @ObservedObject var query: Query
+
+        var body: some View {
+            VStack {
+                ReferenceFilterField(query: $query.text)
+                Spacer()
+            }
+        }
+    }
+
+    private func fieldHeight(in window: NSWindow) -> CGFloat {
+        field(in: window)?.frame.height ?? 0
+    }
+
+    /// The field is well over `standard` tall, and as tall as it asks to be.
+    private func assertTall(_ window: NSWindow, over standard: CGFloat, _ when: String) {
+        XCTAssertTrue(
+            pump(window) {
+                guard let shown = field(in: window) else { return false }
+                return shown.frame.height >= standard * 1.5
+                    && abs(shown.frame.height - shown.intrinsicContentSize.height) <= 1
+            },
+            "\(when): \(fieldHeight(in: window)), \(standard) with no size set")
+        XCTAssertEqual(
+            fieldHeight(in: window), field(in: window)?.intrinsicContentSize.height ?? 0, accuracy: 1, when)
     }
 
     private func setSize(_ size: Double?) {

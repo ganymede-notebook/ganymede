@@ -209,25 +209,14 @@ struct WorkspaceTabHost: View {
     }
 
     private func handleTabSwitchFocus(from oldID: UUID, to newID: UUID, in window: NSWindow) {
-        if WorkspaceTabs.isFindFieldResponder(in: window) { return }
         guard let newSession = controller.sessions.first(where: { $0.id == newID }) else { return }
         let responder = window.firstResponder
-        let shouldMoveFocus: Bool = {
-            if responder == nil || responder === window { return true }
-            if let oldSession = controller.sessions.first(where: { $0.id == oldID }),
-               sessionOwnsResponder(oldSession, responder: responder) {
-                return true
-            }
-            if let view = responder as? NSView,
-               !(view is NSTableView || view is NSOutlineView
-                 || String(describing: type(of: view)).contains("TerminalView")) {
-                if let tv = view as? NSTextView, tv.delegate is FindNSTextField {
-                    return false
-                }
-                return !(view is FindNSTextField)
-            }
-            return false
-        }()
+        let shouldMoveFocus = WorkspaceTabs.tabSwitchMovesKeyboard(
+            from: responder,
+            in: window,
+            ownedByOldTab: controller.sessions.first(where: { $0.id == oldID })
+                .map { sessionOwnsResponder($0, responder: responder) } ?? false
+        )
         guard shouldMoveFocus else { return }
         DispatchQueue.main.async {
             guard controller.selectedID == newID,

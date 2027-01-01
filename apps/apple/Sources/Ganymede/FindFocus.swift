@@ -99,11 +99,14 @@ enum FindFocusOwnership {
 
 /// AppKit `NSTextField` backing the Mac sidebar's Find input (#890) so ⌘⇧F can
 /// call `NSWindow.makeFirstResponder(_:)` directly and confirm `currentEditor()`
-/// ownership on fresh launch when Find is the restored tab.
+/// ownership on fresh launch when Find is the restored tab. The Reference tab's
+/// filter is one too, for its height (#1605).
 struct FindField: NSViewRepresentable {
     let prompt: String
     @Binding var text: String
     @Binding var focusRequest: FindFocusRequest
+    /// Whether tab switches and terminals leave the keyboard in this field.
+    var keepsKeyboard = true
     var onEscape: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
@@ -146,6 +149,7 @@ struct FindField: NSViewRepresentable {
         context.coordinator.text = $text
         context.coordinator.focusRequest = $focusRequest
         context.coordinator.onEscape = onEscape
+        field.keepsKeyboard = keepsKeyboard
         // AppKit draws the field: a SwiftUI font doesn't reach it.
         let font = Self.font(context.environment.interfaceFonts)
         if field.font != font { field.font = font }
@@ -271,6 +275,8 @@ struct FindField: NSViewRepresentable {
 
 final class FindNSTextField: NSTextField {
     var onEscape: (() -> Void)?
+    /// `FindField.keepsKeyboard`.
+    var keepsKeyboard = true
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()

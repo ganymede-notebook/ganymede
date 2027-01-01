@@ -241,6 +241,23 @@ final class WorkspaceTabStoreTests: XCTestCase {
         XCTAssertNil(pageTab.document.window)
     }
 
+    func testWhatATabSwitchTakesTheKeyboardFrom() {
+        final class StandInTerminalView: NSView {}
+        let window = makeWindow()
+        func moves(_ responder: NSResponder?, owned: Bool = false) -> Bool {
+            WorkspaceTabs.tabSwitchMovesKeyboard(from: responder, in: window, ownedByOldTab: owned)
+        }
+        XCTAssertTrue(moves(nil))
+        XCTAssertTrue(moves(window))
+        XCTAssertTrue(moves(NSView()))
+        XCTAssertFalse(moves(NSTableView()))
+        XCTAssertFalse(moves(NSOutlineView()))
+        XCTAssertFalse(moves(StandInTerminalView()))
+        XCTAssertTrue(moves(NSTableView(), owned: true))
+        XCTAssertTrue(moves(StandInTerminalView(), owned: true))
+        XCTAssertFalse(moves(NSResponder()))
+    }
+
     func testWindowRegistryActiveResponderAndFindFieldGuard() {
         let root = URL(fileURLWithPath: "/Users/tester/Project", isDirectory: true)
         let controller = WorkspaceTabController(target: .folder(root), root: root)
