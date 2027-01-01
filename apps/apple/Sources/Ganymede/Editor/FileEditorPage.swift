@@ -277,6 +277,11 @@ final class FileEditorPage: NSObject, EditorPage, WKNavigationDelegate {
         webView.load(URLRequest(url: Self.pageURL))
     }
 
+    // A page can go without `close()`.
+    deinit {
+        for token in keyboardObservers { notificationCenter.removeObserver(token) }
+    }
+
     /// What the page reads as it loads: theme, code font and the cells' switches.
     private func installScripts() {
         let controller = webView.configuration.userContentController
