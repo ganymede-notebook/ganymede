@@ -193,13 +193,34 @@ class GanymedeUITestCase: XCTestCase {
 
     @discardableResult
     func waitFor(_ element: XCUIElement, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let found = element.waitForExistence(timeout: timeout)
+        if !found { printWindows(missing: element) }
         XCTAssertTrue(
-            element.waitForExistence(timeout: timeout),
+            found,
             "Timed out waiting for element \(element)",
             file: file,
             line: line
         )
         return element
+    }
+
+    /// What the app's windows held when an element didn't come. A run's
+    /// screenshots can't be read from CI's log, so without this a timeout
+    /// says only what was missing, not what was there instead (the Mac
+    /// down-remote test lost its kernel chip twice with nothing to go on).
+    func printWindows(missing element: XCUIElement) {
+        guard let app, app.state == .runningForeground || app.state == .runningBackground else {
+            print("==== WINDOWS when \(element) didn't come: the app isn't running")
+            return
+        }
+        let windows = app.windows.allElementsBoundByIndex.prefix(3)
+        print("==== WINDOWS when \(element) didn't come (\(app.windows.count) in all)")
+        for window in windows {
+            let lines = window.debugDescription.split(separator: "\n", omittingEmptySubsequences: false)
+            print(lines.prefix(250).joined(separator: "\n"))
+            if lines.count > 250 { print("… \(lines.count - 250) more lines") }
+        }
+        print("==== WINDOWS END")
     }
 
     func waitForEnabled(_ element: XCUIElement, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
