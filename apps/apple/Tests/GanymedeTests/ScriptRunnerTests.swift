@@ -112,7 +112,8 @@ final class ScriptRunnerTests: XCTestCase {
         // Synchronize on loop entry via `device.widget.update` so JSC cold-start
         // jitter on loaded CI runners cannot starve the measurement window.
         // Once the widget save fires on @MainActor, the JS worker thread
-        // immediately enters a 2.5s tight synchronous loop while timeLimit is 0.45s.
+        // immediately enters a tight synchronous loop many times longer than
+        // the 0.45s timeLimit.
         //
         // On a loaded simulator, JSC startup alone can use up the 0.45s limit,
         // so the run stops before the script reaches the widget call and there
@@ -126,16 +127,31 @@ final class ScriptRunnerTests: XCTestCase {
     /// Runs the tight loop once and checks it. Returns false when the run
     /// stopped before reaching the loop and this is not the last attempt.
     private func measureNonYieldingLoop(lastAttempt: Bool) async throws -> Bool {
+        // Far longer than the limit, so that a stalled simulator's late
+        // time-out still reads apart from a run that waited for the loop
+        // (#1608). Nothing can interrupt the loop: its thread keeps a core
+        // busy until it ends, after this test has passed and into the ones
+        // that follow. None later in this class (they run by name) has a
+        // tight bound for that to break.
+        let loopSeconds = 8
         let bridge = DeviceBridge()
         let widgetStore = RunnerMemoryWidgetStore()
         bridge.addWidgets(PublishedWidgets(store: widgetStore), enabled: { true })
 
         let entered = AsyncSignal()
-        widgetStore.onSave = { _ in entered.signal() }
+        // The clock is read inside the save, before the bridge answers the
+        // script, so before its `Date.now()`. A run that waited for the loop
+        // therefore takes at least `loopSeconds` from here and can't pass the
+        // 5s check below. Read after `entered.wait()`, it could come late.
+        var enteredAt: ContinuousClock.Instant?
+        widgetStore.onSave = { _ in
+            enteredAt = ContinuousClock.now
+            entered.signal()
+        }
 
         let loopScript = """
         await device.widget.update('probe', { title: 'entering-loop' })
-        const end = Date.now() + 2500
+        const end = Date.now() + \(loopSeconds * 1000)
         while (Date.now() < end) {}
         """
         let runner = try ScriptRunner(bridge: bridge, notebook: "/tmp/loop.ipynb", timeLimit: 0.45, engine: engine())
@@ -155,10 +171,10 @@ final class ScriptRunnerTests: XCTestCase {
             return false
         }
         XCTAssertEqual(widgetStore.widgets.count, 1, "JS should have called device.widget.update before entering the tight loop")
-        let enteredAt = ContinuousClock.now
+        let loopEntry = try XCTUnwrap(enteredAt)
         // Give the background JS thread a moment to enter the `while` loop,
         // then confirm @MainActor continues scheduling work promptly while the
-        // 2.5s tight loop is spinning.
+        // tight loop is spinning.
         var completedProbes = 0
         let probesStarted = ContinuousClock.now
         for _ in 0..<5 {
@@ -168,7 +184,7 @@ final class ScriptRunnerTests: XCTestCase {
         let probesElapsed = ContinuousClock.now - probesStarted
 
         let result = await runTask.value
-        let elapsedSinceEntry = ContinuousClock.now - enteredAt
+        let elapsedSinceEntry = ContinuousClock.now - loopEntry
 
         XCTAssertEqual(completedProbes, 5)
         XCTAssertLessThan(
@@ -179,8 +195,8 @@ final class ScriptRunnerTests: XCTestCase {
         XCTAssertEqual(result.error, "the run took longer than 0.45 seconds and was stopped")
         XCTAssertLessThan(
             elapsedSinceEntry,
-            .milliseconds(1600),
-            "run() must time out promptly instead of waiting for the 2.5s tight loop"
+            .seconds(5),
+            "run() must time out promptly instead of waiting for the \(loopSeconds)s tight loop"
         )
         return true
     }
