@@ -149,7 +149,7 @@ enum FileSourceError: LocalizedError, Equatable {
 }
 
 /// New Text File failed on a machine, and the untitled file it had made
-/// couldn't be deleted either.
+/// couldn't be deleted either, so it may still be there.
 struct UntitledFileLeft: LocalizedError {
     /// Why the new file wasn't made.
     let cause: any Error
@@ -158,10 +158,10 @@ struct UntitledFileLeft: LocalizedError {
 
     var errorDescription: String? { adding(to: cause.localizedDescription) }
 
-    /// `first`, the cause in words, with the file that was left.
+    /// `first`, the cause in words, with the file that may be left.
     func adding(to first: String) -> String {
         let end = first.last.map { ".!?".contains($0) } == true ? "" : "."
-        return "\(first)\(end) An untitled file was left: “\(name)”."
+        return "\(first)\(end) An untitled file may have been left: “\(name)”."
     }
 }
 
@@ -498,15 +498,25 @@ struct MachineFileSource: FileSource {
             return try (try? location(of: moved, "the new file")) ?? machineURL(path)
         } catch {
             var cause: any Error = error
+            var conflict = false
             if let failure = error as? FileSourceError, case .server(409, _) = failure {
                 cause = FileSourceError.nameTaken(name)
+                conflict = true
             }
             do {
                 _ = try await json(request(untitledPath, method: "DELETE"))
             } catch let FileSourceError.server(status, message)
                 where status == 404 && !FileSourceError.isNotMounted(message)
             {
-                // Gone already.
+                // It is gone: the rename may have landed and only its answer was lost.
+                if !conflict {
+                    do {
+                        _ = try await json(request(path, query: [("content", "0")]))
+                        return try machineURL(path)
+                    } catch {
+                        // Not there, or can't tell: throw why the rename failed.
+                    }
+                }
             } catch {
                 throw UntitledFileLeft(cause: cause, name: untitled.lastPathComponent)
             }

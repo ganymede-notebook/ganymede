@@ -121,23 +121,80 @@ describe('createTextFile (#1599)', () => {
   });
 
   it.each([
-    [httpError(500, 'Disk error'), 'Disk error. An untitled file was left: “untitled.txt”.'],
+    [
+      httpError(500, 'Disk error'),
+      'Disk error. An untitled file may have been left: “untitled.txt”.',
+    ],
     [
       httpError(409, 'exists'),
-      '“a.txt” already exists. Choose another name. An untitled file was left: “untitled.txt”.',
+      '“a.txt” already exists. Choose another name. An untitled file may have been left: “untitled.txt”.',
     ],
-  ])('says an untitled file was left when it can’t be deleted (%s)', async (error, says) => {
+  ])(
+    'says an untitled file may have been left when it can’t be deleted (%s)',
+    async (error, says) => {
+      const d = disk();
+      d.contents.rename.mockRejectedValue(error);
+      d.contents.delete.mockRejectedValue(httpError(403, 'Permission denied'));
+      await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(says);
+    },
+  );
+
+  /** A rename that moves the file, then loses its answer. */
+  const answerLost = (then?: (d: ReturnType<typeof disk>) => void) => {
     const d = disk();
-    d.contents.rename.mockRejectedValue(error);
-    d.contents.delete.mockRejectedValue(httpError(403, 'Permission denied'));
-    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(says);
+    const real = d.contents.rename.getMockImplementation()!;
+    d.contents.rename.mockImplementation(async (from, to) => {
+      await real(from, to);
+      then?.(d);
+      throw new TypeError('Failed to fetch');
+    });
+    return d;
+  };
+
+  it('answers with the path when the rename landed but its answer was lost', async () => {
+    const d = answerLost();
+    expect(await createTextFile(d.manager, 'moons', 'a.txt')).toBe('moons/a.txt');
+    expect(d.read('moons/a.txt')).toBe('');
+    expect(d.exists('moons/untitled.txt')).toBe(false);
   });
 
-  it('doesn’t say one was left when it is gone', async () => {
+  it('says why the rename failed when the look-up after it fails too', async () => {
+    const d = answerLost(d => d.contents.get.mockRejectedValue(httpError(502, 'Not there')));
+    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(/^Failed to fetch$/);
+    expect(d.exists('a.txt')).toBe(true);
+  });
+
+  it('says why the rename failed when the untitled file is gone and nothing is there', async () => {
     const d = disk();
-    d.contents.rename.mockRejectedValue(httpError(500, 'Disk error'));
-    d.contents.delete.mockRejectedValue(httpError(404, 'No such file'));
+    d.contents.rename.mockImplementation(async from => {
+      d.remove(from);
+      throw httpError(500, 'Disk error');
+    });
     await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(/^Disk error$/);
+    expect(d.exists('a.txt')).toBe(false);
+  });
+
+  it('says the name is taken, whatever is there, when the untitled file is gone', async () => {
+    const d = disk();
+    d.contents.rename.mockImplementation(async (from, to) => {
+      d.write(to, 'theirs');
+      d.remove(from);
+      throw httpError(409, 'exists');
+    });
+    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(
+      /^“a.txt” already exists. Choose another name.$/,
+    );
+    // Only the look-up before making.
+    expect(d.contents.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('says one may have been left when neither rename nor delete answers', async () => {
+    const d = disk();
+    d.contents.rename.mockRejectedValue(new TypeError('Failed to fetch'));
+    d.contents.delete.mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(createTextFile(d.manager, '', 'a.txt')).rejects.toThrow(
+      'Failed to fetch. An untitled file may have been left: “untitled.txt”.',
+    );
   });
 
   it.each([502, 424])('makes nothing when the look-up answers %i', async status => {

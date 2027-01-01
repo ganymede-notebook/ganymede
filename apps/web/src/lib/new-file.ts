@@ -52,18 +52,25 @@ export async function createTextFile(
   try {
     return (await contents.rename(made.path, path)).path;
   } catch (e) {
-    const why = status(e) === 409 ? taken() : e;
+    const conflict = status(e) === 409;
+    const why = conflict ? taken() : e;
     try {
       await contents.delete(made.path);
     } catch (left) {
-      // Gone already is as good as deleted.
       if (!notFound(left)) {
         const first = why instanceof Error ? why.message : String(why);
         const end = /[.!?]$/.test(first) ? '' : '.';
-        throw new Error(`${first}${end} An untitled file was left: “${made.name}”.`, {
+        throw new Error(`${first}${end} An untitled file may have been left: “${made.name}”.`, {
           cause: left,
         });
       }
+      // It is gone: the rename may have landed and only its answer was lost.
+      if (conflict) throw why;
+      const there = await lookUp(contents, path).catch(() => {
+        // Safe to drop: the rename's failure is thrown below.
+        return undefined;
+      });
+      if (there) return path;
     }
     throw why;
   }
