@@ -242,6 +242,16 @@ final class PhoneChromeTests: XCTestCase {
         XCTAssertFalse(single.canStepNext)
     }
 
+    /// A page sets `path` as it starts to open a notebook, and drops a run
+    /// sent before the notebook has opened (#1637): Run waits for it.
+    func testRunWaitsForTheNotebookToOpen() {
+        var state = makeSampleNotebookState(activeCell: 0, cellCount: 3)
+        state.notebookOpen = nil
+        XCTAssertFalse(PhoneBottomBarState.make(state: state).canOpenRunMenu)
+        state.notebookOpen = true
+        XCTAssertTrue(PhoneBottomBarState.make(state: state).canOpenRunMenu)
+    }
+
     func testBottomBarJournalModeShowsSectionNavigation() {
         var state = makeSampleNotebookState(activeCell: 2, cellCount: 14)
         state.journal = true
@@ -398,6 +408,7 @@ final class PhoneChromeTests: XCTestCase {
     private func makeSampleNotebookState(activeCell: Int, cellCount: Int) -> PageState {
         var state = PageState()
         state.path = "2026-11-09-fremont-bridge.ipynb"
+        state.notebookOpen = true
         state.title = "Fremont Bridge"
         state.status = "idle"
         state.activeCell = activeCell

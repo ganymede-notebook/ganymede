@@ -3,7 +3,7 @@ import SwiftUI
 /// The notebook's run menu (#812), in the run group's menu on the Mac,
 /// beside the split button's menu on the iPad and iPhone: the same items in
 /// the same order everywhere. Each item enables on its own; the control
-/// carrying the menu is enabled while a notebook is open.
+/// carrying the menu is enabled once the page's notebook has opened (#1637).
 struct RunMenuItems: View {
     var page: PageModel
 
@@ -116,7 +116,8 @@ struct RunCellMenu: View {
         .labelStyle(.titleAndIcon)
         .accessibilityIdentifier("run-button")
         .help("Run the selected cell and select the next (⇧↩)")
-        .disabled(!page.state.hasNotebook)
+        // Not before the page's notebook has opened (#1637).
+        .disabled(!page.state.notebookHasOpened)
         #endif
     }
 }

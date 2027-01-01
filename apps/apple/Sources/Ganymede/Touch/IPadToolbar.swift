@@ -135,7 +135,9 @@ struct IPadRedesignedToolbar: ToolbarContent {
                     .fixedSize()
                     .accessibilityLabel("Run Cell")
                     .accessibilityIdentifier("run-button")
-                    .disabled(!page.state.hasNotebook)
+                    // Not before the page's notebook has opened: a run sent
+                    // sooner reaches no notebook and is dropped (#1637).
+                    .disabled(!page.state.notebookHasOpened)
                 }
                 .sharedBackgroundVisibility(.hidden)
 
@@ -580,7 +582,8 @@ struct IPadRunCapsule: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Run Cell")
             .accessibilityIdentifier("run-button")
-            .disabled(!page.state.hasNotebook)
+            // Not before the page's notebook has opened (#1637).
+            .disabled(!page.state.notebookHasOpened)
 
             Menu {
                 RunMenuItems(page: page)

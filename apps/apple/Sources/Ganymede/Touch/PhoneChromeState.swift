@@ -345,7 +345,9 @@ struct PhoneBottomBarState: Equatable {
             canStepPrevious: state.editsCells && state.previousCellIndex != nil,
             canStepNext: state.editsCells && state.nextCellIndex != nil,
             canRun: state.editsCells,
-            canOpenRunMenu: state.hasNotebook,
+            // Run and its menu send commands to the page's notebook, which
+            // drops them until the notebook has opened (#1637).
+            canOpenRunMenu: state.notebookHasOpened,
             showsInterrupt: state.isBusy,
             journalSectionEyebrow: journalSectionEyebrow,
             journalSectionTitle: journalSectionTitle,
