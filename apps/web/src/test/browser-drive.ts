@@ -1,10 +1,10 @@
 /**
- * JupyterLite's real browser drive, over an in-memory localforage driver
- * (jsdom has no IndexedDB), so a test reads what the browser backend stores.
+ * The app's browser drive, over an in-memory localforage driver (jsdom has
+ * no IndexedDB), so a test reads what the browser backend stores.
  */
 import { ContentsManager } from '@jupyterlab/services';
-import { BrowserStorageDrive } from '@jupyterlite/services';
 import localforage from 'localforage';
+import { BrowserDrive } from '../lib/browser-drive';
 
 /** A contents manager over a new drive; `name` keeps one test file's apart. */
 export async function memoryBrowserContents(name: string): Promise<ContentsManager> {
@@ -47,7 +47,7 @@ export async function memoryBrowserContents(name: string): Promise<ContentsManag
     },
   };
   await localforage.defineDriver(driver as never);
-  const drive = new BrowserStorageDrive({
+  const drive = new BrowserDrive({
     localforage,
     storageName: name,
     storageDrivers: ['memory'],

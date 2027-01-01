@@ -176,9 +176,10 @@ system, so `createLiteServices` in `lite.ts` wires the same
   answer the kernel, session and kernelspec APIs in the page. Kernel
   websockets are faked with `mock-socket`, a library that stands in for
   `WebSocket` inside the page.
-- Contents come from `BrowserStorageDrive` (IndexedDB, the browser's
-  database, through the `localforage` library), or from the server's `ContentsManager` in `kernels:
-'page'` mode.
+- Contents come from `BrowserDrive` (`browser-drive.ts`), JupyterLite's
+  `BrowserStorageDrive` with untitled names that never replace an item
+  (IndexedDB, the browser's database, through the `localforage` library),
+  or from the server's `ContentsManager` in `kernels: 'page'` mode.
 - Events and the user identity stay in the page (`LocalEvents`,
   `LocalUser`), since nothing answers `/api/events` or `/api/me` here.
 

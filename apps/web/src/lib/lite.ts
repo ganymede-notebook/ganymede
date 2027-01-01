@@ -10,7 +10,6 @@ import {
   UserManager,
 } from '@jupyterlab/services';
 import {
-  BrowserStorageDrive,
   KernelSpecs,
   LiteKernelClient,
   LiteKernelSpecClient,
@@ -22,6 +21,7 @@ import { JavaScriptKernel } from '@jupyterlite/javascript-kernel';
 import { Signal, Stream } from '@lumino/signaling';
 import localforage from 'localforage';
 import { WebSocket } from 'mock-socket';
+import { BrowserDrive } from './browser-drive';
 import { CDP_KERNEL_SPEC, CdpBrowserKernel } from './cdp-kernel';
 import { ServiceWorkerBridge } from './lite-sw';
 import {
@@ -275,7 +275,7 @@ async function browserContents(serverSettings: ServerConnection.ISettings) {
   // Ganymede and got 403) when PageConfig's `contentsAllJsonFile` option
   // names one. jupyter-react set it; nothing here sets PageConfig, nor
   // should index.html ever carry a `jupyter-config-data` script with it.
-  const drive = new BrowserStorageDrive({
+  const drive = new BrowserDrive({
     // jupyter-react's storage name, so notebooks made before still show.
     storageName: 'JupyterLite Storage',
     localforage,

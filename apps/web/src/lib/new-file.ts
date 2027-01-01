@@ -31,8 +31,7 @@ export function newFilePath(dir: string, input: string): string | undefined {
  * On a server the file is made untitled and renamed, as Ganymede's rename
  * never replaces; a standard Jupyter server checks first, so a file made at
  * the same moment may be replaced. With `inBrowser` (browser storage) it is
- * saved straight to the name: that drive picks an untitled name without
- * looking, over any file that has it, and its rename replaces too.
+ * saved straight to the name, as that drive's rename replaces.
  */
 export async function createTextFile(
   contents: Contents.IManager,
