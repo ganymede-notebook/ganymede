@@ -191,7 +191,7 @@ notes_body=
 if [[ "$version" != *-* ]]; then
   notes_body="
 
-Written notes (docs/releasing.md, \"Written release notes\"): before merging, read the preview's notes and save them on this branch. Edit the saved file to change words. Without it, the release has the pull request list only.
+Written notes (docs/releasing.md, \"Written release notes\"): before merging, read the preview's notes and save them on this branch. Edit the saved file to change words. The \`PR links an issue\` check fails until the file is saved. To release without written notes (the model is down), add a line to this description that starts \`No written notes:\` and gives a reason. The Mac app's update window then lists pull request titles, and can't be changed after the release.
 
 \`\`\`sh
 gh run list --workflow release-notes.yml --branch $branch

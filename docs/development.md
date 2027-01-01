@@ -320,6 +320,11 @@ prompt on known diffs and scores what it catches (on each change to
   manifests there don't count), `*.test.*`, `*.spec.*`, `test-*.sh`,
   `test_*.py`, `tests.rs`, `testing.rs`, or a line in a Rust file's
   `#[cfg(test)]` module. Releases and Dependabot are exempt.
+- **A release has written notes (#1626).** The same check runs
+  `scripts/check-pr-release-notes.mjs`. A pull request that changes the
+  workspace version, other than to a prerelease, has
+  `release-notes/vX.Y.Z.md`, or a line `No written notes: <reason>` in its
+  description ([Releasing](releasing.md#written-release-notes)).
 - **Script tests.** The `install-script` job runs the tests of the
   release, CI and install scripts, among them `test-release.sh`
   (`release.sh` with stub tools) and `test-changelog.sh` (the

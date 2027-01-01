@@ -183,6 +183,9 @@ gh run download $run -n release-notes -D /tmp/notes-$run &&
   git commit -m "Release notes for v1.1.0" &&
   git push'
 check "the PR says how to save the written notes" test "$(sed -n '/^run=/,/git push$/p' "$STATE/pr")" = "$saving"
+check "and that a check waits for them (#1626)" grep -q 'check fails until the file is saved' "$STATE/pr"
+# shellcheck disable=SC2016 # literal backticks
+check "and names the line that skips it" grep -q '`No written notes:`' "$STATE/pr"
 check "a preview of the notes starts on the branch" test "$(cat "$STATE/preview")" = \
   'workflow run release-notes.yml --ref release/v1.1.0 -f tag=v1.1.0 '
 check "once" test "$(calls 'workflow run')" = 1

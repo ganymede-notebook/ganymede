@@ -6,6 +6,7 @@
 //
 // Usage: node scripts/check-pr-tests.mjs
 import { execFileSync } from 'node:child_process'
+import { MIN_REASON, reason } from './pr-description.mjs'
 
 const CODE = /^(crates|apps|clients|scripts|plugins)\//
 // Docs, examples and generated files: neither code nor a test.
@@ -26,7 +27,6 @@ const TEST = [
 const MANIFEST = /(^|\/)(Cargo\.toml|package\.json|Package\.swift|pyproject\.toml)$/
 // A Rust test added in the file it tests.
 const RUST_TEST = /#\[(tokio::)?test\b|\bassert(_eq|_ne|_matches)?!/
-const MIN_REASON = 10
 
 const COMMENTS = [
   [/\.(rs|[cm]?[jt]sx?|swift|css|c|h)$/, /^(\/\/|\/\*|\*\/|\*(\s|$))/],
@@ -88,11 +88,6 @@ function isCodeLine(path, line) {
   return text !== '' && !comment?.test(text)
 }
 
-function reason(body) {
-  const visible = body.replace(/<!--[\s\S]*?(-->|$)/g, '')
-  return /^[ \t]*No test:(.*)$/m.exec(visible)?.[1].trim() ?? ''
-}
-
 function main({ BODY = '', TITLE = '', AUTHOR = '' }) {
   if (AUTHOR === 'dependabot[bot]' || /^Release v?\d/.test(TITLE)) {
     console.log('A release or a Dependabot bump: no test needed.')
@@ -116,7 +111,8 @@ function main({ BODY = '', TITLE = '', AUTHOR = '' }) {
     if (lines.some((l) => !l.inTest && isCodeLine(path, l.line))) needing.push(path)
   }
   if (needing.length === 0) return passed('No code changed.')
-  if (reason(BODY).length >= MIN_REASON) return passed(`No test: ${reason(BODY)}`)
+  const why = reason(BODY, 'No test')
+  if (why.length >= MIN_REASON) return passed(`No test: ${why}`)
   console.log(`These files change code, and no test changed:\n${needing.map((p) => `  ${p}`).join('\n')}`)
   console.log(
     '::error::Add or change a test that fails without this change, or put a line ' +
