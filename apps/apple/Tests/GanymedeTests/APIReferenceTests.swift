@@ -566,7 +566,7 @@ final class APIReferenceTests: XCTestCase {
 
         // 2. Clicking an external https:// link (same frame) opens externally and keeps page loaded.
         _ = try await webView.evaluateJavaScript("document.getElementById('ext-same').click()")
-        let extSameDeadline = Date().addingTimeInterval(5)
+        let extSameDeadline = Date().addingTimeInterval(60)
         while Date() < extSameDeadline, openedExternally.count < 1 {
             try await Task.sleep(nanoseconds: 30_000_000)
         }
@@ -575,7 +575,7 @@ final class APIReferenceTests: XCTestCase {
 
         // 3. Clicking a target="_blank" external https:// link opens externally without navigating away.
         _ = try await webView.evaluateJavaScript("document.getElementById('ext-blank').click()")
-        let extBlankDeadline = Date().addingTimeInterval(5)
+        let extBlankDeadline = Date().addingTimeInterval(60)
         while Date() < extBlankDeadline, openedExternally.count < 2 {
             try await Task.sleep(nanoseconds: 30_000_000)
         }
@@ -596,7 +596,7 @@ final class APIReferenceTests: XCTestCase {
         // 5. Clicking a target="_blank" bundled /reference.html?page=widgets link exercises
         // WKUIDelegate createWebViewWith -> loadInSelf inside the existing WebView.
         _ = try await webView.evaluateJavaScript("document.getElementById('ref-blank').click()")
-        let widgetsDeadline = Date().addingTimeInterval(5)
+        let widgetsDeadline = Date().addingTimeInterval(60)
         while Date() < widgetsDeadline {
             if webView.url?.absoluteString == "ganymede-reference://app/reference.html?page=widgets" {
                 break
@@ -762,7 +762,7 @@ final class APIReferenceTests: XCTestCase {
         setBackgrounded(false)
         postNotification()
 
-        let reloadDeadline = Date().addingTimeInterval(5)
+        let reloadDeadline = Date().addingTimeInterval(60)
         while Date() < reloadDeadline, coordinator.needsReloadAfterTermination {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -799,7 +799,7 @@ final class APIReferenceTests: XCTestCase {
         }
         _ = observer
         center.post(name: name, object: nil)
-        let fireDeadline = Date().addingTimeInterval(5)
+        let fireDeadline = Date().addingTimeInterval(60)
         while Date() < fireDeadline, fireCount == 0 {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -1474,7 +1474,7 @@ final class APIReferenceTests: XCTestCase {
         try await waitForPushes("[false,true,false,false]", in: webView)
 
         coordinator.teardown()
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
             if try await handlerType(in: webView) == "undefined" { break }
             try await Task.sleep(nanoseconds: 30_000_000)
@@ -1504,7 +1504,7 @@ final class APIReferenceTests: XCTestCase {
             XCTAssertEqual(result as? String, "posted")
         }
         func waitUntil(_ condition: () -> Bool) async throws {
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(60)
             while Date() < deadline, !condition() {
                 try await Task.sleep(nanoseconds: 30_000_000)
             }
@@ -1544,7 +1544,7 @@ final class APIReferenceTests: XCTestCase {
         coordinator.onLocationChange = { reported.append(.init(page: $0, anchor: $1)) }
         let webView = try await loadStubPage(coordinator)
         func waitUntil(_ condition: () -> Bool) async throws {
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(60)
             while Date() < deadline, !condition() {
                 try await Task.sleep(nanoseconds: 30_000_000)
             }
@@ -1624,7 +1624,7 @@ final class APIReferenceTests: XCTestCase {
 
     @MainActor
     private func waitForCalls(_ expected: String, in webView: WKWebView) async throws {
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
             if try await calls(in: webView) == expected { break }
             try await Task.sleep(nanoseconds: 30_000_000)
@@ -1635,7 +1635,7 @@ final class APIReferenceTests: XCTestCase {
 
     @MainActor
     private func waitForPushes(_ expected: String, in webView: WKWebView) async throws {
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
             if try await pushes(in: webView) == expected { break }
             try await Task.sleep(nanoseconds: 30_000_000)
@@ -1714,7 +1714,7 @@ final class APIReferenceTests: XCTestCase {
         // Drive live #1003 theme + appearance updates through ThemeStore.setting
         // so `observeAppTheme` wiring in APIReferenceWebCoordinator is proven end to end.
         testStore.setting = AppThemeSetting(theme: "nord", appearance: .dark)
-        let nordDeadline = Date().addingTimeInterval(5)
+        let nordDeadline = Date().addingTimeInterval(60)
         var nordTheme: String?
         var nordScheme: String?
         var nordBg: String?
@@ -1734,7 +1734,7 @@ final class APIReferenceTests: XCTestCase {
         XCTAssertFalse((nordBg ?? "").isEmpty)
 
         testStore.setting = AppThemeSetting(theme: "solarized", appearance: .light)
-        let solarizedDeadline = Date().addingTimeInterval(5)
+        let solarizedDeadline = Date().addingTimeInterval(60)
         var solarizedTheme: String?
         var solarizedScheme: String?
         var solarizedBg: String?

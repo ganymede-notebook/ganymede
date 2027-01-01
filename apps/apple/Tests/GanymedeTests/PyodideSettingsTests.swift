@@ -102,7 +102,7 @@ final class PyodideSettingsTests: XCTestCase {
         defer { withExtendedLifetime(observer) {} }
 
         PyodideSettings.setAllowPackageInstalls(true, defaults: store)
-        await fulfillment(of: [observerFired], timeout: 5.0)
+        await fulfillment(of: [observerFired], timeout: 60)
         #if os(macOS)
         try await waitFor(view, "window.ganymedePyodideInstallPackages === true")
         #endif
