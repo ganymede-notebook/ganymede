@@ -29,7 +29,7 @@ function run(after, { before = { 'Cargo.toml': cargo('1.0.0') }, BODY } = {}) {
   }
   try {
     git('init', '-q')
-    commit(before)
+    if (before) commit(before)
     commit(after)
     return spawnSync(process.execPath, [script], {
       cwd: repo,
@@ -99,6 +99,21 @@ test('No written notes: with a reason, outside HTML comments', () => {
   fails(release, { BODY: '<!--\nNo written notes: the model is down\n-->' })
   fails(release, { BODY: '<!--\nNo written notes: from an unclosed comment' })
   fails(release, { BODY: 'No test: the model is down' })
+})
+
+test('No written notes: beside code blocks', () => {
+  const skip = 'No written notes: the model is down'
+  // release.sh lists single lines, so a comment there can lack its end.
+  const open = '<!-- **Unreleased.** The next release publishes'
+  passes(release, { BODY: `\`\`\`\nsite/index.html:266: ${open}\n\`\`\`\n\n${skip}` })
+  passes(release, { BODY: `~~~~\r\n${open}\r\n~~~\r\n~~~~\r\n\r\n  ${skip}\r\n` })
+  passes(release, { BODY: `<!--\n\`\`\`\n-->\n${skip}` })
+  fails(release, { BODY: `\`\`\`\n${skip}\n\`\`\`` })
+  fails(release, { BODY: `\`\`\`\n${skip}` })
+})
+
+test('a checkout without the base commit fails', () => {
+  assert.match(fails({ 'Cargo.toml': cargo('1.0.0') }, { before: null }), /HEAD\^1, isn't in this checkout/)
 })
 
 test("release.sh's pull request text is not itself the skip", () => {

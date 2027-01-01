@@ -35,8 +35,13 @@ function read(rev, path) {
 }
 
 function main({ BODY = '' }) {
-  // A checkout without the base would read its version as '', a change.
-  git('rev-parse', '--verify', 'HEAD^1')
+  // Without the base, its version would read as '', a change.
+  try {
+    git('rev-parse', '--verify', 'HEAD^1')
+  } catch {
+    console.log("::error::The base commit, HEAD^1, isn't in this checkout: it needs fetch-depth 2.")
+    return 1
+  }
   const now = version(read('HEAD', 'Cargo.toml'))
   if (!now) {
     console.log("::error::Can't read the [workspace.package] version in Cargo.toml.")
