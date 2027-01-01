@@ -1,0 +1,15 @@
+name: Probe 1604
+on:
+  push:
+    branches: [claude/project-thread-g5mbgs-ganymede-1604-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swiftc -o /tmp/p probe/main.swift && /tmp/p
