@@ -11,11 +11,15 @@
 //!   fenced blocks, and images (and cell attachments) as files under
 //!   `<name>_files/`, which nbconvert's Markdown exporter also does. The
 //!   caller packs the Markdown and the files together, as nbconvert's
-//!   handler returns a zip when there are any.
+//!   handler returns a zip when there are any. Widget controls are written
+//!   as their labels and saved values, and a widget with nothing to show
+//!   as a note.
 //!
 //! As nbconvert's templates, raw cells go in when their `raw_mimetype`
 //! is empty or one the output format takes.
 
+use crate::controls::{self, Control, Kind, WIDGET_NOTE};
+use crate::html::escape_block_start;
 use crate::{Cell, MimeBundle, Notebook, Output};
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::Engine as _;
@@ -200,8 +204,19 @@ pub fn to_markdown(nb: &Notebook, name: &str) -> Export {
                 if !c.source.as_str().trim().is_empty() {
                     blocks.push(fenced(lang, c.source.as_str()));
                 }
-                for (o, output) in c.outputs.iter().enumerate() {
-                    if let Some(block) =
+                let mut outputs = c.outputs.iter().enumerate().peekable();
+                while let Some((o, output)) = outputs.next() {
+                    if let Some(first) = controls::control(nb, output) {
+                        let mut row = vec![control_text(&first)];
+                        while let Some(next) =
+                            outputs.peek().and_then(|(_, o)| controls::control(nb, o))
+                        {
+                            row.push(control_text(&next));
+                            outputs.next();
+                        }
+                        blocks.push(row.join(" · "));
+                        blocks.push(LOCKED_NOTE.to_owned());
+                    } else if let Some(block) =
                         output_block(output, &files_dir, index, o, &mut resources, &mut skipped)
                     {
                         blocks.push(block);
@@ -319,10 +334,11 @@ fn output_block(
         Output::ExecuteResult(r) => &r.data,
         Output::Unknown(_) => return None,
     };
+    let widget_note = || controls::is_widget(data).then(|| WIDGET_NOTE.to_owned());
     // The first type in priority order that can be shown: an image whose
     // base64 doesn't decode is skipped, so the output falls back to its
     // next entry (usually `text/plain`) rather than a link to no file.
-    let (mime, value, bytes) = PRIORITY.iter().find_map(|m| {
+    let shown = PRIORITY.iter().find_map(|m| {
         let v = data.get_str(m)?;
         match *m {
             "image/png" | "image/jpeg" => {
@@ -334,7 +350,13 @@ fn output_block(
             }
             _ => Some((*m, v, None)),
         }
-    })?;
+    });
+    let Some((mime, value, bytes)) = (match shown {
+        Some(("text/plain", v, _)) if controls::is_placeholder(data, v) => None,
+        shown => shown,
+    }) else {
+        return widget_note();
+    };
     let image = |ext: &str, data: ResourceData, resources: &mut Vec<Resource>| {
         let path = format!("{files_dir}/output_{cell}_{index}.{ext}");
         let block = format!("![{ext}]({})", url_path(&path));
@@ -351,6 +373,55 @@ fn output_block(
         ("image/jpeg", Some(b)) => image("jpg", ResourceData::Bytes(b), resources),
         _ => text_block(&crate::strip_ansi(value)),
     }
+}
+
+/// What follows a row of controls.
+const LOCKED_NOTE: &str =
+    "*Saved output with these settings. To change them, open the notebook in Ganymede.*";
+
+/// A control as `label: **value**`, or the value alone with no label.
+fn control_text(control: &Control) -> String {
+    let value = match &control.kind {
+        Kind::Dropdown {
+            chosen: Some(chosen),
+            ..
+        } => (*chosen).to_owned(),
+        Kind::Dropdown { value, .. } => value.to_string(),
+        &Kind::Slider { value, .. } => controls::readout(value),
+        &Kind::Checkbox(on) => if on { "on" } else { "off" }.to_owned(),
+        Kind::Text { value, .. } => (*value).to_owned(),
+        Kind::Color(value) => (*value).to_owned(),
+    };
+    let mut value = inline_text(&value);
+    if value.is_empty() {
+        value = "(empty)".to_owned();
+    }
+    match inline_text(control.label).as_str() {
+        "" => format!("**{value}**"),
+        // A label can start the paragraph, so not as a list or a heading.
+        label => format!("{}: **{value}**", escape_block_start(label)),
+    }
+}
+
+/// `text` as one line of Markdown that shows it as it is: line breaks become
+/// spaces, and what would mark up text or start HTML is escaped.
+fn inline_text(text: &str) -> String {
+    let lines: Vec<&str> = text
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut out = String::new();
+    for c in lines.join(" ").chars() {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '&' | '~' | '$' | '|'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Stream text as a terminal shows it: on each line, a carriage return

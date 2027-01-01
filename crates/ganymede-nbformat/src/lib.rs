@@ -24,6 +24,7 @@
 
 mod ansi;
 mod atomic;
+mod controls;
 mod expect;
 mod export;
 mod hash;
