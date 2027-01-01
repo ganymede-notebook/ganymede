@@ -339,8 +339,7 @@ impl<'a> Page<'a> {
             Kind::Dropdown { chosen, value } => {
                 let chosen = match chosen {
                     Some(chosen) => text(chosen),
-                    // As values, then as text, which reaches object keys.
-                    None => text(&self.redact_value((*value).clone()).to_string()),
+                    None => esc(&self.redacted_json(value)),
                 };
                 format!("{label}<select disabled{name}><option>{chosen}</option></select>")
             }
@@ -1003,6 +1002,27 @@ impl<'a> Page<'a> {
                     .collect(),
             ),
             other => other,
+        }
+    }
+
+    /// `value` as JSON text, with each key and value redacted before it is
+    /// quoted: the JSON doubles a path's backslashes. Written out here, so
+    /// that two keys redacted to one name both show.
+    fn redacted_json(&self, value: &Value) -> String {
+        match value {
+            Value::String(s) => json!(self.r(s)).to_string(),
+            Value::Array(a) => {
+                let items: Vec<String> = a.iter().map(|v| self.redacted_json(v)).collect();
+                format!("[{}]", items.join(","))
+            }
+            Value::Object(o) => {
+                let entries: Vec<String> = o
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", json!(self.r(k)), self.redacted_json(v)))
+                    .collect();
+                format!("{{{}}}", entries.join(","))
+            }
+            other => self.r(&other.to_string()).into_owned(),
         }
     }
 
