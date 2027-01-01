@@ -88,7 +88,9 @@ for (const kernel of kernels) {
     let bad = check(code, results);
     for (const wait of RETRY_WAITS) {
       if (!bad.length || !finished(code, results)) break;
-      console.log(`  … ${stem} failed; running it again in ${wait} s`);
+      // The reason is printed now: a later run that passes would lose it, and
+      // a failure of ours that comes and goes would pass unnoticed.
+      console.log(`  … ${stem} failed; running it again in ${wait} s\n${bad.join('\n')}`);
       await new Promise(resolve => setTimeout(resolve, wait * 1000));
       results = await run(kernel, sourcesOf);
       bad = check(code, results);
