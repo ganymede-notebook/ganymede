@@ -445,6 +445,27 @@ describe('connect: browser', () => {
     expect(listing.content.map((m: { path: string }) => m.path)).toContain(model.path);
     await services.contents.delete(model.path);
   });
+
+  it('keeps a notebook that has the next untitled name', async () => {
+    const { contents } = services;
+    const first = await contents.newUntitled({ type: 'notebook', path: '' });
+    // The name the drive's counter gives next.
+    const n = Number(/^Untitled(\d*)\.ipynb$/.exec(first.path)![1]) + 1;
+    const taken = `Untitled${n}.ipynb`;
+    const cells = [{ cell_type: 'markdown', metadata: {}, source: 'mine' }];
+    await contents.save(taken, {
+      type: 'notebook',
+      format: 'json',
+      content: { cells, metadata: {}, nbformat: 4, nbformat_minor: 5 },
+    });
+
+    const second = await contents.newUntitled({ type: 'notebook', path: '' });
+
+    expect(second.path).toBe(`Untitled${n + 1}.ipynb`);
+    const kept = await contents.get(taken, { content: true });
+    expect(kept.content.cells[0].source).toBe('mine');
+    for (const path of [first.path, taken, second.path]) await contents.delete(path);
+  });
 });
 
 describe('connect: ganymede, kernels in the page', () => {

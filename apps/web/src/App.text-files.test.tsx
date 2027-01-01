@@ -627,7 +627,7 @@ describe('New Text File (#1599)', () => {
     expect(disk.read('made.txt')).toBe('');
   });
 
-  it('saves straight to the name in browser storage, whose untitled names replace', async () => {
+  it('saves straight to the name in browser storage, whose rename replaces', async () => {
     const { disk, contents } = server({}, { kind: 'browser' });
     render(<App />);
     // Connected once the listing shows.
