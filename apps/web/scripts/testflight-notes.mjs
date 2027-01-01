@@ -10,13 +10,22 @@
 //   APPSTORE_API_KEY_P8         App Store Connect API key, base64
 //   APPSTORE_API_KEY_ID
 //   APPSTORE_API_ISSUER_ID
+//   RELEASE_TAG                 release.yml only: the release, vX.Y.Z
 //
+// A release's build gets the release's written notes instead, when
+// release-notes/<RELEASE_TAG>.md is there (#1600): what an iPad or iPhone
+// tester can see of them, as plain text, with the same last line.
+//
+// `node scripts/testflight-notes.mjs --release vX.Y.Z` prints those, and
 // `node scripts/testflight-notes.mjs --print [<since>]` prints the notes
 // for HEAD since <since> (default: the last `v*` tag) without calling
 // App Store Connect.
 import { execFileSync } from 'node:child_process';
 import { createPrivateKey, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { withoutReferences } from '../../../scripts/release-notes.mjs';
 
 const API = 'https://api.appstoreconnect.apple.com/v1';
 const BUNDLE_ID = 'com.ganymede-server.Ganymede';
@@ -86,6 +95,123 @@ export function formatNotes({ since, subjects, head }) {
     shown = [...shown, more(shown)];
   }
   return [heading, ...shown, '', footer].join('\n');
+}
+
+/**
+ * Whether a text is only about the Mac: its first sentence names the Mac,
+ * and no part of it an iPad or iPhone. A later mention of the Mac, such as
+ * "On the Mac, ...", says what differs there.
+ */
+function macOnly(text) {
+  const [first] = text.split(/[.;!?](?=\s|$)/, 1);
+  return /\b(Macs?|macOS)\b/.test(first) && !/\b(iPads?|iPhones?|iOS|iPadOS)\b/.test(text);
+}
+
+/**
+ * The `##` sections of written notes, each with its items: a bullet with
+ * the lines that continue it, or a paragraph. The introduction, before the
+ * first section, is left out: it describes the whole release.
+ */
+function sections(notes) {
+  const found = [];
+  let item = null;
+  let fenced = false;
+  for (const line of notes.split(/\r?\n/)) {
+    const fence = /^\s*(```|~~~)/.test(line);
+    const heading = !fenced && /^##\s+(.+?)\s*$/.exec(line);
+    if (heading) {
+      found.push({ heading: heading[1], items: [] });
+      item = null;
+    } else if (found.length) {
+      if (!fenced && !line.trim()) item = null;
+      else if (!item || (!fenced && /^[-*+]\s/.test(line))) {
+        item = [line];
+        found.at(-1).items.push(item);
+      } else item.push(line);
+    }
+    if (fence) fenced = !fenced;
+  }
+  return found.map(s => ({ ...s, items: s.items.map(lines => lines.join('\n')) }));
+}
+
+/** Markdown as plain text: TestFlight shows its marks as they are. */
+function plainText(markdown) {
+  // Code and escaped characters are kept aside while the marks go.
+  const kept = [];
+  const keep = text => `\0${kept.push(text) - 1}\0`;
+  return markdown
+    .split('\n')
+    .filter(line => !/^\s*(```|~~~)/.test(line))
+    .join('\n')
+    .replace(/\\([\\`*_{}[\]()#+.!-])|(`+)(.+?)\2(?!`)/gs, (_, escaped, ticks, code) =>
+      keep(escaped ?? code.replace(/^ (.*`.*) $/, '$1')),
+    )
+    .replace(/^[*+](?=\s)/gm, '-')
+    .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/gs, '$2')
+    .replace(/(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?![\w*])/gs, '$1')
+    .replace(/(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)/gs, '$1')
+    .replace(/\0(\d+)\0/g, (_, i) => kept[i]);
+}
+
+/**
+ * A release's written notes (release-notes/<tag>.md) for the build's
+ * testers, or null when nothing in them is for the iPad and iPhone app.
+ * An item stays if a pull request it cites changes that app (appChanges),
+ * or if it cites none of `changes`: an item from cdp-kernel's notes, since
+ * the app has that kernel. What is only about the Mac is left out. Cut to
+ * MAX_LENGTH, whole items at a time. `log` is told of each item left out.
+ */
+export function writtenNotes({ tag, notes, changes, head, log = () => {} }) {
+  const ships = new Map();
+  for (const change of changes) {
+    const number = /\(#(\d+)\)$/.exec(change.subject)?.[1];
+    if (number) ships.set(number, appChanges([change]).length > 0);
+  }
+  const shown = item => {
+    if (macOnly(item)) return false;
+    const cited = [...item.matchAll(/#(\d+)/g)]
+      .map(m => ships.get(m[1]))
+      .filter(s => s !== undefined);
+    return !cited.length || cited.includes(true);
+  };
+  const entries = [];
+  for (const { heading, items } of sections(notes)) {
+    for (const item of items) {
+      if (macOnly(heading) || !shown(item)) log(`Not for iPad and iPhone: ${item}`);
+      else entries.push({ heading: plainText(heading), text: plainText(withoutReferences(item)) });
+    }
+  }
+  if (!entries.length) return null;
+
+  const footer = `All changes: https://github.com/ganymede-notebook/ganymede/releases/tag/${tag}\n\nBuilt from ${head.slice(0, 12)}.`;
+  const render = count => {
+    const blocks = [];
+    let last = null;
+    for (const { heading, text } of entries.slice(0, count)) {
+      if (heading !== last) blocks.push(`${blocks.length ? '\n' : ''}${heading}:`);
+      last = heading;
+      blocks.push(text);
+    }
+    const left = entries.length - count;
+    if (left) blocks.push(`\n- and ${left} more`);
+    return [...blocks, '', footer].join('\n');
+  };
+  let count = entries.length;
+  while (count && render(count).length > MAX_LENGTH) count--;
+  for (const { text } of entries.slice(count)) log(`Over ${MAX_LENGTH} characters: ${text}`);
+  return count ? render(count) : null;
+}
+
+/** The notes of a release's build, or null without written ones. */
+function releaseNotes(tag, head, root, log) {
+  let notes;
+  try {
+    notes = readFileSync(join(root, 'release-notes', `${tag}.md`), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  return writtenNotes({ tag, notes, changes: changesSince(lastTag(root), root), head, log });
 }
 
 function git(args, cwd) {
@@ -362,23 +488,37 @@ export function previousPoint(
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function main() {
-  const args = process.argv.slice(2);
-  const head = git(['rev-parse', 'HEAD']);
+export async function main({
+  args = process.argv.slice(2),
+  env: vars = process.env,
+  root = join(import.meta.dirname, '../../..'),
+  connect = client,
+  log = console.log,
+  warn = console.error,
+} = {}) {
+  const head = git(['rev-parse', 'HEAD'], root);
   if (args[0] === '--print') {
-    const since = args[1] ?? lastTag();
-    console.log(formatNotes({ since, subjects: appChanges(changesSince(since)), head }));
+    const since = args[1] ?? lastTag(root);
+    log(formatNotes({ since, subjects: appChanges(changesSince(since, root)), head }));
+    return;
+  }
+
+  if (args[0] === '--release') {
+    const notes = releaseNotes(args[1], head, root, warn);
+    if (!notes)
+      throw new Error(`release-notes/${args[1]}.md is missing, or has nothing for iPad and iPhone`);
+    log(notes);
     return;
   }
 
   const env = name => {
-    const v = process.env[name];
+    const v = vars[name];
     if (!v) throw new Error(`${name} is not set`);
     return v;
   };
   const version = env('VERSION');
-  const buildNumber = process.env.BUILD_NUMBER || '1';
-  const asc = client({
+  const buildNumber = vars.BUILD_NUMBER || '1';
+  const asc = connect({
     keyP8: env('APPSTORE_API_KEY_P8'),
     keyId: env('APPSTORE_API_KEY_ID'),
     issuerId: env('APPSTORE_API_ISSUER_ID'),
@@ -395,18 +535,24 @@ async function main() {
     if (state && state !== 'PROCESSING') break;
     if (Date.now() > deadline)
       throw new Error(`build ${version} (${buildNumber}) not processed after 40 minutes`);
-    console.log(`waiting for ${version} (${buildNumber}): ${state ?? 'not listed yet'}`);
+    log(`waiting for ${version} (${buildNumber}): ${state ?? 'not listed yet'}`);
     await sleep(30_000);
   }
   if (build.attributes.processingState !== 'VALID') {
     throw new Error(`build ${version} (${buildNumber}) is ${build.attributes.processingState}`);
   }
 
-  const { base, since } = previousPoint(await asc.recentBuilds(appId), build);
-  const notes = formatNotes({ since, subjects: appChanges(changesSince(base)), head });
-  console.log(notes);
+  const tag = vars.RELEASE_TAG;
+  let notes = tag ? releaseNotes(tag, head, root, warn) : null;
+  if (!notes) {
+    const { base, since } = previousPoint(await asc.recentBuilds(appId), build, {
+      tag: () => lastTag(root),
+    });
+    notes = formatNotes({ since, subjects: appChanges(changesSince(base, root)), head });
+  }
+  log(notes);
   await asc.setWhatToTest(build.id, notes);
-  console.log(`Set What to Test on ${version} (${buildNumber}).`);
+  log(`Set What to Test on ${version} (${buildNumber}).`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

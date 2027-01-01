@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   MAX_LENGTH,
   appChanges,
@@ -16,9 +16,11 @@ import {
   formatNotes,
   parseLog,
   lastTag,
+  main,
   previousPoint,
   shipsInApp,
   token,
+  writtenNotes,
 } from './testflight-notes.mjs';
 
 const head = 'c486bf8a1d067b157477e08d57e5d93dcee0806b';
@@ -324,6 +326,211 @@ describe('formatNotes cut', () => {
     expect(notes.length).toBeLessThanOrEqual(MAX_LENGTH);
     expect(notes).not.toContain('Short change');
     expect(notes).toContain('- and 2 more');
+  });
+});
+
+describe('writtenNotes', () => {
+  const change = (number, files, title = 'A change') => ({
+    subject: `${title} (#${number})`,
+    files,
+  });
+  const changes = [
+    change(1, ['src/lib/editor.ts']),
+    change(2, []),
+    change(3, ['apple/Sources/App/Menu.swift'], 'Mac: a menu'),
+  ];
+  const written = (notes, more = {}) =>
+    writtenNotes({ tag: 'v1.2.0', notes, changes, head, ...more });
+  const end =
+    '\n\nAll changes: https://github.com/ganymede-notebook/ganymede/releases/tag/v1.2.0\n\nBuilt from c486bf8a1d06.';
+
+  it('keeps what ships in the iPad and iPhone app, as plain text', () => {
+    const notes = written(
+      [
+        'This release is mostly about the server.',
+        '',
+        '## Mac, iPad and iPhone',
+        '- **Find** opens with `a**b**`. (#1, #2)',
+        '  It takes \\*.',
+        '- The Mac sidebar is larger. (#1)',
+        '- A menu. (#3)',
+        '',
+        '## Mac',
+        '- Settings lists servers. (#1)',
+        '',
+        '## Server',
+        '- A new endpoint. (#2)',
+        '',
+        '## Kernel',
+        '* SQL cells. (cdp-kernel)',
+        '- Not in the list. (#99)',
+        '',
+        'A paragraph. (#1)',
+      ].join('\n'),
+    );
+    expect(notes).toBe(
+      [
+        'Mac, iPad and iPhone:',
+        '- Find opens with a**b**.',
+        '  It takes *.',
+        '',
+        'Kernel:',
+        '- SQL cells.',
+        '- Not in the list.',
+        'A paragraph.',
+      ].join('\n') + end,
+    );
+    expect(builtFrom(notes)).toBe(head.slice(0, 12));
+  });
+
+  it('keeps a code block whole, without its fences', () => {
+    expect(written('## Apps\n\nRun: (#1)\n```ts\n## not a heading\n\n- x\n```')).toBe(
+      `Apps:\nRun:\n## not a heading\n\n- x${end}`,
+    );
+  });
+
+  it('is null when nothing is left', () => {
+    expect(written('Hello.\n\n## Server\n- An endpoint. (#2)')).toBeNull();
+    expect(written('Hello.')).toBeNull();
+  });
+
+  it('drops whole items at the limit, and keeps the link and the marker', () => {
+    const item = i => `- Item ${i} ${'x'.repeat(190)}. (#1)`;
+    const told = [];
+    const notes = written(`## Apps\n${Array.from({ length: 30 }, (_, i) => item(i)).join('\n')}`, {
+      log: line => told.push(line),
+    });
+    expect(notes.length).toBeLessThanOrEqual(MAX_LENGTH);
+    expect(notes.endsWith(end)).toBe(true);
+    const shown = notes.match(/^- Item/gm).length;
+    expect(notes).toContain(`\n- and ${30 - shown} more\n`);
+    expect(shown).toBeGreaterThan(15);
+    expect(told).toHaveLength(30 - shown);
+    expect(told[0]).toMatch(`Over ${MAX_LENGTH} characters: - Item ${shown} `);
+  });
+
+  it('takes an item as only about the Mac from its first sentence', () => {
+    const kept = [
+      '- Text files open in the editor. On the Mac, a tab follows a rename. (#1)',
+      '- Interrupting a cell keeps its handlers. A Mac battery change is heard. (#1)',
+      '- Works on your Mac and on iPads. (#1)',
+      '- On Mac, iPhones and iPads, tabs reopen. (#1)',
+      '- Works on your Mac and on iPhones. (#1)',
+      '- The same on macOS and iOS. (#1)',
+      '- The same on macOS and iPadOS. (#1)',
+    ];
+    const dropped = [
+      '- On the Mac, a menu. (#1)',
+      '- Settings › Kernels on the Mac lists servers. It can add one. (#1)',
+      '- Macs only: a menu. (#1)',
+    ];
+    const told = [];
+    const notes = written(`## Apps\n${[...kept, ...dropped].join('\n')}`, {
+      log: line => told.push(line),
+    });
+    expect(notes).toBe(`Apps:\n${kept.join('\n').replaceAll(' (#1)', '')}${end}`);
+    expect(told).toEqual(dropped.map(item => `Not for iPad and iPhone: ${item}`));
+  });
+
+  it.each([
+    ['**bold `code` bold**', 'bold code bold'],
+    ['*Find* and _this_, ***both***', 'Find and this, both'],
+    [
+      'A `long code\n  span`, **two\n  lines**, *and\n  more*',
+      'A long code\n  span, two\n  lines, and\n  more',
+    ],
+    ['`*a*` and `` `b` ``', '*a* and `b`'],
+    ['snake_case_name, 2 * 3 * 4, \\*not\\*', 'snake_case_name, 2 * 3 * 4, *not*'],
+  ])('gives %s as plain text', (markdown, text) => {
+    expect(written(`## Apps\n- ${markdown}`)).toBe(`Apps:\n- ${text}${end}`);
+  });
+
+  it('is asked for by release.yml alone: other builds have the last version too', () => {
+    const workflow = name =>
+      readFileSync(join(import.meta.dirname, '../../../.github/workflows', name), 'utf8');
+    expect(workflow('release.yml')).toContain('RELEASE_TAG: v${{ needs.version.outputs.version }}');
+    expect(workflow('apple-testflight.yml')).not.toContain('RELEASE_TAG');
+  });
+});
+
+describe('main', () => {
+  let root;
+  let sha;
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const commit = (file, text, message) => {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), text);
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', message);
+  };
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'testflight-main-'));
+    git('init', '-q');
+    commit('a', 'a', 'Release 1.1.0 (#4)');
+    git('tag', 'v1.1.0');
+    commit('crates/x.rs', 'x', 'A server change (#5)');
+    commit('apps/web/src/x.ts', 'x', 'An app change (#6)');
+    commit('release-notes/v1.2.0.md', '## All\n- Server. (#5)\n- App. (#6)\n', 'Notes (#7)');
+    sha = git('rev-parse', 'HEAD').slice(0, 12);
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  const written = () =>
+    `All:\n- App.\n\nAll changes: https://github.com/ganymede-notebook/ganymede/releases/tag/v1.2.0\n\nBuilt from ${sha}.`;
+  const list = () => `Changes since v1.1.0:\n- An app change (#6)\n\nBuilt from ${sha}.`;
+  // The notes that a run with these variables sets on the build.
+  const set = async (env, warn = () => {}) => {
+    const sent = [];
+    await main({
+      args: [],
+      env: {
+        VERSION: '1.2.0',
+        APPSTORE_API_KEY_P8: 'k',
+        APPSTORE_API_KEY_ID: 'i',
+        APPSTORE_API_ISSUER_ID: 's',
+        ...env,
+      },
+      root,
+      connect: () => ({
+        appId: async () => 'app',
+        build: async () => ({ id: 'b', attributes: { processingState: 'VALID' } }),
+        recentBuilds: async () => [],
+        setWhatToTest: async (id, notes) => sent.push([id, notes]),
+      }),
+      log: () => {},
+      warn,
+    });
+    return sent;
+  };
+
+  it("sets a release's written notes, and logs what it left out", async () => {
+    const told = [];
+    expect(await set({ RELEASE_TAG: 'v1.2.0' }, line => told.push(line))).toEqual([
+      ['b', written()],
+    ]);
+    expect(told).toEqual(['Not for iPad and iPhone: - Server. (#5)']);
+  });
+
+  it('sets the list of changes without a saved file or a release', async () => {
+    expect(await set({ RELEASE_TAG: 'v1.3.0' })).toEqual([['b', list()]]);
+    expect(await set({})).toEqual([['b', list()]]);
+  });
+
+  it('prints the written notes with --release, and says what it left out', async () => {
+    const out = [];
+    const err = [];
+    const run = tag =>
+      main({
+        args: ['--release', tag],
+        env: {},
+        root,
+        log: l => out.push(l),
+        warn: l => err.push(l),
+      });
+    await run('v1.2.0');
+    expect(out).toEqual([written()]);
+    expect(err).toEqual(['Not for iPad and iPhone: - Server. (#5)']);
+    await expect(run('v1.3.0')).rejects.toThrow('release-notes/v1.3.0.md is missing');
   });
 });
 

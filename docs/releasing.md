@@ -64,8 +64,8 @@ the first from this repository alone.
    were, hand-added lines included. Without written notes, the Mac app's
    update feed shows the apps' section as the notes of the update, and
    falls back to the root section when it has no pull requests.
-   TestFlight's "What to Test" notes are made from git history instead
-   (below).
+   Without them, TestFlight's "What to Test" notes are made from git
+   history instead (below).
 
    Before merging it, also save the release's written notes on the
    branch ([Before a release](#before-a-release)). The script starts a
@@ -456,10 +456,19 @@ code), so the builds stay internal.
 On a publishing run the job then runs `apps/web/scripts/testflight-notes.mjs`, which waits for App
 Store Connect to finish processing the build (up to 40 minutes) and sets
 its "What to Test" notes through the App Store Connect API, with the same
-API key: one line per pull request (squash subjects, or a merge commit's
+API key. With [written notes](#written-release-notes), they are the
+release's: as plain text, without pull request numbers, the introduction,
+what is only about the Mac, and items whose pull requests don't change the
+iPad and iPhone app. Items from cdp-kernel's notes stay. A link to the
+release page follows. To preview them on the release branch, run
+`node apps/web/scripts/testflight-notes.mjs --release vX.Y.Z`; it also names
+each item it left out.
+
+Without written notes, and for [builds without a
+release](#testflight-builds-without-a-release), they have one line per pull request (squash subjects, or a merge commit's
 PR title) since the previous TestFlight build that changes the iPad and
-iPhone app, cut to App Store Connect's 4,000 characters. A pull request
-counts when it touches what ships in the app: under `apps/web/`, `src/`,
+iPhone app. Either way they are cut to App Store Connect's 4,000
+characters. A pull request counts when it touches what ships in the app: under `apps/web/`, `src/`,
 `public/`, `examples/`, `packages/`, the HTML entry points,
 `vite.config.ts`, `package.json` or its lockfile, and under `apps/apple/`,
 `Sources/`, `Resources/`, `project.yml` or `Package.resolved`, not
@@ -596,8 +605,8 @@ neither way below calls it again.
 
 ### Before a release
 
-This puts the notes on the release page and in the Mac app's update
-window. `scripts/release.sh --execute` starts the preview on the release
+This puts the notes on the release page, in the Mac app's update window
+and in TestFlight's "What to Test". `scripts/release.sh --execute` starts the preview on the release
 branch, unless the release is a prerelease; to start one by hand:
 
 ```sh

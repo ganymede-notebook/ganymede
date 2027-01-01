@@ -514,8 +514,9 @@ jobs:
           IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
           IOS_SHARE_PROFILE: ${{ secrets.IOS_SHARE_PROFILE }}
           IOS_WIDGETS_PROFILE: ${{ secrets.IOS_WIDGETS_PROFILE }}
-      # "What to Test": the changes to the app since the previous
-      # TestFlight build (#466, #513). The upload has already succeeded
+      # "What to Test": the release's written notes (#1600), or without them
+      # the changes to the app since the previous TestFlight build (#466,
+      # #513). The upload has already succeeded
       # if this step fails, so a failure only warns: it doesn't hold back
       # the release, and rerunning the job would upload the same build
       # number again. Only after an upload.
@@ -524,6 +525,7 @@ jobs:
         continue-on-error: true
         run: node apps/web/scripts/testflight-notes.mjs
         env:
+          RELEASE_TAG: v${{ needs.version.outputs.version }}
           VERSION: ${{ needs.version.outputs.version }}
           BUILD_NUMBER: ${{ github.run_number }}
           APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
