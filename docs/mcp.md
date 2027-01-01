@@ -662,13 +662,9 @@ notebook first if its outputs may be stale. Not in read-only mode.
 > page as disabled inputs at their saved values, with a note that they are
 > locked, in one panel with the output after them. For this the page also
 > reads each control's label, chosen option, value, placeholder and range
-> from the notebook's saved widget state, or from the state saved with the output. The controls
-> need the widget state that the apps and `ganymede execute` save: a
-> notebook that only the server ran shows a note that it is an interactive
-> widget instead
-> ([ganymede#1631](https://github.com/ganymede-notebook/ganymede/issues/1631)).
-> A widget with nothing else to show gets that note in place of
-> `Widget(<id>)`.
+> from the notebook's saved widget state, or from the state saved with the output.
+> A widget with nothing else to show, or with no saved state, gets a note
+> that it is an interactive widget, in place of `Widget(<id>)`.
 
 ### Zooming into images
 
