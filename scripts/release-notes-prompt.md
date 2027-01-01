@@ -15,7 +15,7 @@ What to include
 
 How to write
 
-- Plain, specific sentences. Name the setting, command, key or menu as the source gives it. Say which platforms a change applies to when it is not all of them.
+- Plain, specific sentences. Name the setting, command, key or menu as the source gives it. Say which platforms a change applies to when it is not all of them, and give what is only on the Mac a bullet of its own: iPad and iPhone testers are shown the notes without those.
 - Read the description, not only the title. Titles are short and written for developers.
 - Describe the effect, not the implementation. No internal class, module, file, lock or saved-setting names.
 - Start each bullet with what the person can do or see. Give one command or call as the way in, not every endpoint, method or flag.
