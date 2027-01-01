@@ -5,9 +5,9 @@
 //! The page holds the notebook's content and nothing else: cell sources
 //! and outputs, never cell or notebook metadata beyond the kernel's
 //! display name, for a journal, who kept it, and, from the saved widget
-//! state or an output's own `metadata.docs.state`, the label, chosen option
-//! and value of each control an output shows. It makes no network requests
-//! and runs no script from the notebook:
+//! state or an output's own `metadata.docs.state`, the label, chosen option,
+//! value, placeholder and range of each control an output shows. It makes no
+//! network requests and runs no script from the notebook:
 //!
 //! - Markdown is rendered with raw HTML escaped, links limited to
 //!   `http`, `https`, `mailto` and relative targets, and images limited
@@ -339,7 +339,8 @@ impl<'a> Page<'a> {
             Kind::Dropdown { chosen, value } => {
                 let chosen = match chosen {
                     Some(chosen) => text(chosen),
-                    None => esc(&self.redact_value((*value).clone()).to_string()),
+                    // As values, then as text, which reaches object keys.
+                    None => text(&self.redact_value((*value).clone()).to_string()),
                 };
                 format!("{label}<select disabled{name}><option>{chosen}</option></select>")
             }

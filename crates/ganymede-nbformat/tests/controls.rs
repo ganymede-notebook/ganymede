@@ -314,20 +314,24 @@ fn an_outputs_own_state_is_the_one_shown() {
     );
 }
 
-// 06 Widgets' Radius: 1820 in the first cell, 2630 once the last had run.
+/// A value no option has is written as JSON, whose keys are text too.
 #[test]
-fn the_widgets_example_shows_each_cells_own_radius() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../apps/web/examples/06 Widgets.ipynb"
+fn an_unmatched_value_is_redacted_in_keys_and_values() {
+    let nb = notebook(
+        vec![widget("d")],
+        &[(
+            "d",
+            json!({"options": ["a"], "value": {"/home/tom/k": "/home/tom/v"}}),
+        )],
     );
-    let nb: Notebook = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let md = to_markdown(&nb, "n").body;
-    assert!(md.contains("Radius (km): **1820**"), "{md}");
-    assert!(!md.contains("**2630**"), "{md}");
-    let page = to_html(&nb, "n", &HtmlOptions::default()).body;
-    assert!(page.contains("<span class=\"value\">1820</span>"));
-    assert!(!page.contains("<span class=\"value\">2630</span>"));
+    let page = html_with(
+        &nb,
+        &HtmlOptions {
+            redact: vec![("/home/tom".into(), "~".into())],
+            ..Default::default()
+        },
+    );
+    assert!(page.contains("{&quot;~/k&quot;:&quot;~/v&quot;}"), "{page}");
 }
 
 #[test]

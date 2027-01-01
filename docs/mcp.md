@@ -653,8 +653,8 @@ notebook first if its outputs may be stale. Not in read-only mode.
 > the latest release: widget controls (`ganymede.controls`) show in the
 > page as disabled inputs at their saved values, with a note that they are
 > locked, in one panel with the output after them. For this the page also
-> reads each control's label, chosen option and value from the notebook's
-> saved widget state, or from the state saved with the output. The controls
+> reads each control's label, chosen option, value, placeholder and range
+> from the notebook's saved widget state, or from the state saved with the output. The controls
 > need the widget state that the apps and `ganymede execute` save: a
 > notebook that only the server ran shows a note that it is an interactive
 > widget instead

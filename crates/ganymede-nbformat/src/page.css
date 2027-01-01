@@ -105,7 +105,7 @@ pre.error { background: var(--error-soft); color: var(--error); }
 .controls label { display: inline-flex; align-items: center; gap: .55em; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 .controls input, .controls select { font: inherit; max-width: 100%; min-width: 0; accent-color: var(--accent); }
 .controls input[type="range"] { width: 10rem; }
-.controls input[type="text"], .controls select { color: var(--soft); background: var(--alt); border: 1px solid var(--line); border-radius: 5px; padding: .1rem .4rem; }
+.controls input[type="text"], .controls select { opacity: 1; color: var(--soft); background: var(--alt); border: 1px solid var(--line); border-radius: 5px; padding: .1rem .4rem; }
 .controls .value { font-variant-numeric: tabular-nums; }
 .controls-note { font: .8rem/1.5 var(--sans); color: var(--soft); margin: .6rem 0 0; }
 .panel > :not(.controls, .controls-note) { margin: .8rem 0 0; padding-top: .8rem; border-top: 1px solid var(--line); }
