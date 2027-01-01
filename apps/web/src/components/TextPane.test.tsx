@@ -8,7 +8,7 @@ import type { ServiceManager } from '@jupyterlab/services';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetHeights } from '../lib/keyboard-bar';
 import { resetAppKeyboardForTests } from '../lib/on-screen-keyboard';
 import { reloadPage } from '../lib/reload';
@@ -30,7 +30,11 @@ afterEach(() => {
 
 async function open(
   text = 'one\n',
-  props: { onShowData?(): void; onEmmet?(emmet: TextEmmet | undefined): void } = {},
+  props: {
+    onShowData?(): void;
+    onEmmet?(emmet: TextEmmet | undefined): void;
+    onEditingChange?(editing: boolean): void;
+  } = {},
   writable = true,
 ) {
   const disk = textFiles();
@@ -574,8 +578,34 @@ describe('the key row over the on-screen keyboard (ganymede#1624)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('makes the editor shorter by what the row covers of the pane', async () => {
-    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
+  /** Where the pane ends, in client coordinates. */
+  let paneBottom = 790;
+  let viewport: EventTarget & { height: number; offsetTop: number; scale: number };
+  /** The observers there are, and what each watches. */
+  let observers: Map<() => void, Set<Element>>;
+
+  beforeEach(() => {
+    paneBottom = 790;
+    viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 });
+    observers = new Map();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        watched = new Set<Element>();
+        constructor(callback: () => void) {
+          observers.set(callback, this.watched);
+        }
+        observe(element: Element) {
+          this.watched.add(element);
+        }
+        unobserve(element: Element) {
+          this.watched.delete(element);
+        }
+        disconnect() {
+          this.watched.clear();
+        }
+      },
+    );
     vi.stubGlobal('visualViewport', viewport);
     vi.stubGlobal('innerHeight', 800);
     vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => setTimeout(f, 0));
@@ -589,29 +619,69 @@ describe('the key row over the on-screen keyboard (ganymede#1624)', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement,
     ) {
-      return new DOMRect(0, 0, 400, this.className === 'text-pane' ? 790 : 0);
+      return new DOMRect(0, 0, 400, this.className === 'text-pane' ? paneBottom : 0);
     });
-    const { view, editor } = await open();
-    const box = view.container.querySelector<HTMLElement>('.file-editor')!;
-    const resize = async (height: number) => {
-      await act(async () => {
-        viewport.height = height;
-        viewport.dispatchEvent(new Event('resize'));
-        await new Promise(r => setTimeout(r, 50));
-      });
-    };
-    const reveal = vi.spyOn(editor(), 'dispatch');
-    act(() => editor().focus());
-    await resize(450);
+  });
+
+  const move = async (to: { height?: number; offsetTop?: number }) => {
+    await act(async () => {
+      Object.assign(viewport, to);
+      viewport.dispatchEvent(new Event('resize'));
+      await new Promise(r => setTimeout(r, 50));
+    });
+  };
+
+  /** A focused pane with the keyboard up, and the box its margin goes on. */
+  async function typing(props: Parameters<typeof open>[1] = {}) {
+    const opened = await open('one\n', props);
+    const box = opened.view.container.querySelector<HTMLElement>('.file-editor')!;
+    act(() => opened.editor().focus());
+    await move({ height: 450 });
     // The pane ends at 790, the row starts at 450 - 48.
     await waitFor(() => expect(box.style.marginBottom).toBe('388px'));
+    return { ...opened, box };
+  }
+
+  it('makes the editor shorter by what the row covers of the pane', async () => {
+    const { editor, box } = await typing();
     expect(screen.getByRole('toolbar', { name: 'Keys' })).toBeInTheDocument();
-    expect(reveal).toHaveBeenCalled();
-    await resize(500);
+    await move({ height: 500 });
     expect(box.style.marginBottom).toBe('338px');
     act(() => editor().contentDOM.blur());
-    await resize(800);
+    await move({ height: 800 });
     expect(box.style.marginBottom).toBe('');
     expect(screen.queryByRole('toolbar')).toBeNull();
+  });
+
+  it('shows the cursor as the row appears and as less can be seen, not on a pan', async () => {
+    const reveal = vi.spyOn(EditorView, 'scrollIntoView');
+    const { box } = await typing();
+    expect(reveal).toHaveBeenCalled();
+    reveal.mockClear();
+    await move({ offsetTop: 100 });
+    expect(box.style.marginBottom).toBe('288px');
+    await move({ offsetTop: 0 });
+    expect(box.style.marginBottom).toBe('388px');
+    expect(reveal).not.toHaveBeenCalled();
+    await move({ height: 420 });
+    expect(reveal).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the pane as it is resized', async () => {
+    const { view, box } = await typing();
+    const pane = view.container.querySelector('.text-pane')!;
+    paneBottom = 690;
+    act(() => {
+      for (const [callback, watched] of observers) if (watched.has(pane)) callback();
+    });
+    expect(box.style.marginBottom).toBe('288px');
+  });
+
+  it('says when the editor takes the row, and no longer as the pane goes', async () => {
+    const onEditingChange = vi.fn();
+    const { view } = await typing({ onEditingChange });
+    expect(onEditingChange).toHaveBeenLastCalledWith(true);
+    view.unmount();
+    expect(onEditingChange).toHaveBeenLastCalledWith(false);
   });
 });

@@ -566,7 +566,8 @@ margin, and `file.html` pads the page. `file.html` loads the row on a touch
 screen only (`lib/file-keys.ts`). It tells the app `typing` while the editor
 is typed in, and the iPhone app, which follows the keyboard's frame
 (`KeyboardOverlap.swift`), answers with `keyboard` and leaves the system's
-form bar out meanwhile (`FileEditorWebView.hidesFormBar`).
+form bar out meanwhile (`FileEditorWebView.hidesFormBar`). The page's own
+text pane posts `PageState.editingText` for the same.
 
 In the web UI, `useServerUpdate` (`src/lib/update-notice.ts`) checks
 `GET /api/update` on non-machine Ganymede server connections and renders

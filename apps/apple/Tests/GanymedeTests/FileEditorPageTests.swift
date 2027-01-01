@@ -735,6 +735,26 @@ final class FileEditorPageTests: XCTestCase {
         XCTAssertTrue(page.webView.hidesFormBar)
     }
 
+    /// From the notification to the page: the observers `init` adds.
+    func testTheKeyboardsNotificationReachesThePage() {
+        let (page, told) = phonePage()
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        page.webView.frame = window.bounds
+        window.addSubview(page.webView)
+        let frame = CGRect(x: 0, y: window.frame.maxY - 346, width: window.frame.width, height: 346)
+        center.post(
+            name: UIResponder.keyboardWillShowNotification, object: nil,
+            userInfo: [UIResponder.keyboardFrameEndUserInfoKey: frame])
+        let deadline = Date().addingTimeInterval(2)
+        while page.onScreenKeyboard == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(page.onScreenKeyboard, true)
+        XCTAssertEqual(told.keyboard, [false, true])
+        page.webView.removeFromSuperview()
+        withExtendedLifetime(window) {}
+    }
+
     func testAPageThatLoadsAgainIsNotBeingTypedIn() {
         let (page, _) = phonePage()
         typing(page, true)

@@ -98,7 +98,6 @@ export function KeyRow({
   useEffect(() => {
     top.current?.(bottom === undefined ? undefined : bottom - BAR_HEIGHT);
   }, [bottom]);
-  useEffect(() => () => top.current?.(undefined), []);
 
   // The bar hides: nothing stays latched for the next time.
   useEffect(() => {
@@ -107,7 +106,7 @@ export function KeyRow({
 
   // Another cell, or no longer editing: nothing stays latched for it.
   useEffect(
-    () => editor.onRelease(() => setMods(latched => (latched.size ? new Set() : latched))),
+    () => editor.onRelease?.(() => setMods(latched => (latched.size ? new Set() : latched))),
     [editor],
   );
 

@@ -167,6 +167,39 @@ describe('the key row over a text file', () => {
     );
   });
 
+  it('types over the bracket that ( closed', async () => {
+    await open('');
+    await press('(');
+    expect(text()).toBe('()');
+    await press(')');
+    expect(text()).toBe('()');
+    expect(cursor()).toBe(2);
+  });
+
+  it('wraps a selection in a bracket', async () => {
+    await open('one');
+    act(() => editor!.view.dispatch({ selection: { anchor: 0, head: 3 } }));
+    await press('(');
+    expect(text()).toBe('(one)');
+    expect(editor!.view.state.selection.main).toMatchObject({ from: 1, to: 4 });
+  });
+
+  it('closes a quote, and types a plain symbol as it is', async () => {
+    await open('');
+    await press('"');
+    expect(text()).toBe('""');
+    expect(cursor()).toBe(1);
+    await press('=');
+    expect(text()).toBe('"="');
+  });
+
+  it('indents with tab straight after esc', async () => {
+    await open('one');
+    await press('Escape');
+    await press('Tab');
+    expect(text()).toBe('    one');
+  });
+
   it('closes completions with esc, and tab still indents after it', async () => {
     await open('');
     act(() =>

@@ -19,7 +19,9 @@
  * editor, so it takes the same path as a hardware one: the notebook's
  * Lumino bindings, the editor's keymap and the page's window keys.
  */
+import type { Transaction } from '@codemirror/state';
 import type { CommandRegistry } from '@lumino/commands';
+import { EditorView } from '@codemirror/view';
 import type { Notebook } from '@jupyterlab/notebook';
 import { IS_APPLE } from './apple-keys';
 import type { FileEditor } from './file-editor';
@@ -124,7 +126,7 @@ export type BarEditor = {
   /** Calls `listener` when `target()` may have changed, besides on focus. */
   onUpdate(listener: () => void): () => void;
   /** Calls `listener` when latched modifiers no longer belong. */
-  onRelease(listener: () => void): () => void;
+  onRelease?(listener: () => void): () => void;
   /**
    * The box the bar scrolls to keep the caret above itself
    * (`keepCaretAbove`). Without one, whoever shows the bar makes room for it.
@@ -187,7 +189,21 @@ export function fileEditor(
   return {
     keys: fileBarKeys(),
     target,
-    type: text => typeText({ editor: editor()?.view }, text),
+    // Offered to the editor's input handlers first, as CodeMirror does with
+    // what is typed: brackets and quotes close there.
+    type: text => {
+      const view = editor()?.view;
+      if (!view || view.state.readOnly) return;
+      const { from, to } = view.state.selection.main;
+      let typed: Transaction | undefined;
+      const insert = () =>
+        (typed ??= view.state.update(view.state.replaceSelection(text), {
+          scrollIntoView: true,
+          userEvent: 'input.type',
+        }));
+      const handlers = view.state.facet(EditorView.inputHandler);
+      if (!handlers.some(handle => handle(view, from, to, text, insert))) view.dispatch(insert());
+    },
     // After Escape, CodeMirror leaves the next Tab to the browser for two
     // seconds, to move the focus: a tap on the bar's tab means indent.
     beforeKey: key => {
@@ -201,11 +217,6 @@ export function fileEditor(
       const observer = new MutationObserver(listener);
       observer.observe(parent, { subtree: true, attributeFilter: ['contenteditable'] });
       return () => observer.disconnect();
-    },
-    onRelease(listener) {
-      const parent = host();
-      parent?.addEventListener('focusout', listener);
-      return () => parent?.removeEventListener('focusout', listener);
     },
   };
 }

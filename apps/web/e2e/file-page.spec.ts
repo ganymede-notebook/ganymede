@@ -263,7 +263,7 @@ test.describe('on a touch screen', () => {
     await expect.poll(clear).toBeGreaterThanOrEqual(0);
     await row.getByRole('button', { name: 'Tab' }).tap();
     await row.getByRole('button', { name: '(' }).tap();
-    await expect.poll(async () => (await text(page)).text).toMatch(/\n {4}line 79\($/);
+    await expect.poll(async () => (await text(page)).text).toMatch(/\n {4}line 79\(\)$/);
     await expect(page.locator('.cm-content')).toBeFocused();
     await expect.poll(clear).toBeGreaterThanOrEqual(0);
 

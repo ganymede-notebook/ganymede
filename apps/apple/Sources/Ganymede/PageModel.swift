@@ -160,17 +160,19 @@ final class PageModel {
     /// read as the keyboard going and change the bar again, without end.
     @ObservationIgnored private var changesFormBar = false
 
-    /// The web view's system form bar goes with the app's bars, and comes
-    /// back when the cell's editing ends, not when only the keyboard goes: a
+    /// The web view's system form bar goes with the app's bars, and while the
+    /// page's text editor has its key row (ganymede#1624). It comes back when
+    /// the editing ends, not when only the keyboard goes: a
     /// rotation takes the keyboard away and back, and a bar removed again
     /// while it shows leaves WebKit with the frame that had the bar.
     private func applyFormBar() {
         #if os(iOS)
         guard let web = webView as? PageWebView else { return }
-        if web.hidesFormBar, state.editingCell == true, onScreenKeyboard == false { return }
+        let typingText = state.editingText == true
+        if web.hidesFormBar, state.editingCell == true || typingText, onScreenKeyboard == false { return }
         changesFormBar = true
         defer { changesFormBar = false }
-        web.hidesFormBar = !showsPhoneBars
+        web.hidesFormBar = !showsPhoneBars || (typingText && onScreenKeyboard == true)
         #endif
     }
 

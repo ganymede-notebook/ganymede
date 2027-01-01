@@ -168,8 +168,8 @@ file or the selection, and `Tab` after some text completes it.
 While you edit a text file with the on-screen keyboard, the
 [bar of keys](#on-a-touch-screen) shows above the keyboard too, without Run,
 and the cursor stays above it. esc is the Escape key: it closes completions.
-tab does what `Tab` does, and indents straight after esc. The key at the end
-hides the keyboard. The find and replace fields and a read-only file show no
+tab does what `Tab` does, after esc too, rather than move the focus out of the
+editor. The key at the end hides the keyboard. The find and replace fields and a read-only file show no
 bar, and neither does a hardware keyboard. In the iPhone app the system's
 arrows and checkmark are hidden while the bar shows.
 

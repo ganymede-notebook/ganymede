@@ -41,6 +41,8 @@ type Props = {
   onOpenAt?(path: string, position: Position): void;
   /** The position to show in the file, asked for once as it opens. */
   takePosition?(): Position | undefined;
+  /** Told when the editor can take the key row, or no longer (`KeyRow`). */
+  onEditingChange?(editing: boolean): void;
 };
 
 /** The cursor of the open file's editor. */
@@ -77,6 +79,7 @@ export function TextPane({
   onRenameNotice,
   onOpenAt,
   takePosition,
+  onEditingChange,
 }: Props) {
   const [doc] = useState(() => new TextDocument(backend, path));
   const state = useSyncExternalStore(doc.subscribe, doc.snapshot);
@@ -123,17 +126,23 @@ export function TextPane({
     [],
   );
   const [rowTop, setRowTop] = useState<number>();
-  const room = useRef(0);
+  /** The visible height when the row last moved; undefined without the row. */
+  const visible = useRef<number>(undefined);
   useLayoutEffect(() => {
     const outer = pane.current!;
     const apply = () => {
       const next =
         rowTop === undefined ? 0 : Math.max(0, outer.getBoundingClientRect().bottom - rowTop);
       host.current!.style.marginBottom = next ? `${next}px` : '';
-      if (next > room.current) editor.current?.revealCursor();
-      room.current = next;
     };
     apply();
+    // The cursor is shown as the row appears and as less can be seen, not as
+    // the page is only panned, which would take the scroll back.
+    const height = rowTop === undefined ? undefined : window.visualViewport!.height;
+    if (height !== undefined && (visible.current === undefined || height < visible.current)) {
+      editor.current?.revealCursor();
+    }
+    visible.current = height;
     if (rowTop === undefined || typeof ResizeObserver === 'undefined') return;
     // The pane's bottom moves when a list opens or closes under it.
     const observer = new ResizeObserver(apply);
@@ -408,7 +417,7 @@ export function TextPane({
       {!loaded && !problem && <p className="subtle data-loading">Loading…</p>}
       {/* A file dropped here isn't pasted into this one (lib/file-drop.ts). */}
       <div className="file-editor" ref={host} data-refuses-files="" />
-      {loaded && <KeyRow editor={keys} onTop={setRowTop} />}
+      {loaded && <KeyRow editor={keys} onTop={setRowTop} onEditingChange={onEditingChange} />}
       {renaming && (
         <RenameSheet
           oldName={renaming.oldName}
