@@ -57,6 +57,14 @@ const APP_ONLY = {
 const selected = sources().filter(s => !filter || s.stem.includes(filter));
 if (!selected.length) throw new Error(`No example matches "${filter}".`);
 
+/** Seconds to wait before each further run of an example that failed. */
+const RETRY_WAITS = [20, 60];
+
+/** Whether every cell ran to an end, so a failure isn't a hang. */
+function finished(code, results) {
+  return results.length === code.length && results.every(r => r?.status !== 'incomplete');
+}
+
 let failed = 0;
 for (const kernel of kernels) {
   console.log(kernel);
@@ -71,17 +79,19 @@ for (const kernel of kernels) {
       continue;
     }
     // The examples fetch from public APIs, which sometimes refuse a
-    // shared CI address (429): an example whose cells all finished but
-    // failed gets one more run. One that timed out or lost its kernel
-    // doesn't, so a hang can't double the job's time.
+    // shared CI address (429) for a while: an example whose cells all
+    // finished but failed runs again after a wait, up to RETRY_WAITS.length
+    // more times. One that timed out or lost its kernel doesn't, so a hang
+    // can't multiply the job's time.
     const sourcesOf = code.map(c => c.source);
-    const results = await run(kernel, sourcesOf);
+    let results = await run(kernel, sourcesOf);
     let bad = check(code, results);
-    const finished =
-      results.length === code.length && results.every(r => r?.status !== 'incomplete');
-    if (bad.length && finished) {
-      console.log(`  … ${stem} failed; running it again`);
-      bad = check(code, await run(kernel, sourcesOf));
+    for (const wait of RETRY_WAITS) {
+      if (!bad.length || !finished(code, results)) break;
+      console.log(`  … ${stem} failed; running it again in ${wait} s`);
+      await new Promise(resolve => setTimeout(resolve, wait * 1000));
+      results = await run(kernel, sourcesOf);
+      bad = check(code, results);
     }
     console.log(`  ${bad.length ? '✗' : '✓'} ${stem}${bad.length ? `\n${bad.join('\n')}` : ''}`);
     failed += bad.length ? 1 : 0;
