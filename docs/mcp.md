@@ -374,6 +374,14 @@ Cells run through the server, as the
 them: outputs go into the document as they arrive, and a person watching
 the notebook sees them live.
 
+A run also saves the state of the widgets the outputs show in the
+notebook's metadata, as `ganymede execute` does, so they can be drawn with
+no kernel; state an open app wrote is not replaced with older values.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ### Looking up a name
 
 `kernel_inspect` asks the notebook's kernel what a name is, with the

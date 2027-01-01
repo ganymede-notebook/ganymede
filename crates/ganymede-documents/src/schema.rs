@@ -594,6 +594,76 @@ pub fn set_clean_run(txn: &mut TransactionMut, roots: &Roots, stamp: Option<Valu
     }
 }
 
+/// The notebook's `metadata.widgets` as the document holds it. Cheap for a
+/// plain value (what the server and clients write), which is shared, not
+/// copied.
+pub fn widgets<T: ReadTxn>(txn: &T, roots: &Roots) -> Option<Any> {
+    let found = match roots.meta.get(txn, "metadata")? {
+        Out::YMap(m) => m.get(txn, "widgets")?,
+        Out::Any(Any::Map(m)) => Out::Any(m.get("widgets")?.clone()),
+        _ => return None,
+    };
+    Some(match found {
+        Out::Any(any) => any,
+        other => json_to_any(&out_to_json(txn, &other)),
+    })
+}
+
+/// Write `metadata.widgets`, or remove it for `None`, leaving the rest of
+/// the notebook's metadata alone. Works whether the room holds `metadata`
+/// as a shared map or as a plain value.
+pub fn set_widgets(txn: &mut TransactionMut, roots: &Roots, value: Option<Value>) {
+    let ymeta = match roots.meta.get(txn, "metadata") {
+        Some(Out::YMap(m)) => m,
+        other => {
+            let old = other.map(|o| out_to_json(txn, &o));
+            let ymeta = roots.meta.insert(txn, "metadata", MapPrelim::default());
+            if let Some(Value::Object(o)) = old {
+                fill_shallow(txn, &ymeta, o);
+            }
+            ymeta
+        }
+    };
+    match value {
+        Some(v) => {
+            ymeta.insert(txn, "widgets", json_to_any(&v));
+        }
+        None => {
+            ymeta.remove(txn, "widgets");
+        }
+    }
+}
+
+/// The ids of the widgets the code cells' outputs show: the `model_id` of
+/// each `application/vnd.jupyter.widget-view+json` in their data. Reads only
+/// that entry, not the rest of each output.
+pub fn widget_view_ids<T: ReadTxn>(txn: &T, roots: &Roots) -> Vec<String> {
+    const VIEW: &str = "application/vnd.jupyter.widget-view+json";
+    let field = |out: &Out, key: &str| match out {
+        Out::YMap(m) => m.get(txn, key),
+        Out::Any(Any::Map(m)) => m.get(key).cloned().map(Out::Any),
+        _ => None,
+    };
+    let mut ids = Vec::new();
+    for cell in roots.cells.iter(txn) {
+        if !matches!(field(&cell, "cell_type"), Some(Out::Any(Any::String(t))) if &*t == "code") {
+            continue;
+        }
+        let outputs: Vec<Out> = match field(&cell, "outputs") {
+            Some(Out::YArray(a)) => a.iter(txn).collect(),
+            Some(Out::Any(Any::Array(a))) => a.iter().cloned().map(Out::Any).collect(),
+            _ => continue,
+        };
+        for output in outputs {
+            let view = field(&output, "data").and_then(|d| field(&d, VIEW));
+            if let Some(Out::Any(Any::String(id))) = view.and_then(|v| field(&v, "model_id")) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    ids
+}
+
 /// Write `metadata.ganymede.ran_source_hash` on a code cell the server
 /// ran: the hash of the source its outputs came from. The cell's other metadata, and the
 /// other keys of its `ganymede` object, are left alone. Works whether the

@@ -40,7 +40,7 @@ use ganymede_nbformat::{
     MultilineString, Notebook, Output, StreamOutput,
 };
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -450,6 +450,81 @@ impl CellStatus {
     }
 }
 
+/// What `jupyter.widget` comm messages did to one widget.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WidgetChange {
+    /// A `comm_open` gave `state` and `buffers` whole.
+    pub opened: bool,
+    /// The kernel closed the comm.
+    pub closed: bool,
+    /// The top-level state keys that were set, a key sent as a buffer
+    /// among them.
+    pub keys: BTreeSet<String>,
+    /// The latest values of those keys, but for what came as buffers.
+    pub state: Map<String, Value>,
+    /// Buffer path (as JSON) -> encoded buffer.
+    pub buffers: BTreeMap<String, Value>,
+}
+
+/// [`WidgetChange`]s by comm id.
+pub type WidgetChanges = BTreeMap<String, WidgetChange>;
+
+impl WidgetChange {
+    /// Follow these changes with `later` ones: a key set again loses its
+    /// old value and buffers.
+    pub fn then(&mut self, later: WidgetChange) {
+        if later.opened {
+            *self = later;
+            return;
+        }
+        self.closed |= later.closed;
+        self.state.retain(|k, _| !later.keys.contains(k));
+        self.buffers.retain(|_, b| {
+            b["path"][0]
+                .as_str()
+                .is_none_or(|k| !later.keys.contains(k))
+        });
+        self.keys.extend(later.keys);
+        self.state.extend(later.state);
+        self.buffers.extend(later.buffers);
+    }
+}
+
+/// A widget's entry in the saved state (`@jupyter-widgets/schema`).
+pub fn saved_widget(state: &Map<String, Value>, buffers: &BTreeMap<String, Value>) -> Value {
+    let mut w = json!({
+        "model_name": state.get("_model_name"),
+        "model_module": state.get("_model_module"),
+        "model_module_version": state.get("_model_module_version"),
+        "state": state,
+    });
+    if !buffers.is_empty() {
+        w["buffers"] = Value::Array(buffers.values().cloned().collect());
+    }
+    w
+}
+
+/// A comm message's buffers by path (as JSON), encoded as a file holds
+/// them.
+fn encoded_buffers<'a>(
+    data: &'a Map<String, Value>,
+    m: &'a Message,
+) -> impl Iterator<Item = (String, Value)> + 'a {
+    data.get("buffer_paths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .zip(&m.buffers)
+        .map(|(path, buf)| {
+            let entry = json!({
+                "data": base64::engine::general_purpose::STANDARD.encode(buf),
+                "encoding": "base64",
+                "path": path,
+            });
+            (path.to_string(), entry)
+        })
+}
+
 /// State that spans cells: the execution counter, display ids, widget
 /// state. One per notebook execution. A host that runs cells one at a
 /// time keeps one, so a display update reaches outputs of earlier cells.
@@ -461,6 +536,9 @@ pub struct NotebookRun {
     widget_state: BTreeMap<String, Map<String, Value>>,
     /// comm id -> buffer path (as JSON) -> encoded buffer.
     widget_buffers: BTreeMap<String, BTreeMap<String, Value>>,
+    /// With [`NotebookRun::record_widget_changes`], what comm messages
+    /// changed since the last [`NotebookRun::take_widget_changes`].
+    widget_changes: Option<WidgetChanges>,
 }
 
 impl NotebookRun {
@@ -471,7 +549,26 @@ impl NotebookRun {
             display_ids: HashMap::new(),
             widget_state: BTreeMap::new(),
             widget_buffers: BTreeMap::new(),
+            widget_changes: None,
         }
+    }
+
+    /// Record what `jupyter.widget` comm messages change, for a host that
+    /// merges it into a notebook itself and takes it after each cell.
+    /// This replaces [`Options::store_widget_state`]: the run keeps no
+    /// whole state, and [`NotebookRun::write_widget_state`] writes none.
+    pub fn record_widget_changes(mut self) -> Self {
+        self.widget_changes = Some(WidgetChanges::new());
+        self
+    }
+
+    /// What was recorded since the last call (see
+    /// [`NotebookRun::record_widget_changes`]).
+    pub fn take_widget_changes(&mut self) -> WidgetChanges {
+        self.widget_changes
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// False for blank cells and cells carrying the skip tag.
@@ -735,6 +832,10 @@ impl NotebookRun {
     }
 
     fn comm(&mut self, m: &Message) {
+        if self.widget_changes.is_some() {
+            self.record_comm(m);
+            return;
+        }
         if !self.opts.store_widget_state {
             return;
         }
@@ -752,22 +853,41 @@ impl NotebookRun {
         for (k, v) in state {
             entry.insert(k.clone(), v.clone());
         }
-        if let Some(paths) = data.get("buffer_paths").and_then(Value::as_array) {
-            if paths.is_empty() {
-                return;
-            }
-            let buffers = self.widget_buffers.entry(comm_id).or_default();
-            for (path, buf) in paths.iter().zip(&m.buffers) {
-                buffers.insert(
-                    path.to_string(),
-                    json!({
-                        "data": base64::engine::general_purpose::STANDARD.encode(buf),
-                        "encoding": "base64",
-                        "path": path,
-                    }),
-                );
-            }
+        let mut buffers = encoded_buffers(data, m).peekable();
+        if buffers.peek().is_some() {
+            self.widget_buffers
+                .entry(comm_id)
+                .or_default()
+                .extend(buffers);
         }
+    }
+
+    fn record_comm(&mut self, m: &Message) {
+        let Some(changes) = &mut self.widget_changes else {
+            return;
+        };
+        let comm_id = m.content["comm_id"].as_str().unwrap_or_default();
+        let mut change = WidgetChange::default();
+        if m.msg_type() == "comm_close" {
+            change.closed = true;
+        } else {
+            let Some(data) = m.content.get("data").and_then(Value::as_object) else {
+                return;
+            };
+            let Some(state) = data.get("state").and_then(Value::as_object) else {
+                return;
+            };
+            change.opened = m.msg_type() == "comm_open";
+            change.state = state.clone();
+            change.buffers = encoded_buffers(data, m).collect();
+            let sent = change.buffers.values();
+            change.keys = sent
+                .filter_map(|b| b["path"][0].as_str())
+                .chain(state.keys().map(String::as_str))
+                .map(str::to_string)
+                .collect();
+        }
+        changes.entry(comm_id.to_string()).or_default().then(change);
     }
 
     /// Store collected widget state in `metadata.widgets`, in the
@@ -781,16 +901,9 @@ impl NotebookRun {
             if !s.contains_key("_model_name") {
                 continue;
             }
-            let mut w = json!({
-                "model_name": s.get("_model_name"),
-                "model_module": s.get("_model_module"),
-                "model_module_version": s.get("_model_module_version"),
-                "state": s,
-            });
-            if let Some(b) = self.widget_buffers.get(id).filter(|b| !b.is_empty()) {
-                w["buffers"] = Value::Array(b.values().cloned().collect());
-            }
-            state.insert(id.clone(), w);
+            let none = BTreeMap::new();
+            let buffers = self.widget_buffers.get(id).unwrap_or(&none);
+            state.insert(id.clone(), saved_widget(s, buffers));
         }
         nb.metadata.insert(
             "widgets".into(),
@@ -1214,6 +1327,62 @@ mod tests {
             &mut pending,
         );
         assert!(matches!(outputs(&cells, 1), [Output::ExecuteResult(_)]));
+    }
+
+    fn comm(t: &str, data: Value, buffers: &[&[u8]]) -> Message {
+        msg(t, json!({"comm_id": "w", "data": data}))
+            .with_buffers(buffers.iter().map(|b| b.to_vec().into()).collect())
+    }
+
+    #[test]
+    fn widget_changes_record_what_comms_did() {
+        let mut run = NotebookRun::new(Options::default()).record_widget_changes();
+        let mut cells = vec![code_cell("a")];
+        let mut pending = false;
+        let mut send = |run: &mut NotebookRun, m: &Message| {
+            run.process(&mut cells, 0, m, &mut pending);
+        };
+        let open = json!({"state": {"_model_name": "M", "v": 1}, "buffer_paths": [["b"]]});
+        send(&mut run, &comm("comm_open", open, &[b"one"]));
+        let changes = run.take_widget_changes();
+        let w = &changes["w"];
+        assert!(w.opened && !w.closed);
+        assert_eq!(
+            Value::Object(w.state.clone()),
+            json!({"_model_name": "M", "v": 1})
+        );
+        assert_eq!(w.keys, ["_model_name", "b", "v"].map(String::from).into());
+        assert_eq!(w.buffers[r#"["b"]"#]["data"], "b25l");
+        // Taken: nothing is left.
+        assert!(run.take_widget_changes().is_empty());
+
+        // `update` with a buffer, then `echo_update` that sets the same
+        // key to a plain value: the buffer goes with the old value.
+        let update = json!({"method": "update", "state": {"v": 2}, "buffer_paths": [["b"]]});
+        send(&mut run, &comm("comm_msg", update, &[b"two"]));
+        let echo = json!({"method": "echo_update", "state": {"b": null}, "buffer_paths": []});
+        send(&mut run, &comm("comm_msg", echo, &[]));
+        let w = run.take_widget_changes().remove("w").unwrap();
+        assert!(!w.opened && !w.closed);
+        assert_eq!(Value::Object(w.state), json!({"v": 2, "b": null}));
+        assert!(w.buffers.is_empty());
+
+        // A custom message changes nothing; a close is recorded.
+        send(
+            &mut run,
+            &comm("comm_msg", json!({"method": "custom"}), &[]),
+        );
+        assert!(run.take_widget_changes().is_empty());
+        send(&mut run, &comm("comm_close", json!({}), &[]));
+        assert!(run.take_widget_changes()["w"].closed);
+
+        // A recording run keeps no whole state.
+        let mut nb: Notebook = serde_json::from_value(
+            json!({"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}),
+        )
+        .unwrap();
+        run.write_widget_state(&mut nb);
+        assert!(!nb.metadata.contains_key("widgets"));
     }
 
     #[test]

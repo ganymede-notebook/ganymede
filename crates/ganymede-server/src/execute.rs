@@ -51,20 +51,27 @@
 //! outputs does, keeps it. It is cell metadata because
 //! stream and error outputs have none of their own. Input requests are refused (`allow_stdin`
 //! off).
+//!
+//! The state of the widgets the outputs show goes into the notebook's
+//! `metadata.widgets` as each cell ends, however it ends, in the same edit
+//! as its outputs (`widget_state` has the rules, which keep what an open
+//! app wrote). The room remembers what its runs heard of each widget until
+//! it closes.
 
 use crate::collab::{send_to_notebook_room, Cmd};
 use crate::restart::Running;
 use crate::room_ops;
 use crate::routes::{HttpError, LenientJson};
+use crate::widget_state;
 use crate::AppState;
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use ganymede_api::KernelManager;
 use ganymede_documents::schema::{self, Roots};
-use ganymede_documents::yrs::{Any, Array, Map, MapRef, Out};
+use ganymede_documents::yrs::{Any, Array, Map, MapRef, Out, Transact};
 use ganymede_documents::{Effects, Room};
-use ganymede_exec::{CellStatus, Event, NotebookRun, Options};
+use ganymede_exec::{CellStatus, Event, NotebookRun, Options, WidgetChanges};
 use ganymede_nbformat::Cell;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -168,8 +175,11 @@ pub(crate) enum RoomCmd {
         /// running with an `execution_count`.
         on_cell_done: Option<OnCellDone>,
     },
-    /// The worker wants a cell as it is now, to run it.
+    /// A cell as it is now.
     Get(String, oneshot::Sender<Option<Cell>>),
+    /// The cell's turn came: [`RoomCmd::Get`] for the worker, which also
+    /// notes the widget state the run starts from.
+    Turn(String, oneshot::Sender<Option<Cell>>),
     /// New outputs for a cell. A display update to a cell that already
     /// finished carries what the cell must still show for it to apply: its
     /// output count and execution count, so an update never brings back
@@ -194,6 +204,8 @@ pub(crate) enum RoomCmd {
         execution_count: Option<i64>,
         /// The hash of the source that ran, for a cell that ran.
         ran_source_hash: Option<String>,
+        /// What the cell's comm messages changed.
+        widgets: WidgetChanges,
         /// The cell was not run: its source changed after its hash was
         /// checked (#943).
         changed: bool,
@@ -270,6 +282,54 @@ pub(crate) struct RoomExec {
     queued: HashMap<String, VecDeque<QueuedRun>>,
     /// The number of the next queued batch.
     batches: u64,
+    widgets: Widgets,
+}
+
+/// What a room's runs know of its widgets.
+#[derive(Default)]
+struct Widgets {
+    /// Every widget heard of (`widget_state::remember`).
+    known: WidgetChanges,
+    /// `metadata.widgets` when the running cell's turn came; `None` for a
+    /// cell that had no turn (skipped after a failure).
+    before: Option<Option<Any>>,
+    /// The server made the saved state object.
+    created: bool,
+}
+
+impl Widgets {
+    /// Bring `metadata.widgets` up to date after a cell ran, whose outputs
+    /// the document has by now. Nothing to do, and nothing read, for a room
+    /// whose runs have met no widget.
+    fn save(
+        &mut self,
+        txn: &mut ganymede_documents::yrs::TransactionMut,
+        roots: &Roots,
+        cell: &WidgetChanges,
+    ) {
+        let before = self.before.take();
+        if cell.is_empty() && self.known.is_empty() {
+            return;
+        }
+        widget_state::remember(&mut self.known, cell);
+        let current = schema::widgets(txn, roots).map(|a| schema::any_to_json(&a));
+        let before = match before {
+            Some(found) => found.map(|a| schema::any_to_json(&a)),
+            // No turn, so nothing was written during one.
+            None => current.clone(),
+        };
+        let shown = schema::widget_view_ids(txn, roots);
+        let run = widget_state::Run {
+            current: current.as_ref(),
+            before: before.as_ref(),
+            cell,
+            known: &self.known,
+            shown: &shown,
+        };
+        if let Some(value) = run.merge(&mut self.created) {
+            schema::set_widgets(txn, roots, value);
+        }
+    }
 }
 
 /// One queued run of a cell.
@@ -292,6 +352,7 @@ impl RoomExec {
             pending: 0,
             queued: HashMap::new(),
             batches: 0,
+            widgets: Widgets::default(),
         }
     }
 
@@ -329,6 +390,7 @@ impl RoomExec {
     /// in the same batch, which carry it. A cell that ran records
     /// `ran_source_hash`, and returns the `execution_count` written to the
     /// code cell (if any).
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         &mut self,
         room: &mut Room,
@@ -337,6 +399,7 @@ impl RoomExec {
         execution_count: Option<i64>,
         ran_source_hash: Option<String>,
         changed: bool,
+        widgets: WidgetChanges,
     ) -> (Option<u64>, Effects) {
         self.pending = self.pending.saturating_sub(1);
         // Also when the cell is gone, so a later cell of that id starts
@@ -362,8 +425,13 @@ impl RoomExec {
             }
             None => None,
         };
+        let saved = &mut self.widgets;
         room.edit(|txn, roots| {
-            let cell = schema::find_cell(txn, roots, cell_id)?;
+            let Some(cell) = schema::find_cell(txn, roots, cell_id) else {
+                // Deleted while it ran: its widgets changed all the same.
+                saved.save(txn, roots, &widgets);
+                return None;
+            };
             if let Some(outputs) = outputs {
                 schema::set_outputs(txn, &cell, outputs);
             }
@@ -392,6 +460,7 @@ impl RoomExec {
                     cell.remove(txn, "execution_by");
                 }
             }
+            saved.save(txn, roots, &widgets);
             execution_count
                 .filter(|_| code)
                 .and_then(|n| u64::try_from(n).ok())
@@ -455,6 +524,12 @@ impl RoomExec {
                 let _ = reply.send(Ok(ids));
                 fx
             }
+            RoomCmd::Turn(id, reply) => {
+                // A plain value is shared, not copied.
+                let roots = Roots::get(room.doc());
+                self.widgets.before = Some(schema::widgets(&room.doc().transact(), &roots));
+                self.handle(room, notebook, RoomCmd::Get(id, reply))
+            }
             RoomCmd::Get(id, reply) => {
                 let cell = room
                     .notebook_with_ids()
@@ -505,6 +580,7 @@ impl RoomExec {
                 execution_count,
                 ran_source_hash,
                 changed,
+                widgets,
                 on_done,
             } => {
                 let (ran_count, fx) = self.finish(
@@ -514,6 +590,7 @@ impl RoomExec {
                     execution_count,
                     ran_source_hash,
                     changed,
+                    widgets,
                 );
                 if let (Some(on_done), Some(count)) = (on_done, ran_count) {
                     on_done(notebook, &cell_id, count);
@@ -725,7 +802,16 @@ const CHANGED_WHILE_QUEUED: &str = "Cell changed while queued";
 /// named: not running it stops the batch, as a change does, and the room
 /// says so if the cell is still there.
 fn not_code_end(room: &mpsc::UnboundedSender<Cmd>, cell_id: String, guarded: bool) -> CellEnd {
-    send_done(room, cell_id, None, None, None, guarded, None);
+    send_done(
+        room,
+        cell_id,
+        None,
+        None,
+        None,
+        guarded,
+        Default::default(),
+        None,
+    );
     if guarded {
         CellEnd::Changed
     } else {
@@ -746,9 +832,19 @@ fn done(
     outputs: Option<Vec<Value>>,
     execution_count: Option<i64>,
 ) {
-    send_done(room, cell_id, outputs, execution_count, None, false, None);
+    send_done(
+        room,
+        cell_id,
+        outputs,
+        execution_count,
+        None,
+        false,
+        Default::default(),
+        None,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_done(
     room: &mpsc::UnboundedSender<Cmd>,
     cell_id: String,
@@ -756,6 +852,7 @@ fn send_done(
     execution_count: Option<i64>,
     ran_source_hash: Option<String>,
     changed: bool,
+    widgets: WidgetChanges,
     on_done: Option<OnCellDone>,
 ) {
     let _ = room.send(Cmd::Exec(RoomCmd::Done {
@@ -764,6 +861,7 @@ fn send_done(
         execution_count,
         ran_source_hash,
         changed,
+        widgets,
         on_done,
     }));
 }
@@ -784,10 +882,11 @@ impl Run {
         Run {
             run: NotebookRun::new(Options {
                 record_timing: false,
-                store_widget_state: false,
                 coalesce_streams: true,
                 ..Default::default()
-            }),
+            })
+            // The room merges them into the notebook itself.
+            .record_widget_changes(),
             cells: Vec::new(),
             ids: Vec::new(),
             counts: Vec::new(),
@@ -821,13 +920,22 @@ impl Run {
             }
         };
         let (tx, rx) = oneshot::channel();
-        let _ = room.send(Cmd::Exec(RoomCmd::Get(cell_id.clone(), tx)));
+        let _ = room.send(Cmd::Exec(RoomCmd::Turn(cell_id.clone(), tx)));
         let Ok(Some(Cell::Code(mut cell))) = rx.await else {
             return not_code_end(room, cell_id, guard.is_some());
         };
         let ran_hash = ganymede_nbformat::source_hash(&cell.source);
         if guard.is_some_and(|g| g != ran_hash) {
-            send_done(room, cell_id, None, None, None, true, None);
+            send_done(
+                room,
+                cell_id,
+                None,
+                None,
+                None,
+                true,
+                Default::default(),
+                None,
+            );
             return CellEnd::Changed;
         }
         cell.outputs.clear();
@@ -891,6 +999,7 @@ impl Run {
             count,
             hash_if_ran(count, ran_hash),
             false,
+            self.run.take_widget_changes(),
             on_done,
         );
         if ok {
@@ -1585,7 +1694,15 @@ mod request_tests {
         assert_eq!(state(&mut room, "a"), ("running", Some("Claude".into())));
         // Another cell is not named.
         assert_eq!(state(&mut room, "c"), ("idle", None));
-        x.finish(&mut room, "a", Some(Vec::new()), Some(1), None, false);
+        x.finish(
+            &mut room,
+            "a",
+            Some(Vec::new()),
+            Some(1),
+            None,
+            false,
+            Default::default(),
+        );
         assert_eq!(state(&mut room, "a"), ("idle", None));
         assert!(x.queued.is_empty());
     }
@@ -1597,9 +1714,25 @@ mod request_tests {
         run(&mut x, &mut room, &[id("a")], "B");
         // B waits behind A: the name is still A's.
         assert_eq!(state(&mut room, "a"), ("running", Some("A".into())));
-        x.finish(&mut room, "a", Some(Vec::new()), Some(1), None, false);
+        x.finish(
+            &mut room,
+            "a",
+            Some(Vec::new()),
+            Some(1),
+            None,
+            false,
+            Default::default(),
+        );
         assert_eq!(state(&mut room, "a"), ("running", Some("B".into())));
-        x.finish(&mut room, "a", Some(Vec::new()), Some(2), None, false);
+        x.finish(
+            &mut room,
+            "a",
+            Some(Vec::new()),
+            Some(2),
+            None,
+            false,
+            Default::default(),
+        );
         assert_eq!(state(&mut room, "a"), ("idle", None));
         assert!(x.queued.is_empty());
     }
@@ -1614,7 +1747,15 @@ mod request_tests {
             let cell = schema::find_cell(txn, roots, "a").unwrap();
             cell.insert(txn, "execution_state", "idle");
         });
-        x.finish(&mut room, "a", Some(Vec::new()), Some(1), None, false);
+        x.finish(
+            &mut room,
+            "a",
+            Some(Vec::new()),
+            Some(1),
+            None,
+            false,
+            Default::default(),
+        );
         assert_eq!(state(&mut room, "a"), ("running", Some("B".into())));
     }
 
@@ -1622,9 +1763,25 @@ mod request_tests {
     fn a_cell_given_twice_in_a_batch_runs_twice_before_it_is_idle() {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a"), id("a")], "A");
-        x.finish(&mut room, "a", Some(Vec::new()), Some(1), None, false);
+        x.finish(
+            &mut room,
+            "a",
+            Some(Vec::new()),
+            Some(1),
+            None,
+            false,
+            Default::default(),
+        );
         assert_eq!(state(&mut room, "a"), ("running", Some("A".into())));
-        x.finish(&mut room, "a", Some(Vec::new()), Some(2), None, false);
+        x.finish(
+            &mut room,
+            "a",
+            Some(Vec::new()),
+            Some(2),
+            None,
+            false,
+            Default::default(),
+        );
         assert_eq!(state(&mut room, "a"), ("idle", None));
     }
 
@@ -1633,7 +1790,7 @@ mod request_tests {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a")], "A");
         // Skipped after an earlier cell failed: no outputs, no count.
-        x.finish(&mut room, "a", None, None, None, false);
+        x.finish(&mut room, "a", None, None, None, false, Default::default());
         assert_eq!(state(&mut room, "a"), ("idle", None));
         // A later run is credited to its own runner, not the skipped one's.
         run(&mut x, &mut room, &[id("a")], "B");
@@ -1644,7 +1801,7 @@ mod request_tests {
     fn a_deleted_cell_still_ends_its_run() {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a")], "A");
-        x.finish(&mut room, "zz", None, None, None, false);
+        x.finish(&mut room, "zz", None, None, None, false, Default::default());
         assert!(x.queued.contains_key("a"));
         // Done for an id the room no longer has pops its queue.
         run(&mut x, &mut room, &[id("c")], "A");
@@ -1658,7 +1815,15 @@ mod request_tests {
                 }
             }
         });
-        x.finish(&mut room, "c", Some(Vec::new()), None, None, false);
+        x.finish(
+            &mut room,
+            "c",
+            Some(Vec::new()),
+            None,
+            None,
+            false,
+            Default::default(),
+        );
         assert!(!x.queued.contains_key("c"));
     }
 
@@ -1749,14 +1914,14 @@ mod request_tests {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a"), id("c")], "A");
         assert_eq!(text_of(&mut room, "a", "execution_skipped"), None);
-        x.finish(&mut room, "a", None, None, None, true);
+        x.finish(&mut room, "a", None, None, None, true, Default::default());
         assert_eq!(state(&mut room, "a"), ("idle", None));
         assert_eq!(
             text_of(&mut room, "a", "execution_skipped").as_deref(),
             Some("Cell changed while queued")
         );
         // A cell skipped after another's failure or change has no note.
-        x.finish(&mut room, "c", None, None, None, false);
+        x.finish(&mut room, "c", None, None, None, false, Default::default());
         assert_eq!(text_of(&mut room, "c", "execution_skipped"), None);
         // Queued again, the note goes.
         run(&mut x, &mut room, &[id("a")], "A");
@@ -1769,10 +1934,10 @@ mod request_tests {
         // changed, stops the batch, and skips the second with no change.
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a"), id("a")], "A");
-        x.finish(&mut room, "a", None, None, None, true);
+        x.finish(&mut room, "a", None, None, None, true, Default::default());
         assert_eq!(state(&mut room, "a"), ("running", Some("A".into())));
         assert_eq!(text_of(&mut room, "a", "execution_skipped"), None);
-        x.finish(&mut room, "a", None, None, None, false);
+        x.finish(&mut room, "a", None, None, None, false, Default::default());
         assert_eq!(state(&mut room, "a"), ("idle", None));
         assert_eq!(
             text_of(&mut room, "a", "execution_skipped").as_deref(),
@@ -1780,7 +1945,7 @@ mod request_tests {
         );
         // The memory is spent: a later plain skip shows nothing.
         run(&mut x, &mut room, &[id("a")], "A");
-        x.finish(&mut room, "a", None, None, None, false);
+        x.finish(&mut room, "a", None, None, None, false, Default::default());
         assert_eq!(text_of(&mut room, "a", "execution_skipped"), None);
     }
 
@@ -1791,11 +1956,11 @@ mod request_tests {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a")], "A");
         run(&mut x, &mut room, &[id("c"), id("a")], "B");
-        x.finish(&mut room, "a", None, None, None, true);
+        x.finish(&mut room, "a", None, None, None, true, Default::default());
         assert_eq!(state(&mut room, "a"), ("running", Some("B".into())));
         assert_eq!(text_of(&mut room, "a", "execution_skipped"), None);
-        x.finish(&mut room, "c", None, None, None, false);
-        x.finish(&mut room, "a", None, None, None, false);
+        x.finish(&mut room, "c", None, None, None, false, Default::default());
+        x.finish(&mut room, "a", None, None, None, false, Default::default());
         assert_eq!(state(&mut room, "a"), ("idle", None));
         assert_eq!(text_of(&mut room, "a", "execution_skipped"), None);
     }
@@ -1805,7 +1970,7 @@ mod request_tests {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a")], "A");
         run(&mut x, &mut room, &[id("a")], "B");
-        x.finish(&mut room, "a", None, None, None, true);
+        x.finish(&mut room, "a", None, None, None, true, Default::default());
         x.finish(
             &mut room,
             "a",
@@ -1813,6 +1978,7 @@ mod request_tests {
             Some(1),
             Some("7".into()),
             false,
+            Default::default(),
         );
         assert_eq!(text_of(&mut room, "a", "execution_skipped"), None);
     }
@@ -1854,6 +2020,7 @@ mod request_tests {
             Some(1),
             Some("7".into()),
             false,
+            Default::default(),
         );
         let has_hash = room
             .edit(|txn, roots| {
@@ -1878,6 +2045,7 @@ mod request_tests {
             Some(1),
             Some("77".into()),
             false,
+            Default::default(),
         );
         assert_eq!(
             cell_json(&mut room, "a")["metadata"]["ganymede"]["ran_source_hash"],
@@ -1891,8 +2059,9 @@ mod request_tests {
             Some(2),
             Some("5".into()),
             false,
+            Default::default(),
         );
-        x.finish(&mut room, "a", None, None, None, false);
+        x.finish(&mut room, "a", None, None, None, false, Default::default());
         assert!(cell_json(&mut room, "a")["metadata"]["ganymede"]
             .get("ran_source_hash")
             .is_none());
@@ -1902,7 +2071,7 @@ mod request_tests {
     fn the_skip_note_is_not_saved_or_listed() {
         let (mut room, mut x) = (room_of(5), exec());
         run(&mut x, &mut room, &[id("a")], "A");
-        x.finish(&mut room, "a", None, None, None, true);
+        x.finish(&mut room, "a", None, None, None, true, Default::default());
         assert!(text_of(&mut room, "a", "execution_skipped").is_some());
         let nb = room.notebook_with_ids().unwrap().unwrap();
         let text = serde_json::to_string(&nb).unwrap();
@@ -1922,6 +2091,7 @@ mod request_tests {
             Some(1),
             Some(hash.clone()),
             false,
+            Default::default(),
         );
         let cell = cell_json(&mut room, "a");
         assert_eq!(cell["metadata"]["ganymede"]["ran_source_hash"], json!(hash));
@@ -1929,7 +2099,7 @@ mod request_tests {
         assert_eq!(cell["metadata"]["tags"], json!(["t"]));
         // A skipped cell records none.
         run(&mut x, &mut room, &[id("c")], "A");
-        x.finish(&mut room, "c", None, None, None, true);
+        x.finish(&mut room, "c", None, None, None, true, Default::default());
         assert!(cell_json(&mut room, "c")["metadata"]["ganymede"].is_null());
     }
 
@@ -1965,6 +2135,7 @@ mod request_tests {
                 Some(1),
                 Some("77".into()),
                 false,
+                Default::default(),
             );
         }
         let a = cell_json(&mut room, "a");
@@ -1986,6 +2157,7 @@ mod request_tests {
             Some(2),
             Some("78".into()),
             false,
+            Default::default(),
         );
         assert_eq!(
             cell_json(&mut room, "a")["metadata"]["ganymede"]["ran_source_hash"],
@@ -2011,7 +2183,15 @@ mod request_tests {
             run(x, room, &[id("a")], "A");
             let out = json!({"output_type": "stream", "name": "stdout", "text": "1"});
             let outputs = Some(vec![out]);
-            x.finish(room, "a", outputs, Some(1), Some(hash.into()), false);
+            x.finish(
+                room,
+                "a",
+                outputs,
+                Some(1),
+                Some(hash.into()),
+                false,
+                Default::default(),
+            );
             cell_json(room, "a")["metadata"]["ganymede"].clone()
         };
         let recorded = room_run(&mut room, &mut x, "77");
@@ -2062,6 +2242,7 @@ mod request_tests {
             Some(1),
             Some("5".into()),
             false,
+            Default::default(),
         );
         let stamp = room.edit(|txn, roots| schema::clean_run(txn, roots)).0;
         assert_eq!(stamp, Some(json!({"at": "t", "by": "b", "kernel": "k"})));
@@ -2108,6 +2289,7 @@ mod request_tests {
                     execution_count: count,
                     ran_source_hash: None,
                     changed: false,
+                    widgets: Default::default(),
                     on_done: Some(cb.clone()),
                 },
             );
@@ -2233,6 +2415,7 @@ mod request_tests {
                     execution_count: Some(1),
                     ran_source_hash: None,
                     changed: false,
+                    widgets: Default::default(),
                     on_done: None,
                 },
             );
@@ -2282,6 +2465,7 @@ mod request_tests {
                 execution_count: Some(2),
                 ran_source_hash: None,
                 changed: false,
+                widgets: Default::default(),
                 on_done: None,
             },
         );
