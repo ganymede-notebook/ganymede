@@ -476,19 +476,12 @@ struct MachineFileSource: FileSource {
     /// The contents API has no create that takes a name, so the file is made
     /// untitled and renamed, which Ganymede's server never does over an
     /// item. The path is asked for first, so a name already taken makes
-    /// nothing.
+    /// nothing. A rename that fails is cleaned up by `cleanUp`.
     func newTextFile(in parent: URL, named input: String) async throws -> URL {
         guard let name = try NewTextFile.name(from: input) else { throw FileSourceError.badName(input) }
         let folder = try machinePath(of: parent)
         let path = Self.join(folder, name)
-        do {
-            _ = try await json(request(path, query: [("content", "0")]))
-            throw FileSourceError.nameTaken(name)
-        } catch let FileSourceError.server(status, message)
-            where status == 404 && !FileSourceError.isNotMounted(message)
-        {
-            // Nothing there.
-        }
+        if try await exists(path) { throw FileSourceError.nameTaken(name) }
         let made = try await json(request(folder, method: "POST", body: ["type": "file", "ext": ".txt"]))
         let untitled = try location(of: made, "a new file")
         let untitledPath = try machinePath(of: untitled)
@@ -503,25 +496,41 @@ struct MachineFileSource: FileSource {
                 cause = FileSourceError.nameTaken(name)
                 conflict = true
             }
-            do {
-                _ = try await json(request(untitledPath, method: "DELETE"))
-            } catch let FileSourceError.server(status, message)
-                where status == 404 && !FileSourceError.isNotMounted(message)
-            {
-                // It is gone: the rename may have landed and only its answer was lost.
-                if !conflict {
-                    do {
-                        _ = try await json(request(path, query: [("content", "0")]))
-                        return try machineURL(path)
-                    } catch {
-                        // Not there, or can't tell: throw why the rename failed.
-                    }
-                }
-            } catch {
-                throw UntitledFileLeft(cause: cause, name: untitled.lastPathComponent)
-            }
-            throw cause
+            return try await cleanUp(untitled, at: untitledPath, renamingTo: path, cause: cause, conflict: conflict)
         }
+    }
+
+    /// After renaming `untitled` to `path` failed with `cause`: the file's
+    /// URL when the rename turns out to have landed; otherwise deletes the
+    /// untitled file and throws `cause`. A `conflict` (409) means the rename
+    /// didn't land. Otherwise only its answer may have been lost, and another
+    /// client may have made a new file of the untitled name since, so `path`
+    /// is looked up before anything is deleted.
+    private func cleanUp(
+        _ untitled: URL, at untitledPath: String, renamingTo path: String, cause: any Error, conflict: Bool
+    ) async throws -> URL {
+        let left = UntitledFileLeft(cause: cause, name: untitled.lastPathComponent)
+        if !conflict {
+            let there: Bool
+            do {
+                there = try await exists(path)
+            } catch {
+                throw left
+            }
+            if there { return try machineURL(path) }
+        }
+        do {
+            _ = try await json(request(untitledPath, method: "DELETE"))
+        } catch let FileSourceError.server(status, message)
+            where status == 404 && !FileSourceError.isNotMounted(message)
+        {
+            // It is gone: the rename may have landed after the look-up.
+            // A look-up that fails leaves the rename's failure to be thrown.
+            if !conflict, (try? await exists(path)) == true { return try machineURL(path) }
+        } catch {
+            throw left
+        }
+        throw cause
     }
 
     func rename(_ url: URL, to name: String) async throws -> URL {
@@ -605,6 +614,19 @@ struct MachineFileSource: FileSource {
     private func isDirectory(_ path: String) async throws -> Bool {
         let model = try await json(request(path, query: [("content", "0")]))
         return (model as? [String: Any])?["type"] as? String == "directory"
+    }
+
+    /// Whether an item is at `path`; throws when the machine can't say, as
+    /// with the mount's 404 for a machine it hasn't mounted.
+    private func exists(_ path: String) async throws -> Bool {
+        do {
+            _ = try await json(request(path, query: [("content", "0")]))
+            return true
+        } catch let FileSourceError.server(status, message)
+            where status == 404 && !FileSourceError.isNotMounted(message)
+        {
+            return false
+        }
     }
 
     private func location(of model: Any?, _ what: String) throws -> URL {
