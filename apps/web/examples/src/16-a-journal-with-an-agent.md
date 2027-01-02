@@ -7,7 +7,8 @@ click it. **Open as Notebook** shows the same file as ordinary cells.
 
 In this one, Claude answers a question about `runs.csv`, a made-up running log.
 The agent's cells are its own work. The person's two messages were written for
-the example. The agent changed its answer twice as it checked more: in the
+the example, and so were this introduction and the last cell, which the journal
+view also marks **Person**. The agent changed its answer twice as it checked more: in the
 app, **rev 3** by the answer shows what it said before.
 
 <!-- cell -->
