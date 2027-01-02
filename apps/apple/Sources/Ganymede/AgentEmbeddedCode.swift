@@ -468,6 +468,13 @@ enum AgentEmbeddedCode {
 
     // MARK: - What is still open at the end
 
+    /// The JavaScript keywords an expression follows, so a `/` after one
+    /// starts a regex.
+    private static let beforeRegex: Set<String> = [
+        "return", "typeof", "case", "in", "of", "instanceof", "delete", "void", "new", "do", "else", "throw",
+        "await", "yield",
+    ]
+
     /// The text that closes the strings, templates, holes and brackets left
     /// open where `units` ends; empty when nothing is open.
     static func closers(_ units: [UInt16], python: Bool) -> String {
@@ -480,6 +487,9 @@ enum AgentEmbeddedCode {
         var index = 0
         var escaped = false
         var significant: UInt16 = 0
+        // The last word read, and what was significant before it.
+        var word = 0..<0
+        var beforeWord: UInt16 = 0
         func at(_ i: Int) -> UInt16 { i < units.count ? units[i] : 0 }
         while index < units.count {
             let unit = units[index]
@@ -528,7 +538,10 @@ enum AgentEmbeddedCode {
             // quote in it opens nothing.
             // Not in `</b>` or `/>`, which are JSX.
             if !python, unit == 0x2F, at(index + 1) != 0x3E, index == 0 || units[index - 1] != 0x3C,
-               significant == 0 || "(,=:[!&|?{};+-*%<>~^".utf16.contains(significant) {
+               significant == 0 || "(,=:[!&|?{};+-*%<>~^".utf16.contains(significant)
+               // Or after a keyword, which as a property's name (`a.in`) is a value.
+               || isName(significant) && beforeWord != 0x2E && beforeWord != 0x23 // . #
+               && beforeRegex.contains(String(decoding: units[word], as: UTF16.self)) {
                 index += 1
                 var inClass = false
                 while index < units.count, units[index] != 0x0A, inClass || units[index] != 0x2F {
@@ -561,7 +574,18 @@ enum AgentEmbeddedCode {
                 if case .bracket(unit, _)? = stack.last { stack.removeLast() }
             default: break
             }
-            if !isSpace(unit) { significant = unit }
+            // A space past ASCII ends a word too.
+            if !isSpace(unit), Unicode.Scalar(unit)?.properties.isWhitespace != true {
+                if isName(unit) {
+                    if word.upperBound == index {
+                        word = word.lowerBound..<(index + 1)
+                    } else {
+                        word = index..<(index + 1)
+                        beforeWord = significant
+                    }
+                }
+                significant = unit
+            }
             index += 1
         }
         var result: [UInt16] = []
