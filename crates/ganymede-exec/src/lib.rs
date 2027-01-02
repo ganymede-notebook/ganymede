@@ -1338,6 +1338,10 @@ mod tests {
         assert!(later.buffers.is_empty());
         w.then(later);
         assert!(w.opened && w.buffers.is_empty());
+        // An open replaces what came before it.
+        let mut earlier = of(&comm("comm_msg", json!({"state": {"x": 1}}), &[])).unwrap();
+        earlier.then(w.clone());
+        assert_eq!(earlier, w);
 
         // A custom message changes nothing; a close says so.
         assert_eq!(

@@ -1267,7 +1267,8 @@ impl HostApi {
             .await
             .map_err(|e| HostError::failed(format!("cannot open {path}: {e}")))?;
         self.hold(kernel_id, &room_id).await;
-        let known = crate::widget_state::known_of(&state.kernels, kernel_id);
+        let kernels = crate::widget_state::kernels_of(state, path);
+        let of = path.to_string();
         let outcome = with_notebook(&state.collab, &state.contents, &room_id, move |room| {
             if !room_ops::writable(room) {
                 return (Err(Refused::Bad(room_ops::read_only())), Default::default());
@@ -1302,7 +1303,7 @@ impl HostApi {
                         let cell = check(txn, &id, &hash)?;
                         let showed = schema::cell_widget_view_ids(txn, &cell);
                         room_ops::delete(txn, roots, &id);
-                        crate::widget_state::forget_dropped(txn, roots, &showed, known.as_deref());
+                        crate::widget_state::forget_dropped(txn, roots, &of, &showed, &kernels);
                         Ok(json!({}))
                     }
                 }

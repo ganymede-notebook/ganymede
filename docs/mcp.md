@@ -379,10 +379,13 @@ notebook's metadata, as `ganymede execute` does, so they can be drawn with
 no kernel. An open app writes the same state and knows what a person set,
 so in an entry already there the server changes only what the cell changed
 since the app last wrote it. Both write the state as a whole, so when they
-write at the same moment one write can be lost. A widget a scratch run
+write at the same moment one write can be lost
+([ganymede#1641](https://github.com/ganymede-notebook/ganymede/issues/1641)). A widget a scratch run
 makes is saved if a recorded cell shows it, but a scratch run's change to
 a widget already saved isn't written to the notebook. A run also removes the
-state of widgets that only the outputs it replaced showed.
+state of widgets that only the outputs it replaced showed. The server
+keeps up to 64 MiB of widget state a kernel; beyond that, a widget shown
+later may have none saved.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

@@ -14,10 +14,13 @@ in their saved copy.
   changed before that is dropped, what it changes after applies. A change not
   yet sent (up to about a second) counts as coming after.
 - An app leaves out keys at their defaults, `_model_name` among them, so its
-  entry can't be merged with what runs heard. The server keeps what it takes
-  out of a file as it was, applies later kernel changes to it, and puts it back
-  when the widget is shown again. A shown widget with no such entry is written
-  from what runs heard.
+  entry can't be merged with what runs heard. For each widget the kernel's
+  process keeps one or the other: what runs heard, or the entry the server
+  took out of a file, as it was, with later kernel changes applied. A widget
+  shown again gets that entry back, else one written from what runs heard.
+- The running cell's changes not yet written are kept in the same place, so
+  an entry removed while it runs is kept with them, unless an app wrote the
+  entry after them.
 - An entry is removed when outputs that showed it are replaced by a run, or
   dropped or deleted by MCP or the host API, and nothing shows it now; or when
   the kernel closes the widget. Links with a removed end go too. Entries an
@@ -25,13 +28,19 @@ in their saved copy.
 - What the replaced outputs showed is read from the entries as they were before
   the cell's changes, what is shown from the entries after them, so closing a
   box also drops its old children.
-- MCP clears and deletes use the session's kernel, else the one that last ran
-  the notebook (`POST /api/kernels/{id}/execute` needs no session).
+- What an MCP or host API removal takes goes to a running kernel that holds one
+  of the dropped widgets (the last to run the notebook, if several do), else
+  the session's, else the last to run the notebook
+  (`POST /api/kernels/{id}/execute` needs no session).
+- A kernel's kept widgets are limited to 64 MiB of state and buffers. Over it,
+  those changed longest ago are dropped: one shown later for the first time, or
+  again, then has no saved state.
 - Dropped values may be private, so they leave the file. A cell marked to drop
   its outputs saves no widget state. An app that has the notebook open still
   holds the widget and can save it again.
 - The server and an app each write all of `metadata.widgets` as one key, so of
-  two concurrent writes one wins. Not fixed.
+  two concurrent writes one wins. Not fixed
+  ([ganymede#1641](https://github.com/ganymede-notebook/ganymede/issues/1641)).
 - The write is in the same edit as the cell's outputs, also for a failed or
   interrupted cell. Notebook metadata doesn't touch the clean-run stamp or
   the "changed by others" marks.
@@ -43,6 +52,7 @@ in their saved copy.
 - A kernel handed over in a server restart or update starts with nothing
   known, so a widget made before it and first shown after has no saved state
   until something else saves it. The same goes for changes a background task
-  makes after its cell ended: they are not heard.
+  makes after its cell ended: they are not heard. Neither is fixed
+  ([ganymede#1641](https://github.com/ganymede-notebook/ganymede/issues/1641)).
 - A scratch run adds to what is known, so a recorded cell can show a widget it
   made. Its change to a widget already saved isn't written to the file.

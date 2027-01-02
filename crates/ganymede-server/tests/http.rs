@@ -17995,16 +17995,21 @@ async fn mcp_a_widget_shown_again_after_a_drop_keeps_its_values() {
 /// `POST /api/kernels/{id}/execute` needs no session: an MCP delete keeps
 /// what it removes with the kernel that last ran the notebook.
 #[tokio::test]
-async fn mcp_a_kernel_with_no_session_keeps_what_a_delete_removes() {
+async fn mcp_a_delete_keeps_what_it_removes_with_the_kernel_that_holds_it() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("t.ipynb");
     let mut nb = widget_notebook(false);
-    nb["metadata"]["widgets"][WIDGET_STATE]["state"]["a"]["state"]["value"] = json!(42);
-    nb["cells"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"cell_type": "code", "id": "c2",
-        "source": showing("a"), "metadata": {}, "outputs": [], "execution_count": null}));
+    let opened = json!({"comm_id": "a", "target_name": "jupyter.widget", "data": {"state":
+        {"_model_name": "IntSliderModel", "value": 42}, "buffer_paths": []}});
+    let sources = [
+        ("c2", showing("a")),
+        ("c3", format!("script\ncomm_open {opened}")),
+    ];
+    for (id, source) in sources {
+        let cell = json!({"cell_type": "code", "id": id, "source": source,
+            "metadata": {}, "outputs": [], "execution_count": null});
+        nb["cells"].as_array_mut().unwrap().push(cell);
+    }
     std::fs::write(&file, nb.to_string()).unwrap();
     let app = mcp_app(dir.path());
     let (_, kernel) = call(&app, "POST", "/api/kernels", Some(json!({})), Some(TOKEN)).await;
@@ -18023,9 +18028,13 @@ async fn mcp_a_kernel_with_no_session_keeps_what_a_delete_removes() {
         let (app, url) = (app.clone(), url.clone());
         async move { call(&app, "POST", &url, Some(body), Some(TOKEN)).await.0 }
     };
+    // The kernel holds `a`; a session opened after gets another one.
+    assert_eq!(run("c3").await, StatusCode::OK);
     assert_eq!(run("c1").await, StatusCode::OK);
+    let session = json!({"path": "t.ipynb", "type": "notebook"});
+    let (status, _) = call(&app, "POST", "/api/sessions", Some(session), Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::CREATED);
     let sid = mcp_connect(&app, "agent").await;
-    // No `notebook_open`, which would give the notebook a session.
     let args = json!({"path": "t.ipynb", "id": "c0"});
     let out = mcp_text(&mcp_tool(&app, &sid, "cell_delete", args).await);
     assert!(out.contains("Deleted"), "{out}");

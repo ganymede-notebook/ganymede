@@ -1441,7 +1441,8 @@ impl Notebooks {
         self.can_edit()?;
         let path = self.path(a.path)?;
         let id = a.id.clone();
-        let known = crate::widget_state::known_of_notebook(&self.state, &path);
+        let kernels = crate::widget_state::kernels_of(&self.state, &path);
+        let of = path.clone();
         let found = self
             .own_edit(
                 &path,
@@ -1454,7 +1455,7 @@ impl Notebooks {
                             .map(|c| schema::cell_widget_view_ids(txn, &c))
                             .unwrap_or_default();
                         let found = room_ops::delete(txn, roots, &id);
-                        crate::widget_state::forget_dropped(txn, roots, &showed, known.as_deref());
+                        crate::widget_state::forget_dropped(txn, roots, &of, &showed, &kernels);
                         found
                     })
                 },
@@ -3489,7 +3490,8 @@ impl Notebooks {
         // place, and taking a source in would hide someone else's edit.
         // The cleared runs are this connection's own, though.
         let cleared = ids.clone();
-        let known = crate::widget_state::known_of_notebook(&self.state, path);
+        let kernels = crate::widget_state::kernels_of(&self.state, path);
+        let of = path.to_string();
         let found = self
             .own_edit(path, Vec::new(), marks::Aspect::Source, None, move |room| {
                 room.edit(|txn, roots| {
@@ -3515,7 +3517,7 @@ impl Notebooks {
                         }
                         mark_dropped(txn, &cell, drop);
                     }
-                    crate::widget_state::forget_dropped(txn, roots, &showed, known.as_deref());
+                    crate::widget_state::forget_dropped(txn, roots, &of, &showed, &kernels);
                     found
                 })
             })
