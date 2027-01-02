@@ -14,13 +14,7 @@ struct TabOverviewItem: Identifiable, Equatable {
 
     /// Display shortcut hint (`⌘1`–`⌘8`, or `⌘9` for the last tab when there are >= 9 tabs).
     func shortcutLabel(totalCount: Int) -> String? {
-        if index < 8 {
-            return "⌘\(index + 1)"
-        }
-        if totalCount >= 9 && index == totalCount - 1 {
-            return "⌘9"
-        }
-        return nil
+        TabShortcutResolver.label(index: index, tabCount: totalCount)
     }
 }
 
@@ -102,6 +96,14 @@ enum TabShortcutResolver {
         default:
             return nil
         }
+    }
+
+    /// The key that selects the tab at `index` (zero-based), as `targetIndex`
+    /// resolves it: `⌘1`–`⌘8`, `⌘9` for the last tab past the eighth, else none.
+    static func label(index: Int, tabCount: Int) -> String? {
+        guard index >= 0, index < tabCount else { return nil }
+        if index < 8 { return "⌘\(index + 1)" }
+        return index == tabCount - 1 ? "⌘9" : nil
     }
 
     /// Recognizes `⌃Tab` and `⌃⇧Tab` tab-cycling keys from raw key event fields.

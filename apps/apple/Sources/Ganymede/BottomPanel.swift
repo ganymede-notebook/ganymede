@@ -156,7 +156,7 @@ struct BottomPanel: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("Hide the panel")
             .accessibilityIdentifier("bottom-panel-hide")
-            .help("Hide the panel (⌃`)")
+            .help(MacTooltip.hidePanel.help(user: UserMenuKeyStore.shared.keys))
             .padding(.trailing, 8)
         }
         .frame(height: 28)
@@ -412,7 +412,7 @@ private struct NewTerminalMenu: View {
         menu
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("New Terminal (⌃⇧`)")
+            .help(MacTooltip.newTerminal.help(user: UserMenuKeyStore.shared.keys))
     }
 
     /// The menu itself. With no terminal to start, it has no `primaryAction`:

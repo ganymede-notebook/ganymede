@@ -180,7 +180,43 @@ describe('attachEditing', () => {
         b.getAttribute('title'),
       );
     await vi.waitFor(() => expect(titles()).toHaveLength(4));
-    expect(titles()).toEqual(['Move cell up', 'Move cell down', 'Duplicate cell', 'Cell actions']);
+    expect(titles()).toEqual([
+      'Move cell up (Ctrl+Shift+Up)',
+      'Move cell down (Ctrl+Shift+Down)',
+      'Duplicate cell',
+      'Cell actions',
+    ]);
+    const names = () =>
+      [...notebook.activeCell!.node.querySelectorAll('.jp-cell-toolbar [title]')].map(b =>
+        b.getAttribute('aria-label'),
+      );
+    const plain = ['Move cell up', 'Move cell down', 'Duplicate cell', 'Cell actions'];
+    expect(names()).toEqual(plain);
+    try {
+      setKeys('move-up', [['Alt U']]);
+      await vi.waitFor(() => expect(titles()[0]).toBe('Move cell up (Alt+U)'));
+      setKeys('move-up', []);
+      await vi.waitFor(() => expect(titles()[0]).toBe('Move cell up'));
+      expect(names()).toEqual(plain);
+    } finally {
+      resetKeys();
+    }
+  });
+
+  it('stops following the move keys once disposed', async () => {
+    const button = () =>
+      notebook.activeCell!.node.querySelector('.jp-cell-toolbar [title^="Move"]');
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    editing.dispose();
+    // A listener left behind would redraw its disposed button.
+    const update = vi.spyOn(Widget.prototype, 'update');
+    try {
+      setKeys('move-up', [['Alt U']]);
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      update.mockRestore();
+      resetKeys();
+    }
   });
 
   it('opens the cell menu from the capsule’s ⋯ (#852)', async () => {

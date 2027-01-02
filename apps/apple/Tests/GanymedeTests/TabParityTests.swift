@@ -293,6 +293,21 @@ final class TabParityTests: XCTestCase {
         )
     }
 
+    func testTabShortcutLabelsNameTheKeyThatSelectsEachTab() {
+        func labels(_ count: Int) -> [String?] {
+            (0..<count).map { TabShortcutResolver.label(index: $0, tabCount: count) }
+        }
+        let first: [String?] = (1...8).map { "⌘\($0)" }
+        XCTAssertEqual(labels(0), [])
+        XCTAssertEqual(labels(1), ["⌘1"])
+        XCTAssertEqual(labels(8), first)
+        XCTAssertEqual(labels(9), first + ["⌘9"])
+        XCTAssertEqual(labels(12), first + [nil, nil, nil, "⌘9"])
+        XCTAssertNil(TabShortcutResolver.label(index: 0, tabCount: 0))
+        XCTAssertNil(TabShortcutResolver.label(index: -1, tabCount: 3))
+        XCTAssertNil(TabShortcutResolver.label(index: 3, tabCount: 3))
+    }
+
     // MARK: - RestorableTabSet (Cross-Platform)
 
     func testRestorableTabSetRoundTripClampingLegacyFallbackAndCorruptJSON() throws {

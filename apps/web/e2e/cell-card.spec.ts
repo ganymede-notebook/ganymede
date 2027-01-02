@@ -48,6 +48,10 @@ test('the toolbar’s ⋯ opens the cell menu, where Delete and Cell Type live',
 
   const toolbar = cells.first().locator('.jp-cell-toolbar');
   await expect(toolbar.getByRole('button')).toHaveCount(4);
+  // The move buttons' labels name them apart from their keys; none is drawn.
+  const labels = toolbar.locator('.jp-ToolbarButtonComponent-label');
+  await expect(labels).toHaveCount(2);
+  for (const label of await labels.all()) await expect(label).toBeHidden();
   await expect(toolbar.getByTitle('Delete Cell')).toHaveCount(0);
   await toolbar.getByTitle('Cell actions').click();
   const menu = page.getByRole('menu', { name: 'Cell Actions' });

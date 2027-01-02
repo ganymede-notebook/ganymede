@@ -7,6 +7,8 @@ import { DEVICE_LABEL, isPageSpec, offersDevice, pickerLabel } from '../lib/kern
 import { notAnsweringLine, placeLabel, type KernelPlaces } from '../lib/kernel-place';
 import { type Place, shortStatusText, statusText } from '../lib/header-status';
 import { useNarrow } from '../lib/useNarrow';
+import { INTERRUPT_SHORTCUTS } from '../lib/shortcuts';
+import { useShortcutLabels } from '../lib/useShortcutLabels';
 import {
   ChevronDownIcon,
   JournalIcon,
@@ -123,6 +125,7 @@ export function Toolbar({
 
   const [open, setOpen] = useState<MenuName>();
   const narrow = useNarrow();
+  const withKeys = useShortcutLabels();
   const anchors = {
     status: useRef<HTMLButtonElement>(null),
     run: useRef<HTMLButtonElement>(null),
@@ -352,7 +355,8 @@ export function Toolbar({
       <div className="toolbar-leading">
         <button
           className="tb-button"
-          title={sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}
+          title={withKeys(sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar', 'toggle-sidebar')}
+          aria-label={sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}
           aria-pressed={sidebarOpen}
           data-keeps-reference=""
           onClick={onToggleSidebar}
@@ -386,7 +390,7 @@ export function Toolbar({
                 <button
                   type="button"
                   aria-label="Notebook"
-                  title="Notebook"
+                  title={c.journal ? withKeys('Notebook', 'palette:toggle-journal') : 'Notebook'}
                   aria-pressed={!c.journal}
                   onClick={() => {
                     if (c.journal) {
@@ -404,7 +408,7 @@ export function Toolbar({
                 <button
                   type="button"
                   aria-label="Journal"
-                  title="Journal"
+                  title={c.journal ? 'Journal' : withKeys('Journal', 'palette:toggle-journal')}
                   aria-pressed={c.journal}
                   onClick={() => {
                     if (!c.journal) onToggleJournal();
@@ -437,14 +441,23 @@ export function Toolbar({
 
       <div className="toolbar-trailing">
         {c && !c.trusted && (
-          <button className="tb-button tb-decision" title="Trust Notebook" onClick={trust}>
+          <button
+            className="tb-button tb-decision"
+            title={withKeys('Trust Notebook', 'palette:trust')}
+            aria-label="Trust Notebook"
+            onClick={trust}
+          >
             <ShieldIcon />
           </button>
         )}
         {c && onNotebookAccess && accessMissing.length > 0 && (
           <button
             className="tb-button tb-decision"
-            title={`Notebook Access: asks for ${accessMissing.join(', ')}`}
+            title={withKeys(
+              `Notebook Access: asks for ${accessMissing.join(', ')}`,
+              'palette:notebook-access',
+            )}
+            aria-label={`Notebook Access: asks for ${accessMissing.join(', ')}`}
             onClick={onNotebookAccess}
           >
             <LockIcon />
@@ -453,7 +466,7 @@ export function Toolbar({
         <div className={`run-group${file ? ' off' : ''}`} role="group" aria-label="Run">
           <button
             className="run-button"
-            title="Run Cell (⇧↩)"
+            title={withKeys('Run Cell', 'run-and-advance')}
             aria-label="Run Cell"
             disabled={noCells}
             onClick={() => void c?.run()}
@@ -473,7 +486,7 @@ export function Toolbar({
         </div>
         <button
           className="tb-button tb-labeled"
-          title="Interrupt"
+          title={withKeys('Interrupt', ...INTERRUPT_SHORTCUTS)}
           aria-label="Interrupt"
           disabled={disabled || c?.status !== 'busy'}
           onClick={() => void c?.interrupt()}

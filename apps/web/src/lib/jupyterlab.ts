@@ -74,7 +74,7 @@ import { canCollapse, expandAll } from './code-collapse';
 import { installOutputFrames } from './output-frames';
 import { installTableOutput } from './table-output';
 import { installVegaOutput } from './vega-output';
-import { bindShortcuts, SHOW_SHORTCUTS_EVENT } from './shortcuts';
+import { bindShortcuts, SHOW_SHORTCUTS_EVENT, subscribe, withKeys } from './shortcuts';
 import type { LanguageServers } from './lsp/load';
 import {
   beside,
@@ -486,9 +486,16 @@ type CellAction = (notebook: Notebook) => void;
  * offers ⋯. Delete and Cell Type live in the ⋯ menu (CellMenu), so a slip
  * can't delete a cell from the capsule.
  */
-const CELL_TOOLBAR: [name: string, icon: LabIcon, tooltip: string, action?: CellAction][] = [
-  ['move-cell-up', moveUpIcon, 'Move cell up', n => NotebookActions.moveUp(n)],
-  ['move-cell-down', moveDownIcon, 'Move cell down', n => NotebookActions.moveDown(n)],
+const CELL_TOOLBAR: [
+  name: string,
+  icon: LabIcon,
+  tooltip: string,
+  action?: CellAction,
+  /** The command whose key the tooltip names. */
+  shortcut?: string,
+][] = [
+  ['move-cell-up', moveUpIcon, 'Move cell up', n => NotebookActions.moveUp(n), 'move-up'],
+  ['move-cell-down', moveDownIcon, 'Move cell down', n => NotebookActions.moveDown(n), 'move-down'],
   [
     'duplicate-cell',
     duplicateIcon,
@@ -497,6 +504,23 @@ const CELL_TOOLBAR: [name: string, icon: LabIcon, tooltip: string, action?: Cell
   ],
   ['cell-actions', ellipsesIcon, 'Cell actions'],
 ];
+
+/**
+ * Gives a toolbar button the command's key in its tooltip, and keeps it
+ * while the button lives. JupyterLab names a button by its tooltip unless
+ * it has a label, so `label` (hidden by jupyter.css) keeps the name plain.
+ * The props are private in the typings only.
+ */
+function followShortcut(widget: ToolbarButton, label: string, shortcut: string): void {
+  const button = widget as unknown as { props: { label?: string; tooltip?: string } };
+  const apply = () => {
+    button.props = { ...button.props, label, tooltip: withKeys(label, shortcut) };
+    widget.update();
+  };
+  apply();
+  const unsubscribe = subscribe(apply);
+  widget.disposed.connect(unsubscribe);
+}
 
 /** What `attachEditing` adds beyond JupyterLab's own extensions. */
 export type EditingOptions = {
@@ -822,7 +846,7 @@ export function attachEditing(
       if (cell.inputArea) fillColor.getValueFor(cell.inputArea.node);
     });
     const items = new ObservableList<{ name: string; widget: Widget }>();
-    for (const [name, icon, tooltip, action] of CELL_TOOLBAR) {
+    for (const [name, icon, tooltip, action, shortcut] of CELL_TOOLBAR) {
       const act = action;
       const widget = new ToolbarButton({
         icon,
@@ -840,6 +864,7 @@ export function attachEditing(
           if (cell) options.onCellMenu?.(cell, widget.node);
         };
       }
+      if (shortcut) followShortcut(widget, tooltip, shortcut);
       items.push({ name, widget });
     }
     return items;

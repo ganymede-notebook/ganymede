@@ -690,7 +690,7 @@ struct NotebookToolbar: ToolbarContent {
             .labelStyle(.iconOnly)
             .accessibilityLabel(inspectorShown ? "Hide Inspector" : "Show Inspector")
             .accessibilityIdentifier("inspector-toggle")
-            .help(inspectorShown ? "Hide the inspector (⌥⌘0)" : "Show the inspector (⌥⌘0)")
+            .help(MacTooltip.inspector(shown: inspectorShown).help(user: UserMenuKeyStore.shared.keys))
         }
     }
 

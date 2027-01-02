@@ -1,10 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { KernelSpec } from '@jupyterlab/services';
 import type { NotebookController } from './NotebookPane';
 import { Toolbar } from './Toolbar';
 import { placeOf } from '../lib/header-status';
+import { registerAppCommands, resetKeys, setKeys } from '../lib/shortcuts';
 
 // jsdom has no matchMedia: a wide window unless a test says otherwise.
 window.matchMedia ??= (media: string) =>
@@ -143,7 +144,7 @@ describe('Toolbar', () => {
       .filter(Boolean);
     expect(names.slice(-5)).toEqual(['Run Cell', 'More run actions', 'Interrupt', 'Share', 'More']);
     expect(named('Run Cell')).toHaveTextContent('Run Cell');
-    expect(named('Run Cell')).toHaveAttribute('title', 'Run Cell (⇧↩)');
+    expect(named('Run Cell')).toHaveAttribute('title', 'Run Cell (Shift+Enter)');
     expect(named('More run actions')).toHaveAttribute('aria-haspopup', 'menu');
   });
 
@@ -628,11 +629,71 @@ describe('Toolbar', () => {
   it('toggles the sidebar', async () => {
     const onToggle = vi.fn();
     const { rerender } = render(<Toolbar sidebarOpen onToggleSidebar={onToggle} />);
-    expect(screen.getByTitle('Hide Sidebar')).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(screen.getByTitle('Hide Sidebar'));
+    expect(named('Hide Sidebar')).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(named('Hide Sidebar'));
     expect(onToggle).toHaveBeenCalledOnce();
     rerender(<Toolbar sidebarOpen={false} onToggleSidebar={onToggle} />);
-    expect(screen.getByTitle('Show Sidebar')).toHaveAttribute('aria-pressed', 'false');
+    expect(named('Show Sidebar')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('follows a rebinding in its tooltips, and keeps the names plain', () => {
+    render(<Toolbar sidebarOpen onToggleSidebar={vi.fn()} />);
+    expect(named('Hide Sidebar')).toHaveAttribute('title', 'Hide Sidebar (Ctrl+Alt+S)');
+    try {
+      act(() => setKeys('run-and-advance', [['Alt R']]));
+      expect(named('Run Cell')).toHaveAttribute('title', 'Run Cell (Alt+R)');
+      act(() => setKeys('run-and-advance', []));
+      expect(named('Run Cell')).toHaveAttribute('title', 'Run Cell');
+    } finally {
+      act(() => resetKeys());
+    }
+    expect(named('Run Cell')).toHaveAttribute('title', 'Run Cell (Shift+Enter)');
+  });
+
+  it.each([
+    ['palette:toggle-journal', 'Notebook', { isJournal: true, journal: true }],
+    ['palette:toggle-journal', 'Journal', { isJournal: true, journal: false }],
+    ['palette:trust', 'Trust Notebook', { trusted: false }],
+    ['palette:notebook-access', 'Notebook Access: asks for notebooks.run', {}],
+    ['palette:interrupt', 'Interrupt', {}],
+  ])('names the key of %s on %s', (id, name, over) => {
+    render(
+      bar({
+        controller: controller(over),
+        onToggleJournal: vi.fn(),
+        accessMissing: ['notebooks.run'],
+        onNotebookAccess: vi.fn(),
+      }),
+    );
+    try {
+      act(() => setKeys(id, [['Alt K']]));
+      expect(named(name)).toHaveAttribute('title', `${name} (Alt+K)`);
+    } finally {
+      act(() => resetKeys());
+    }
+  });
+
+  it('names the app menu’s interrupt key once the app sends its commands', () => {
+    render(bar());
+    expect(named('Interrupt')).toHaveAttribute('title', 'Interrupt');
+    try {
+      act(() =>
+        registerAppCommands([
+          {
+            id: 'key:interrupt',
+            label: 'Interrupt',
+            group: 'Cell',
+            keys: '',
+            enabled: true,
+            keystroke: 'Accel .',
+            rebindable: false,
+          },
+        ]),
+      );
+      expect(named('Interrupt')).toHaveAttribute('title', 'Interrupt (Ctrl+.)');
+    } finally {
+      act(() => registerAppCommands([]));
+    }
   });
 
   it('offers Trust Notebook only while outputs are untrusted', async () => {

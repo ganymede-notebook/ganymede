@@ -23,6 +23,7 @@ import { type Notebook, NotebookActions } from '@jupyterlab/notebook';
 import type { IDisposable } from '@lumino/disposable';
 import { type ISignal, Signal } from '@lumino/signaling';
 import { guardCellControl } from './cell-control-guard';
+import { INTERRUPT_SHORTCUTS, subscribe, withKeys } from './shortcuts';
 
 export type RunState =
   | { phase: 'running'; since: number }
@@ -103,6 +104,8 @@ export function runLabel(state: RunState | undefined, now: number): string {
   return `Running, ${runSeconds(state, now)} s`;
 }
 
+const interruptTitle = () => withKeys('Interrupt the Kernel', ...INTERRUPT_SHORTCUTS);
+
 const LINE = 'gn-run-status';
 const RUNNING = 'gn-mod-running';
 const QUEUED = 'gn-mod-queued';
@@ -175,7 +178,7 @@ export function attachRunStatus(notebook: Notebook, { interrupt, now = Date.now 
       stop.type = 'button';
       stop.className = 'gn-run-interrupt';
       stop.textContent = 'Interrupt';
-      stop.title = 'Interrupt the Kernel';
+      stop.title = interruptTitle();
       stop.dataset.gnRun = 'interrupt';
       line.append(text, stop);
       // Under the input, above the outputs.
@@ -295,6 +298,11 @@ export function attachRunStatus(notebook: Notebook, { interrupt, now = Date.now 
   const node = notebook.node;
   node.addEventListener('click', onClick);
   const guard = guardCellControl(node, '[data-gn-run]');
+  const unsubscribeKeys = subscribe(() => {
+    node
+      .querySelectorAll<HTMLElement>('.gn-run-interrupt')
+      .forEach(stop => (stop.title = interruptTitle()));
+  });
   render();
 
   const status: RunStatus = {
@@ -324,6 +332,7 @@ export function attachRunStatus(notebook: Notebook, { interrupt, now = Date.now 
       watched.clear();
       node.removeEventListener('click', onClick);
       guard.dispose();
+      unsubscribeKeys();
     },
   };
   return status;

@@ -459,6 +459,11 @@
   border-radius: 999px;
 }
 
+/* A label names a button apart from its tooltip's key; it isn't drawn. */
+.notebook-page .jp-cell-toolbar .jp-ToolbarButtonComponent-label {
+  display: none;
+}
+
 /* Sandboxed HTML and JavaScript outputs (src/lib/output-frames.ts); the
    frame reports its height once it renders. */
 .gn-OutputFrame {
