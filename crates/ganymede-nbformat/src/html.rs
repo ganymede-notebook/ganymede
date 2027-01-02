@@ -111,13 +111,22 @@ pub struct HtmlOptions {
     /// - A run of backslashes in `text` matches one at least as long, as a
     ///   repr or JSON writes a path, and, unless `text` starts with it,
     ///   forward slashes.
-    /// - A written escape before a match, as in a repr (`\n`, `\x00`, or a
-    ///   color code such as `\x1b[32m`), isn't part of a name: the match
-    ///   stands as it would after a real control character. One whose own
-    ///   backslash is doubled, as in a repr of JSON, is not seen as one: it
-    ///   can't be told from a path.
+    /// - Escapes are read as their characters, also with the backslash
+    ///   doubled, as in a repr of JSON: `\/`, `\ ` (a space), `\uXXXX`,
+    ///   `\UXXXXXXXX`, `\xHH` and three-digit octal.
+    /// - `%XX` is read as UTF-8, as in a URL.
+    /// - A written escape before a match (`\n`, `\x00`, a color code such
+    ///   as `\x1b[32m`) isn't part of a name, nor is one with its backslash
+    ///   doubled, except before a text that starts with a backslash.
+    /// - A Windows path matches in either ASCII case. A share
+    ///   (`\\server\name`) may also be led by forward slashes, except in a
+    ///   web address.
+    /// - The host of a `file://host/path` URL isn't part of a name.
+    /// - A number in the notebook copy that matches becomes a string.
     /// - Terminal escape sequences, such as colors, are looked past. Those
-    ///   inside a match stay, after the replacement.
+    ///   inside a match stay, after the replacement. A cursor move or a
+    ///   screen change ends a name, and an OSC that doesn't end on its own
+    ///   line hides nothing.
     pub redact: Vec<(String, String)>,
     /// Put a copy of the notebook in the page, with a button that saves
     /// it as `<name>.ipynb` (see the module notes for what the copy
@@ -1591,14 +1600,17 @@ fn windows_path(text: &str) -> bool {
 }
 
 /// Whether `head`, before `//`, ends with the scheme of a web address or
-/// another URL that isn't a file's, so what follows is its host.
+/// another URL whose host and path aren't a share, as those of `file:`,
+/// `smb:` and `cifs:` are.
 fn web_address(head: &str) -> bool {
     let Some(head) = head.strip_suffix(':') else {
         return false;
     };
     let before = head.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
     let scheme = head.get(before.len()..).unwrap_or_default();
-    scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && !scheme.eq_ignore_ascii_case("file")
+    let shares = ["file", "smb", "cifs"];
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !shares.iter().any(|s| scheme.eq_ignore_ascii_case(s))
 }
 
 /// The byte ranges of `s` where `text` stands on its own: not inside a
@@ -3125,6 +3137,8 @@ mod tests {
         ("/home/Tom Lee", "~l"),
         ("/home/zoé", "~z"),
         ("/home/𝒵", "~m"),
+        ("/home/中", "~c"),
+        ("/home/🦀", "~e"),
         (r"C:\Users\Ann", "~a"),
         (r"\\server\users\tom", "[share]"),
         ("tok12345", "[token]"),
@@ -3150,6 +3164,11 @@ mod tests {
                 // A Latin-1 byte before one that can't continue it.
                 (r"/home/zo\xe9\x2fa", "~z\\x2fa"),
                 (r"/home/\ud835\udcb5 /home/\U0001d4b5", "~m ~m"),
+                // Three and four bytes of UTF-8.
+                (r"/home/\xe4\xb8\xad /home/\xf0\x9f\xa6\x80", "~c ~e"),
+                // A shell's escaped space, in a repr too.
+                (r"/home/Tom\ Lee/x '/home/Tom\\ Lee'", "~l/x '~l'"),
+                (r"/home/Tom\ Leeds", r"/home/Tom\ Leeds"),
                 (r"\x74ok12345 a\u0020tok12345", r"[token] a\u0020[token]"),
                 (r"\x2fhome\057tom", "~"),
                 // A backslash before the escape stays.
@@ -3182,6 +3201,25 @@ mod tests {
         );
     }
 
+    /// ganymede#1671: an even run of backslashes is no escape, so a folder
+    /// after it isn't read as octal, hex or `\u`.
+    #[test]
+    fn redaction_keeps_escaped_backslashes_beside_written_escapes() {
+        for folder in ["2024", "x64ab", "ubeef"] {
+            let root = format!(r"D:\Données\{folder}");
+            let pairs = [(root.as_str(), "[d]")];
+            let json = format!(r#"{{"p": "D:\\Donn\u00e9es\\{folder}\\a.csv"}}"#);
+            let repr = json.replace('\\', r"\\");
+            check_redactions(
+                &pairs,
+                &[
+                    (&json, r#"{"p": "[d]\\a.csv"}"#),
+                    (&repr, r#"{"p": "[d]\\\\a.csv"}"#),
+                ],
+            );
+        }
+    }
+
     /// ganymede#1671: as a URL writes a path or a token.
     #[test]
     fn redaction_reads_percent_encoded_text() {
@@ -3193,6 +3231,8 @@ mod tests {
                 ("/home/zo%C3%A9 %74ok%312345", "~z [token]"),
                 ("100% %zz %2 %+1 %C3 /home/tom", "100% %zz %2 %+1 %C3 ~"),
                 ("%2Fhome%2Ftommy", "%2Fhome%2Ftommy"),
+                // Three and four bytes of UTF-8.
+                ("/home/%E4%B8%AD /home/%F0%9F%A6%80", "~c ~e"),
                 // Not UTF-8, so not é.
                 ("/home/zo%E9", "/home/zo%E9"),
             ],
@@ -3238,6 +3278,14 @@ mod tests {
                     "file:[share] FILE:[share]",
                 ),
                 (r"x/\\server\users\tom", "x/[share]"),
+                (
+                    "smb://server/users/tom CIFS://server/users/tom",
+                    "smb:[share] CIFS:[share]",
+                ),
+                (
+                    "https://server/users/tom http:////server/users/tom",
+                    "https://server/users/tom http:////server/users/tom",
+                ),
                 (r"\/\/server\/users\/tom", "[share]"),
                 ("12://server/users/tom", "12:[share]"),
                 // A longer path of a repr, not an escape before a share.
@@ -3265,6 +3313,26 @@ mod tests {
         );
     }
 
+    /// After a run of slashes that doesn't match, the search goes on where
+    /// that run ends, so the next one is read whole. Without the readings,
+    /// which would find it another way.
+    #[test]
+    fn a_share_is_found_after_a_run_that_does_not_match() {
+        assert_eq!(
+            replace_bounded(r"//\\ //server/users/tom", r"\\server\users\tom", "[share]"),
+            r"//\\ [share]"
+        );
+    }
+
+    /// ganymede#1671: a share given with a forward slash in it.
+    #[test]
+    fn redaction_matches_a_share_given_with_a_forward_slash() {
+        check_redactions(
+            &[(r"\\server\share/data", "[d]")],
+            &[(r"\\server\share\data //server/share/data", "[d] [d]")],
+        );
+    }
+
     /// ganymede#1671: a `file:` URL that names its host.
     #[test]
     fn redaction_reads_the_host_of_a_file_url() {
@@ -3288,12 +3356,14 @@ mod tests {
     /// ganymede#1671: a cursor move ends a name; a color doesn't.
     #[test]
     fn redaction_reads_a_cursor_move_as_a_break() {
-        for end in "ABCDEFGHJadefsu`".chars() {
+        let moves = "ABCDEFGHIJZadefhlrsu`".chars().map(|c| format!("[20{c}"));
+        let screens = ["[?1049h", "[?1049l", "D", "E", "M", "8", "c"];
+        for seq in moves.chain(screens.map(str::to_owned)) {
             check_redactions(
                 PAIRS,
                 &[(
-                    &format!("/home/tom\u{1b}[20{end}main x\u{1b}[2{end}tok12345"),
-                    &format!("~\u{1b}[20{end}main x\u{1b}[2{end}[token]"),
+                    &format!("/home/tom\u{1b}{seq}main x\u{1b}{seq}tok12345"),
+                    &format!("~\u{1b}{seq}main x\u{1b}{seq}[token]"),
                 )],
             );
         }
@@ -3311,7 +3381,16 @@ mod tests {
                     "\u{1b}]0;t \u{1b}[31m~\u{1b}[0m",
                 ),
                 // One ended by BEL, with no ST anywhere.
-                ("tok\u{1b}]0;t\u{7}12345", "[token]\u{1b}]0;t\u{7}"),
+                ("tok\u{1b}]0;t\u{7}12345\n", "[token]\u{1b}]0;t\u{7}\n"),
+                // A terminator only on a later line ends nothing.
+                (
+                    "\u{1b}]0;t \u{1b}[32m/home/\u{1b}[0mtom\n...done\u{7}",
+                    "\u{1b}]0;t \u{1b}[32m~\u{1b}[0m\n...done\u{7}",
+                ),
+                (
+                    "\u{1b}]0;t /home/tom\n\u{1b}\\ tok\u{1b}]0;u\u{7}12345",
+                    "\u{1b}]0;t ~\n\u{1b}\\ [token]\u{1b}]0;u\u{7}",
+                ),
                 // After one that ends, which still hides its own text.
                 (
                     "\u{1b}]0;a\u{7}tok\u{1b}]0;b\u{1b}\\12345 \u{1b}]x /home/\u{1b}[mtom",
@@ -3345,6 +3424,7 @@ mod tests {
         published(r"'\\n/home/tom' '\\ntok12345'", r"'\\n~' '\\n[token]'");
         published(r"c:\users\ann //server/users/tom", "~a [share]");
         published("file://host/home/tom/x", "file://host~/x");
+        published(r"/home/Tom\ Lee smb://server/users/tom", "~l smb:[share]");
     }
 
     /// ganymede#1671: cursor moves and an unterminated OSC, in every kind
@@ -3378,6 +3458,25 @@ mod tests {
         ] {
             assert!(page.contains(shown), "{shown} {page}");
         }
+    }
+
+    /// ganymede#1671: a terminator on a later line doesn't end an OSC, so
+    /// what it would hide from the page is still redacted in the copy.
+    #[test]
+    fn published_output_after_an_unfinished_osc_is_redacted() {
+        let text = "\u{1b}]0;t \u{1b}[32m/home/\u{1b}[0mtom\n...done\u{7}";
+        let want = "\u{1b}]0;t \u{1b}[32m~\u{1b}[0m\n...done\u{7}";
+        let n = nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [
+                {"output_type": "stream", "name": "stdout", "text": text},
+                {"output_type": "display_data", "metadata": {}, "data": {"text/plain": text}}
+            ]}]),
+        );
+        let (page, copy) = page_and_copy(&n, PAIRS);
+        assert_eq!(copy["cells"][0]["outputs"][0]["text"], want);
+        assert_eq!(copy["cells"][0]["outputs"][1]["data"]["text/plain"], want);
+        assert!(!page.contains("/home/"), "{page}");
     }
 
     /// ganymede#1671: a number that holds a token.

@@ -8,8 +8,10 @@ pub(crate) type Piece = (usize, usize, char);
 /// `s` with its written escapes read as their characters, each escape
 /// taking `slashes` backslashes (two in a repr of JSON): `\uXXXX` and
 /// `\UXXXXXXXX`, and `\xHH` and three-digit octal, whose consecutive
-/// bytes are read as UTF-8, or a lone one as Latin-1. Any run of
-/// backslashes before a `/` is that `/`, as JSON writes it.
+/// bytes are read as UTF-8, or a lone one as Latin-1. An even number of
+/// escapes' worth of backslashes is escaped backslashes, so `\\2024` is
+/// no octal. Any run of backslashes before a `/` or a space is that
+/// character, as JSON and a shell write them.
 pub(crate) fn unescaped(s: &str, slashes: usize) -> impl Iterator<Item = Piece> + Clone + '_ {
     let mut at = 0;
     // Backslashes still to give as they are.
@@ -26,11 +28,12 @@ pub(crate) fn unescaped(s: &str, slashes: usize) -> impl Iterator<Item = Piece> 
         let (len, c) = if run == 0 {
             let c = s.get(at..)?.chars().next()?;
             (c.len_utf8(), c)
-        } else if rest.get(run) == Some(&b'/') {
-            (run + 1, '/')
+        } else if let Some(&plain @ (b'/' | b' ')) = rest.get(run) {
+            (run + 1, char::from(plain))
         } else {
             let escaped = run
                 .checked_sub(slashes)
+                .filter(|_| (run / slashes) % 2 == 1)
                 .and_then(|extra| Some((extra, escape(rest.get(extra..)?, slashes)?)));
             match escaped {
                 Some((0, escape)) => escape,

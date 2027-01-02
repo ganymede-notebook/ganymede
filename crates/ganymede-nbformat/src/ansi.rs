@@ -24,22 +24,24 @@ pub fn strip_ansi(s: &str) -> String {
 /// The characters of `s` that [`strip_ansi`] keeps, each with its byte
 /// offset and length in `s`.
 fn visible(s: &str) -> impl Iterator<Item = Piece> + '_ {
-    read(s, usize::MAX, false)
+    read(s, false, false)
 }
 
 /// [`strip_ansi`]'s reading of `s` for redaction, which differs in two
-/// ways. An OSC that never ends is skipped alone, and the rest is read as
-/// text. With `moves`, a CSI that moves the cursor or clears the screen
-/// breaks the text, as an empty piece holding a newline: what is on
-/// either side isn't one name.
+/// ways. An OSC that doesn't end on its own line is skipped alone, and
+/// the rest is read as text. With `moves`, a sequence that moves the
+/// cursor, clears or switches the screen, or resets the terminal breaks
+/// the text, as an empty piece holding a newline: what is on either side
+/// isn't one name.
 pub(crate) fn shown(s: &str, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
-    // Where the last OSC terminator starts, looked up once.
-    let end = s.rfind('\u{7}').max(s.rfind("\u{1b}\\"));
-    read(s, end.unwrap_or(0), moves)
+    read(s, true, moves)
 }
 
-/// An OSC that starts before `osc_end` runs to its terminator.
-fn read(s: &str, osc_end: usize, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
+/// With `one_line`, an OSC runs to its terminator only if that is before
+/// the next newline; without, it always does, or to the end of `s`.
+fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
+    // The next BEL, ST and newline, as far as they have been looked for.
+    let (mut bel, mut st, mut line) = (None, None, None);
     let mut chars = s.char_indices().peekable();
     std::iter::from_fn(move || loop {
         let (at, c) = chars.next()?;
@@ -50,15 +52,27 @@ fn read(s: &str, osc_end: usize, moves: bool) -> impl Iterator<Item = Piece> + C
             Some('[') => {
                 for (_, c) in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
-                        if moves && matches!(c, 'A'..='H' | 'J' | 'a' | 'd'..='f' | 's' | 'u' | '`')
-                        {
+                        let moved = matches!(
+                            c,
+                            'A'..='J' | 'Z' | 'a' | 'd'..='f' | 'h' | 'l' | 'r' | 's' | 'u' | '`'
+                        );
+                        if moves && moved {
                             return Some((at, 0, '\n'));
                         }
                         break;
                     }
                 }
             }
-            Some(']') if at < osc_end => {
+            Some(']') => {
+                if one_line {
+                    let from = at + 2;
+                    let end = next_at(s, from, "\u{7}", &mut bel)
+                        .min(next_at(s, from, "\u{1b}\\", &mut st));
+                    // No terminator, or a newline first.
+                    if end >= next_at(s, from, "\n", &mut line) {
+                        continue;
+                    }
+                }
                 while let Some((_, c)) = chars.next() {
                     if c == '\u{7}' {
                         break;
@@ -75,9 +89,25 @@ fn read(s: &str, osc_end: usize, moves: bool) -> impl Iterator<Item = Piece> + C
                 {}
                 chars.next_if(|&(_, c)| ('\u{30}'..='\u{7e}').contains(&c));
             }
+            Some('D' | 'E' | 'M' | '8' | 'c') if moves => return Some((at, 0, '\n')),
             _ => {}
         }
     })
+}
+
+/// Where `pattern` next is in `s` at or after `from`, or the end of `s`.
+/// `last` keeps the answer for as long as it is still ahead, so that a
+/// `from` that only grows searches each byte once.
+fn next_at(s: &str, from: usize, pattern: &str, last: &mut Option<usize>) -> usize {
+    match *last {
+        Some(at) if at >= from => at,
+        _ => {
+            let found = s.get(from..).and_then(|rest| rest.find(pattern));
+            let at = found.map_or(s.len(), |i| from + i);
+            *last = Some(at);
+            at
+        }
+    }
 }
 
 #[cfg(test)]

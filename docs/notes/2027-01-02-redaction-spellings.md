@@ -1,17 +1,27 @@
 ## 2027-01-02, Redaction reads paths and tokens that are spelled another way (#1671)
 
-A published page and its notebook copy now redact `\/` and `\u00e9`
-escapes, `%2F`, Windows paths in any ASCII case, shares and `file:` URLs
-written with forward slashes or a host, numbers, and paths that a cursor
-move or an unfinished terminal title hid. A root given with a trailing
-slash no longer misses the files under it. The server resolves its own
-roots, so that never reached its pages.
+A published page and its notebook copy now redact `\/`, `\u00e9` and
+`\ ` escapes, `%2F`, Windows paths in any ASCII case, shares and `file:`,
+`smb:` and `cifs:` URLs written with forward slashes or a host, numbers,
+and paths that a cursor move or an unfinished terminal title hid.
+
+Two faults in the server's roots are fixed too. A root given with a
+trailing slash did reach its pages: `--root-dir /x/notes/` and
+`--mount M=/x/notes/` published `/x/notes/a.csv`, as only the spelling
+with the slash was searched for. A relative root was searched for as
+typed, so `--root-dir notes` rewrote the word "notes". Roots are now made
+absolute and trimmed.
 
 - A spelling is read as a decoded copy of the text, searched with the
   same boundary rules, and the original bytes are replaced. No reading
   replaces the plain search, so one that reads too much loses nothing.
+- An even number of escapes' worth of backslashes starts no escape. In
+  `D:\\2024`, `\202` is not octal.
 - On the page, cursor moves are read before the escape sequences are
-  removed. After that, `/home/tom`, a move and `main` is one word.
+  removed. After that, `/home/tom`, a move and `main` is one word. Screen
+  switches, scrolling and resets end a name the same way.
+- A terminal title (OSC) that doesn't end on its own line counts as
+  unfinished: a BEL far below would otherwise hide all the text between.
 - This changes the rule of #1655: `\\n/home/tom` is now redacted, since a
   repr of JSON doubles the backslash of `\n`. Shares keep the old rule,
   as `\\temp\\server\\share` is more likely a longer path.

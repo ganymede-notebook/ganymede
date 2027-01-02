@@ -1039,6 +1039,28 @@ async fn multi_root_nbconvert_html_redacts_all_active_mount_roots() {
     }
 }
 
+/// A mount given with a trailing slash is redacted from a published page as
+/// it is without one (#1671).
+#[tokio::test]
+async fn multi_root_publishing_redacts_a_mount_given_with_a_trailing_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let text = format!("at {0}/a.py in {0}\n", root.display());
+    let nb = json!({"cells": [
+        {"cell_type": "code", "id": "c", "execution_count": 1, "metadata": {},
+         "source": "x", "outputs": [{"output_type": "stream", "name": "stdout", "text": text}]}],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+    std::fs::write(root.join("q.ipynb"), nb.to_string()).unwrap();
+
+    let given = PathBuf::from(format!("{}/", root.display()));
+    let app = multi_app(&[spec("M", &given, false)], None);
+    let (s, _, bytes) = send(&app, "GET", "/nbconvert/html/M/q.ipynb?copy=true", None).await;
+    assert_eq!(s, StatusCode::OK);
+    let page = String::from_utf8(bytes).unwrap();
+    assert!(page.contains("at ./a.py in ."), "{page}");
+    assert!(!page.contains(&root.display().to_string()), "{page}");
+}
+
 #[tokio::test]
 async fn multi_root_host_grants_confine_standalone_grants_translate_http_and_block_symlinks() {
     let a = tempfile::tempdir().unwrap();

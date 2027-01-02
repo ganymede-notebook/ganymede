@@ -366,9 +366,10 @@ pub(crate) fn server_redactions(s: &AppState) -> Vec<(String, String)> {
 /// with the home directory (`~`): `ganymede nb publish` passes the
 /// notebook's directory. Each directory goes in both as given and
 /// resolved, since outputs show whichever the kernel saw (on macOS a
-/// directory under `/var` or `/tmp` is `/private/...` resolved), and
-/// without a trailing separator, so that the paths under it match. A root
-/// such as `/` is left out by the exporter.
+/// directory under `/var` or `/tmp` is `/private/...` resolved). Both are
+/// absolute, so that a relative one such as `notes` doesn't match the
+/// word, and have no trailing separator, so that the paths under them
+/// match. A root such as `/` is left out by the exporter.
 pub fn publish_redactions(
     root: Option<&std::path::Path>,
     token: Option<&str>,
@@ -391,9 +392,10 @@ pub fn publish_redactions_for_roots(
         }
     };
     let mut both = |dir: &std::path::Path, with: &str| {
-        let mut spellings = vec![dir.to_path_buf()];
-        spellings.extend(dir.canonicalize().ok().filter(|c| c != dir));
-        for d in spellings {
+        // As given, made absolute (which fails for an empty path), and
+        // resolved.
+        let spellings = [std::path::absolute(dir), dir.canonicalize()];
+        for d in spellings.into_iter().flatten() {
             let d = d.to_string_lossy();
             let trimmed = d.trim_end_matches(['/', '\\']);
             // A filesystem root (`/`, `C:\`) is kept as it is.
