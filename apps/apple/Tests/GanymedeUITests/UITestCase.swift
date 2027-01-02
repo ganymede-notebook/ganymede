@@ -856,4 +856,94 @@ struct RemoteTestConfig {
         _ = sem.wait(timeout: .now() + 47)
         return status
     }
+
+    /// Starts the kernel of the machine's notebook at `path` and waits until
+    /// it is idle. The app gives a machine 30 s to answer, and an overloaded
+    /// runner can take most of that to launch a kernel (#1648), so a test that
+    /// runs a cell does this before it launches the app: the server gives the
+    /// app the session it already has for the path.
+    func startKernel(forNotebook path: String, named kernel: String = "cdp-node", timeout: TimeInterval = 180) throws {
+        let began = Date()
+        let deadline = began.addingTimeInterval(timeout)
+        func failure(_ what: String) -> NSError {
+            let waited = Int(Date().timeIntervalSince(began).rounded())
+            return NSError(domain: "RemoteTestConfig", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The kernel of \(path) didn't start: \(what), after \(waited) s",
+            ])
+        }
+
+        let created = try requestJSON(
+            "POST", "api/sessions",
+            body: [
+                "path": path,
+                "name": (path as NSString).lastPathComponent,
+                "type": "notebook",
+                "kernel": ["name": kernel],
+            ],
+            timeout: deadline.timeIntervalSinceNow
+        )
+        guard (200..<300).contains(created.status),
+              let id = (created.object["kernel"] as? [String: Any])?["id"] as? String
+        else {
+            throw failure("POST api/sessions answered \(created.summary)")
+        }
+
+        var last = "no answer about its state"
+        while deadline.timeIntervalSinceNow > 0 {
+            let answer = try requestJSON("GET", "api/kernels/\(id)", timeout: deadline.timeIntervalSinceNow)
+            let state = answer.object["execution_state"] as? String
+            if state == "idle" { return }
+            last = state.map { "its state is \($0)" } ?? "GET api/kernels answered \(answer.summary)"
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        throw failure(last)
+    }
+
+    /// An answer from the machine's API: status 0 and an empty object when none
+    /// came, with why in `error`.
+    private struct Answer {
+        var status = 0
+        var object: [String: Any] = [:]
+        var error: String?
+
+        /// The status, and what the server or the connection said, for a failure message.
+        var summary: String {
+            let why = error ?? object["message"] as? String
+            return "HTTP \(status)" + (why.map { " (\($0))" } ?? "")
+        }
+    }
+
+    /// Sends a request to the machine's API and waits for the answer.
+    private func requestJSON(
+        _ method: String,
+        _ path: String,
+        body: [String: Any]? = nil,
+        timeout: TimeInterval
+    ) throws -> Answer {
+        let base = try XCTUnwrap(URL(string: url), "UITEST_REMOTE_URL isn't a URL")
+        var request = URLRequest(url: base.appendingPathComponent(path))
+        request.httpMethod = method
+        request.timeoutInterval = max(timeout, 1)
+        request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let sem = DispatchSemaphore(value: 0)
+        var answer = Answer()
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            answer.status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            answer.error = error?.localizedDescription
+            if let data, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                answer.object = object
+            }
+            sem.signal()
+        }
+        task.resume()
+        guard sem.wait(timeout: .now() + request.timeoutInterval) == .success else {
+            task.cancel()
+            return Answer(error: "no answer in \(Int(request.timeoutInterval)) s")
+        }
+        return answer
+    }
 }

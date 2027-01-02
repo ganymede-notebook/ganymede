@@ -143,6 +143,7 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
                 kernelName: "cdp-node",
                 kernelDisplayName: "TypeScript (cdp-kernel, node)"
             )
+            try remote.startKernel(forNotebook: "ipad-inspect.ipynb")
             launchApp(
                 remoteURL: remote.url,
                 remoteToken: remote.token,

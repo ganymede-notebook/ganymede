@@ -54,6 +54,9 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
             kernelName: "cdp-node",
             kernelDisplayName: "TypeScript (cdp-kernel, node)"
         )
+        // The two notebooks the test runs (#1648).
+        try remote.startKernel(forNotebook: "ios-device.ipynb")
+        try remote.startKernel(forNotebook: "ios-links.ipynb")
 
         openMachine(remote)
 
