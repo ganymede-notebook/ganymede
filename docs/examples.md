@@ -28,9 +28,10 @@ Python kernels bundled with the apps, with no external server.
 
 > [!NOTE]
 > **Unreleased.** Explore an API, Math, Parameters and Results, Your Own
-> Data, From Question to Answer, and Python, the SQL cells and controls in
-> the others, and the reworked Charts and Diagrams are available only from
-> a build of `main` (HEAD), not in the latest release.
+> Data, From Question to Answer, Python, and A Journal with an Agent, the
+> SQL cells and controls in the others, and the reworked Charts and
+> Diagrams are available only from a build of `main` (HEAD), not in the
+> latest release.
 
 | Notebook | What it shows |
 | :--- | :--- |
@@ -49,6 +50,7 @@ Python kernels bundled with the apps, with no external server.
 | [Your Own Data](examples/13-your-own-data.md) | Reading a CSV beside the notebook, fixing it, charting it, Excel files |
 | [From Question to Answer](examples/14-from-question-to-answer.md) | One question worked through: the data, a check, charts, a conclusion to share |
 | [Python](examples/15-python.md) | The app's own Python: pandas, Matplotlib, controls, installing packages |
+| [A Journal with an Agent](examples/16-a-journal-with-an-agent.md) | A question an agent worked through, with a revised answer and a person's request |
 
 The pages are built from the notebooks in
 [`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),

@@ -6,7 +6,8 @@ first use (`src/lib/example-notebooks.ts`).
 
 Edit the sources in [`src/`](src/), not the notebooks. A source is
 Markdown: each ` ```ts ` fence is a code cell and the text between fences
-is a Markdown cell (`<!-- cell -->` splits one in two). A ` ```sql ` fence is
+is a Markdown cell (`<!-- cell -->` splits one in two; `<!-- cell {...} -->`
+also sets the next cell's `metadata.ganymede`, as an agent's journal has it). A ` ```sql ` fence is
 a SQL cell, and its first line is `%%sql`. A ` ```py ` fence is a Python
 cell, and makes the notebook a Python one: a source has either those or the
 other two. A fence written

@@ -26,6 +26,7 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | 13 Your Own Data | Reading a file of yours, fixing it, charting it, Excel |
 | 14 From Question to Answer | One question worked through: data, checks, charts, conclusion |
 | 15 Python | Python in the app, with pandas and Matplotlib |
+| 16 A Journal with an Agent | A question an agent worked through, in the journal view |
 
 ## Cells keep their state
 

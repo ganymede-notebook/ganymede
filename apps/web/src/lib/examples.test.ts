@@ -10,6 +10,15 @@ import {
   prepare,
   pythonKernel,
 } from './examples';
+import {
+  agentNames,
+  classifyProvenance,
+  isJournalNotebook,
+  requestAnswer,
+  requestState,
+  revisionsOf,
+  sourceOf,
+} from './journal';
 import { DATA_FILES, NOTEBOOKS } from './example-notebooks';
 // The script that builds the notebooks from examples/src (#414).
 // @ts-expect-error: a plain .mjs script, with no types.
@@ -29,6 +38,7 @@ const {
 } = script;
 
 type Cell = {
+  id: string;
   cell_type: string;
   source: string | string[];
   metadata: Record<string, unknown>;
@@ -204,6 +214,29 @@ describe('a source', () => {
     expect(parseSource('```sql no-run\n%%sql\nselect 1\n```')[0]).toMatchObject({ run: false });
     expect(() => parseSource('```sql\nselect 1\n```')).toThrow('starts with a %%sql line');
     expect(() => parseSource('```sql\n%%sql\nselect 1')).toThrow('```sql fence is not closed');
+  });
+});
+
+describe('the journal example', () => {
+  const { cells } = read('16 A Journal with an Agent.ipynb');
+
+  it('opens as a journal, with a request answered by an agent and a revised answer', () => {
+    expect(isJournalNotebook({}, cells)).toBe(true);
+    const requests = cells.filter(c => requestState(c, agentNames(cells)));
+    expect(requests.map(c => requestState(c))).toEqual(['answered']);
+    const answer = cells.find(c => c.id === requestAnswer(requests[0]))!;
+    expect(classifyProvenance(answer).kind).toBe('note');
+    expect(String(sourceOf(answer))).toMatch(/^\*\*No\./);
+    expect(cells.map(c => revisionsOf(c).length).filter(Boolean)).toEqual([2]);
+  });
+
+  it('has cell metadata only where its source gives some', () => {
+    const [a, b] = parseSource(
+      'A\n\n<!-- cell {"agent": {"by": "x"}} -->\n\nB\n\n<!-- cell -->\n\nC',
+    );
+    expect([a.ganymede, b.ganymede]).toEqual([undefined, { agent: { by: 'x' } }]);
+    const [code, after] = parseSource('<!-- cell {"agent": {}} -->\n\n```ts\n1\n```\n\nA person.');
+    expect([code.ganymede, after.ganymede]).toEqual([{ agent: {} }, undefined]);
   });
 });
 
