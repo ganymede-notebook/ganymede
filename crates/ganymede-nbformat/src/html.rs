@@ -3378,7 +3378,8 @@ mod tests {
             .chars()
             .map(|c| format!("[20{c}"));
         let screens = [
-            "[?1049h", "[?1049l", "D", "E", "M", "6", "8", "9", "c", "#8",
+            "[?1049h", "[?1049l", "D", "E", "K", "L", "M", "6", "8", "9", "c", "#8", "[2 P",
+            "[2 Q", "[2 R",
         ];
         for seq in moves.chain(screens.map(str::to_owned)) {
             check_redactions(
@@ -3398,7 +3399,8 @@ mod tests {
         // the name, so the page shows one longer name, and it stays. The
         // copy keeps the sequence, which ends the name there as it is.
         for seq in [
-            "#3", "#4", "#5", "#6", "(8", "%8", "##8", "[@", "[P", "[X", "[K",
+            "#3", "#4", "#5", "#6", "(8", "%8", "##8", "[@", "[P", "[2P", "[X", "[K", "[Q", "[R",
+            "[2 X",
         ] {
             let text = format!("/home/tom\u{1b}{seq}main");
             terminal(&text, &format!("~\u{1b}{seq}main"), "/home/tommain");
