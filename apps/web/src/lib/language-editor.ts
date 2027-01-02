@@ -176,7 +176,7 @@ export function languageExtension(
   return editorLanguageExtension(
     {
       signature: cursor => service.signature(cell, cursor),
-      loaded: wanted => service.loaded(wanted),
+      loaded: wanted => service.loaded(wanted, 'signature'),
       hover: cursor => service.hover(cell, cursor),
       can: feature => service.can(feature),
       goToDefinition: () => service.goToDefinition(cell),

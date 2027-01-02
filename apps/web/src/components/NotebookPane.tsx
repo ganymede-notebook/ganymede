@@ -1141,7 +1141,7 @@ export function NotebookPane({
         servers: () => lsp.servers,
         notify: message => setNotice({ kind: 'failed', message, actions: [] }),
         languageLoaded: wanted =>
-          kernelService.features?.service.loaded(wanted) ?? Promise.resolve(false),
+          kernelService.features?.service.loaded(wanted, 'completion') ?? Promise.resolve(false),
         // The toolbar's ⋯ opens the same cell menu the touch controls do (#852).
         onCellMenu: (cell, anchor) => setMenu({ cell, anchor }),
         canEdit: () => !cantEditNow(),

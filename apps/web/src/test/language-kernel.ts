@@ -18,6 +18,8 @@ export type FakeOptions = {
   deferSubshell?: boolean;
   /** Answers each request automatically with these fields (plus its `request`); none: the test answers. */
   answer?: (request: Record<string, unknown>) => Record<string, unknown> | undefined;
+  /** The reply to a complete_request; none: it is never answered. */
+  complete?: () => Promise<unknown> | undefined;
 };
 
 /** A kernel with the language comm, for `createLanguageService` and the editor. */
@@ -27,7 +29,13 @@ export function fakeLanguageKernel(target: string, options: FakeOptions = {}) {
   const subshellStarted = options.deferSubshell
     ? new Promise<void>(res => (settleSubshell = res))
     : Promise.resolve();
+  /** The complete_requests, as sent. */
+  const completes: unknown[] = [];
   const kernel = {
+    requestComplete(content: unknown) {
+      completes.push(content);
+      return options.complete?.() ?? new Promise(() => {});
+    },
     status: 'idle',
     supportsSubshells: options.subshells ?? false,
     statusChanged: undefined as unknown as Signal<object, string>,
@@ -71,6 +79,7 @@ export function fakeLanguageKernel(target: string, options: FakeOptions = {}) {
   return {
     kernel,
     comms,
+    completes,
     settleSubshell: () => settleSubshell(),
     /** An iopub message answering the request `parent`. */
     iopub(msgType: string, parent: string, content: Record<string, unknown> = {}) {

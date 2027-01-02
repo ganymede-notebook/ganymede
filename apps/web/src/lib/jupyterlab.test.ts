@@ -895,6 +895,20 @@ describe('Tab while the kernel loads TypeScript', () => {
     expect(asked()).toBe(2);
   });
 
+  it.each<[string, () => Promise<unknown>]>([
+    ['fails', () => Promise.reject(new Error('Canceled'))],
+    ['is an error', async () => ({ content: { status: 'error' } })],
+  ])('asks once more when the first request %s', async (_, first) => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => names());
+    kernel.requestComplete.mockImplementationOnce(first as () => Promise<ReturnType<typeof reply>>);
+    await attach();
+    await tab();
+    await waiting();
+    loaded(true);
+    await vi.waitFor(() => expect(listed()).toContain('alpha'));
+    expect(asked()).toBe(2);
+  });
+
   it('asks once when the kernel had names', async () => {
     kernel.requestComplete.mockReset().mockImplementation(async () => names());
     await attach();

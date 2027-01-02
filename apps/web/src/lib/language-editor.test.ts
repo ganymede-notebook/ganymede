@@ -333,6 +333,23 @@ describe('signature help while TypeScript loads', () => {
     expect(requests(k).at(-1)).toMatchObject({ code: 'add(', cursor: 4 });
   });
 
+  it('follows the cursor once it has shown, like any open tooltip', async () => {
+    const k = await waitingFor();
+    await load();
+    const before = requests(k).length;
+    view(2).dispatch({ selection: { anchor: 3 } });
+    await settle();
+    expect(requests(k)).toHaveLength(before + 1);
+    expect(requests(k).at(-1)).toMatchObject({ cursor: 3 });
+  });
+
+  it('still shows after an update that sets the same selection', async () => {
+    await waitingFor();
+    view(2).dispatch({ selection: view(2).state.selection });
+    await load();
+    expect(tooltipAt()).toBe(4);
+  });
+
   it('shows nothing, and asks no more, after the cursor is moved', async () => {
     const k = await waitingFor();
     view(2).dispatch({ selection: { anchor: 1 } });

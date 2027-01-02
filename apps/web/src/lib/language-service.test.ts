@@ -458,9 +458,9 @@ describe('loaded: until TypeScript is in', () => {
   });
 
   /** What a `loaded` call has come to, if anything yet. */
-  const watch = (wanted: () => boolean = always) => {
+  const watch = (wanted: () => boolean = always, by: 'signature' | 'completion' = 'signature') => {
     const result: { value?: boolean } = {};
-    service.loaded(wanted).then(
+    service.loaded(wanted, by).then(
       value => (result.value = value),
       (e: unknown) => expect.fail(String(e)),
     );
@@ -556,7 +556,7 @@ describe('loaded: until TypeScript is in', () => {
     await settle();
     expect(second.value).toBe(false);
     expect(sent()).toBe(before + 1);
-    // A good probe starts the 30 s afresh.
+    // A good probe starts polling again.
     has = true;
     const third = watch();
     await settle();
@@ -565,6 +565,161 @@ describe('loaded: until TypeScript is in', () => {
     const fourth = watch();
     await advance(2000);
     expect(fourth.value).toBeUndefined();
+  });
+
+  it('polls again after a wait that was dropped, and the kernel went cold', async () => {
+    const k = start({ answer })!;
+    await settle();
+    let wanted = true;
+    watch(() => wanted);
+    await advance(500);
+    wanted = false;
+    await advance(600_000);
+    const got = watch();
+    await advance(2000);
+    expect(got.value).toBeUndefined();
+    expect(k.comms[0]!.sent).toHaveLength(4);
+  });
+
+  it('gives each call its own 30 s', async () => {
+    start({ answer });
+    await settle();
+    const first = watch();
+    await advance(20_000);
+    const second = watch();
+    await advance(15_000);
+    expect(first.value).toBe(false);
+    expect(second.value).toBeUndefined();
+  });
+
+  it('polls when a restart closes the comm during a later call’s one probe', async () => {
+    let silent = false;
+    const k = start({ answer: () => (silent ? undefined : answer()) })!;
+    await settle();
+    watch();
+    await advance(30_000);
+    silent = true;
+    const got = watch();
+    await settle();
+    silent = false;
+    k.setStatus('restarting');
+    k.setStatus('idle');
+    await advance(3000);
+    expect(got.value).toBeUndefined();
+    expect(k.comms[1]!.sent.length).toBeGreaterThan(1);
+  });
+
+  it('does not give up on the comm after one that closed during a probe', async () => {
+    let silent = false;
+    const k = start({ answer: () => (silent ? undefined : answer()) })!;
+    await settle();
+    const first = watch();
+    await advance(29_000);
+    silent = true;
+    await advance(1000);
+    await advance(1000);
+    silent = false;
+    // The probe is out, past the 30 s.
+    k.setStatus('restarting');
+    k.setStatus('idle');
+    await advance(2000);
+    expect(first.value).toBe(false);
+    const got = watch();
+    await advance(2000);
+    expect(got.value).toBeUndefined();
+  });
+
+  describe('for a completion', () => {
+    const types = [{ text: 'loaded', type: 'instance', start: 35, end: 35 }];
+    const reply = (metadata: object, status = 'ok') => ({ content: { status, metadata } });
+    const typed = reply({ _jupyter_types_experimental: types });
+    const CODE = 'const ready = { loaded: 1 };\nready.';
+
+    it('needs only the completion to be typed, as signatures still lack types', async () => {
+      const k = start({ answer, complete: async () => typed })!;
+      await settle();
+      const signature = watch();
+      const completion = watch(always, 'completion');
+      await advance(2000);
+      expect(completion.value).toBe(true);
+      expect(signature.value).toBeUndefined();
+      expect(k.completes).toEqual([{ code: CODE, cursor_pos: CODE.length }]);
+    });
+
+    it.each([
+      ['no types', async () => reply({})],
+      ['an empty list of types', async () => reply({ _jupyter_types_experimental: [] })],
+      ['an error', async () => reply({ _jupyter_types_experimental: types }, 'error')],
+      ['a rejection', async () => Promise.reject(new Error('Canceled'))],
+    ])('asks again after %s', async (_, cold) => {
+      let ready = false;
+      const k = start({ answer, complete: () => (ready ? Promise.resolve(typed) : cold()) })!;
+      await settle();
+      const got = watch(always, 'completion');
+      await advance(1000);
+      expect(got.value).toBeUndefined();
+      expect(k.completes).toHaveLength(2);
+      ready = true;
+      await advance(1000);
+      expect(got.value).toBe(true);
+    });
+
+    it('sends the next probe only once the last is answered or too old', async () => {
+      const k = start({ answer })!;
+      await settle();
+      watch(always, 'completion');
+      await advance(LANGUAGE_TIMEOUT_MS);
+      expect(k.completes).toHaveLength(1);
+      await advance(1000);
+      expect(k.completes).toHaveLength(2);
+    });
+
+    it('asks nothing of a kernel that refused the comm', async () => {
+      const k = start({ refuse: true, complete: async () => typed })!;
+      await settle();
+      const got = watch(always, 'completion');
+      await settle();
+      expect(got.value).toBe(false);
+      expect(k.completes).toEqual([]);
+    });
+
+    it('gives up apart from signatures, until a probe is good', async () => {
+      let ready = false;
+      const k = start({ answer, complete: async () => (ready ? typed : reply({})) })!;
+      await settle();
+      const first = watch(always, 'completion');
+      await advance(30_000);
+      expect(first.value).toBe(false);
+      // Signatures have not been waited for.
+      const signature = watch();
+      await advance(2000);
+      expect(signature.value).toBeUndefined();
+      const before = k.completes.length;
+      const second = watch(always, 'completion');
+      await settle();
+      expect(second.value).toBe(false);
+      expect(k.completes).toHaveLength(before + 1);
+      ready = true;
+      watch(always, 'completion');
+      await settle();
+      ready = false;
+      const fourth = watch(always, 'completion');
+      await advance(2000);
+      expect(fourth.value).toBeUndefined();
+    });
+
+    it('polls again after a restart', async () => {
+      const k = start({ answer, complete: async () => reply({}) })!;
+      await settle();
+      watch(always, 'completion');
+      await advance(30_000);
+      k.setStatus('restarting');
+      k.setStatus('idle');
+      await settle();
+      const got = watch(always, 'completion');
+      await advance(2000);
+      expect(got.value).toBeUndefined();
+    });
   });
 
   it.each([
@@ -584,7 +739,7 @@ describe('loaded: until TypeScript is in', () => {
         await settle();
       },
     ],
-  ])('starts the 30 s afresh after %s', async (_, reset) => {
+  ])('polls again after %s', async (_, reset) => {
     const k = start({ answer })!;
     await settle();
     watch();

@@ -523,7 +523,7 @@ export type EditingOptions = {
   notify?(message: string): void;
   /**
    * For a Tab the kernel had nothing for, or answered too late: true once
-   * its language service has loaded (`LanguageService.loaded`), false when
+   * its language service can complete (`LanguageService.loaded`), false when
    * it has none or `wanted` turns false. Left out, Tab asks once.
    */
   languageLoaded?(wanted: () => boolean): Promise<boolean>;

@@ -1503,7 +1503,7 @@ describe('NotebookPane', () => {
     language.loaded.mockClear();
     const { languageLoaded } = vi.mocked(attachEditing).mock.lastCall![4]!;
     expect(await languageLoaded!(wanted)).toBe(true);
-    expect(language.loaded).toHaveBeenCalledWith(wanted);
+    expect(language.loaded).toHaveBeenCalledWith(wanted, 'completion');
   });
 
   it('gives Tab a way to start the kernel a run would, and none on open', async () => {

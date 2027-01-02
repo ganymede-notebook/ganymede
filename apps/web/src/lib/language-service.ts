@@ -22,7 +22,9 @@
  * and nothing shows. Only code cells are served.
  *
  * The first request of a kernel starts the worker that loads TypeScript, and
- * gets no signature: `loaded` waits until the kernel has one to give.
+ * gets no signature and no declared names: `loaded` waits until the kernel
+ * can give what was asked for. Completions need TypeScript alone, signatures
+ * its type packages too, which come later, or not at all without a registry.
  */
 import type { ISessionContext } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
@@ -39,13 +41,18 @@ export const LANGUAGE_TARGET = 'cdp-kernel.language.v1';
 export const LANGUAGE_TIMEOUT_MS = 10_000;
 /** How long `loaded` waits between asking a kernel still loading TypeScript. */
 export const LANGUAGE_RETRY_MS = 1000;
-/** How long after it first isn't loaded `loaded` stops asking again. */
+/** How long one `loaded` call goes on asking. */
 export const LANGUAGE_LOAD_MS = 30_000;
 /**
  * A call that has a signature whenever TypeScript and its type packages are
  * in: plain JavaScript, no library types.
  */
 const PROBE = 'function ready(value) {}\nready(';
+/**
+ * A completion that only TypeScript can type: nothing has run `ready`, so the
+ * runtime has no names for it.
+ */
+const COMPLETION_PROBE = 'const ready = { loaded: 1 };\nready.';
 
 export type SignatureHelp = {
   label: string;
@@ -369,12 +376,13 @@ export interface LanguageService extends IDisposable {
   /** The signature of the call the cursor of `cell` is in, null for none or no answer. */
   signature(cell: Cell, cursor: number): Promise<SignatureHelp | null>;
   /**
-   * True once the kernel's language service has loaded, asking about once a
-   * second until then; false when the kernel has none, when `wanted` turns
-   * false, when disposed, or after about `LANGUAGE_LOAD_MS`. A kernel that
-   * stayed unloaded that long is asked only once by each later call.
+   * True once the kernel's language service can answer `by`, asking about
+   * once a second until then; false when the kernel has none, when `wanted`
+   * turns false, when disposed, or after about `LANGUAGE_LOAD_MS`. Once a
+   * call has run that long, later ones for `by` ask only once, until one is
+   * answered or the comm closes.
    */
-  loaded(wanted: () => boolean): Promise<boolean>;
+  loaded(wanted: () => boolean, by: 'signature' | 'completion'): Promise<boolean>;
   /**
    * Jump to the definition of the name at the cursor of `cell` (the active
    * cell by default); false when nothing happened: no answer, or a
@@ -425,8 +433,10 @@ export function createLanguageService(
     }
   >();
   let disposed = false;
-  /** When TypeScript was first found not loaded, since the comm opened. */
-  let coldSince: number | null = null;
+  /** What a `loaded` call ran its whole time for, on this comm. */
+  const gaveUp = { signature: false, completion: false };
+  /** How many times the comm has been dropped. */
+  let closes = 0;
 
   const settleAll = () => {
     for (const { resolve, cancel } of pending.values()) {
@@ -448,7 +458,8 @@ export function createLanguageService(
     },
     onClosed: () => {
       // The next comm's runtime loads TypeScript afresh.
-      coldSince = null;
+      closes++;
+      gaveUp.signature = gaveUp.completion = false;
       // A request that waits on a comm that went is never answered.
       settleAll();
     },
@@ -508,7 +519,7 @@ export function createLanguageService(
       const { cells, cell, cursor } = sent(query);
       const data = await ask('signature', { code: cells[cell]!, cursor });
       const found = data ? toSignature(data.signature) : null;
-      if (found) coldSince = null;
+      if (found) gaveUp.signature = false;
       return found;
     },
     async definition(query, signal) {
@@ -522,6 +533,39 @@ export function createLanguageService(
       const data = await ask('rename', { ...payload, newName: query.newName });
       return data ? toRenameAnswer(payload.cells, data) : 'unanswered';
     },
+  };
+
+  /**
+   * The kernel's own completion, not the comm's: whether its reply has types,
+   * which cdp-kernel sends only when the language service answered.
+   */
+  const completes = () =>
+    new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => resolve(false), timeout);
+      const asked = async () => {
+        // There is a kernel while its comm is open.
+        const { content } = await session.session!.kernel!.requestComplete({
+          code: COMPLETION_PROBE,
+          cursor_pos: codePointLength(COMPLETION_PROBE),
+        });
+        if (content.status !== 'ok') return false;
+        const types = content.metadata._jupyter_types_experimental;
+        return Array.isArray(types) && types.length > 0;
+      };
+      const done = (found: boolean) => {
+        clearTimeout(timer);
+        resolve(found);
+      };
+      asked().then(done, () => done(false));
+    });
+
+  /** For each `loaded`: one question, and whether it was answered. */
+  const probes = {
+    async signature() {
+      const data = await ask('signature', { code: PROBE, cursor: PROBE.length });
+      return !!data && !!toSignature(data.signature);
+    },
+    completion: completes,
   };
 
   /** The kernel while its comm is open, else the servers when one is ready. */
@@ -638,21 +682,22 @@ export function createLanguageService(
       return true;
     },
 
-    async loaded(wanted) {
+    async loaded(wanted, by) {
       const since = Date.now();
+      const closesBefore = closes;
+      const once = gaveUp[by];
       while (!disposed && wanted()) {
+        const late = () => Date.now() - since >= LANGUAGE_LOAD_MS;
         if (link.isOpen) {
-          const data = await ask('signature', { code: PROBE, cursor: PROBE.length });
-          if (data && toSignature(data.signature)) {
-            coldSince = null;
+          if (await probes[by]()) {
+            gaveUp[by] = false;
             return !disposed && wanted();
           }
-          // A comm that went while it was asked says nothing about the next.
-          if (link.isOpen) {
-            coldSince ??= Date.now();
-            if (Date.now() - coldSince >= LANGUAGE_LOAD_MS) return false;
-          }
-        } else if (!link.isOpening || Date.now() - since >= LANGUAGE_LOAD_MS) {
+          // A comm that went says nothing about the one after it.
+          const same = closes === closesBefore;
+          if (same && late()) gaveUp[by] = true;
+          if (late() || (once && same)) return false;
+        } else if (!link.isOpening || late()) {
           return false;
         }
         await new Promise(resolve => setTimeout(resolve, LANGUAGE_RETRY_MS));
