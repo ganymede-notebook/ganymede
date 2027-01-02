@@ -93,6 +93,8 @@ struct FoldedStrip: View {
     struct Item {
         var title: String
         var systemImage: String
+        /// The key that does what the item does, for its tooltip.
+        var key: String? = nil
         var action: () -> Void
     }
 
@@ -122,7 +124,7 @@ struct FoldedStrip: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .help("Show \(item.title)")
+                .help(UserMenuKeys.help("Show \(item.title)", keys: item.key))
                 .accessibilityLabel("Show \(item.title)")
                 .accessibilityIdentifier("folded-strip-\(item.title.lowercased().replacingOccurrences(of: " ", with: "-"))")
             }

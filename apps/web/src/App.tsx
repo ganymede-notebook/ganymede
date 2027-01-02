@@ -1,3 +1,4 @@
+import { useShortcutLabels } from './lib/useShortcutLabels';
 import {
   Suspense,
   lazy,
@@ -385,6 +386,7 @@ export function App() {
   const [launch] = useState<Launch>(() => readLaunch(window.location.search));
   // The Apple apps draw the sidebar, toolbar and menus themselves (#205).
   const [native] = useState(() => nativeChrome());
+  const withKeys = useShortcutLabels();
   // The Mac and iPad apps run the View commands they own themselves (#1166);
   // the iPhone has no such handler, so the page's inspector stays its own.
   const [appCommandsAvailable] = useState(() => canRunAppCommands());
@@ -3120,7 +3122,10 @@ export function App() {
                   <button
                     type="button"
                     className="icon-button"
-                    title={inspectorTab === 'agent' ? 'Close Agent' : 'Close Variables'}
+                    title={withKeys(
+                      inspectorTab === 'agent' ? 'Close Agent' : 'Close Variables',
+                      'toggle-inspector',
+                    )}
                     aria-label={inspectorTab === 'agent' ? 'Close Agent' : 'Close Variables'}
                     onClick={() => setInspectorOpen(false)}
                   >

@@ -32,6 +32,19 @@ Single-letter shortcuts such as `M` (make the cell Markdown) work only in
 command mode; in edit mode they type the letter. The sheet says this too,
 and the ⋯ menu's Cell Type changes a cell's type with the mouse.
 
+A button whose action has a key names it in its tooltip, as in
+`Run Cell (⇧↩)`, with the key you have now. The Mac app's tabs name theirs
+too (`⌘1`–`⌘8`, and `⌘9` for the last of nine or more). Collapse Code names
+its key only on the active cell, which the key acts on, and a tab's × only
+on the active tab. A cell's own Run button and its + Code and + Text
+buttons name no key, since those keys act on the active cell. In the Mac
+app, Run always names `⇧↩`, and Trust, Notebook Access and the agent's New
+name no key given in Settings.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ## Command palette
 
 `⇧⌘P` (`Ctrl+Shift+P` on Windows and Linux) opens the command palette:
@@ -181,6 +194,17 @@ back; Reset All clears every change. Outside command mode, a single
 character (with or without Shift) types into the cell, so the sheet asks
 for ⌘, ⌃ or ⌥ (Ctrl or Alt elsewhere) with it, and it refuses a binding
 another shortcut already has where both could fire.
+
+The field above the list searches it by command name, group or key (`⌘S` or
+`cmd+s`; `ctrl+s` on Windows and Linux). A modifier's name alone (`option`)
+finds every key with it. A row you change stays listed until you change the
+search, even when it no longer matches. Reset All is hidden during a search,
+since it clears the changes to the hidden rows too. In the apps' Settings,
+`Esc` clears the search.
+
+> [!NOTE]
+> **Unreleased.** The search field is available only from a build of `main`
+> (HEAD), not in the latest release.
 
 Keyboard Shortcuts is a palette command too, so its key (`⌥⌘/` to start
 with) can be rebound like the others; the same key closes the list. In the

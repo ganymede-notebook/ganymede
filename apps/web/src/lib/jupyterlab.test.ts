@@ -24,7 +24,8 @@ const jupyterlab = await import('./jupyterlab');
 const { attachEditing, createCommands, createNotebook, createRendermime } = jupyterlab;
 const { NotebookModel } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
-const { CompletionProviderManager } = await import('@jupyterlab/completer');
+const { CompletionProviderManager, ContextCompleterProvider } =
+  await import('@jupyterlab/completer');
 const { resetKeys, setKeys } = await import('./shortcuts');
 const { lateIOSKeysPlugin } = await import('./late-ios-keys');
 
@@ -180,7 +181,43 @@ describe('attachEditing', () => {
         b.getAttribute('title'),
       );
     await vi.waitFor(() => expect(titles()).toHaveLength(4));
-    expect(titles()).toEqual(['Move cell up', 'Move cell down', 'Duplicate cell', 'Cell actions']);
+    expect(titles()).toEqual([
+      'Move cell up (Ctrl+Shift+Up)',
+      'Move cell down (Ctrl+Shift+Down)',
+      'Duplicate cell',
+      'Cell actions',
+    ]);
+    const names = () =>
+      [...notebook.activeCell!.node.querySelectorAll('.jp-cell-toolbar [title]')].map(b =>
+        b.getAttribute('aria-label'),
+      );
+    const plain = ['Move cell up', 'Move cell down', 'Duplicate cell', 'Cell actions'];
+    expect(names()).toEqual(plain);
+    try {
+      setKeys('move-up', [['Alt U']]);
+      await vi.waitFor(() => expect(titles()[0]).toBe('Move cell up (Alt+U)'));
+      setKeys('move-up', []);
+      await vi.waitFor(() => expect(titles()[0]).toBe('Move cell up'));
+      expect(names()).toEqual(plain);
+    } finally {
+      resetKeys();
+    }
+  });
+
+  it('stops following the move keys once disposed', async () => {
+    const button = () =>
+      notebook.activeCell!.node.querySelector('.jp-cell-toolbar [title^="Move"]');
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    editing.dispose();
+    // A listener left behind would redraw its disposed button.
+    const update = vi.spyOn(Widget.prototype, 'update');
+    try {
+      setKeys('move-up', [['Alt U']]);
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      update.mockRestore();
+      resetKeys();
+    }
   });
 
   it('opens the cell menu from the capsule’s ⋯ (#852)', async () => {
@@ -824,5 +861,190 @@ describe('UrlResolver (#704)', () => {
       const upstream = new RenderMimeRegistry.UrlResolver({ path, contents });
       expect(await resolve(path, url)).toBe(await upstream.resolveUrl(url));
     }
+  });
+});
+
+describe('Tab while the kernel loads TypeScript', () => {
+  let loaded: (ready: boolean) => void;
+  let languageLoaded: ReturnType<typeof vi.fn<(wanted: () => boolean) => Promise<boolean>>>;
+  let update: MockInstance;
+
+  const reply = (...matches: string[]) => ({
+    content: { status: 'ok', matches, cursor_start: 2, cursor_end: 2, metadata: {} },
+  });
+  const names = () => reply('alpha', 'beta');
+  const tick = () => new Promise(r => setTimeout(r, 20));
+
+  /** Attach with `languageLoaded`, the cursor after `x.`, once the completer is wired. */
+  async function attach(source = 'x.', options = true) {
+    editing.dispose();
+    languageLoaded = vi.fn(() => new Promise<boolean>(resolve => (loaded = resolve)));
+    const session = {
+      session: { kernel },
+      sessionChanged: new Signal({}),
+      kernelChanged: new Signal({}),
+    } as unknown as ISessionContext;
+    update = vi.spyOn(CompletionProviderManager.prototype, 'updateCompleter');
+    notebook.activeCell!.model.sharedModel.setSource(source);
+    commands = createCommands(notebook, session);
+    editing = attachEditing(
+      notebook,
+      session,
+      notebook.rendermime,
+      commands,
+      options ? { languageLoaded } : {},
+    );
+    const lines = source.split('\n');
+    notebook.activeCell!.editor!.setCursorPosition({
+      line: lines.length - 1,
+      column: lines.at(-1)!.length,
+    });
+    await vi.waitFor(() => expect(update).toHaveBeenCalled());
+    await update.mock.results[0]!.value;
+  }
+
+  beforeEach(() => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => names());
+    // The first request starts the worker, and gets nothing.
+    kernel.requestComplete.mockImplementationOnce(async () => reply());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const tab = () => commands.execute('completer:invoke');
+  const asked = () => kernel.requestComplete.mock.calls.length;
+  const listed = () =>
+    [...document.querySelectorAll('.jp-Completer:not(.lm-mod-hidden) .jp-Completer-item')].map(
+      item => item.querySelector('.jp-Completer-match')?.textContent,
+    );
+  const waiting = () => vi.waitFor(() => expect(languageLoaded).toHaveBeenCalled());
+
+  it('asks once more when it has loaded, and lists the names', async () => {
+    await attach();
+    await tab();
+    await waiting();
+    expect(listed()).toEqual([]);
+    loaded(true);
+    await vi.waitFor(() => expect(listed()).toContain('alpha'));
+    expect(asked()).toBe(2);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['fails', () => Promise.reject(new Error('Canceled'))],
+    ['is an error', async () => ({ content: { status: 'error' } })],
+  ])('asks once more when the first request %s', async (_, first) => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => names());
+    kernel.requestComplete.mockImplementationOnce(first as () => Promise<ReturnType<typeof reply>>);
+    await attach();
+    await tab();
+    await waiting();
+    loaded(true);
+    await vi.waitFor(() => expect(listed()).toContain('alpha'));
+    expect(asked()).toBe(2);
+  });
+
+  it('asks once when the kernel had names', async () => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => names());
+    await attach();
+    await tab();
+    await vi.waitFor(() => expect(listed()).toContain('alpha'));
+    expect(languageLoaded).not.toHaveBeenCalled();
+    expect(asked()).toBe(1);
+  });
+
+  it('does not bring back a list that was shown and dismissed', async () => {
+    // The notebook's own words list while the kernel has nothing.
+    vi.spyOn(ContextCompleterProvider.prototype, 'fetch').mockResolvedValue({
+      start: 2,
+      end: 2,
+      items: [{ label: 'gamma' }, { label: 'gum' }],
+    });
+    await attach();
+    await tab();
+    await waiting();
+    await vi.waitFor(() => expect(listed().length).toBeGreaterThan(0));
+    const wanted = languageLoaded.mock.calls[0]![0];
+    expect(wanted()).toBe(false);
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }),
+    );
+    await vi.waitFor(() => expect(listed()).toEqual([]));
+    loaded(true);
+    await tick();
+    expect(asked()).toBe(1);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['an edit', () => notebook.activeCell!.model.sharedModel.setSource('y.')],
+    ['a cursor move', () => notebook.activeCell!.editor!.setCursorPosition({ line: 0, column: 1 })],
+    ['another cell', () => (notebook.activeCellIndex = 1)],
+    ['another mode', () => (notebook.mode = 'edit')],
+    ['Shift+Tab', () => commands.execute('tooltip:launch')],
+  ])('is over after %s', async (_, change) => {
+    await attach();
+    await tab();
+    await waiting();
+    await change();
+    expect(languageLoaded.mock.calls[0]![0]()).toBe(false);
+    loaded(true);
+    await tick();
+    expect(asked()).toBe(1);
+  });
+
+  it('is over for the first Tab after a second', async () => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => reply());
+    await attach();
+    await tab();
+    await waiting();
+    const first = loaded;
+    await tab();
+    await vi.waitFor(() => expect(languageLoaded).toHaveBeenCalledTimes(2));
+    first(true);
+    await tick();
+    expect(asked()).toBe(2);
+    loaded(true);
+    await vi.waitFor(() => expect(asked()).toBe(3));
+  });
+
+  it('asks no more when there is no language service', async () => {
+    await attach();
+    await tab();
+    await waiting();
+    loaded(false);
+    await tick();
+    expect(asked()).toBe(1);
+  });
+
+  it('asks no third time when the second reply is empty too', async () => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => reply());
+    await attach();
+    await tab();
+    await waiting();
+    loaded(true);
+    await vi.waitFor(() => expect(asked()).toBe(2));
+    await tick();
+    expect(languageLoaded).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again for names that came after the completer stopped waiting', async () => {
+    kernel.requestComplete.mockReset().mockImplementation(async () => names());
+    kernel.requestComplete.mockImplementationOnce(
+      () => new Promise(resolve => setTimeout(() => resolve(names()), 1100)),
+    );
+    await attach();
+    await tab();
+    await vi.waitFor(() => expect(languageLoaded).toHaveBeenCalled(), { timeout: 3000 });
+    expect(listed()).toEqual([]);
+    loaded(true);
+    await vi.waitFor(() => expect(listed()).toContain('alpha'));
+  });
+
+  it('asks once without `languageLoaded`', async () => {
+    await attach('x.', false);
+    await tab();
+    await tick();
+    expect(asked()).toBe(1);
   });
 });

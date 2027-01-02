@@ -2335,20 +2335,30 @@ struct ContentView: View {
         activePage?.notebookTitle(machineName: activeMachineName) ?? activeWindowTitle
     }
 
+    /// Restore Layout's key now.
+    private var restoreKey: String? {
+        MacTooltip.restoreLayout.key(user: UserMenuKeyStore.shared.keys)
+    }
+
     /// The leading strip while an area fills the window: the sidebar, and
     /// the notebook when it is folded.
     private var leadingStrip: [FoldedStrip.Item] {
         var items: [FoldedStrip.Item] = []
         if sidebarShown {
-            items.append(.init(title: "Sidebar", systemImage: "sidebar.left") { layout.restore() })
+            items.append(.init(
+                title: "Sidebar", systemImage: "sidebar.left",
+                key: MacTooltip.sidebar.key(user: UserMenuKeyStore.shared.keys)
+            ) { layout.restore() })
         }
         // A filled panel has the notebook's row over it instead.
         if layout.filled == .inspector {
-            items.append(.init(title: notebookTitle, systemImage: "doc.text") { layout.restore() })
+            items.append(.init(title: notebookTitle, systemImage: "doc.text", key: restoreKey) {
+                layout.restore()
+            })
             if panel.isShown {
-                items.append(.init(title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled") {
-                    layout.restore()
-                })
+                items.append(.init(
+                    title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled", key: restoreKey
+                ) { layout.restore() })
             }
         }
         return items
@@ -2374,7 +2384,9 @@ struct ContentView: View {
                     .overlay {
                         if panelFills {
                             FoldedStrip(
-                                items: [.init(title: notebookTitle, systemImage: "doc.text") { layout.restore() }],
+                                items: [.init(title: notebookTitle, systemImage: "doc.text", key: restoreKey) {
+                                    layout.restore()
+                                }],
                                 axis: .horizontal
                             )
                             .background(.bar)
@@ -2410,7 +2422,11 @@ struct ContentView: View {
                 if showsPanel && layout.filled == .notebook {
                     Divider()
                     FoldedStrip(
-                        items: [.init(title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled") {
+                        items: [.init(
+                            title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled",
+                            key: MacTooltip.terminalPanel(shown: panel.isShown).key(
+                                user: UserMenuKeyStore.shared.keys)
+                        ) {
                             layout.restore()
                             panel.show(startingOn: activeWindowTerminal)
                         }],

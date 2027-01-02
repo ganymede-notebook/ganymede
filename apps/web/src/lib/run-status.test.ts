@@ -16,6 +16,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 const { createNotebook, createRendermime } = await import('./jupyterlab');
 const { RunQueue, attachRunStatus, describeRun, formatElapsed } = await import('./run-status');
+const { registerAppCommands, resetKeys, setKeys } = await import('./shortcuts');
 const { NotebookModel, NotebookActions } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 
@@ -124,6 +125,48 @@ describe('attachRunStatus', () => {
     holder.remove();
     interrupt.mockClear();
     vi.useRealTimers();
+  });
+
+  const stopButton = () => notebook.node.querySelector<HTMLButtonElement>('.gn-run-interrupt')!;
+
+  it('names the interrupt key on the button a run makes, and while attached', () => {
+    const status = attachRunStatus(notebook, { interrupt: () => {}, now: () => clock });
+    try {
+      // The key is there before the cell runs, and so before the button is.
+      setKeys('palette:interrupt', [['Alt I']]);
+      model(0).executionState = 'running';
+      expect(stopButton().title).toBe('Interrupt the Kernel (Alt+I)');
+      setKeys('palette:interrupt', [['Alt K']]);
+      expect(stopButton().title).toBe('Interrupt the Kernel (Alt+K)');
+      const button = stopButton();
+      status.dispose();
+      setKeys('palette:interrupt', [['Alt J']]);
+      expect(button.title).toBe('Interrupt the Kernel (Alt+K)');
+    } finally {
+      resetKeys();
+    }
+  });
+
+  it('names the app menu’s interrupt key when only that is set', () => {
+    const status = attachRunStatus(notebook, { interrupt: () => {}, now: () => clock });
+    try {
+      registerAppCommands([
+        {
+          id: 'key:interrupt',
+          label: 'Interrupt',
+          group: 'Cell',
+          keys: '',
+          enabled: true,
+          keystroke: 'Accel .',
+          rebindable: false,
+        },
+      ]);
+      model(0).executionState = 'running';
+      expect(stopButton().title).toBe('Interrupt the Kernel (Ctrl+.)');
+    } finally {
+      registerAppCommands([]);
+      status.dispose();
+    }
   });
 
   it('shows the running cell’s time with Interrupt, and the queued ones', () => {

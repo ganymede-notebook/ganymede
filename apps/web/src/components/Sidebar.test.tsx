@@ -7,6 +7,7 @@ import { MOUNTS_EVENT_SCHEMA, type Mount } from '../lib/mounts';
 import { entry, fakeBackend, fakeServices } from '../test/fakes';
 import { Sidebar } from './Sidebar';
 import { resetReferenceIndexForTests } from '../lib/reference-index';
+import { resetKeys, setKeys } from '../lib/shortcuts';
 
 const TREE = {
   '': [
@@ -1748,5 +1749,31 @@ describe('Sidebar New Text File (#1599)', () => {
     expect(
       await screen.findByRole('button', { name: 'New Text File (open a folder first)' }),
     ).toBeDisabled();
+  });
+});
+
+describe('Sidebar tooltips (#1682)', () => {
+  afterEach(() => resetKeys());
+
+  it.each([
+    ['toggle-sidebar', 'Hide Sidebar'],
+    ['palette:new-text-file', 'New Text File…'],
+    ['palette:new-notebook', 'New Notebook'],
+    ['palette:show-settings', 'Settings'],
+  ])('names the key of %s, and keeps the name %s', async (id, name) => {
+    renderSidebar({
+      onClose: vi.fn(),
+      onSettings: vi.fn(),
+      onNewTextFile: vi.fn(async () => {}),
+      actions: {
+        rename: vi.fn(async () => true),
+        duplicate: vi.fn(async () => {}),
+        remove: vi.fn(async () => {}),
+        newFolder: vi.fn(async () => 'Untitled Folder'),
+      },
+    });
+    await screen.findByText('Saturn');
+    act(() => setKeys(id, [['Alt K']]));
+    expect(screen.getByRole('button', { name })).toHaveAttribute('title', `${name} (Alt+K)`);
   });
 });

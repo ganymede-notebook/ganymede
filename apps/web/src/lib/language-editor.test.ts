@@ -18,8 +18,13 @@ const { attachEditing, createCommands, createNotebook, createRendermime } =
 const { NotebookModel, NotebookActions } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 const { LANGUAGE_TARGET } = await import('./language-service');
-const { askNameNear, attachLanguageFeatures, languageExtension, signatureDom } =
-  await import('./language-editor');
+const {
+  askNameNear,
+  attachLanguageFeatures,
+  editorLanguageExtension,
+  languageExtension,
+  signatureDom,
+} = await import('./language-editor');
 
 const code = (id: string, source: string): nbformat.ICodeCell => ({
   cell_type: 'code',
@@ -293,6 +298,184 @@ describe('signature help in a cell', () => {
     await settle();
     expect(requests(k)).toHaveLength(1);
     expect(tooltip()).not.toBeNull();
+  });
+});
+
+describe('signature help while TypeScript loads', () => {
+  /** The kernel has signatures only once it has loaded. */
+  let loaded: boolean;
+  const cold = { answer: () => ({ signature: loaded ? SIG : null }) };
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  beforeEach(() => {
+    loaded = false;
+  });
+
+  /** `(` typed in a cold kernel: asked, probed, and waiting. */
+  async function waitingFor() {
+    const k = (await start(cold))!;
+    type(2, '(');
+    await settle();
+    expect(requests(k)).toHaveLength(2);
+    expect(tooltip()).toBeNull();
+    return k;
+  }
+  /** TypeScript is in, and the next probe would find it. */
+  const load = async () => {
+    loaded = true;
+    await advance(1000);
+  };
+
+  it('shows at the cursor once it has loaded, without another key', async () => {
+    const k = await waitingFor();
+    await load();
+    expect(tooltip()).not.toBeNull();
+    expect(tooltipAt()).toBe(4);
+    expect(requests(k).at(-1)).toMatchObject({ code: 'add(', cursor: 4 });
+  });
+
+  it('follows the cursor once it has shown, like any open tooltip', async () => {
+    const k = await waitingFor();
+    await load();
+    const before = requests(k).length;
+    view(2).dispatch({ selection: { anchor: 3 } });
+    await settle();
+    expect(requests(k)).toHaveLength(before + 1);
+    expect(requests(k).at(-1)).toMatchObject({ cursor: 3 });
+  });
+
+  it('still shows after an update that sets the same selection', async () => {
+    await waitingFor();
+    view(2).dispatch({ selection: view(2).state.selection });
+    await load();
+    expect(tooltipAt()).toBe(4);
+  });
+
+  it('shows nothing, and asks no more, after the cursor is moved', async () => {
+    const k = await waitingFor();
+    view(2).dispatch({ selection: { anchor: 1 } });
+    await load();
+    await advance(5000);
+    expect(tooltip()).toBeNull();
+    expect(requests(k)).toHaveLength(2);
+  });
+
+  it('waits for nothing when the cursor was moved while the first answer was out', async () => {
+    const k = (await start())!;
+    type(2, '(');
+    await settle();
+    view(2).dispatch({ selection: { anchor: 1 } });
+    await settle();
+    k.reply({ signature: null });
+    await advance(5000);
+    expect(requests(k)).toHaveLength(2);
+    expect(tooltip()).toBeNull();
+  });
+
+  it('shows for the new cursor after typing on while it waits', async () => {
+    const k = await waitingFor();
+    type(2, '1');
+    await settle();
+    await load();
+    expect(tooltipAt()).toBe(5);
+    expect(requests(k).at(-1)).toMatchObject({ code: 'add(1', cursor: 5 });
+  });
+
+  it('asks for where the cursor went while the request of typing on is out', async () => {
+    const k = (await start())!;
+    type(2, '(');
+    await settle();
+    k.reply({ signature: null });
+    await settle();
+    // The probe is out, so it waits; typing on asks anew.
+    type(2, '1');
+    await settle();
+    expect(requests(k)).toHaveLength(3);
+    view(2).dispatch({ selection: { anchor: 4 } });
+    await settle();
+    expect(requests(k)).toHaveLength(4);
+    expect(requests(k).at(-1)).toMatchObject({ code: 'add(1', cursor: 4 });
+  });
+
+  it('does not wait on a late null while a newer request is out', async () => {
+    const k = (await start())!;
+    type(2, '(');
+    await settle();
+    const first = requests(k)[0]!.request as number;
+    type(2, '1');
+    await settle();
+    k.reply({ signature: null }, first);
+    await settle();
+    expect(requests(k)).toHaveLength(2);
+    view(2).dispatch({ selection: { anchor: 4 } });
+    await settle();
+    expect(requests(k)).toHaveLength(3);
+    expect(requests(k).at(-1)).toMatchObject({ code: 'add(1', cursor: 4 });
+  });
+
+  it.each([
+    ['Escape', () => press(2, 'Escape')],
+    ['losing the focus', () => view(2).contentDOM.dispatchEvent(new FocusEvent('blur'))],
+  ])('shows nothing after %s while it waits', async (_, dismiss) => {
+    const k = await waitingFor();
+    dismiss();
+    await load();
+    await advance(5000);
+    expect(tooltip()).toBeNull();
+    expect(requests(k)).toHaveLength(2);
+  });
+
+  it('asks once more, no longer, when a loaded kernel has no signature here', async () => {
+    const k = (await start({
+      answer: r => ({ signature: String(r.code).startsWith('function ready') ? SIG : null }),
+    }))!;
+    type(2, '(');
+    await advance(10_000);
+    expect(requests(k)).toHaveLength(3);
+    expect(tooltip()).toBeNull();
+  });
+
+  it('closes an open tooltip at once on null, with no probe', async () => {
+    loaded = true;
+    const k = (await start(cold))!;
+    type(2, '(');
+    await settle();
+    expect(tooltip()).not.toBeNull();
+    loaded = false;
+    type(2, ')');
+    await settle();
+    expect(tooltip()).toBeNull();
+    await advance(5000);
+    expect(requests(k)).toHaveLength(2);
+  });
+
+  it('takes null as final where nothing says when it has loaded (a text file)', async () => {
+    const signature = vi.fn(async () => null);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const v = new EditorView({
+      parent: host,
+      doc: '',
+      extensions: [
+        editorLanguageExtension({
+          signature,
+          hover: async () => null,
+          can: () => false,
+          goToDefinition: async () => {},
+          rename: async () => {},
+          isDisposed: false,
+        }),
+      ],
+    });
+    v.dispatch({
+      changes: { from: 0, insert: '(' },
+      selection: { anchor: 1 },
+      userEvent: 'input.type',
+    });
+    await advance(5000);
+    expect(signature).toHaveBeenCalledOnce();
+    expect(v.state.facet(showTooltip).find(t => t)).toBeUndefined();
+    v.destroy();
+    host.remove();
   });
 });
 

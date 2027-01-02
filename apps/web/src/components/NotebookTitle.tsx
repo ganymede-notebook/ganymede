@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useShortcutLabels } from '../lib/useShortcutLabels';
 
 type Props = {
   /** The notebook's name, without `.ipynb`. */
@@ -24,6 +25,7 @@ export function NotebookTitle({ name, onRename }: Props) {
    * (the field leaving the page after Enter or Escape) must not rename.
    */
   const settled = useRef(false);
+  const withKeys = useShortcutLabels();
 
   useEffect(() => {
     if (!editing) return;
@@ -90,7 +92,7 @@ export function NotebookTitle({ name, onRename }: Props) {
       <button
         type="button"
         className="title-button"
-        title="Rename Notebook"
+        title={withKeys('Rename Notebook', 'palette:rename')}
         onClick={() => setEditing(true)}
       >
         {name}

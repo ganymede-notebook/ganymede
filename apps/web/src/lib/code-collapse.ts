@@ -13,6 +13,7 @@ import type { Cell } from '@jupyterlab/cells';
 import type { Notebook } from '@jupyterlab/notebook';
 import { DisposableDelegate, type IDisposable } from '@lumino/disposable';
 import { guardCellControl } from './cell-control-guard';
+import { subscribe, withKeys } from './shortcuts';
 
 const TOGGLE = 'gn-code-toggle';
 
@@ -68,9 +69,17 @@ function refresh(cell: Cell): void {
   }
   const collapsed = cell.inputHidden;
   toggle.setAttribute('aria-expanded', String(!collapsed));
-  toggle.setAttribute('aria-label', collapsed ? 'Expand Code' : 'Collapse Code');
-  toggle.title = collapsed ? 'Expand Code' : 'Collapse Code';
+  const name = collapsed ? 'Expand Code' : 'Collapse Code';
+  toggle.setAttribute('aria-label', name);
+  // The key acts on the active cell, so only its button names it.
+  toggle.title =
+    notebookOf.get(cell)?.activeCell === cell
+      ? withKeys(name, collapsed ? 'expand-code' : 'collapse-code')
+      : name;
 }
+
+/** The notebook each decorated cell is in. */
+const notebookOf = new WeakMap<Cell, Notebook>();
 
 /** Cells whose model this module already watches. */
 const watched = new WeakSet<Cell>();
@@ -105,7 +114,10 @@ export function attachCodeCollapse(
   let disposed = false;
   const sync = () => {
     if (disposed || notebook.isDisposed) return;
-    notebook.widgets.forEach(decorate);
+    for (const cell of notebook.widgets) {
+      notebookOf.set(cell, notebook);
+      decorate(cell);
+    }
   };
   // As in `attachCellControls`: the notebook makes new cells' widgets in
   // its own handler for the same signal, which may run after this one.
@@ -116,6 +128,15 @@ export function attachCodeCollapse(
   sync();
   const cells = notebook.model?.cells;
   cells?.changed.connect(onCells);
+  // Only the cells whose title changes: a notebook can hold hundreds.
+  let active = notebook.activeCell;
+  const onActive = () => {
+    const before = active;
+    active = notebook.activeCell;
+    for (const cell of [before, active]) if (cell && !cell.isDisposed) refresh(cell);
+  };
+  notebook.activeCellChanged.connect(onActive);
+  const unsubscribeKeys = subscribe(sync);
 
   const toggleOf = (e: Event) =>
     (e.target as Element | null)?.closest<HTMLElement>('[data-gn-collapse]') ?? null;
@@ -156,6 +177,8 @@ export function attachCodeCollapse(
   return new DisposableDelegate(() => {
     disposed = true;
     cells?.changed.disconnect(onCells);
+    notebook.activeCellChanged.disconnect(onActive);
+    unsubscribeKeys();
     node.removeEventListener('click', onHeading, true);
     node.removeEventListener('click', onClick);
     guard.dispose();

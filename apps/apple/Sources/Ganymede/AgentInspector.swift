@@ -621,7 +621,11 @@ struct AgentInspectorView: View {
         .buttonStyle(.borderless)
         .controlSize(fonts.controlSize(.small))
         .fixedSize()
+        #if os(macOS)
+        .help(MacTooltip.agentSettings.help(user: UserMenuKeyStore.shared.keys))
+        #else
         .help("Agent Settings")
+        #endif
         .accessibilityLabel("Agent Settings")
     }
 

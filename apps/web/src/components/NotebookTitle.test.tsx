@@ -2,6 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { NotebookTitle } from './NotebookTitle';
+import { resetKeys, setKeys } from '../lib/shortcuts';
 
 const field = () => screen.getByRole('textbox', { name: 'Notebook Name' });
 
@@ -16,6 +17,17 @@ describe('NotebookTitle', () => {
     render(<NotebookTitle name="Io" onRename={vi.fn(async () => true)} />);
     expect(screen.getByRole('button', { name: 'Io' })).toBeInTheDocument();
     expect(screen.queryByText(/Edited|Locked/)).not.toBeInTheDocument();
+  });
+
+  it('names the rename key in its tooltip, not in its name', () => {
+    render(<NotebookTitle name="Io" onRename={vi.fn(async () => true)} />);
+    try {
+      act(() => setKeys('palette:rename', [['Alt K']]));
+      const button = screen.getByRole('button', { name: 'Io' });
+      expect(button).toHaveAttribute('title', 'Rename Notebook (Alt+K)');
+    } finally {
+      act(() => resetKeys());
+    }
   });
 
   it('edits in place and renames on Enter', async () => {

@@ -223,6 +223,7 @@ const language = vi.hoisted(() => ({
   goToDefinition: vi.fn(async () => true),
   rename: vi.fn(async () => true),
   definitionAt: vi.fn(async () => null as unknown),
+  loaded: vi.fn(async () => true),
   notify: undefined as ((message: string) => void) | undefined,
   canEdit: undefined as (() => boolean) | undefined,
 }));
@@ -242,6 +243,7 @@ vi.mock('../lib/language-editor', () => ({
           goToDefinition: language.goToDefinition,
           rename: language.rename,
           definitionAt: language.definitionAt,
+          loaded: language.loaded,
         },
         dispose: vi.fn(),
         isDisposed: false,
@@ -1493,6 +1495,16 @@ describe('NotebookPane', () => {
   });
 
   const tabEnsureKernel = () => vi.mocked(attachEditing).mock.lastCall![4]!.ensureKernel!;
+
+  it('gives Tab the language service’s word on when it has loaded', async () => {
+    const { latest } = setup();
+    await waitFor(() => expect(latest()).toBeDefined());
+    const wanted = () => true;
+    language.loaded.mockClear();
+    const { languageLoaded } = vi.mocked(attachEditing).mock.lastCall![4]!;
+    expect(await languageLoaded!(wanted)).toBe(true);
+    expect(language.loaded).toHaveBeenCalledWith(wanted, 'completion');
+  });
 
   it('gives Tab a way to start the kernel a run would, and none on open', async () => {
     const { latest } = setup();

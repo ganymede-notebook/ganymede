@@ -1,3 +1,4 @@
+import { useShortcutLabels } from '../lib/useShortcutLabels';
 import { useEffect, useRef, useState } from 'react';
 import { APPROVAL_MODES, approvalModeInfo } from '@ganymede-ui/agent/settings';
 import type {
@@ -230,6 +231,7 @@ export function AgentPanel({
 }: Props) {
   const [draft, setDraft] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
+  const withKeys = useShortcutLabels();
   const running = snapshot.status === 'running';
   const modeInfo = approvalModeInfo(snapshot.approvalMode);
   const autoPausedUntrusted = Boolean(snapshot.untrustedNotebook) && snapshot.sessionAllowed;
@@ -312,7 +314,7 @@ export function AgentPanel({
           <button
             type="button"
             className="agent-meta-button"
-            title="New conversation"
+            title={withKeys('New conversation', 'palette:agent-reset')}
             onClick={onReset}
           >
             New

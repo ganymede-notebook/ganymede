@@ -14,7 +14,11 @@ struct FillButton: View {
             Image(systemName: fills ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
         }
         .buttonStyle(.borderless)
-        .help(fills ? "Restore the layout (⇧⌘↩)" : "Fill the window with the \(area)")
+        // No key on Fill: ⇧⌘↩ fills the area with the keyboard, which may not
+        // be this one.
+        .help(fills
+            ? MacTooltip.restoreLayout.help(user: UserMenuKeyStore.shared.keys)
+            : "Fill the window with the \(area)")
         .accessibilityLabel(fills ? "Restore Layout" : "Fill Window")
         .accessibilityIdentifier("\(area)-fill-button")
     }
