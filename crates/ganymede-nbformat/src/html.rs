@@ -112,7 +112,9 @@ pub struct HtmlOptions {
     ///   forward slashes.
     /// - A written escape before a match, as in a repr (`\n`, `\x00`, or a
     ///   color code such as `\x1b[32m`), isn't part of a name: the match
-    ///   stands as it would after a real control character.
+    ///   stands as it would after a real control character. One whose own
+    ///   backslash is doubled, as in a repr of JSON, is not seen as one: it
+    ///   can't be told from a path.
     /// - Terminal escape sequences, such as colors, are looked past. Those
     ///   inside a match stay, after the replacement.
     pub redact: Vec<(String, String)>,
@@ -1094,40 +1096,39 @@ impl<'a> Page<'a> {
                 let (Some(name), Some(old)) = (field.get_mut("name"), old.get("name")) else {
                     continue;
                 };
-                *name = match old {
-                    Value::Null => Value::Null,
-                    Value::String(s) => Value::String(self.renamed(&names, s)),
-                    v => {
-                        let key = self.renamed(&names, &v.to_string());
-                        let redacted = self.redact_value(v.clone());
-                        let text = redacted.to_string();
-                        if text == key {
-                            redacted
-                        } else {
-                            Value::String(key)
-                        }
-                    }
-                };
+                *name = self.column_name(&names, old);
             }
         }
         if let (Some(new), Some(old)) = (out.pointer_mut("/schema/primaryKey"), primary) {
-            let renamed = |v: &Value| v.as_str().and_then(|s| names.get(s)).cloned();
             match (new, &old) {
                 (Value::Array(new), Value::Array(old)) => {
                     for (new, old) in new.iter_mut().zip(old) {
-                        if let Some(name) = renamed(old) {
-                            *new = Value::String(name);
-                        }
+                        *new = self.column_name(&names, old);
                     }
                 }
-                (new, old) => {
-                    if let Some(name) = renamed(old) {
-                        *new = Value::String(name);
-                    }
-                }
+                (new, old) => *new = self.column_name(&names, old),
             }
         }
         out
+    }
+
+    /// The new name of the column named `old`. One that isn't a string
+    /// becomes one only when its redacted JSON isn't what its rows now use.
+    fn column_name(&self, names: &HashMap<String, String>, old: &Value) -> Value {
+        match old {
+            Value::Null => Value::Null,
+            Value::String(s) => Value::String(self.renamed(names, s)),
+            v => {
+                let key = self.renamed(names, &v.to_string());
+                let redacted = self.redact_value(v.clone());
+                let text = redacted.to_string();
+                if text == key {
+                    redacted
+                } else {
+                    Value::String(key)
+                }
+            }
+        }
     }
 
     /// The new name [`new_names`] gave `key`.
@@ -1640,9 +1641,14 @@ fn escape_lengths(body: &[u8]) -> [Option<usize>; 2] {
         value.map(u8::to_ascii_lowercase).eq(*b"1b")
     };
     let (len, esc) = match body {
-        [b'0', b'3', b'3', ..] => (3, true),
-        [b'e', ..] => (1, true),
-        [b'n' | b'r' | b't' | b'0' | b'a' | b'b' | b'f' | b'v', ..] => (1, false),
+        // Octal: up to three digits.
+        [b'0'..=b'7', ..] => {
+            let octal = body.iter().take(3);
+            let n = octal.take_while(|b| (b'0'..=b'7').contains(b)).count();
+            (n, matches!(body.get(..n), Some(b"33" | b"033")))
+        }
+        [b'e' | b'E', ..] => (1, true),
+        [b'n' | b'r' | b't' | b'a' | b'b' | b'f' | b'v', ..] => (1, false),
         [b'x', ..] => match hex(1, 2) {
             Some(h) => (3, is_esc(h)),
             None => return [None, None],
@@ -2888,7 +2894,10 @@ mod tests {
             r"\u{1b}[K",
             r"\u{001B}[?25h",
             r"\033[m",
+            r"\33[32m",
             r"\e[2~",
+            r"\e[32m",
+            r"\E[32m",
             r"\x1b[0 q",
             r"\x1b(B",
             r"\x1b(B\x1b[m",
@@ -3244,6 +3253,43 @@ mod tests {
         let (_, copy) = page_and_copy(&n, &[("/home/tom", "~")]);
         let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
         assert_eq!(table["schema"]["primaryKey"], json!(["~/a (2)"]));
+    }
+
+    /// ganymede#1655: columns that no row has a value for.
+    #[test]
+    fn published_table_columns_without_rows_keep_their_own_names() {
+        let n = table_output(json!({
+            "schema": {"fields": [
+                {"name": "/home/tom/a"}, {"name": "~/a"},
+                {"name": ["/home/tom"]}, {"name": ["~"]}
+            ], "primaryKey": [["/home/tom"], "/home/tom/a", ["~"]]},
+            "data": [{"~/a": "v2", "[\"~\"]": "v4"}]
+        }));
+        let (_, copy) = page_and_copy(&n, &[("/home/tom", "~")]);
+        let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
+        assert_eq!(
+            table["schema"],
+            json!({"fields": [
+                {"name": "~/a (2)"}, {"name": "~/a"},
+                {"name": "[\"~\"] (2)"}, {"name": ["~"]}
+            ], "primaryKey": ["[\"~\"] (2)", "~/a (2)", ["~"]]})
+        );
+        assert_eq!(table["data"], json!([{"~/a": "v2", "[\"~\"]": "v4"}]));
+    }
+
+    /// ganymede#1655: a column named by a number that is redacted.
+    #[test]
+    fn published_table_primary_key_that_is_a_number_follows_its_column() {
+        let n = table_output(json!({
+            "schema": {"fields": [{"name": 12345678}], "primaryKey": [12345678]},
+            "data": [{"12345678": "v"}]
+        }));
+        let (page, copy) = page_and_copy(&n, &[("12345678", "[token]")]);
+        assert!(page.contains("<th>[token]</th>"), "{page}");
+        let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
+        assert_eq!(table["schema"]["fields"][0]["name"], "[token]");
+        assert_eq!(table["schema"]["primaryKey"], json!(["[token]"]));
+        assert_eq!(table["data"], json!([{"[token]": "v"}]));
     }
 
     /// ganymede#1655: an entry that isn't shaped like a table.

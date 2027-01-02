@@ -9,7 +9,8 @@ matches forward slashes, as in `file:///C:/Users/tom`.
 
 In a repr, an escape is written out: `\n`, `\x00`, or a color code such as
 `\x1b[32m`. One just before a path or token no longer makes it part of a
-longer name.
+longer name. An escape whose own backslash is doubled, as in a repr of
+JSON, is left alone: it can't be told from a path.
 
 Colored text in the notebook copy is matched on what a terminal would show.
 The escape sequences stay. The text is then searched as it is too, for the
