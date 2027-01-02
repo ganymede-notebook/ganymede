@@ -132,6 +132,44 @@ test('07 UI Frameworks: the React table sorts, the Preact counter counts, the Li
   await expect.poll(at, { timeout: 15_000 }).not.toBe(start);
 });
 
+// The library comes from a CDN and the model (23 MB) from Hugging Face, so this
+// runs where the 07 test does.
+test('the model example loads its model in this browser and searches by meaning', async ({
+  page,
+}) => {
+  test.skip(process.env.E2E_NETWORK !== '1', 'needs the network (Hugging Face); set E2E_NETWORK=1');
+  test.setTimeout(180_000);
+  await openExample(page, '18 Run a Model');
+  await toolbarMenu(page, 'More run actions', 'Clear All Outputs');
+  await expect(outputs(page)).toHaveCount(0);
+
+  const cells = page.locator('.jp-CodeCell');
+  const finder = cells.filter({ hasText: 'interact(' });
+  const count = (await cells.allInnerTexts()).findIndex(t => t.includes('interact(')) + 1;
+  // Hugging Face answers 429 at times to an address many people share, such as
+  // a CI runner's: load again after a pause.
+  await expect(async () => {
+    await cells.first().click();
+    await page.keyboard.press('Shift+Enter');
+    await expect(cells.first().getByText(/^.?384 numbers, starting/)).toBeVisible({
+      timeout: 40_000,
+    });
+  }).toPass({ timeout: 130_000, intervals: [5_000] });
+  for (let i = 1; i < count; i++) {
+    await cells.nth(i).click();
+    await page.keyboard.press('Shift+Enter');
+  }
+  const question = finder
+    .locator('.gn-AnyWidget iframe')
+    .contentFrame()
+    .getByRole('textbox', { name: 'Find' });
+  await expect(question).toBeVisible({ timeout: 30_000 });
+  await question.fill('What can I make for dinner?');
+  await question.press('Enter');
+  const best = finder.locator('tbody tr').first();
+  await expect(best).toContainText('Soup for a cold evening', { timeout: 30_000 });
+});
+
 test('08 Device runs top to bottom in the browser with no cell failing', async ({ page }) => {
   test.setTimeout(240_000);
   await openExample(page, '08 Device');

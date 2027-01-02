@@ -16,5 +16,7 @@ The review of the examples for newcomers also found changes for the older ones.
 - **07 UI Frameworks** says who it is for and starts with a small component.
 - **08 Device** adds the camera, a reminder, the motion sensors and a widget for
   the Home Screen. Its cells were type-checked, not run on a device.
+- The WebKit run of the web tests now also loads the model of **18 Run a Model**
+  and searches with it, since that example leans on the browser's engine most.
 - Text in an SVG needs `fill="currentColor"`: without it, the d3 chart's axis
   labels in 03 were black in the dark theme. Graphviz needs `fontcolor`.
