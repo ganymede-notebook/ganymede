@@ -183,9 +183,11 @@ for ⌘, ⌃ or ⌥ (Ctrl or Alt elsewhere) with it, and it refuses a binding
 another shortcut already has where both could fire.
 
 The field above the list searches it by command name, group or key (`⌘S` or
-`cmd+s`; `ctrl+s` on Windows and Linux). A row you change stays listed until
-you change the search, even when it no longer matches. Reset All is hidden
-during a search, since it clears the changes to the hidden rows too. In the apps' Settings, `Esc` clears the search.
+`cmd+s`; `ctrl+s` on Windows and Linux). A modifier's name alone (`option`)
+finds every key with it. A row you change stays listed until you change the
+search, even when it no longer matches. Reset All is hidden during a search,
+since it clears the changes to the hidden rows too. In the apps' Settings,
+`Esc` clears the search.
 
 > [!NOTE]
 > **Unreleased.** The search field is available only from a build of `main`
