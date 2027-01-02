@@ -239,12 +239,12 @@ impl<'a> Page<'a> {
                 replace_shown(&mut out, text, with);
             }
             if out.contains('%') {
-                let next = replace_view(&out, percent_decoded(&out), text, with);
+                let next = replace_view(&out, percent_decoded(&out), text, with, &[]);
                 replaced(&mut out, next);
             }
             if out.contains('\\') {
                 for slashes in [1, 2] {
-                    let next = replace_view(&out, unescaped(&out, slashes), text, with);
+                    let next = replace_view(&out, unescaped(&out, slashes), text, with, &[]);
                     replaced(&mut out, next);
                 }
             }
@@ -1495,7 +1495,7 @@ fn new_names(keys: impl Iterator<Item = (String, String)>) -> HashMap<String, St
 
 /// `text` replaced by `with` wherever [`find_bounded`] finds it.
 fn replace_bounded<'s>(s: &'s str, text: &str, with: &str) -> Cow<'s, str> {
-    let found = find_bounded(s, text);
+    let found = find_bounded(s, text, &[]);
     if found.is_empty() {
         return Cow::Borrowed(s);
     }
@@ -1512,15 +1512,17 @@ fn replace_bounded<'s>(s: &'s str, text: &str, with: &str) -> Cow<'s, str> {
 
 /// [`replace_bounded`] on `s` as `view`, a reading of it, has it. What the
 /// reading passes over inside a match, such as a color, stays, after the
-/// replacement. `None` when nothing matches.
+/// replacement. `breaks` are [`find_bounded`]'s, in the reading's text.
+/// `None` when nothing matches.
 fn replace_view(
     s: &str,
     view: impl Iterator<Item = Piece> + Clone,
     text: &str,
     with: &str,
+    breaks: &[usize],
 ) -> Option<String> {
     let read: String = view.clone().map(|(_, _, c)| c).collect();
-    let found = find_bounded(&read, text);
+    let found = find_bounded(&read, text, breaks);
     if found.is_empty() {
         return None;
     }
@@ -1548,11 +1550,23 @@ fn replace_view(
 /// escape sequences.
 fn replace_shown(out: &mut Cow<'_, str>, text: &str, with: &str) {
     for moves in [false, true] {
-        let next = replace_view(out, ansi::shown(out, moves), text, with);
+        let next = replace_view(out, ansi::shown(out, moves), text, with, &[]);
         replaced(out, next);
     }
-    let next = replace_view(out, ansi::visible(out), text, with);
+    replace_mixed(out, text, with, true);
+    let next = replace_view(out, ansi::visible(out), text, with, &[]);
     replaced(out, next);
+    replace_mixed(out, text, with, false);
+}
+
+/// Replaces `text` in `out` where a match runs through one cursor move and
+/// another move ends it ([`ansi::mixed`]).
+fn replace_mixed(out: &mut Cow<'_, str>, text: &str, with: &str, one_line: bool) {
+    let (view, breaks) = ansi::mixed(out, one_line);
+    if !breaks.is_empty() {
+        let next = replace_view(out, view, text, with, &breaks);
+        replaced(out, next);
+    }
 }
 
 /// Puts the text a reading's replacement gave in `out`, if it gave one.
@@ -1630,7 +1644,12 @@ fn web_address(head: &str) -> bool {
 ///
 /// A Windows path matches in either ASCII case. A share (`\\server\name`)
 /// may also be led by forward slashes, except in a web address.
-fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
+///
+/// `breaks` are the byte offsets in `s`, sorted, where its text is broken
+/// with no character there. What is before a match is read from the last
+/// break at or before its start, and what is after it up to the first break
+/// at or after its end. A break inside a match is ignored.
+fn find_bounded(s: &str, text: &str, breaks: &[usize]) -> Vec<Range<usize>> {
     let separator_led = text.starts_with(['/', '\\']);
     let share = text.starts_with(r"\\");
     // What is searched, byte for byte as long as `s`.
@@ -1643,6 +1662,12 @@ fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
         hay = Cow::Owned(hay.replace('/', "\\"));
         needle = Cow::Owned(needle.replace('/', "\\"));
     }
+    // The text before `at`, from the last break.
+    let head_of = |at: usize| {
+        let before = breaks.partition_point(|&b| b <= at).checked_sub(1);
+        let from = before.and_then(|i| breaks.get(i)).copied().unwrap_or(0);
+        s.get(from..at).unwrap_or_default()
+    };
     let anchor = anchor(&needle);
     let mut found = Vec::new();
     let mut from = 0;
@@ -1655,8 +1680,7 @@ fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
             let run = rest.len() - rest.trim_start_matches('\\').len();
             let lead = s.as_bytes().get(at..at + run).unwrap_or_default();
             if lead.last() == Some(&b'/') {
-                let head = s.get(..at).unwrap_or_default();
-                address = lead.contains(&b'\\') || web_address(head);
+                address = lead.contains(&b'\\') || web_address(head_of(at));
             } else {
                 at += lead.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
             }
@@ -1673,13 +1697,15 @@ fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
                 };
             continue;
         };
-        let mut next = s.get(end..).unwrap_or_default().chars();
+        let after = breaks.get(breaks.partition_point(|&b| b < end));
+        let to = after.copied().unwrap_or(s.len());
+        let mut next = s.get(end..to).unwrap_or_default().chars();
         let ends = match next.next() {
             None => true,
             Some('.') => !next.next().is_some_and(name_char),
             Some(c) => !name_char(c),
         };
-        let head = s.get(..at).unwrap_or_default();
+        let head = head_of(at);
         // A path is inside a longer one (`/mnt` + `/srv/nb`) when the
         // name run before it follows a separator; after a flag or word
         // (`-I/home/tom`, `-v/srv/nb`) it stands on its own.
@@ -2177,7 +2203,7 @@ mod tests {
 
     /// [`replace_view`] on the text a terminal would show.
     fn replace_visible(s: &str, text: &str, with: &str) -> Option<String> {
-        replace_view(s, ansi::shown(s, false), text, with)
+        replace_view(s, ansi::shown(s, false), text, with, &[])
     }
 
     /// The journal plugin's `page-style` skill carries a copy of the page
@@ -3374,12 +3400,12 @@ mod tests {
     /// ganymede#1671: a cursor move ends a name; a color doesn't.
     #[test]
     fn redaction_reads_a_cursor_move_as_a_break() {
-        let moves = "ABCDEFGHIJLMSTUVYZadefhjklrsu`"
+        let moves = "ABCDEFGHIJLMSTUVYZadefhjklrsu^`"
             .chars()
             .map(|c| format!("[20{c}"));
         let screens = [
             "[?1049h", "[?1049l", "D", "E", "K", "L", "M", "6", "8", "9", "c", "#8", "[2 P",
-            "[2 Q", "[2 R",
+            "[2 Q", "[2 R", "[2 @",
         ];
         for seq in moves.chain(screens.map(str::to_owned)) {
             check_redactions(
@@ -3404,6 +3430,107 @@ mod tests {
         ] {
             let text = format!("/home/tom\u{1b}{seq}main");
             terminal(&text, &format!("~\u{1b}{seq}main"), "/home/tommain");
+        }
+    }
+
+    /// ganymede#1696: a match runs through one move and another ends it.
+    #[test]
+    fn redaction_reads_through_one_move_and_ends_at_another() {
+        for (text, copied, shown) in [
+            (
+                "/home/\u{1b}[5Ytom\u{1b}[5Gmain",
+                "~\u{1b}[5Y\u{1b}[5Gmain",
+                "~main",
+            ),
+            (
+                "/home/\u{1b}[?25htom\u{1b}[5Gmain",
+                "~\u{1b}[?25h\u{1b}[5Gmain",
+                "~main",
+            ),
+            // A move ends the name before.
+            (
+                "x/abc\u{1b}[5G/home/\u{1b}[5Ytom",
+                "x/abc\u{1b}[5G~\u{1b}[5Y",
+                "x/abc~",
+            ),
+            (
+                "main\u{1b}[5Gtok\u{1b}[5Y12345",
+                "main\u{1b}[5G[token]\u{1b}[5Y",
+                "main[token]",
+            ),
+            // The last of two moves before it, and after a wider character.
+            (
+                "a\u{1b}[5Gx/abc\u{1b}[5G/home/\u{1b}[5Ytom",
+                "a\u{1b}[5Gx/abc\u{1b}[5G~\u{1b}[5Y",
+                "ax/abc~",
+            ),
+            (
+                "é /home/\u{1b}[5Ytom\u{1b}[5Gmain",
+                "é ~\u{1b}[5Y\u{1b}[5Gmain",
+                "é ~main",
+            ),
+            // No web address: a move is between the scheme and the share.
+            (
+                "http:\u{1b}[5G//server/users/\u{1b}[5Ytom",
+                "http:\u{1b}[5G[share]\u{1b}[5Y",
+                "http:[share]",
+            ),
+            // A sentence ends where a move does.
+            (
+                "/home/\u{1b}[5Ytom.\u{1b}[5Gmain",
+                "~\u{1b}[5Y.\u{1b}[5Gmain",
+                "~.main",
+            ),
+            // A longer root, whole.
+            (
+                "/home/\u{1b}[5Ytom/\u{1b}[5Ynb\u{1b}[5Gmain",
+                ".\u{1b}[5Y\u{1b}[5Y\u{1b}[5Gmain",
+                ".main",
+            ),
+            // An OSC with a newline in it.
+            (
+                "/home/\u{1b}]0;a\nb\u{7}\u{1b}[5Ytom\u{1b}[5Gmain",
+                "~\u{1b}]0;a\nb\u{7}\u{1b}[5Y\u{1b}[5Gmain",
+                "~main",
+            ),
+            // The name is longer: no move is at its edge.
+            (
+                "/home/\u{1b}[5Ytommy",
+                "/home/\u{1b}[5Ytommy",
+                "/home/tommy",
+            ),
+            (
+                "/home/\u{1b}[5Ytommy \u{1b}[5Gx",
+                "/home/\u{1b}[5Ytommy \u{1b}[5Gx",
+                "/home/tommy x",
+            ),
+            (
+                "/srv/home/\u{1b}[5Ytom \u{1b}[5Gx",
+                "/srv/home/\u{1b}[5Ytom \u{1b}[5Gx",
+                "/srv/home/tom x",
+            ),
+        ] {
+            terminal(text, copied, shown);
+        }
+        // An OSC that never ends is read as text.
+        check_redactions(
+            PAIRS,
+            &[(
+                "\u{1b}]0;t /home/\u{1b}[5Ytom\u{1b}[5Gmain",
+                "\u{1b}]0;t ~\u{1b}[5Y\u{1b}[5Gmain",
+            )],
+        );
+    }
+
+    /// ganymede#1696: `ESC` or an unfinished CSI before a newline keeps it.
+    #[test]
+    fn redaction_keeps_a_newline_after_an_escape() {
+        for (seq, copied) in [
+            ("\u{1b}", "~\u{1b}[m\u{1b}\nmain"),
+            ("\u{1b}[3", "~\u{1b}[m\u{1b}[3\nmain"),
+        ] {
+            let text = format!("/home/\u{1b}[mtom{seq}\nmain");
+            terminal(&text, copied, "~\nmain");
         }
     }
 
