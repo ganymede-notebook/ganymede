@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppCommand } from '../lib/native';
-import { keysFor, registerAppCommands, resetKeys } from '../lib/shortcuts';
+import { keysFor, registerAppCommands, resetKeys, setKeys } from '../lib/shortcuts';
 import { ShortcutsSheet } from './ShortcutsSheet';
 
 // Lumino reads the key from keyCode, which user-event leaves out.
@@ -100,10 +100,104 @@ describe('ShortcutsSheet', () => {
     expect(screen.getByText('Leave the cell (command mode)').nextSibling).toHaveTextContent('Esc');
   });
 
+  const searchFor = (text: string) =>
+    userEvent.type(screen.getByRole('searchbox', { name: 'Search shortcuts' }), text);
+
+  it('searches by command, group and key (#1681)', async () => {
+    render(<ShortcutsSheet embedded onClose={vi.fn()} />);
+    const field = screen.getByRole('searchbox', { name: 'Search shortcuts' });
+    // The apps' Settings doesn't bring up the iPhone's keyboard by itself.
+    expect(field).not.toHaveFocus();
+    await searchFor('collapse all');
+    expect(screen.getByText('Collapse all code')).toBeInTheDocument();
+    expect(screen.queryByText('Collapse code')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Edit mode' })).not.toBeInTheDocument();
+
+    await userEvent.clear(field);
+    await searchFor('kernel commands');
+    // A command with no key is found too, so it can be given one.
+    expect(
+      screen.getByRole('button', { name: 'Add a shortcut to Interrupt Kernel' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Run cell')).not.toBeInTheDocument();
+
+    await userEvent.clear(field);
+    await searchFor('ctrl+g');
+    expect(screen.getByText('Find next')).toBeInTheDocument();
+    expect(screen.queryByText('Find previous')).not.toBeInTheDocument();
+
+    await userEvent.clear(field);
+    await searchFor('zzzz');
+    expect(screen.getByRole('status')).toHaveTextContent('No matching shortcuts');
+    // Esc clears the search in Settings, which has nothing to close.
+    await userEvent.keyboard('{Escape}');
+    expect(field).toHaveValue('');
+    expect(screen.getByText('Run cell')).toBeInTheDocument();
+  });
+
+  it('keeps a row listed while its key changes, until the search does (#1681)', async () => {
+    render(<ShortcutsSheet onClose={vi.fn()} />);
+    act(() =>
+      registerAppCommands([
+        {
+          id: 'toggle-zen',
+          label: 'Enter Zen Mode',
+          group: 'View',
+          keys: '',
+          enabled: true,
+          keystroke: 'Ctrl Alt Z',
+          rebindable: true,
+        },
+      ]),
+    );
+    await searchFor('ctrl+alt+z');
+    await userEvent.click(screen.getByRole('button', { name: /^Remove .* from Enter Zen Mode$/ }));
+    // It has no key now, so nothing in it matches.
+    await userEvent.click(screen.getByRole('button', { name: 'Add a shortcut to Enter Zen Mode' }));
+    fireEvent.keyDown(window, { key: 'k', code: 'KeyK', keyCode: 75, ctrlKey: true, altKey: true });
+    expect(keysFor('app:toggle-zen')).toEqual([['Ctrl Alt K']]);
+    expect(screen.getByText('Enter Zen Mode')).toBeInTheDocument();
+
+    await searchFor(' ');
+    expect(screen.queryByText('Enter Zen Mode')).not.toBeInTheDocument();
+  });
+
+  it('keeps a row listed after Reset (#1681)', async () => {
+    setKeys('insert-below', [['Ctrl Alt 9']]);
+    render(<ShortcutsSheet onClose={vi.fn()} />);
+    await searchFor('ctrl alt 9');
+    await userEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByText('Insert cell below')).toBeInTheDocument();
+    expect(keysFor('insert-below')).toEqual([['B']]);
+  });
+
+  it('gives the keystroke to the row, and stops recording for the field (#1681)', async () => {
+    render(<ShortcutsSheet onClose={vi.fn()} />);
+    const field = screen.getByRole('searchbox', { name: 'Search shortcuts' });
+    await searchFor('insert cell');
+    // As on iOS, where tapping a button leaves the focus in the field.
+    fireEvent.click(screen.getByRole('button', { name: 'Add a shortcut to Insert cell below' }));
+    expect(field).not.toHaveFocus();
+    expect(screen.getByText('Type a shortcut…')).toBeInTheDocument();
+    await userEvent.click(field);
+    expect(screen.queryByText('Type a shortcut…')).not.toBeInTheDocument();
+    await userEvent.keyboard(' b');
+    expect(field).toHaveValue('insert cell b');
+    expect(keysFor('insert-below')).toEqual([['B']]);
+  });
+
+  it('hides Reset All while a search hides rows (#1681)', async () => {
+    setKeys('insert-below', [['N']]);
+    render(<ShortcutsSheet onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Reset All' })).toBeInTheDocument();
+    await searchFor('save');
+    expect(screen.queryByRole('button', { name: 'Reset All' })).not.toBeInTheDocument();
+  });
+
   it('closes with Done and with Escape', async () => {
     const onClose = vi.fn();
     render(<ShortcutsSheet onClose={onClose} />);
-    expect(screen.getByRole('button', { name: 'Done' })).toHaveFocus();
+    expect(screen.getByRole('searchbox', { name: 'Search shortcuts' })).toHaveFocus();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(2);

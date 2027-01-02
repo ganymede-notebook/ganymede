@@ -1468,41 +1468,49 @@ button {
 
 .shortcuts-sheet {
   width: min(520px, calc(100vw - 32px));
+  /* The window below the toolbar, less the backdrop's top gap and a margin:
+     the list takes what the title, search field and buttons leave, however
+     they wrap on a narrow window. */
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - var(--toolbar-h) - 24px - var(--safe-bottom));
+  max-height: calc(100dvh - var(--toolbar-h) - 24px - var(--safe-bottom));
 }
 
 .shortcuts-list {
-  max-height: calc(100vh - var(--toolbar-h) - 150px);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   /* macOS and iPadOS overlay scrollbars take no layout space and lie over
      the list's right edge, where they take clicks; 20px keeps the + and ×
      buttons clear of them, as in the variables viewer (#1314, #1328). */
-  margin: 0 -20px 0 -6px;
+  margin: 10px -20px 0 -6px;
   padding: 0 20px 0 6px;
 }
 
-/* The Apple apps' Settings › Shortcuts (#332): the list is the whole page,
- * on the window's own background, and the page scrolls. */
+/* The Apple apps' Settings › Shortcuts (#332): the view is the whole page,
+ * on the window's own background. The list scrolls and the search field
+ * stays above it (#1681). */
 :root.shortcuts-only body {
   background: transparent;
-  overflow-y: auto;
-}
-
-:root.shortcuts-only #root {
-  height: auto;
-  overflow: visible;
 }
 
 .shortcuts-page {
-  padding: 4px 20px 20px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 8px 20px 0;
 }
 
 .shortcuts-page .shortcuts-list {
-  max-height: none;
-  overflow: visible;
+  padding-bottom: 20px;
 }
 
 .shortcuts-page .sheet-buttons {
   justify-content: flex-start;
+  margin: 10px 0 12px;
 }
 
 .shortcuts-list h3 {
@@ -2289,10 +2297,6 @@ button {
   max-width: calc(100vw - 32px - var(--safe-left) - var(--safe-right));
 }
 
-.shortcuts-list {
-  max-height: calc(100vh - var(--toolbar-h) - 150px - var(--safe-bottom));
-}
-
 /* The narrow-window block above, with the insets: it has to come after
  * the rules in this section to win over them. */
 @media (max-width: 719.98px) {
@@ -2505,6 +2509,13 @@ button {
 .palette-field:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
+}
+
+@media (pointer: coarse) {
+  .palette-field {
+    /* 16px or more, so iOS doesn't zoom the page when it is focused. */
+    font-size: 16px;
+  }
 }
 
 .palette-prompt {
@@ -6403,21 +6414,6 @@ button {
 
 .shortcuts-overlay {
   width: min(640px, calc(100vw - 32px));
-  /* The window below the toolbar, less the backdrop's top gap and a margin:
-     the list takes what the title, filter and buttons leave, however they
-     wrap on a narrow window. */
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100vh - var(--toolbar-h) - 24px);
-  max-height: calc(100dvh - var(--toolbar-h) - 24px);
-}
-
-.shortcuts-overlay .shortcuts-list {
-  margin-top: 10px;
-  max-height: none;
-  flex: 1 1 auto;
-  min-height: 0;
 }
 
 .shortcuts-overlay .shortcuts-list:focus-visible {

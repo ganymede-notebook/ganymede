@@ -1,14 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CommandRegistry } from '@lumino/commands';
 import { canRunAppCommands, nativeChrome } from '../lib/native';
-import { PALETTE_GROUPS } from '../lib/palette-commands';
+import { editableSections, filterSections } from '../lib/shortcut-sections';
+import type { ShortcutRow } from '../lib/shortcut-sections';
 import {
-  GROUPS,
-  GROUP_NOTES,
   appShortcuts,
-  IS_MAC,
-  PALETTE_SHORTCUTS,
-  SHORTCUTS,
   customizations,
   formatKeys,
   isCustomized,
@@ -32,27 +28,52 @@ type Props = {
 /**
  * Every keyboard shortcut, grouped by where it applies. Each can be
  * rebound: + records a keystroke to add, × removes a binding, Reset puts
- * the defaults back.
+ * the defaults back. The field above the list filters it (#1681).
  */
 export function ShortcutsSheet({ onClose, embedded = false }: Props) {
-  const done = useRef<HTMLButtonElement>(null);
+  const filter = useRef<HTMLInputElement>(null);
   const overrides = useSyncExternalStore(subscribe, customizations);
   const appRows = useSyncExternalStore(subscribe, appShortcuts);
   const [recording, setRecording] = useState<string>();
   const [problem, setProblem] = useState<{ id: string; text: string }>();
 
+  const [query, setQuery] = useState('');
+  // Rows touched since the query changed: they stay listed, or removing the
+  // key a search was for would take the row away before it gets a new one.
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  const sections = useMemo(
+    () => editableSections(appRows, nativeChrome(), canRunAppCommands()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `overrides` is the keys' version: `keysFor` reads it
+    [appRows, overrides],
+  );
+  const filtering = query.trim() !== '';
+  const shown = filterSections(sections, query, touched);
+
   useEffect(() => {
-    if (!embedded) done.current?.focus();
+    // Not in the apps' Settings: on an iPhone it would bring up the keyboard.
+    if (!embedded) filter.current?.focus();
   }, [embedded]);
+
+  const search = (text: string) => {
+    setQuery(text);
+    setTouched(new Set());
+    setProblem(undefined);
+  };
+  const touch = (id: string) => setTouched(ids => new Set(ids).add(id));
 
   useEffect(() => {
     // Capture phase, ahead of the notebook's bindings and the app's ⌘S.
     const onKey = (e: KeyboardEvent) => {
       if (!recording) {
-        if (e.key === 'Escape' && !embedded) {
+        if (e.key !== 'Escape') return;
+        if (!embedded) {
           e.preventDefault();
           e.stopPropagation();
           onClose();
+        } else if (query) {
+          // Settings has nothing to close: Esc clears the search.
+          e.preventDefault();
+          search('');
         }
         return;
       }
@@ -82,15 +103,19 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [recording, onClose, embedded]);
+  }, [recording, onClose, embedded, query]);
 
   const record = (id: string) => {
     setProblem(undefined);
+    touch(id);
+    // The keystroke is for the row: a field that kept the focus (iOS doesn't
+    // move it to a tapped button) gives it up.
+    filter.current?.blur();
     setRecording(id);
   };
 
-  const row = (s: { id: string; label: string }) => {
-    const keys = keysFor(s.id);
+  const row = (s: ShortcutRow) => {
+    const { keys } = s;
     // A menu item has one key (#1169): remove it to choose another.
     const full = isMenuKey(s.id) && keys.length > 0;
     return (
@@ -106,12 +131,13 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
                   type="button"
                   className="key-remove"
                   aria-label={`Remove ${formatKeys(k)} from ${s.label}`}
-                  onClick={() =>
+                  onClick={() => {
+                    touch(s.id);
                     setKeys(
                       s.id,
                       keys.filter(other => other !== k),
-                    )
-                  }
+                    );
+                  }}
                 >
                   ×
                 </button>
@@ -132,7 +158,14 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
               )
             )}
             {isCustomized(s.id) && (
-              <button type="button" className="link-button" onClick={() => resetKeys(s.id)}>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  touch(s.id);
+                  resetKeys(s.id);
+                }}
+              >
                 Reset
               </button>
             )}
@@ -147,52 +180,39 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
     );
   };
 
-  // The apps draw their own sidebar (#1166), and the Mac and iPad apps their
-  // own inspector, so the page's rows for them would name keys that do
-  // something else there. The iPhone keeps the page's inspector (#1183).
-  const native = nativeChrome();
-  const appCommands = canRunAppCommands();
   const list = (
-    <div className="shortcuts-list">
-      {GROUPS.map(group => (
-        <section key={group}>
-          <h3>{group}</h3>
-          {GROUP_NOTES[group] && <p className="shortcut-group-note">{GROUP_NOTES[group]}</p>}
-          <dl>
-            {SHORTCUTS.filter(
-              s => s.group === group && !(s.browserOnly && native) && !(s.appOwned && appCommands),
-            ).map(row)}
-          </dl>
-        </section>
-      ))}
-      {/* Every other command in the palette (#1169), with no key until one is added. */}
-      {PALETTE_GROUPS.map(group => (
-        <section key={`palette:${group}`}>
-          <h3>{`${group} commands`}</h3>
-          {group === PALETTE_GROUPS[0] && (
-            <p className="shortcut-group-note">
-              Any command in the command palette can take a key. It runs wherever the key is
-              pressed, so it needs {IS_MAC ? '⌘, ⌃ or ⌥' : 'Ctrl or Alt'} (or a key like F5).
-            </p>
-          )}
-          <dl>
-            {PALETTE_SHORTCUTS.filter(
-              // The apps list their own Settings… and Find tab (#1169).
-              s => s.group === group && !(s.browserOnly && native),
-            ).map(row)}
-          </dl>
-        </section>
-      ))}
-      {/* The app's own commands (#1169): its menus take the key. */}
-      {[...new Set(appRows.filter(a => a.rebindable).map(a => a.group))].map(group => (
-        <section key={`app:${group}`}>
-          <h3>{`${group} commands (app)`}</h3>
-          <dl>{appRows.filter(a => a.rebindable && a.group === group).map(row)}</dl>
-        </section>
-      ))}
-    </div>
+    <>
+      <input
+        ref={filter}
+        type="search"
+        className="palette-field"
+        aria-label="Search shortcuts"
+        placeholder="Search by command or key"
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        value={query}
+        onFocus={() => setRecording(undefined)}
+        onChange={e => search(e.target.value)}
+      />
+      <div className="shortcuts-list">
+        {shown.map(section => (
+          <section key={section.title}>
+            <h3>{section.title}</h3>
+            {section.note && !filtering && <p className="shortcut-group-note">{section.note}</p>}
+            <dl>{section.rows.map(row)}</dl>
+          </section>
+        ))}
+        {!shown.length && (
+          <p className="shortcut-group-note" role="status">
+            No matching shortcuts
+          </p>
+        )}
+      </div>
+    </>
   );
-  const resetAll = Object.keys(overrides).length > 0 && (
+  // Not while a search hides rows: it resets those too.
+  const resetAll = !filtering && Object.keys(overrides).length > 0 && (
     <button type="button" className="push-button reset-all" onClick={() => resetKeys()}>
       Reset All
     </button>
@@ -214,7 +234,7 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
         {list}
         <div className="sheet-buttons">
           {resetAll}
-          <button ref={done} type="button" className="push-button primary" onClick={onClose}>
+          <button type="button" className="push-button primary" onClick={onClose}>
             Done
           </button>
         </div>
