@@ -971,6 +971,15 @@ conflict.
 
 `Highlighting` (tree-sitter grammars) colors the built-in agent's code blocks.
 
+> [!NOTE]
+> **Unreleased.** HTML, CSS and SQL inside those blocks are colored only in
+> a build of `main` (HEAD), not in the latest release.
+
+`AgentEmbeddedCode` colors HTML, CSS and SQL written inside them, by the
+rules of `apps/web/src/lib/embedded-languages.ts`. It parses the embedded
+text on its own (HTML and CSS with tree-sitter, SQL with
+`AgentSQLHighlight`'s tokenizer) and maps the colors back.
+
 ## Tests
 
 Unit tests (Vitest, jsdom) sit next to the code as `*.test.ts(x)`, and
