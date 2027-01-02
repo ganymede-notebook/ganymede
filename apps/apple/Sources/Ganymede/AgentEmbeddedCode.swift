@@ -472,7 +472,7 @@ enum AgentEmbeddedCode {
     /// starts a regex.
     private static let beforeRegex: Set<String> = [
         "return", "typeof", "case", "in", "of", "instanceof", "delete", "void", "new", "do", "else", "throw",
-        "await", "yield",
+        "await", "yield", "default", "extends",
     ]
 
     /// The text that closes the strings, templates, holes and brackets left
@@ -540,8 +540,10 @@ enum AgentEmbeddedCode {
             if !python, unit == 0x2F, at(index + 1) != 0x3E, index == 0 || units[index - 1] != 0x3C,
                significant == 0 || "(,=:[!&|?{};+-*%<>~^".utf16.contains(significant)
                // Or after a keyword, which as a property's name (`a.in`) is a value.
+               // It can be a name (`of / 2`) or JSX text too, so a `/` must close it.
                || isName(significant) && beforeWord != 0x2E && beforeWord != 0x23 // . #
-               && beforeRegex.contains(String(decoding: units[word], as: UTF16.self)) {
+               && beforeRegex.contains(String(decoding: units[word], as: UTF16.self))
+               && units[(index + 1)...].prefix(while: { $0 != 0x0A }).contains(0x2F) {
                 index += 1
                 var inClass = false
                 while index < units.count, units[index] != 0x0A, inClass || units[index] != 0x2F {

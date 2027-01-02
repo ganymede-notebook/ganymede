@@ -243,7 +243,7 @@ final class AgentEmbeddedCodeTests: XCTestCase {
             "t = s instanceof /`/;", "delete /`/.x;", "void /`/;", "new /`/.constructor();",
             "do /`/.test(s); while (x);", "if (x) y(); else /`/.test(s);", "throw /`/;",
             "await /`/;", "function* f() { yield /`/; }", "return /* c */ /`/;", "return // c\n/`/;",
-            "return\u{A0}/`/;", "x.y\nreturn /`/;",
+            "return\u{A0}/`/;", "x.y\nreturn /`/;", "export default /`/;", "class A extends /`/.x {};",
         ] {
             XCTAssertEqual(color("p", after: "<", code + " const a = html`<p>x"), palette.tag.color, code)
         }
@@ -254,9 +254,15 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         for code in [
             "q = a.in / 2;", "q = a?.of / 2;", "q = a.\n  in / 2;", "q = this.#new / 2;", "q = $return / 2;",
             "q = returned / 2;", "q = myCase / 2;", "q = éin / 2;", "q = re turn / 2;", "q = i/**/n / 2;",
-            "q = typeof \"a\" / 2;",
+            "q = typeof \"a\" / 2;", "q = of / 2;",
         ] {
             XCTAssertEqual(color("p", after: "<", code + " const r = html`<p>x"), palette.tag.color, code)
+        }
+    }
+
+    func testASlashAfterAWordInJSXTextOpensNoRegex() {
+        for code in ["const a = <b>Sign in / {html`<p>x", "const a = <b>Sign in / {html`<p>x\n// a/b"] {
+            XCTAssertEqual(color("p", after: "<", code, .tsx), palette.tag.color, code)
         }
     }
 
