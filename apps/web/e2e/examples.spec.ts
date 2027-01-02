@@ -165,6 +165,26 @@ test('the journal example opens in the journal view', async ({ page }) => {
   await expect(page.getByText('Answer so far.')).toBeVisible();
 });
 
+test('the editor example: a type error and a completion from another cell', async ({ page }) => {
+  await openExample(page, '17 Writing Code in a Cell');
+  const cells = page.locator('.jp-CodeCell');
+  await cells.first().locator('.cm-content').click();
+  await page.keyboard.press('Shift+Enter');
+  await waitForIdle(page);
+
+  // Marks come after an edit, as the example says.
+  const mistake = cells.filter({ hasText: '"fast"' });
+  await mistake.getByText('86', { exact: true }).dblclick();
+  await page.keyboard.type('87');
+  await expect(mistake.locator('.cm-lintRange-error')).toHaveText('hours', { timeout: 60_000 });
+
+  await cells.nth(2).locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('.');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.jp-Completer')).toContainText('hours');
+});
+
 test.describe('on the in-page Python', () => {
   // WebKit's project blocks them, and Python may need one to read a file.
   test.use({ serviceWorkers: 'allow' });
