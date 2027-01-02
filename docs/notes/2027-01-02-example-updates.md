@@ -10,9 +10,9 @@ The review of the examples for newcomers also found changes for the older ones.
 - **04** is now called **SQL with DuckDB**: its name said nothing to a reader
   who knows SQL but not DuckDB. Its page on the docs site keeps its
   address, `04-duckdb`, from a list in `fetch-examples.mjs`.
-- **05 Generative Art** starts with a drawing of three lines and adds a 3D
-  landscape with three.js. WebGL works on an `OffscreenCanvas` in the browser
-  kernel; Node, Deno and Bun have none, so there the cell says so.
+- **05 Generative Art** starts with a short cell that draws thirty squares and
+  adds a 3D landscape with three.js. WebGL works on an `OffscreenCanvas` in the
+  browser kernel; Node, Deno and Bun have none, so there the cell says so.
 - **07 UI Frameworks** says who it is for and starts with a small component.
 - **08 Device** adds the camera, a reminder, the motion sensors and a widget for
   the Home Screen. Its cells were type-checked, not run on a device.
