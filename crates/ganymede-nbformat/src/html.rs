@@ -3361,13 +3361,25 @@ mod tests {
         );
     }
 
+    /// `text` as a text/plain output: what the copy holds and what the page
+    /// shows.
+    fn terminal(text: &str, copied: &str, shown: &str) {
+        let (page, copy) = page_and_copy(&text_output(text), PAIRS);
+        let data = &copy["cells"][0]["outputs"][0]["data"];
+        assert_eq!(data["text/plain"], copied, "{text:?}");
+        let pre = format!("<pre class=\"text\">{}</pre>", esc(shown));
+        assert!(page.contains(&pre), "{text:?}: {page}");
+    }
+
     /// ganymede#1671: a cursor move ends a name; a color doesn't.
     #[test]
     fn redaction_reads_a_cursor_move_as_a_break() {
-        let moves = "ABCDEFGHIJLMSTZadefhlrsu`"
+        let moves = "ABCDEFGHIJLMSTUVYZadefhjklrsu`"
             .chars()
             .map(|c| format!("[20{c}"));
-        let screens = ["[?1049h", "[?1049l", "D", "E", "M", "8", "c"];
+        let screens = [
+            "[?1049h", "[?1049l", "D", "E", "M", "6", "8", "9", "c", "#8",
+        ];
         for seq in moves.chain(screens.map(str::to_owned)) {
             check_redactions(
                 PAIRS,
@@ -3376,8 +3388,21 @@ mod tests {
                     &format!("~\u{1b}{seq}main x\u{1b}{seq}[token]"),
                 )],
             );
+            // The copy keeps the sequence; the page drops it, after
+            // redaction has read it.
+            let text = format!("/home/tom\u{1b}{seq}main");
+            terminal(&text, &format!("~\u{1b}{seq}main"), "~main");
         }
         check_redactions(PAIRS, &[("/home/to\u{1b}[5Gm", "~\u{1b}[5G")]);
+        // Line sizes, character sets and erasing leave what follows next to
+        // the name, so the page shows one longer name, and it stays. The
+        // copy keeps the sequence, which ends the name there as it is.
+        for seq in [
+            "#3", "#4", "#5", "#6", "(8", "%8", "##8", "[@", "[P", "[X", "[K",
+        ] {
+            let text = format!("/home/tom\u{1b}{seq}main");
+            terminal(&text, &format!("~\u{1b}{seq}main"), "/home/tommain");
+        }
     }
 
     /// ganymede#1671: an OSC that never ends.
