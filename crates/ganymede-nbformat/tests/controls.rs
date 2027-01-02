@@ -334,6 +334,35 @@ fn an_unmatched_value_is_redacted_in_keys_and_values() {
     assert!(page.contains("{&quot;~/k&quot;:&quot;~/v&quot;}"), "{page}");
 }
 
+/// JSON doubles a backslash, so a Windows path is redacted before it is
+/// quoted. Keys that become one name both show.
+#[test]
+fn an_unmatched_value_is_redacted_before_it_is_json() {
+    let home = r"C:\Users\tom";
+    let value = json!({
+        "C:\\Users\\tom\\k": ["C:\\Users\\tom\\v", {"C:\\Users\\tom": 41}],
+        "~\\k": null,
+    });
+    let nb = notebook(
+        vec![widget("d")],
+        &[("d", json!({"options": ["a"], "value": value}))],
+    );
+    let page = html_with(
+        &nb,
+        &HtmlOptions {
+            redact: vec![(home.into(), "~".into()), ("41".into(), "[n]".into())],
+            ..Default::default()
+        },
+    );
+    for part in [
+        r#"&quot;~\\k&quot;:[&quot;~\\v&quot;,{&quot;~&quot;:[n]}]"#,
+        r#"&quot;~\\k&quot;:null"#,
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
+    assert!(!page.contains("Users"), "{page}");
+}
+
 #[test]
 fn markdown_escapes_each_mark_and_joins_lines() {
     let nb = notebook(

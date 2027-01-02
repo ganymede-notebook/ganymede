@@ -339,8 +339,7 @@ impl<'a> Page<'a> {
             Kind::Dropdown { chosen, value } => {
                 let chosen = match chosen {
                     Some(chosen) => text(chosen),
-                    // As values, then as text, which reaches object keys.
-                    None => text(&self.redact_value((*value).clone()).to_string()),
+                    None => esc(&self.redacted_json(value)),
                 };
                 format!("{label}<select disabled{name}><option>{chosen}</option></select>")
             }
@@ -537,18 +536,18 @@ impl<'a> Page<'a> {
     fn table(&self, resource: &Value) -> Option<String> {
         let fields = resource.get("schema")?.get("fields")?.as_array()?;
         let rows = resource.get("data")?.as_array()?;
-        let fields: Vec<(String, String)> = fields
+        let fields: Vec<(String, String, String)> = fields
             .iter()
             .map(|f| {
                 // pandas writes labels as they are, so a column may be
                 // named 0; its rows then key it "0".
-                let name = match f.get("name") {
-                    Some(Value::String(s)) => s.clone(),
-                    None | Some(Value::Null) => String::new(),
-                    Some(v) => v.to_string(),
+                let (name, label) = match f.get("name") {
+                    Some(Value::String(s)) => (s.clone(), self.r(s).into_owned()),
+                    None | Some(Value::Null) => Default::default(),
+                    Some(v) => (v.to_string(), self.redacted_json(v)),
                 };
                 let kind = f.get("type").and_then(Value::as_str).unwrap_or_default();
-                (name, kind.to_owned())
+                (name, label, kind.to_owned())
             })
             .collect();
         if fields.is_empty() {
@@ -567,9 +566,9 @@ impl<'a> Page<'a> {
             html.push_str(&format!("<caption>{}</caption>", esc(&self.r(title))));
         }
         html.push_str("<thead><tr>");
-        for (name, kind) in &fields {
+        for (_, label, kind) in &fields {
             let class = if numeric(kind) { " class=\"num\"" } else { "" };
-            html.push_str(&format!("<th{class}>{}", esc(&self.r(name))));
+            html.push_str(&format!("<th{class}>{}", esc(label)));
             if !kind.is_empty() {
                 html.push_str(&format!("<span class=\"type\">{}</span>", esc(kind)));
             }
@@ -578,17 +577,17 @@ impl<'a> Page<'a> {
         html.push_str("</tr></thead><tbody>");
         for row in rows.iter().take(TABLE_ROWS) {
             html.push_str("<tr>");
-            for (i, (name, kind)) in fields.iter().enumerate() {
+            for (i, (name, _, kind)) in fields.iter().enumerate() {
                 let value = match row {
                     Value::Array(cells) => cells.get(i),
                     Value::Object(cells) => cells.get(name),
                     _ => None,
                 };
-                let (text, null) = match value {
+                let (mut text, null) = match value {
                     None => (String::new(), false),
                     Some(Value::Null) => ("null".to_owned(), true),
-                    Some(Value::String(s)) => (s.clone(), false),
-                    Some(v) => (v.to_string(), false),
+                    Some(Value::String(s)) => (self.r(s).into_owned(), false),
+                    Some(v) => (self.redacted_json(v), false),
                 };
                 let mut classes = Vec::new();
                 if numeric(kind) {
@@ -602,7 +601,6 @@ impl<'a> Page<'a> {
                 } else {
                     format!(" class=\"{}\"", classes.join(" "))
                 };
-                let mut text = self.r(&text).into_owned();
                 if text.chars().nth(TABLE_CELL).is_some() {
                     let (cut, _) = text.char_indices().nth(TABLE_CELL - 1).unwrap_or_default();
                     text.truncate(cut);
@@ -985,24 +983,60 @@ impl<'a> Page<'a> {
         Some(Value::Object(out))
     }
 
-    /// `value` with the redactions applied to every string in it, but
-    /// not to a bitmap entry that decodes as base64, as the page
-    /// re-encodes it; one that doesn't decode is redacted like text.
+    /// `value` with the redactions applied to every string and object key
+    /// in it, but not to a bitmap entry that decodes as base64, as the page
+    /// re-encodes it; one that doesn't decode is redacted like text. A key
+    /// that would become another's gets a number, so that both values stay.
     fn redact_value(&self, value: Value) -> Value {
         match value {
             Value::String(s) => Value::String(self.r(&s).into_owned()),
             Value::Array(a) => Value::Array(a.into_iter().map(|v| self.redact_value(v)).collect()),
-            Value::Object(o) => Value::Object(
-                o.into_iter()
-                    .map(|(k, v)| {
-                        let base64 =
-                            is_bitmap(&k) && v.as_str().is_some_and(|t| decode_base64(t).is_some());
-                        let v = if base64 { v } else { self.redact_value(v) };
-                        (k, v)
-                    })
-                    .collect(),
-            ),
+            Value::Object(o) => {
+                let keys: Vec<String> = o.keys().map(|k| self.r(k).into_owned()).collect();
+                // Keys that stay as they are keep their names.
+                let mut used: HashSet<String> = o
+                    .keys()
+                    .zip(&keys)
+                    .filter(|(k, key)| k == key)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                let mut out = Map::new();
+                for ((k, v), key) in o.into_iter().zip(keys) {
+                    let base64 =
+                        is_bitmap(&k) && v.as_str().is_some_and(|t| decode_base64(t).is_some());
+                    let v = if base64 { v } else { self.redact_value(v) };
+                    let mut name = key.clone();
+                    let mut n = 2;
+                    while name != k && !used.insert(name.clone()) {
+                        name = format!("{key} ({n})");
+                        n += 1;
+                    }
+                    out.insert(name, v);
+                }
+                Value::Object(out)
+            }
             other => other,
+        }
+    }
+
+    /// `value` as JSON text, with each key and value redacted before it is
+    /// quoted: the JSON doubles a path's backslashes. Written out here, so
+    /// that two keys redacted to one name both show.
+    fn redacted_json(&self, value: &Value) -> String {
+        match value {
+            Value::String(s) => json!(self.r(s)).to_string(),
+            Value::Array(a) => {
+                let items: Vec<String> = a.iter().map(|v| self.redacted_json(v)).collect();
+                format!("[{}]", items.join(","))
+            }
+            Value::Object(o) => {
+                let entries: Vec<String> = o
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", json!(self.r(k)), self.redacted_json(v)))
+                    .collect();
+                format!("{{{}}}", entries.join(","))
+            }
+            other => self.r(&other.to_string()).into_owned(),
         }
     }
 
@@ -1989,6 +2023,27 @@ mod tests {
         serde_json::from_str(&page[start..end]).unwrap()
     }
 
+    /// Both values stay, and a key that needs no redaction keeps its name.
+    #[test]
+    fn notebook_copy_redacts_keys_and_keeps_each_value() {
+        let value = json!({"/home/me/a": 1, "b": 2, "/srv/a": 3, "~/a": 4, "~/a (2)": 5});
+        let n = nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [{"output_type": "display_data", "metadata": {},
+                "data": {"application/json": value}}]}]),
+        );
+        let opts = HtmlOptions {
+            redact: vec![("/home/me".into(), "~".into()), ("/srv".into(), "~".into())],
+            download: true,
+            ..Default::default()
+        };
+        let copy = copy(&html(&n, &opts));
+        assert_eq!(
+            copy["cells"][0]["outputs"][0]["data"]["application/json"].to_string(),
+            r#"{"~/a (3)":1,"b":2,"~/a (4)":3,"~/a":4,"~/a (2)":5}"#
+        );
+    }
+
     #[test]
     fn notebook_copy_keeps_to_the_page() {
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG/home/tl/proj");
@@ -2188,6 +2243,47 @@ mod tests {
         assert!(page.contains("<p class=\"table-rows\">100 of 12,345 rows</p>"));
         assert!(!page.contains("fallback"));
         assert!(!page.contains("/home/me"));
+    }
+
+    /// JSON doubles a backslash, so a nested value's Windows path is
+    /// redacted before it is quoted.
+    #[test]
+    fn a_nested_table_value_is_redacted_before_it_is_json() {
+        let n = nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [{"output_type": "display_data", "metadata": {},
+                "data": {
+                    "application/vnd.dataresource+json": {
+                        "schema": {"fields": [
+                            {"name": "v", "type": "object"},
+                            {"name": "n", "type": "integer"},
+                            {"name": ["C:\\Users\\tom\\f"], "type": "string"}
+                        ]},
+                        "data": [
+                            {"v": {"C:\\Users\\tom\\k": ["C:\\Users\\tom\\v"]}, "n": 41},
+                            {"v": "C:\\Users\\tom", "n": 1}
+                        ]
+                    }
+                }}]}]),
+        );
+        let opts = HtmlOptions {
+            redact: vec![
+                ("C:\\Users\\tom".into(), "~".into()),
+                ("41".into(), "[n]".into()),
+            ],
+            download: true,
+            ..HtmlOptions::default()
+        };
+        let page = html(&n, &opts);
+        assert!(
+            page.contains(
+                r#"<td>{&quot;~\\k&quot;:[&quot;~\\v&quot;]}</td><td class="num">[n]</td>"#
+            ),
+            "{page}"
+        );
+        assert!(page.contains("<td>~</td>"), "{page}");
+        assert!(page.contains(r#"<th>[&quot;~\\f&quot;]<"#), "{page}");
+        assert!(!page.contains("Users"), "{page}");
     }
 
     #[test]
