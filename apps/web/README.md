@@ -162,26 +162,27 @@ show without this step. They run on the TypeScript kernel and
 were saved with their outputs, marked trusted.
 
 > [!NOTE]
-> **Unreleased.** 10 Explore an API, 11 Math, 12 Parameters and Results and
-> 13 Your Own Data, the SQL cells and controls in the others, and the
-> reworked 03 Charts and Diagrams are available only from a build of `main`
-> (HEAD), not in the latest release.
+> **Unreleased.** 10 Explore an API, 11 Math, 12 Parameters and Results,
+> 13 Your Own Data and 14 From Question to Answer, the SQL cells and
+> controls in the others, and the reworked 03 Charts and Diagrams are
+> available only from a build of `main` (HEAD), not in the latest release.
 
-| Notebook                  | What it shows                                                              |
-| :------------------------ | :------------------------------------------------------------------------- |
-| 01 Start Here             | Cells, state, and every kind of output                                     |
-| 02 Web APIs               | `fetch` from public APIs, tables, progress that updates in place           |
-| 03 Charts and Diagrams    | Common charts and a map with `ganymede.chart`; Plotly, Graphviz, d3        |
-| 04 DuckDB                 | `%%sql` cells over CSV and Parquet by URL, shown as tables, charts         |
-| 05 Generative Art         | Seeded randomness, `OffscreenCanvas` and SVG, animation, controls          |
-| 06 Widgets                | `ganymede.controls`, `interact`, and your own views with `ganymede.widget` |
-| 07 UI Frameworks          | React, Preact and Lit components as output                                 |
-| 08 Device                 | The `device` API, each call checked with `device.has`                      |
-| 09 Document an API        | A guide to a public API, with `probe`: calls, checks and a form            |
-| 10 Explore an API         | Finding out how an API behaves with `probe`, then SQL and a chart          |
-| 11 Math                   | `ganymede.tex`, symbolic math, 3D surfaces, controls to try values         |
-| 12 Parameters and Results | `ganymede.params`, `ganymede.result` and the host API                      |
-| 13 Your Own Data          | A CSV beside the notebook: read, fix, chart; Arquero, Excel                |
+| Notebook                   | What it shows                                                              |
+| :------------------------- | :------------------------------------------------------------------------- |
+| 01 Start Here              | Cells, state, and every kind of output                                     |
+| 02 Web APIs                | `fetch` from public APIs, tables, progress that updates in place           |
+| 03 Charts and Diagrams     | Common charts and a map with `ganymede.chart`; Plotly, Graphviz, d3        |
+| 04 DuckDB                  | `%%sql` cells over CSV and Parquet by URL, shown as tables, charts         |
+| 05 Generative Art          | Seeded randomness, `OffscreenCanvas` and SVG, animation, controls          |
+| 06 Widgets                 | `ganymede.controls`, `interact`, and your own views with `ganymede.widget` |
+| 07 UI Frameworks           | React, Preact and Lit components as output                                 |
+| 08 Device                  | The `device` API, each call checked with `device.has`                      |
+| 09 Document an API         | A guide to a public API, with `probe`: calls, checks and a form            |
+| 10 Explore an API          | Finding out how an API behaves with `probe`, then SQL and a chart          |
+| 11 Math                    | `ganymede.tex`, symbolic math, 3D surfaces, controls to try values         |
+| 12 Parameters and Results  | `ganymede.params`, `ganymede.result` and the host API                      |
+| 13 Your Own Data           | A CSV beside the notebook: read, fix, chart; Arquero, Excel                |
+| 14 From Question to Answer | Cherry blossom since 812: a question, its data, charts, a conclusion       |
 
 They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how
