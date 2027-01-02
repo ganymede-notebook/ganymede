@@ -81,7 +81,8 @@ final class ScreenshotUITests: GanymedeUITestCase {
         )
         XCUIDevice.shared.orientation = isPad ? .landscapeLeft : .portrait
         if isPad {
-            waitForNotebookOpen(timeout: 35)
+            // It opens as a journal, where Run is dimmed (#1637).
+            waitFor(element("journal-view-picker"), timeout: 35)
         } else {
             // Journal-mode notebooks on iPhone replace `run-button` with the
             // section outline bar (`phone-journal-outline-button`).

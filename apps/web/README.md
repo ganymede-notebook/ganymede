@@ -163,14 +163,15 @@ were saved with their outputs, marked trusted.
 
 > [!NOTE]
 > **Unreleased.** 10 Explore an API, 11 Math and 12 Parameters and Results,
-> and the SQL cells and controls in the others, are available only from a
-> build of `main` (HEAD), not in the latest release.
+> the SQL cells and controls in the others, and the reworked 03 Charts and
+> Diagrams are available only from a build of `main` (HEAD), not in the
+> latest release.
 
 | Notebook                  | What it shows                                                              |
 | :------------------------ | :------------------------------------------------------------------------- |
 | 01 Start Here             | Cells, state, and every kind of output                                     |
 | 02 Web APIs               | `fetch` from public APIs, tables, progress that updates in place           |
-| 03 Charts and Diagrams    | `ganymede.chart` with Vega-Lite, Plot and Plotly, d3, Graphviz             |
+| 03 Charts and Diagrams    | Common charts and a map with `ganymede.chart`; Plotly, Graphviz, d3        |
 | 04 DuckDB                 | `%%sql` cells over CSV and Parquet by URL, shown as tables, charts         |
 | 05 Generative Art         | Seeded randomness, `OffscreenCanvas` and SVG, animation, controls          |
 | 06 Widgets                | `ganymede.controls`, `interact`, and your own views with `ganymede.widget` |

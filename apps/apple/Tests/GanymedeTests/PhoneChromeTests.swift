@@ -310,6 +310,26 @@ final class PhoneChromeTests: XCTestCase {
         XCTAssertFalse(journalEmpty.canInsertCells)
     }
 
+    func testRunControlsAreOffUntilTheNotebookHasOpened() {
+        var state = makeSampleNotebookState(activeCell: 0, cellCount: 4)
+        state.notebookOpen = false
+        let openingBar = PhoneBottomBarState.make(state: state)
+        XCTAssertEqual(openingBar.mode, .notebook, "the bar shows while it opens")
+        XCTAssertFalse(openingBar.canRun)
+        XCTAssertFalse(openingBar.canOpenRunMenu)
+        let openingSheet = PhoneOutlineSheetState.make(state: state)
+        XCTAssertFalse(openingSheet.canRunMenu)
+        XCTAssertFalse(openingSheet.canInsertCells)
+
+        state.notebookOpen = true
+        let bar = PhoneBottomBarState.make(state: state)
+        XCTAssertTrue(bar.canRun)
+        XCTAssertTrue(bar.canOpenRunMenu)
+        let sheet = PhoneOutlineSheetState.make(state: state)
+        XCTAssertTrue(sheet.canRunMenu)
+        XCTAssertTrue(sheet.canInsertCells)
+    }
+
     // MARK: - Header & Caption Contrast
 
     func testPhoneHeaderGradientMeetsWCAGAAInDarkAndLight() {

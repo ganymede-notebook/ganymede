@@ -758,6 +758,60 @@ final class PageStateTests: XCTestCase {
         XCTAssertEqual(PageState(body: body)?.editsCells, false)
     }
 
+    /// The page drops a notebook's commands until it has opened (#1637); a
+    /// page older than `notebookOpen` never says, and counts as open.
+    func testTheNotebookTakesCommandsOnceItHasOpened() {
+        var state = PageState()
+        state.path = "moons/Io.ipynb"
+        let rows: [(open: Bool?, takes: Bool)] = [(nil, true), (false, false), (true, true)]
+        for row in rows {
+            state.notebookOpen = row.open
+            let label = "notebookOpen \(String(describing: row.open))"
+            XCTAssertEqual(state.notebookTakesCommands, row.takes, label)
+            XCTAssertEqual(state.editsCells, row.takes, label)
+        }
+
+        state.notebookOpen = true
+        state.journal = true
+        XCTAssertTrue(state.notebookTakesCommands, "the journal takes commands")
+        XCTAssertFalse(state.editsCells, "the journal hides the cells")
+
+        state.journal = false
+        state.readOnly = true
+        XCTAssertTrue(state.notebookTakesCommands, "read-only takes commands")
+        XCTAssertFalse(state.editsCells, "read-only")
+
+        state.readOnly = false
+        state.path = "moons/Io.csv"
+        XCTAssertFalse(state.notebookTakesCommands, "a data file")
+        XCTAssertFalse(state.editsCells, "a data file")
+
+        state.path = nil
+        XCTAssertFalse(state.notebookTakesCommands, "no path")
+        XCTAssertFalse(state.editsCells, "no path")
+    }
+
+    /// An Insert asked for while a notebook opens is held until it has
+    /// (#1211), so the reference still offers it.
+    func testANotebookStillOpeningTakesAReferenceExample() {
+        var state = PageState()
+        state.path = "moons/Io.ipynb"
+        state.kernelLanguage = "typescript"
+        state.notebookOpen = false
+        XCTAssertTrue(state.takesReferenceExample)
+
+        state.journal = true
+        XCTAssertFalse(state.takesReferenceExample, "journal")
+
+        state.journal = false
+        state.readOnly = true
+        XCTAssertFalse(state.takesReferenceExample, "read-only")
+
+        state.readOnly = false
+        state.path = nil
+        XCTAssertFalse(state.takesReferenceExample, "no notebook")
+    }
+
     /// A data file open in the page has no kernel or cells: the notebook
     /// menus disable (#671).
     func testADataFileIsNotANotebook() {
