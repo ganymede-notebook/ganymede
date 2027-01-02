@@ -128,7 +128,14 @@ export function attachCodeCollapse(
   sync();
   const cells = notebook.model?.cells;
   cells?.changed.connect(onCells);
-  notebook.activeCellChanged.connect(sync);
+  // Only the cells whose title changes: a notebook can hold hundreds.
+  let active = notebook.activeCell;
+  const onActive = () => {
+    const before = active;
+    active = notebook.activeCell;
+    for (const cell of [before, active]) if (cell && !cell.isDisposed) refresh(cell);
+  };
+  notebook.activeCellChanged.connect(onActive);
   const unsubscribeKeys = subscribe(sync);
 
   const toggleOf = (e: Event) =>
@@ -170,7 +177,7 @@ export function attachCodeCollapse(
   return new DisposableDelegate(() => {
     disposed = true;
     cells?.changed.disconnect(onCells);
-    notebook.activeCellChanged.disconnect(sync);
+    notebook.activeCellChanged.disconnect(onActive);
     unsubscribeKeys();
     node.removeEventListener('click', onHeading, true);
     node.removeEventListener('click', onClick);

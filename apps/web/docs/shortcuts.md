@@ -13,16 +13,6 @@ tapped. An iPad keyboard has no `Esc` key: `⌘.` is `Esc` there, as in
 other iPad apps, so it leaves a cell's editor and closes the list. The
 iPhone has no Help menu item, so its page keeps the key.
 
-A button whose action has a key names it in its tooltip, as in
-`Run Cell (⇧↩)`, with the key you have now; so do the Mac app's tabs
-(`⌘1`–`⌘8`, and `⌘9` for the last of nine or more). Collapse Code names its
-key only on the active cell, which the key acts on, and a tab's × only on
-the active tab.
-
-> [!NOTE]
-> **Unreleased.** Available only from a build of `main` (HEAD), not in
-> the latest release.
-
 That opens a read-only list of every shortcut with the keys you have now,
 grouped as the sheet is (Notebook, Command mode, Edit mode, App, and the
 palette's File, Cell, Kernel, View, Agent and Help commands that have a
@@ -41,6 +31,16 @@ to get there); edit mode is when the cursor is in a cell (press `Enter`).
 Single-letter shortcuts such as `M` (make the cell Markdown) work only in
 command mode; in edit mode they type the letter. The sheet says this too,
 and the ⋯ menu's Cell Type changes a cell's type with the mouse.
+
+A button whose action has a key names it in its tooltip, as in
+`Run Cell (⇧↩)`, with the key you have now; so do the Mac app's tabs
+(`⌘1`–`⌘8`, and `⌘9` for the last of nine or more). Collapse Code names its
+key only on the active cell, which the key acts on, and a tab's × only on
+the active tab.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 ## Command palette
 

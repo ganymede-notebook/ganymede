@@ -293,8 +293,6 @@ final class TabParityTests: XCTestCase {
         )
     }
 
-    // MARK: - RestorableTabSet (Cross-Platform)
-
     func testTabShortcutLabelsNameTheKeyThatSelectsEachTab() {
         func labels(_ count: Int) -> [String?] {
             (0..<count).map { TabShortcutResolver.label(index: $0, tabCount: count) }
@@ -309,6 +307,8 @@ final class TabParityTests: XCTestCase {
         XCTAssertNil(TabShortcutResolver.label(index: -1, tabCount: 3))
         XCTAssertNil(TabShortcutResolver.label(index: 3, tabCount: 3))
     }
+
+    // MARK: - RestorableTabSet (Cross-Platform)
 
     func testRestorableTabSetRoundTripClampingLegacyFallbackAndCorruptJSON() throws {
         let dir = URL(fileURLWithPath: "/Users/me/work", isDirectory: true)
