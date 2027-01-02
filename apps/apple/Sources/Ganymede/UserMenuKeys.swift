@@ -13,6 +13,9 @@ import SwiftUI
 enum UserMenuKeys {
     /// The `appCommand` id that carries the page's keys.
     static let messageID = "app-command-keys"
+    /// The `appCommand` id that carries the keys of the page's own commands
+    /// (`PageKeyStore`, #1684).
+    static let pageMessageID = "page-command-keys"
 
     /// The names Lumino gives the keys that aren't one character.
     private static let namedKeys: [(name: String, key: KeyEquivalent)] = [
@@ -133,20 +136,26 @@ enum UserMenuKeys {
         return out
     }
 
-    /// Handles a page's message `body` for the store: applies the keys of an
-    /// `app-command-keys` message and says so. Only the page itself may send
-    /// it, not an output frame, so a body from another frame, and one that
-    /// isn't the message (any other id, or keys that aren't a map), change
-    /// nothing and give false. One function for both places a page's messages
-    /// arrive, a notebook's and Settings', so a test covers both.
+    /// Handles a page's message `body` for the stores: applies the keys of an
+    /// `app-command-keys` or `page-command-keys` message and says so. Only the
+    /// page itself may send it, not an output frame, so a body from another
+    /// frame, and one that isn't either message (any other id, or keys that
+    /// aren't a map), change nothing and give false. One function for both
+    /// places a page's messages arrive, a notebook's and Settings', so a test
+    /// covers both.
     @MainActor
     @discardableResult
     static func receive(
-        _ body: Any, isMainFrame: Bool, store: UserMenuKeyStore = .shared
+        _ body: Any, isMainFrame: Bool, store: UserMenuKeyStore = .shared,
+        pageKeys: PageKeyStore = .shared
     ) -> Bool {
-        guard isMainFrame, let body = body as? [String: Any], let changes = changes(in: body) else {
-            return false
+        guard isMainFrame, let body = body as? [String: Any] else { return false }
+        if body["id"] as? String == pageMessageID {
+            guard let keys = body["keys"] as? [String: Any] else { return false }
+            pageKeys.apply(keys)
+            return true
         }
+        guard let changes = changes(in: body) else { return false }
         store.apply(changes)
         return true
     }
@@ -252,6 +261,64 @@ enum MacTooltip: Equatable {
     }
 }
 #endif
+
+/// The keys of the page's commands that the app's own controls run (#1684),
+/// as the page writes them (`⇧↩`, `D D`, `F5`), `""` for none. The page
+/// sends them when it has the app's command list and after a change. Kept in
+/// memory only, and observable so a tooltip follows a change.
+@MainActor
+@Observable
+final class PageKeyStore {
+    static let shared = PageKeyStore()
+    /// The rows the page reports.
+    nonisolated static let ids = [
+        "run-and-advance", "palette:trust", "palette:notebook-access", "palette:agent-reset",
+    ]
+
+    /// By row id. Run Cell's is its default until the page reports.
+    private(set) var keys: [String: String] = ["run-and-advance": "⇧↩"]
+
+    /// Takes the values of the known ids that `sent` names; other ids, and
+    /// values that aren't strings, change nothing.
+    func apply(_ sent: [String: Any]) {
+        var next = keys
+        for id in Self.ids {
+            if let text = sent[id] as? String { next[id] = text }
+        }
+        if next != keys { keys = next }
+    }
+}
+
+/// The tooltips of the controls whose keys the page has (#1684): each one's
+/// words and row id. A view passes `PageKeyStore.shared.keys` in its body,
+/// so the tooltip follows a change.
+enum PageTooltip: Equatable {
+    case run
+    case trust
+    /// What the notebook asks for that its grant doesn't give.
+    case access([String])
+    case newConversation
+
+    private var command: (label: String, id: String) {
+        switch self {
+        case .run:
+            return ("Run the selected cell and select the next", "run-and-advance")
+        case .trust:
+            return ("Trust this notebook's HTML and JavaScript outputs", "palette:trust")
+        case .access(let wanted):
+            return (
+                "Notebook Access: this notebook asks for \(wanted.joined(separator: ", "))",
+                "palette:notebook-access")
+        case .newConversation:
+            return ("Start a new agent conversation", "palette:agent-reset")
+        }
+    }
+
+    /// The tooltip: the words, with the key when there is one.
+    func help(keys: [String: String]) -> String {
+        UserMenuKeys.help(command.label, keys: keys[command.id])
+    }
+}
 
 /// The person's keys for the app's commands, kept in `UserDefaults` so the
 /// menus have them at launch, and observable so a menu takes a new key as

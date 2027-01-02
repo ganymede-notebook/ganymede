@@ -191,6 +191,70 @@ final class UserMenuKeysTests: XCTestCase {
         XCTAssertEqual(store.shortcut(for: "toggle-zen", fixed: AppMenuShortcut.zen), AppMenuShortcut.zen)
     }
 
+    /// The page's keys for its own commands (#1684), from the main frame.
+    func testThePagesOwnKeysAreAppliedFromTheMainFrameOnly() throws {
+        let suite = "UserMenuKeysTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserMenuKeyStore(defaults: defaults)
+        store.apply(["toggle-zen": "Accel Alt Y"])
+        let pageKeys = PageKeyStore()
+        XCTAssertEqual(pageKeys.keys, ["run-and-advance": "⇧↩"], "the default, before the page reports")
+
+        func message(_ keys: Any) -> [String: Any] { ["id": "page-command-keys", "keys": keys] }
+        func receive(_ body: Any, isMainFrame: Bool = true) -> Bool {
+            UserMenuKeys.receive(body, isMainFrame: isMainFrame, store: store, pageKeys: pageKeys)
+        }
+
+        XCTAssertTrue(receive(message(["run-and-advance": "F5", "palette:trust": "D D"])))
+        let set = ["run-and-advance": "F5", "palette:trust": "D D"]
+        XCTAssertEqual(pageKeys.keys, set)
+        XCTAssertEqual(store.keys, ["toggle-zen": "Accel Alt Y"], "the menu keys are left alone")
+
+        // Another frame, as an output could be, changes nothing.
+        XCTAssertFalse(receive(message(["palette:trust": "⌘T"]), isMainFrame: false))
+        XCTAssertFalse(receive(message("x")))
+        XCTAssertFalse(receive(["id": "page-command-keys"]))
+        XCTAssertEqual(pageKeys.keys, set)
+
+        // Unknown ids and values that aren't strings are ignored.
+        let mixed: [String: Any] = [
+            "palette:trust": NSNull(), "run-and-advance": 7, "palette:save": "⌘S",
+            "palette:agent-reset": "⌥⌘N",
+        ]
+        XCTAssertTrue(receive(message(mixed)))
+        XCTAssertEqual(
+            pageKeys.keys,
+            ["run-and-advance": "F5", "palette:trust": "D D", "palette:agent-reset": "⌥⌘N"])
+
+        // '' is a key taken away.
+        XCTAssertTrue(receive(message(["run-and-advance": ""])))
+        XCTAssertEqual(pageKeys.keys["run-and-advance"], "")
+
+        // The menu keys' message leaves the page's alone.
+        let before = pageKeys.keys
+        XCTAssertTrue(
+            receive(["id": "app-command-keys", "keys": ["palette:trust": "Accel K"]]))
+        XCTAssertEqual(pageKeys.keys, before)
+    }
+
+    /// Each page tooltip with its command's key, a changed key, and none (#1684).
+    func testEachPageTooltipNamesTheKeyItsCommandHasNow() {
+        let tooltips: [(PageTooltip, String, String)] = [
+            (.run, "run-and-advance", "Run the selected cell and select the next"),
+            (.trust, "palette:trust", "Trust this notebook's HTML and JavaScript outputs"),
+            (.access(["a", "b"]), "palette:notebook-access", "Notebook Access: this notebook asks for a, b"),
+            (.newConversation, "palette:agent-reset", "Start a new agent conversation"),
+        ]
+        XCTAssertEqual(tooltips.map { $0.1 }, PageKeyStore.ids)
+        for (tooltip, id, words) in tooltips {
+            XCTAssertEqual(tooltip.help(keys: [id: "⇧↩"]), "\(words) (⇧↩)")
+            XCTAssertEqual(tooltip.help(keys: [id: "D D"]), "\(words) (D D)")
+            XCTAssertEqual(tooltip.help(keys: [id: ""]), words)
+            XCTAssertEqual(tooltip.help(keys: [:]), words)
+        }
+    }
+
     func testTheMacCountsTheSystemMenuKeysAsTaken() {
         let mac = Dictionary(uniqueKeysWithValues: FixedMenuKeys.items(FixedMenuKeys.mac).map { ($0.id, $0.keystroke) })
         XCTAssertEqual(mac["key:quit"], "Accel Q")
