@@ -1,10 +1,11 @@
 import '../test/notebook-env';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentSnapshot } from '@ganymede-ui/agent/types';
 import { clampJumpCellIndex } from '../lib/agent-workspace';
 import { AgentPanel } from './AgentPanel';
+import { resetKeys, setKeys } from '../lib/shortcuts';
 
 function snapshot(over: Partial<AgentSnapshot> = {}): AgentSnapshot {
   return {
@@ -39,6 +40,17 @@ function renderPanel(over: Partial<AgentSnapshot> = {}, cellCount?: number) {
 }
 
 describe('AgentPanel', () => {
+  it('names the new conversation key in New’s tooltip', () => {
+    renderPanel();
+    try {
+      act(() => setKeys('palette:agent-reset', [['Alt K']]));
+      const button = screen.getByRole('button', { name: 'New' });
+      expect(button).toHaveAttribute('title', 'New conversation (Alt+K)');
+    } finally {
+      act(() => resetKeys());
+    }
+  });
+
   it('renders empty state, sends prompt on Enter, and inserts newline on Shift+Enter', async () => {
     const { onSend, onReset, onOpenSettings, onSetApprovalMode } = renderPanel();
     expect(screen.getByText('Anthropic · claude-sonnet-5-5')).toBeInTheDocument();

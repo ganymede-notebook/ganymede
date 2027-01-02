@@ -1894,6 +1894,24 @@ describe('App', () => {
     expect(await screen.findByRole('complementary', { name: 'Variables' })).toBeInTheDocument();
   });
 
+  it('names the inspector key on its close button (#1682)', async () => {
+    mocks.controller = { dirty: false, save: vi.fn(async () => true), kernelName: 'python3' };
+    const fake = fakeServices({ '': [{ name: 'Io.ipynb', type: 'notebook' }] });
+    mocks.connect.mockResolvedValue(fakeBackend(fake.services));
+    history.replaceState(null, '', '/?kernels=server&open=Io.ipynb');
+    render(<App />);
+    await notebookReady();
+    await userEvent.click(screen.getByTitle('More'));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Show Variables' }));
+    try {
+      act(() => setKeys('toggle-inspector', [['Alt K']]));
+      const close = screen.getByRole('button', { name: 'Close Variables' });
+      expect(close).toHaveAttribute('title', 'Close Variables (Alt+K)');
+    } finally {
+      act(() => resetKeys());
+    }
+  });
+
   it('routes Command Palette toggle-variables and toggle-agent to the native inspector in the Apple apps (#123, #249, #276)', async () => {
     const postInspector = vi.fn();
     const postState = vi.fn();

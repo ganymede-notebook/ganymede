@@ -2355,9 +2355,9 @@ struct ContentView: View {
                 layout.restore()
             })
             if panel.isShown {
-                items.append(.init(title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled") {
-                    layout.restore()
-                })
+                items.append(.init(
+                    title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled", key: restoreKey
+                ) { layout.restore() })
             }
         }
         return items
@@ -2421,7 +2421,11 @@ struct ContentView: View {
                 if showsPanel && layout.filled == .notebook {
                     Divider()
                     FoldedStrip(
-                        items: [.init(title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled") {
+                        items: [.init(
+                            title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled",
+                            key: TerminalStripKey.glyphs(
+                                panelShown: panel.isShown, user: UserMenuKeyStore.shared.keys)
+                        ) {
                             layout.restore()
                             panel.show(startingOn: activeWindowTerminal)
                         }],

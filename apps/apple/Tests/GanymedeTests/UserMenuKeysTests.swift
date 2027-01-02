@@ -216,6 +216,18 @@ final class UserMenuKeysTests: XCTestCase {
         XCTAssertEqual(UserMenuKeys.help("notes.ipynb", keys: nil), "notes.ipynb")
     }
 
+    func testTheTerminalStripNamesTheKeyThatBringsThePanelBack() {
+        func key(_ shown: Bool, _ user: [String: String] = [:]) -> String? {
+            TerminalStripKey.glyphs(panelShown: shown, user: user)
+        }
+        XCTAssertEqual(key(true), "⇧⌘↩")
+        XCTAssertEqual(key(false), "⌃`")
+        XCTAssertEqual(key(false, ["menu:terminal-panel": "Accel Shift K"]), "⇧⌘K")
+        XCTAssertEqual(key(true, ["menu:terminal-panel": "Accel Shift K"]), "⇧⌘↩")
+        XCTAssertNil(key(false, ["menu:terminal-panel": ""]))
+        XCTAssertNil(key(true, ["menu:fill-window": ""]))
+    }
+
     func testTheFixedKeysOfOursEachHaveAKeystrokeThatParsesBack() {
         let keys: [MenuShortcut] = [
             AppMenuShortcut.sidebar, AppMenuShortcut.inspector, AppMenuShortcut.zen,

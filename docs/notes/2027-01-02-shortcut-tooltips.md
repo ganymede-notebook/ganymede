@@ -14,3 +14,10 @@ it now, in the web page and the Mac app.
   keys from `TabShortcutResolver.label`, which the tab overview uses too.
 - No key where it would do something else: Fill (⇧⌘↩ fills the area with
   the keyboard), an inactive tab's × and an inactive cell's Collapse Code.
+- Mac folded strips: Sidebar, the notebook and a shown Terminal Panel name
+  the key that restores them; the strip that brings back a hidden panel
+  names the panel's own (`TerminalStripKey`). The inspector tabs' strips name
+  none: the inspector has one key, which shows whichever tab was last.
+- Left for [#1684](https://github.com/ganymede-notebook/ganymede/issues/1684):
+  in the Mac app Run always names ⇧↩, and Trust, Notebook Access and the
+  agent's New name no key given in Settings.

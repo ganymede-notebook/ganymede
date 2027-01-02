@@ -179,6 +179,17 @@ enum UserMenuKeys {
     }
 }
 
+/// The key a folded "Terminal Panel" strip names (#1682). A shown panel that is
+/// folded comes back with Restore Layout; a hidden one with the panel's
+/// own command.
+enum TerminalStripKey {
+    static func glyphs(panelShown: Bool, user: [String: String]) -> String? {
+        let id = panelShown ? "menu:fill-window" : "menu:terminal-panel"
+        let fixed = panelShown ? AppMenuShortcut.fillWindow : IPadMenuShortcut.terminalPanel
+        return UserMenuKeys.effective(id: id, fixed: fixed, user: user)?.glyphs
+    }
+}
+
 /// The person's keys for the app's commands, kept in `UserDefaults` so the
 /// menus have them at launch, and observable so a menu takes a new key as
 /// soon as it is set (#1169).

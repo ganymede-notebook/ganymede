@@ -203,6 +203,22 @@ describe('attachEditing', () => {
     }
   });
 
+  it('stops following the move keys once disposed', async () => {
+    const button = () =>
+      notebook.activeCell!.node.querySelector('.jp-cell-toolbar [title^="Move"]');
+    await vi.waitFor(() => expect(button()).not.toBeNull());
+    editing.dispose();
+    // A listener left behind would redraw its disposed button.
+    const update = vi.spyOn(Widget.prototype, 'update');
+    try {
+      setKeys('move-up', [['Alt U']]);
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      update.mockRestore();
+      resetKeys();
+    }
+  });
+
   it('opens the cell menu from the capsule’s ⋯ (#852)', async () => {
     const findMore = () =>
       notebook.activeCell!.node.querySelector<HTMLButtonElement>(

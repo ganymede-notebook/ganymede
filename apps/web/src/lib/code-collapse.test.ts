@@ -105,6 +105,23 @@ describe('attachCodeCollapse', () => {
     }
   });
 
+  it('updates nothing once disposed', () => {
+    notebook.activeCellIndex = 0;
+    const buttons = [toggle(0)!, toggle(2)!];
+    const titles = () => buttons.map(b => b.title);
+    const before = titles();
+    collapse.dispose();
+    try {
+      notebook.activeCellIndex = 2;
+      expect(titles()).toEqual(before);
+      setKeys('collapse-code', [['Alt C']]);
+      setKeys('expand-code', [['Alt E']]);
+      expect(titles()).toEqual(before);
+    } finally {
+      resetKeys();
+    }
+  });
+
   it('collapses and expands on a click, and saves it in the notebook', () => {
     toggle(0)!.click();
     expect(cell(0).inputHidden).toBe(true);
