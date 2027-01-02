@@ -262,7 +262,7 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         // A name that is also a keyword, with no `/` that could close a regex.
         for code in [
             "q = of / 2; const r = html`<p>x", "q = of / 2; const r = html`<b>x</b> <p>y",
-            "q = of / 2; const r = html`<p>x\\/y",
+            "q = of / 2; const r = html`<p>x\\/y", "q = of / 2; const r = html`<p>x<br/>y",
         ] {
             XCTAssertEqual(color("p", after: "<", code), palette.tag.color, code)
         }

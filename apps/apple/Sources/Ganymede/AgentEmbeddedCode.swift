@@ -504,10 +504,10 @@ enum AgentEmbeddedCode {
             }
             return end
         }
-        /// Whether that is a `/` of its own, not a closing tag's (`</p>`).
+        /// Whether that is a `/` of its own, not a tag's (`</p>`, `<br/>`).
         func closes(_ start: Int) -> Bool {
             let end = regexEnd(start)
-            return at(end) == 0x2F && units[end - 1] != 0x3C
+            return at(end) == 0x2F && units[end - 1] != 0x3C && at(end + 1) != 0x3E
         }
         while index < units.count {
             let unit = units[index]
