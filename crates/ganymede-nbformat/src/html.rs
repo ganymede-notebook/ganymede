@@ -110,8 +110,9 @@ pub struct HtmlOptions {
     /// - A run of backslashes in `text` matches one at least as long, as a
     ///   repr or JSON writes a path, and, unless `text` starts with it,
     ///   forward slashes.
-    /// - The `n` of a written `\n`, `\r` or `\t` before a match isn't part
-    ///   of a name.
+    /// - A written escape before a match, as in a repr (`\n`, `\x00`, or a
+    ///   color code such as `\x1b[32m`), isn't part of a name: the match
+    ///   stands as it would after a real control character.
     /// - Terminal escape sequences, such as colors, are looked past. Those
     ///   inside a match stay, after the replacement.
     pub redact: Vec<(String, String)>,
@@ -1546,7 +1547,8 @@ fn match_at(s: &str, at: usize, text: &str) -> Option<usize> {
 /// longer name (`/home/tom` in `/home/tommy`, `/srv/nb` in
 /// `/srv/nb-old`). A `.` after it ends the match only when no name
 /// character follows the dot, so a sentence can end on the path but
-/// `/srv/nb.bak` is left alone. Backslashes match as [`match_at`] says.
+/// `/srv/nb.bak` is left alone. Backslashes match as [`match_at`] says, and
+/// a written escape before a match isn't a name ([`after_escape`]).
 fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
     let separator_led = text.starts_with(['/', '\\']);
     let anchor = anchor(text);
@@ -1573,31 +1575,113 @@ fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
             Some(c) => !name_char(c),
         };
         let head = s.get(..at).unwrap_or_default();
-        // A written `\n`, `\r` or `\t`, as in a repr: the letter isn't part
-        // of a name. After an even number of backslashes it is no escape.
-        let before = head.trim_end_matches(name_char);
-        let escape = matches!(head.get(before.len()..), Some("n" | "r" | "t"))
-            && (before.len() - before.trim_end_matches('\\').len()) % 2 == 1;
         // A path is inside a longer one (`/mnt` + `/srv/nb`) when the
         // name run before it follows a separator; after a flag or word
         // (`-I/home/tom`, `-v/srv/nb`) it stands on its own.
-        let starts = if separator_led {
+        // `run` is where a written escape has to reach for the match to
+        // stand on its own after it.
+        let (starts, run) = if separator_led {
             // Dots count here: `/mnt/v1.2` and `/mnt/.cache` are directories.
             let run = head.trim_end_matches(|c| name_char(c) || c == '.');
             let prefix = head.get(run.len()..).unwrap_or_default();
             // A dots-only prefix (`../home/tom`, `.../home/tom`) can still
             // reach the directory, so it doesn't protect the match.
             let dots = prefix.chars().all(|c| c == '.');
-            dots || !run.ends_with(['/', '\\'])
+            (dots || !run.ends_with(['/', '\\']), run.len())
         } else {
-            !head.ends_with(name_char)
+            (!head.ends_with(name_char), head.len())
         };
-        if ends && (starts || escape) {
+        if ends && (starts || after_escape(head, run)) {
             found.push(at..end);
         }
         from = end;
     }
     found
+}
+
+/// The most bytes of a written escape looked back over.
+const ESCAPE_MAX: usize = 64;
+
+/// Whether `head` has a written escape, as in a repr, that ends at byte
+/// `from` or later, so that what follows it stands as it would after a real
+/// control character. Its backslash is in the [`ESCAPE_MAX`] bytes before
+/// `from` and has an even number of backslashes before it.
+fn after_escape(head: &str, from: usize) -> bool {
+    let bytes = head.as_bytes();
+    (from.saturating_sub(ESCAPE_MAX)..from).any(|at| {
+        let Some((b'\\', body)) = bytes.get(at..).and_then(<[u8]>::split_first) else {
+            return false;
+        };
+        escape_lengths(body)
+            .into_iter()
+            .flatten()
+            .any(|n| at + 1 + n >= from)
+            && bytes
+                .iter()
+                .take(at)
+                .rev()
+                .take_while(|&&b| b == b'\\')
+                .count()
+                % 2
+                == 0
+    })
+}
+
+/// The lengths of the written escape that `body`, what follows a backslash,
+/// starts with: that of the escape itself, and for one that stands for ESC
+/// before a terminal sequence, also that of both together.
+fn escape_lengths(body: &[u8]) -> [Option<usize>; 2] {
+    let hex = |from: usize, n: usize| {
+        body.get(from..from + n)
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+    };
+    let is_esc = |h: &[u8]| {
+        let value = h.iter().skip_while(|&&b| b == b'0');
+        value.map(u8::to_ascii_lowercase).eq(*b"1b")
+    };
+    let (len, esc) = match body {
+        [b'0', b'3', b'3', ..] => (3, true),
+        [b'e', ..] => (1, true),
+        [b'n' | b'r' | b't' | b'0' | b'a' | b'b' | b'f' | b'v', ..] => (1, false),
+        [b'x', ..] => match hex(1, 2) {
+            Some(h) => (3, is_esc(h)),
+            None => return [None, None],
+        },
+        [b'u', b'{', rest @ ..] => {
+            let n = rest.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+            match (hex(2, n), rest.get(n)) {
+                (Some(h), Some(b'}')) => (n + 3, is_esc(h)),
+                _ => return [None, None],
+            }
+        }
+        [b'u', ..] => match hex(1, 4) {
+            Some(h) => (5, is_esc(h)),
+            None => return [None, None],
+        },
+        _ => return [None, None],
+    };
+    let sequence = body.get(len..).filter(|_| esc).and_then(sequence_length);
+    [Some(len), sequence.map(|n| len + n)]
+}
+
+/// The length of the terminal sequence that `after`, what follows an ESC,
+/// starts with: CSI, or intermediate bytes and a final one.
+fn sequence_length(after: &[u8]) -> Option<usize> {
+    let count = |from: usize, low: u8, high: u8| {
+        after
+            .iter()
+            .skip(from)
+            .take_while(|&&b| (low..=high).contains(&b))
+            .count()
+    };
+    let (end, first_final) = if after.first() == Some(&b'[') {
+        let parameters = 1 + count(1, 0x30, 0x3f);
+        (parameters + count(parameters, 0x20, 0x2f), 0x40)
+    } else {
+        (Some(count(0, 0x20, 0x2f)).filter(|&n| n > 0)?, 0x30)
+    };
+    let last = after.get(end)?;
+    (first_final..=0x7e).contains(last).then_some(end + 1)
 }
 
 /// A raw cell's target MIME type.
@@ -2749,6 +2833,10 @@ mod tests {
             ),
             r"[s] [s] http://server/share \server\share"
         );
+        assert_eq!(
+            replace_bounded(r"\\/server/share", r"\\server\share", "[s]"),
+            r"\\/server/share"
+        );
         // The letter of a written `\n`, `\r` or `\t`.
         assert_eq!(
             replace_bounded(
@@ -2774,6 +2862,78 @@ mod tests {
         assert!(replace_visible("\u{1b}[32mnothing here", "/home/tom", "~").is_none());
     }
 
+    /// A written escape counts as the character it stands for.
+    #[test]
+    fn redaction_reads_a_written_escape_as_its_character() {
+        for escape in [
+            r"\n",
+            r"\r",
+            r"\t",
+            r"\0",
+            r"\a",
+            r"\b",
+            r"\f",
+            r"\v",
+            r"\e",
+            r"\x00",
+            r"\x1b",
+            r"\u0000",
+            r"\u{0}",
+            r"\033",
+            r"\\\n",
+            // With a terminal sequence after an ESC.
+            r"\x1b[32m",
+            r"\x1B[1;38;5;196m",
+            r"\u001b[0m",
+            r"\u{1b}[K",
+            r"\u{001B}[?25h",
+            r"\033[m",
+            r"\e[2~",
+            r"\x1b[0 q",
+            r"\x1b(B",
+            r"\x1b(B\x1b[m",
+        ] {
+            for (before, after) in [("", ""), ("a ", " b")] {
+                let found = |text: &str, middle: &str| {
+                    let s = format!("{before}{escape}{middle}{after}");
+                    let want = s.replace(text, "~");
+                    assert_eq!(replace_bounded(&s, text, "~"), want, "{s}");
+                };
+                found("tok12345", "tok12345");
+                found("/home/tom", "/home/tom");
+                found("/home/tom", "-I/home/tom/include");
+                found("/home/tom", "../home/tom/x");
+            }
+        }
+        // No escape, a longer name after one, or a path inside a longer one.
+        for s in [
+            r"\\ntok12345",
+            r"\\x1b[32mtok12345",
+            r"\\\\x00tok12345",
+            r"\nxtok12345",
+            r"\x00xtok12345",
+            r"\x1b[32mxtok12345",
+            r"\x0gtok12345",
+            r"\u00tok12345",
+            r"\u{1btok12345",
+            r"\x41[32mtok12345",
+            r"\qtok12345",
+            r"\x1bqtok12345",
+            r"\x1b[ 1tok12345",
+            r"\\n/home/tom",
+            r"\\x00/home/tom",
+            r"\n/mnt/home/tom",
+            r"\x00/mnt/.x/home/tom",
+        ] {
+            let text = if s.contains("tok") {
+                "tok12345"
+            } else {
+                "/home/tom"
+            };
+            assert_eq!(replace_bounded(s, text, "~"), s);
+        }
+    }
+
     #[test]
     fn redaction_looks_past_escape_sequences() {
         for (s, text, want) in [
@@ -2796,6 +2956,16 @@ mod tests {
             ),
             // The visible name is longer.
             ("/home/tom\u{1b}[0mmy", "/home/tom", None),
+            (
+                "\u{1b}[31mC:\\\\Users\\\\tom\u{1b}[0m",
+                r"C:\Users\tom",
+                Some("\u{1b}[31m[r]\u{1b}[0m"),
+            ),
+            (
+                "\u{1b}[31m/home/zoé\u{1b}[0m",
+                "/home/zoé",
+                Some("\u{1b}[31m[r]\u{1b}[0m"),
+            ),
         ] {
             assert_eq!(replace_visible(s, text, "[r]").as_deref(), want, "{s:?}");
         }
@@ -2905,6 +3075,41 @@ mod tests {
             "{page}"
         );
         assert!(!page.contains("tok12345"), "{page}");
+    }
+
+    /// ganymede#1655: `ESC ( B`, which `tput sgr0` prints, shows nothing.
+    #[test]
+    fn published_text_around_a_charset_escape_is_redacted() {
+        let (esc, sgr0) = ('\u{1b}', "\u{1b}(B\u{1b}[m");
+        let n = text_output(&format!("{esc}[1m/home/tom{sgr0} {sgr0}tok12345"));
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("tok12345", "[token]")]);
+        assert_eq!(
+            copy["cells"][0]["outputs"][0]["data"]["text/plain"],
+            format!("{esc}[1m~{sgr0} {sgr0}[token]")
+        );
+        assert!(
+            page.contains("<pre class=\"text\">~ [token]</pre>"),
+            "{page}"
+        );
+    }
+
+    /// ganymede#1655: escapes written out, as a repr shows them.
+    #[test]
+    fn published_text_after_a_written_escape_is_redacted() {
+        let n = text_output(concat!(
+            r"'\x1b[32mtok12345\x1b[0m' b'python\x00/home/tom/x.py\x00' ",
+            r"b'gcc\n-I/home/tom/include\n../home/tom/x'",
+        ));
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("tok12345", "[token]")]);
+        let want = concat!(
+            r"'\x1b[32m[token]\x1b[0m' b'python\x00~/x.py\x00' ",
+            r"b'gcc\n-I~/include\n..~/x'",
+        );
+        assert_eq!(copy["cells"][0]["outputs"][0]["data"]["text/plain"], want);
+        assert!(
+            page.contains(&format!("<pre class=\"text\">{}</pre>", esc(want))),
+            "{page}"
+        );
     }
 
     /// ganymede#1655: text from the notebook's metadata and bundles that the
@@ -3025,6 +3230,44 @@ mod tests {
         assert_eq!(
             table["data"],
             json!([{"~/a (2)": "v1", "~/a": "v2", "~/a (3)": "v3"}, ["~/x"]])
+        );
+    }
+
+    /// ganymede#1655: pandas writes the primary key as an array.
+    #[test]
+    fn published_table_primary_key_array_follows_a_renamed_column() {
+        let n = table_output(json!({
+            "schema": {"fields": [{"name": "/home/tom/a"}, {"name": "~/a"}],
+                       "primaryKey": ["/home/tom/a"]},
+            "data": [{"/home/tom/a": "v1", "~/a": "v2"}]
+        }));
+        let (_, copy) = page_and_copy(&n, &[("/home/tom", "~")]);
+        let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
+        assert_eq!(table["schema"]["primaryKey"], json!(["~/a (2)"]));
+    }
+
+    /// ganymede#1655: an entry that isn't shaped like a table.
+    #[test]
+    fn published_table_entry_of_another_shape_is_redacted() {
+        let n = table_output(json!({"rows": "/home/tom/a"}));
+        let (_, copy) = page_and_copy(&n, &[("/home/tom", "~")]);
+        assert_eq!(
+            copy["cells"][0]["outputs"][0]["data"][TABLE_MIME],
+            json!({"rows": "~/a"})
+        );
+    }
+
+    /// ganymede#1655: a row key that is no field's, redacted to a field's name.
+    #[test]
+    fn published_table_row_key_outside_the_fields_keeps_its_value() {
+        let n = table_output(json!({
+            "schema": {"fields": [{"name": "~/a"}]},
+            "data": [{"/home/tom/a": "v1", "~/a": "v2"}]
+        }));
+        let (_, copy) = page_and_copy(&n, &[("/home/tom", "~")]);
+        assert_eq!(
+            copy["cells"][0]["outputs"][0]["data"][TABLE_MIME]["data"],
+            json!([{"~/a (2)": "v1", "~/a": "v2"}])
         );
     }
 
