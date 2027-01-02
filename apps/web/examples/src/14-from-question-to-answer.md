@@ -67,7 +67,9 @@ Two things to keep in mind:
 - The early centuries have few records: 14 years in the 800s, against 97 in the
   1900s. An average needs enough years behind it.
 - No value is impossible. The earliest and latest days are about six weeks
-  apart, and every century has both early and late springs.
+  apart, and every century before this one has both early and late springs.
+  The 2000s have no late one: their latest day comes before the average of any
+  century up to the 1800s.
 
 ## Look at all of it
 
@@ -134,7 +136,7 @@ ganymede.chart({
       data: { values: past },
       mark: { type: "bar", color: "#8f9bb3" },
       encoding: {
-        x: { field: "average", type: "quantitative", bin: { step: 0.5 }, scale: { domain: [92, 112] }, axis: { ...dates, tickCount: 8 }, title: null },
+        x: { field: "average", type: "quantitative", bin: { step: 0.5 }, scale: { domain: [92, 112] }, axis: { ...dates, values: [92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112] }, title: null },
         y: { aggregate: "count", title: "Averages" },
       },
     },
