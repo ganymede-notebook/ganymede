@@ -154,7 +154,7 @@ test('the model example loads its model in this browser and searches by meaning'
     await expect(cells.first().getByText(/^.?384 numbers, starting/)).toBeVisible({
       timeout: 40_000,
     });
-  }).toPass({ timeout: 130_000, intervals: [5_000] });
+  }).toPass({ timeout: 110_000, intervals: [5_000] });
   for (let i = 1; i < count; i++) {
     await cells.nth(i).click();
     await page.keyboard.press('Shift+Enter');
