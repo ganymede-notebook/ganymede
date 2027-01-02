@@ -51,10 +51,9 @@ final class TooltipTests: XCTestCase {
                 onCloseOthers: {},
                 onMoveToNewWindow: {},
                 onDragChanged: {},
-                onDragEnded: {},
-                hovering: true
+                onDragEnded: {}
             )
-            let shown = helps(of: chip, width: 300) { $0.contains(help) }
+            let shown = helps(of: chip.closeButton, width: 300) { $0.contains(help) }
             XCTAssertTrue(shown.contains(help), "\(shown)")
         }
     }

@@ -558,16 +558,7 @@ struct TabChipView: View {
             .accessibilityIdentifier("workspace-tab")
 
             if canClose && hovering {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: metrics.closeSymbolSize, weight: .bold))
-                        .foregroundStyle(titleColor.opacity(0.75))
-                        .frame(width: metrics.length(14), height: metrics.length(14))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(MacTooltip.closeTab(active: isSelected).help(user: UserMenuKeyStore.shared.keys))
-                .accessibilityLabel("Close \(tab.title)")
+                closeButton
             }
         }
         .padding(.horizontal, metrics.length(isSelected ? 18 : 12))
@@ -596,6 +587,21 @@ struct TabChipView: View {
                 Button("Close Other Tabs", action: onCloseOthers)
             }
         }
+    }
+
+    /// The tab's ×. Not private, so a test can read its tooltip: inside the
+    /// chip, accessibility gives the chip's own help for it.
+    var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: metrics.closeSymbolSize, weight: .bold))
+                .foregroundStyle(titleColor.opacity(0.75))
+                .frame(width: metrics.length(14), height: metrics.length(14))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(MacTooltip.closeTab(active: isSelected).help(user: UserMenuKeyStore.shared.keys))
+        .accessibilityLabel("Close \(tab.title)")
     }
 
     private var titleFont: Font {
