@@ -332,6 +332,12 @@ mod unix {
         async fn start_cell(&self, id: &str, code: &str) -> tokio::task::JoinHandle<String> {
             let session = self.m.get(id).unwrap().session();
             let code = code.to_string();
+            // The last cell's idle status can come after its reply, and its
+            // busy state isn't this cell's.
+            until("the last cell to end", || {
+                self.m.model(id).unwrap().execution_state == "idle"
+            })
+            .await;
             let cell = tokio::spawn(async move {
                 let done = session.execute(ExecuteRequest::new(code), LIMIT).await;
                 done.unwrap().reply.content["status"]
