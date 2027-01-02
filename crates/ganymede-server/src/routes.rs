@@ -366,7 +366,8 @@ pub(crate) fn server_redactions(s: &AppState) -> Vec<(String, String)> {
 /// with the home directory (`~`): `ganymede nb publish` passes the
 /// notebook's directory. Each directory goes in both as given and
 /// resolved, since outputs show whichever the kernel saw (on macOS a
-/// directory under `/var` or `/tmp` is `/private/...` resolved). A root
+/// directory under `/var` or `/tmp` is `/private/...` resolved), and
+/// without a trailing separator, so that the paths under it match. A root
 /// such as `/` is left out by the exporter.
 pub fn publish_redactions(
     root: Option<&std::path::Path>,
@@ -393,7 +394,11 @@ pub fn publish_redactions_for_roots(
         let mut spellings = vec![dir.to_path_buf()];
         spellings.extend(dir.canonicalize().ok().filter(|c| c != dir));
         for d in spellings {
-            push_unique(d.to_string_lossy().into_owned(), with);
+            let d = d.to_string_lossy();
+            let trimmed = d.trim_end_matches(['/', '\\']);
+            // A filesystem root (`/`, `C:\`) is kept as it is.
+            let root = trimmed.is_empty() || trimmed.ends_with(':');
+            push_unique((if root { &d } else { trimmed }).to_owned(), with);
         }
     };
     for root in roots {

@@ -1,5 +1,7 @@
 //! Removing terminal escape sequences from output text.
 
+use crate::spellings::Piece;
+
 /// Remove ANSI escape sequences from `s`, for text shown somewhere other
 /// than a terminal: kernels color tracebacks and some print hyperlinks.
 ///
@@ -15,28 +17,48 @@
 /// Intermediate bytes with no final byte after them go alone.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    out.extend(visible(s).map(|(_, c)| c));
+    out.extend(visible(s).map(|(_, _, c)| c));
     out
 }
 
 /// The characters of `s` that [`strip_ansi`] keeps, each with its byte
-/// offset in `s`.
-pub(crate) fn visible(s: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
+/// offset and length in `s`.
+fn visible(s: &str) -> impl Iterator<Item = Piece> + '_ {
+    read(s, usize::MAX, false)
+}
+
+/// [`strip_ansi`]'s reading of `s` for redaction, which differs in two
+/// ways. An OSC that never ends is skipped alone, and the rest is read as
+/// text. With `moves`, a CSI that moves the cursor or clears the screen
+/// breaks the text, as an empty piece holding a newline: what is on
+/// either side isn't one name.
+pub(crate) fn shown(s: &str, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
+    // Where the last OSC terminator starts, looked up once.
+    let end = s.rfind('\u{7}').max(s.rfind("\u{1b}\\"));
+    read(s, end.unwrap_or(0), moves)
+}
+
+/// An OSC that starts before `osc_end` runs to its terminator.
+fn read(s: &str, osc_end: usize, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
     let mut chars = s.char_indices().peekable();
     std::iter::from_fn(move || loop {
         let (at, c) = chars.next()?;
         if c != '\u{1b}' {
-            return Some((at, c));
+            return Some((at, c.len_utf8(), c));
         }
         match chars.next().map(|(_, c)| c) {
             Some('[') => {
                 for (_, c) in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
+                        if moves && matches!(c, 'A'..='H' | 'J' | 'a' | 'd'..='f' | 's' | 'u' | '`')
+                        {
+                            return Some((at, 0, '\n'));
+                        }
                         break;
                     }
                 }
             }
-            Some(']') => {
+            Some(']') if at < osc_end => {
                 while let Some((_, c)) = chars.next() {
                     if c == '\u{7}' {
                         break;
@@ -56,21 +78,6 @@ pub(crate) fn visible(s: &str) -> impl Iterator<Item = (usize, char)> + Clone + 
             _ => {}
         }
     })
-}
-
-/// Whether the visible text of `s` contains `part`, found without building
-/// that text.
-pub(crate) fn shows(s: &str, part: &str) -> bool {
-    let mut rest = visible(s);
-    loop {
-        let mut look = rest.clone().map(|(_, c)| c);
-        if part.chars().all(|c| look.next() == Some(c)) {
-            return true;
-        }
-        if rest.next().is_none() {
-            return false;
-        }
-    }
 }
 
 #[cfg(test)]

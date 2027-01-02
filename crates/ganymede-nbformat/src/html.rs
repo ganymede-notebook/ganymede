@@ -43,6 +43,7 @@ use crate::ansi;
 use crate::controls::{self, Control, Kind, WIDGET_NOTE};
 use crate::export::decode_base64;
 use crate::highlight::highlight;
+use crate::spellings::{percent_decoded, unescaped, Piece};
 use crate::{Cell, Export, MimeBundle, Notebook, Output};
 use base64::Engine as _;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -222,11 +223,22 @@ impl<'a> Page<'a> {
     fn r<'s>(&self, s: &'s str) -> Cow<'s, str> {
         let mut out = Cow::Borrowed(s);
         for (text, with) in &self.redact {
-            // The text a terminal would show, then all of it: an OSC 8
-            // link's URL isn't shown.
+            // The text as it reads where it spells characters another way,
+            // then all of it: an OSC 8 link's URL isn't shown.
             if out.contains('\u{1b}') {
-                if let Some(next) = replace_visible(&out, text, with) {
-                    out = Cow::Owned(next);
+                for moves in [false, true] {
+                    let next = replace_view(&out, ansi::shown(&out, moves), text, with);
+                    replaced(&mut out, next);
+                }
+            }
+            if out.contains('%') {
+                let next = replace_view(&out, percent_decoded(&out), text, with);
+                replaced(&mut out, next);
+            }
+            if out.contains('\\') {
+                for slashes in [1, 2] {
+                    let next = replace_view(&out, unescaped(&out, slashes), text, with);
+                    replaced(&mut out, next);
                 }
             }
             if let Cow::Owned(next) = replace_bounded(&out, text, with) {
@@ -234,6 +246,20 @@ impl<'a> Page<'a> {
             }
         }
         out
+    }
+
+    /// Output text without its escape sequences, as [`crate::strip_ansi`]
+    /// gives it, redacted first where a cursor move ends a name: without
+    /// the sequence it would run into what follows.
+    fn stripped(&self, s: &str) -> String {
+        let mut out = Cow::Borrowed(s);
+        if s.contains('\u{1b}') {
+            for (text, with) in &self.redact {
+                let next = replace_view(&out, ansi::shown(&out, true), text, with);
+                replaced(&mut out, next);
+            }
+        }
+        crate::strip_ansi(&out)
     }
 
     /// Renders the cells into `out` and returns the page title.
@@ -459,7 +485,7 @@ impl<'a> Page<'a> {
     fn output(&mut self, cell: usize, index: usize, output: &Output) -> String {
         let data = match output {
             Output::Stream(s) => {
-                let text = crate::overwrite_returns(&crate::strip_ansi(s.text.as_str()));
+                let text = crate::overwrite_returns(&self.stripped(s.text.as_str()));
                 let text = self.r(text.trim_end()).into_owned();
                 if text.trim().is_empty() {
                     return String::new();
@@ -472,7 +498,7 @@ impl<'a> Page<'a> {
                 return pre(class, &text);
             }
             Output::Error(e) => {
-                let lines: Vec<String> = e.traceback.iter().map(|l| crate::strip_ansi(l)).collect();
+                let lines: Vec<String> = e.traceback.iter().map(|l| self.stripped(l)).collect();
                 let text = if lines.is_empty() {
                     format!("{}: {}", e.ename, e.evalue)
                 } else {
@@ -529,7 +555,7 @@ impl<'a> Page<'a> {
                 }
                 _ if controls::is_placeholder(data, value) => return widget_note(),
                 _ => {
-                    let text = self.r(&crate::strip_ansi(value)).trim_end().to_owned();
+                    let text = self.r(&self.stripped(value)).trim_end().to_owned();
                     if text.trim().is_empty() {
                         return String::new();
                     }
@@ -1019,6 +1045,11 @@ impl<'a> Page<'a> {
     fn redact_value(&self, value: Value) -> Value {
         match value {
             Value::String(s) => Value::String(self.r(&s).into_owned()),
+            // A number that holds a private text becomes a string.
+            Value::Number(n) => match self.r(&n.to_string()) {
+                Cow::Owned(text) => Value::String(text),
+                Cow::Borrowed(_) => Value::Number(n),
+            },
             Value::Array(a) => Value::Array(a.into_iter().map(|v| self.redact_value(v)).collect()),
             Value::Object(o) => {
                 let names = new_names(o.keys().map(|k| (k.clone(), self.r(k).into_owned())));
@@ -1473,36 +1504,45 @@ fn replace_bounded<'s>(s: &'s str, text: &str, with: &str) -> Cow<'s, str> {
     Cow::Owned(out)
 }
 
-/// [`replace_bounded`] on the text a terminal would show of `s`, without
-/// its escape sequences. Those inside a match stay, after the replacement.
-/// `None` when nothing matches.
-fn replace_visible(s: &str, text: &str, with: &str) -> Option<String> {
-    if !ansi::shows(s, anchor(text)) {
-        return None;
-    }
-    let shown: String = ansi::visible(s).map(|(_, c)| c).collect();
-    let found = find_bounded(&shown, text);
+/// [`replace_bounded`] on `s` as `view`, a reading of it, has it. What the
+/// reading passes over inside a match, such as a color, stays, after the
+/// replacement. `None` when nothing matches.
+fn replace_view(
+    s: &str,
+    view: impl Iterator<Item = Piece> + Clone,
+    text: &str,
+    with: &str,
+) -> Option<String> {
+    let read: String = view.clone().map(|(_, _, c)| c).collect();
+    let found = find_bounded(&read, text);
     if found.is_empty() {
         return None;
     }
     let mut found = found.into_iter().peekable();
     let mut out = String::with_capacity(s.len());
-    // Bytes of `s` dealt with, and the character's offset in `shown`.
+    // Bytes of `s` dealt with, and the character's offset in `read`.
     let (mut done, mut at) = (0, 0);
-    for (i, c) in ansi::visible(s) {
+    for (i, len, c) in view {
         while found.next_if(|range| range.end <= at).is_some() {}
         if let Some(range) = found.peek().filter(|range| range.contains(&at)) {
-            // What is before the match, or an escape sequence inside it.
+            // What is before the match, or passed over inside it.
             out.push_str(s.get(done..i).unwrap_or_default());
             if at == range.start {
                 out.push_str(with);
             }
-            done = i + c.len_utf8();
+            done = i + len;
         }
         at += c.len_utf8();
     }
     out.push_str(s.get(done..).unwrap_or_default());
     Some(out)
+}
+
+/// Puts the text a reading's replacement gave in `out`, if it gave one.
+fn replaced(out: &mut Cow<'_, str>, next: Option<String>) {
+    if let Some(next) = next {
+        *out = Cow::Owned(next);
+    }
 }
 
 /// The start of `text` that every match of it begins with: its leading
@@ -1544,25 +1584,69 @@ fn match_at(s: &str, at: usize, text: &str) -> Option<usize> {
     Some(s.len() - s_rest.len())
 }
 
+/// Whether `text` is a Windows path: from a drive, or a share.
+fn windows_path(text: &str) -> bool {
+    text.starts_with(r"\\")
+        || matches!(text.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+/// Whether `head`, before `//`, ends with the scheme of a web address or
+/// another URL that isn't a file's, so what follows is its host.
+fn web_address(head: &str) -> bool {
+    let Some(head) = head.strip_suffix(':') else {
+        return false;
+    };
+    let before = head.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+    let scheme = head.get(before.len()..).unwrap_or_default();
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && !scheme.eq_ignore_ascii_case("file")
+}
+
 /// The byte ranges of `s` where `text` stands on its own: not inside a
 /// longer name (`/home/tom` in `/home/tommy`, `/srv/nb` in
 /// `/srv/nb-old`). A `.` after it ends the match only when no name
 /// character follows the dot, so a sentence can end on the path but
 /// `/srv/nb.bak` is left alone. Backslashes match as [`match_at`] says, and
 /// a written escape before a match isn't a name ([`after_escape`]).
+///
+/// A Windows path matches in either ASCII case. A share (`\\server\name`)
+/// may also be led by forward slashes, except in a web address.
 fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
     let separator_led = text.starts_with(['/', '\\']);
-    let anchor = anchor(text);
+    let share = text.starts_with(r"\\");
+    // What is searched, byte for byte as long as `s`.
+    let (mut hay, mut needle) = (Cow::Borrowed(s), Cow::Borrowed(text));
+    if windows_path(text) {
+        hay = Cow::Owned(s.to_ascii_lowercase());
+        needle = Cow::Owned(text.to_ascii_lowercase());
+    }
+    if share {
+        hay = Cow::Owned(hay.replace('/', "\\"));
+        needle = Cow::Owned(needle.replace('/', "\\"));
+    }
+    let anchor = anchor(&needle);
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(i) = s.get(from..).and_then(|rest| rest.find(anchor)) {
-        let at = from + i;
-        let rest = s.get(at..).unwrap_or_default();
-        let Some(end) = match_at(s, at, text) else {
+    while let Some(i) = hay.get(from..).and_then(|rest| rest.find(anchor)) {
+        let mut at = from + i;
+        let rest = hay.get(at..).unwrap_or_default();
+        // A share's leading run is backslashes, or all forward slashes.
+        let mut address = false;
+        if share {
+            let run = rest.len() - rest.trim_start_matches('\\').len();
+            let lead = s.as_bytes().get(at..at + run).unwrap_or_default();
+            if lead.last() == Some(&b'/') {
+                let head = s.get(..at).unwrap_or_default();
+                address = lead.contains(&b'\\') || web_address(head);
+            } else {
+                at += lead.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+            }
+        }
+        let Some(end) = match_at(&hay, at, &needle).filter(|_| !address) else {
             // A run of backslashes that doesn't match doesn't from inside
             // it either, so it is passed whole.
             let run = rest.len() - rest.trim_start_matches('\\').len();
-            from = at
+            from = from
+                + i
                 + match run {
                     0 => rest.chars().next().map_or(1, char::len_utf8),
                     n => n,
@@ -1588,11 +1672,17 @@ fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
             // A dots-only prefix (`../home/tom`, `.../home/tom`) can still
             // reach the directory, so it doesn't protect the match.
             let dots = prefix.chars().all(|c| c == '.');
-            (dots || !run.ends_with(['/', '\\']), run.len())
+            // The name after `file://` is a host, not a directory.
+            let host = run
+                .len()
+                .checked_sub(7)
+                .and_then(|at| run.get(at..))
+                .is_some_and(|end| end.eq_ignore_ascii_case("file://"));
+            (dots || host || !run.ends_with(['/', '\\']), run.len())
         } else {
             (!head.ends_with(name_char), head.len())
         };
-        if ends && (starts || after_escape(head, run)) {
+        if ends && (starts || after_escape(head, run, !text.starts_with('\\'))) {
             found.push(at..end);
         }
         from = end;
@@ -1606,25 +1696,27 @@ const ESCAPE_MAX: usize = 64;
 /// Whether `head` has a written escape, as in a repr, that ends at byte
 /// `from` or later, so that what follows it stands as it would after a real
 /// control character. Its backslash is in the [`ESCAPE_MAX`] bytes before
-/// `from` and has an even number of backslashes before it.
-fn after_escape(head: &str, from: usize) -> bool {
+/// `from` and has an even number of backslashes before it, or, with
+/// `doubled`, is itself doubled, as in a repr of JSON.
+fn after_escape(head: &str, from: usize, doubled: bool) -> bool {
     let bytes = head.as_bytes();
     (from.saturating_sub(ESCAPE_MAX)..from).any(|at| {
         let Some((b'\\', body)) = bytes.get(at..).and_then(<[u8]>::split_first) else {
             return false;
         };
+        let before = || {
+            let run = bytes.iter().take(at).rev();
+            run.take_while(|&&b| b == b'\\').count()
+        };
         escape_lengths(body)
             .into_iter()
             .flatten()
             .any(|n| at + 1 + n >= from)
-            && bytes
-                .iter()
-                .take(at)
-                .rev()
-                .take_while(|&&b| b == b'\\')
-                .count()
-                % 2
-                == 0
+            && match before() % 4 {
+                0 | 2 => true,
+                1 => doubled,
+                _ => false,
+            }
     })
 }
 
@@ -2062,6 +2154,11 @@ const CSS: &str = include_str!("page.css");
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// [`replace_view`] on the text a terminal would show.
+    fn replace_visible(s: &str, text: &str, with: &str) -> Option<String> {
+        replace_view(s, ansi::shown(s, false), text, with)
+    }
 
     /// The journal plugin's `page-style` skill carries a copy of the page
     /// style for agents writing other pages; it must match. Rewrite it with
@@ -2854,11 +2951,11 @@ mod tests {
         );
         assert_eq!(
             replace_bounded(r"\\n/home/tom \x/home/tom", "/home/tom", "~"),
-            r"\\n/home/tom \x/home/tom"
+            r"\\n~ \x/home/tom"
         );
         assert_eq!(
             replace_bounded(r"a\ntok123 a\\ntok123 a\nxtok123", "tok123", "[t]"),
-            r"a\n[t] a\\ntok123 a\nxtok123"
+            r"a\n[t] a\\n[t] a\nxtok123"
         );
         // Nothing found: nothing is copied.
         assert!(matches!(
@@ -2887,6 +2984,10 @@ mod tests {
             r"\u{0}",
             r"\033",
             r"\\\n",
+            // The escape's own backslash doubled, as in a repr of JSON.
+            r"\\n",
+            r"\\x00",
+            r"\\x1b[32m",
             // With a terminal sequence after an ESC.
             r"\x1b[32m",
             r"\x1B[1;38;5;196m",
@@ -2916,8 +3017,7 @@ mod tests {
         }
         // No escape, a longer name after one, or a path inside a longer one.
         for s in [
-            r"\\ntok12345",
-            r"\\x1b[32mtok12345",
+            r"\\\\ntok12345",
             r"\\\\x00tok12345",
             r"\nxtok12345",
             r"\x00xtok12345",
@@ -2929,8 +3029,7 @@ mod tests {
             r"\qtok12345",
             r"\x1bqtok12345",
             r"\x1b[ 1tok12345",
-            r"\\n/home/tom",
-            r"\\x00/home/tom",
+            r"\\\\n/home/tom",
             r"\n/mnt/home/tom",
             r"\x00/mnt/.x/home/tom",
         ] {
@@ -3005,6 +3104,304 @@ mod tests {
         )
     }
 
+    /// Each row's text, redacted by `pairs`, is what follows it.
+    fn check_redactions(pairs: &[(&str, &str)], rows: &[(&str, &str)]) {
+        let opts = HtmlOptions {
+            redact: pairs
+                .iter()
+                .map(|&(t, r)| (t.to_owned(), r.to_owned()))
+                .collect(),
+            ..Default::default()
+        };
+        let page = Page::new(&text_output(""), &opts);
+        for &(text, want) in rows {
+            assert_eq!(page.r(text), want, "{text:?}");
+        }
+    }
+
+    const PAIRS: &[(&str, &str)] = &[
+        ("/home/tom/nb", "."),
+        ("/home/tom", "~"),
+        ("/home/Tom Lee", "~l"),
+        ("/home/zoé", "~z"),
+        ("/home/𝒵", "~m"),
+        (r"C:\Users\Ann", "~a"),
+        (r"\\server\users\tom", "[share]"),
+        ("tok12345", "[token]"),
+    ];
+
+    /// ganymede#1671: JSON's `\/`, and the escapes of non-ASCII text.
+    #[test]
+    fn redaction_reads_written_escapes_in_a_path() {
+        check_redactions(
+            PAIRS,
+            &[
+                (r"\/home\/tom\/x \/home\/tom\/nb\/y", r"~\/x .\/y"),
+                (r"\\/home\\/tom", "~"),
+                (r"/home/zo\u00e9/x /home/zo\u00E9", "~z/x ~z"),
+                (r"\/home\/zo\u00e9", "~z"),
+                (r"/home/zo\\u00e9 \\/home\\/zo\\u00e9", "~z ~z"),
+                // UTF-8 bytes, in hex and octal, and Latin-1.
+                (
+                    r"/home/zo\xc3\xa9 /home/zo\303\251 /home/zo\xe9",
+                    "~z ~z ~z",
+                ),
+                (r"/home/zo\\303\\251", "~z"),
+                // A Latin-1 byte before one that can't continue it.
+                (r"/home/zo\xe9\x2fa", "~z\\x2fa"),
+                (r"/home/\ud835\udcb5 /home/\U0001d4b5", "~m ~m"),
+                (r"\x74ok12345 a\u0020tok12345", r"[token] a\u0020[token]"),
+                (r"\x2fhome\057tom", "~"),
+                // A backslash before the escape stays.
+                (r"\\\x2fhome/tom", r"\\~"),
+                (r"C:\x5cUsers\x5cAnn", "~a"),
+                // Longer names, and what doesn't decode.
+                (r"\/home\/tommy", r"\/home\/tommy"),
+                (r"/home/zo\u00e9x", r"/home/zo\u00e9x"),
+                (r"x\u002fhome\u002ftommy", r"x\u002fhome\u002ftommy"),
+                (
+                    r"/home/zo\ud835 /home/\ud835\u0041",
+                    r"/home/zo\ud835 /home/\ud835\u0041",
+                ),
+                (r"/home/\udcb5\ud835", r"/home/\udcb5\ud835"),
+                (
+                    r"/home/zo\u00g9 /home/zo\xZ9 /home/zo\400",
+                    r"/home/zo\u00g9 /home/zo\xZ9 /home/zo\400",
+                ),
+                // Only a backslash starts the next byte or half.
+                (r"/home/zo\xc3/xa9", r"/home/zo\xc3/xa9"),
+                (r"/home/\ud835/udcb5", r"/home/\ud835/udcb5"),
+                // Half a pair, then what isn't its other half.
+                (r"/home/\ud834\ue0b5", r"/home/\ud834\ue0b5"),
+                (r"/home/zo\ug0e9", r"/home/zo\ug0e9"),
+                // UTF-8 before a byte that doesn't belong to it.
+                (r"/home/zo\xc3\xa9\x80", r"~z\x80"),
+                // An escape for a control character ends the name before it.
+                (r"\x00tok12345 \012tok12345", r"\x00[token] \012[token]"),
+            ],
+        );
+    }
+
+    /// ganymede#1671: as a URL writes a path or a token.
+    #[test]
+    fn redaction_reads_percent_encoded_text() {
+        check_redactions(
+            PAIRS,
+            &[
+                ("/home/Tom%20Lee/x", "~l/x"),
+                ("?p=%2Fhome%2Ftom%2Fnb%2Fa&q=%2fhome%2ftom", "?p=.%2Fa&q=~"),
+                ("/home/zo%C3%A9 %74ok%312345", "~z [token]"),
+                ("100% %zz %2 %+1 %C3 /home/tom", "100% %zz %2 %+1 %C3 ~"),
+                ("%2Fhome%2Ftommy", "%2Fhome%2Ftommy"),
+                // Not UTF-8, so not é.
+                ("/home/zo%E9", "/home/zo%E9"),
+            ],
+        );
+    }
+
+    /// ganymede#1671: a Windows path has no case.
+    #[test]
+    fn redaction_ignores_the_case_of_a_windows_path() {
+        check_redactions(
+            PAIRS,
+            &[
+                (r"c:\users\ann\x C:\USERS\ANN c:/users/ann", r"~a\x ~a ~a"),
+                (r"c:\\users\\ann \\SERVER\Users\Tom", "~a [share]"),
+                (r"c:\users\anne", r"c:\users\anne"),
+                // Elsewhere case tells names apart.
+                ("/Home/Tom TOK12345", "/Home/Tom TOK12345"),
+            ],
+        );
+    }
+
+    /// Only a drive letter and a separator make a path Windows's.
+    #[test]
+    fn redaction_keeps_the_case_of_what_only_looks_like_a_drive() {
+        check_redactions(
+            &[("1:/Secret", "[a]"), ("k:Secret12", "[b]")],
+            &[("1:/secret k:secret12", "1:/secret k:secret12")],
+        );
+    }
+
+    /// ganymede#1671: a share written with forward slashes.
+    #[test]
+    fn redaction_matches_a_share_with_forward_slashes() {
+        check_redactions(
+            PAIRS,
+            &[
+                (
+                    "//server/users/tom/a ////server/users/tom",
+                    "[share]/a [share]",
+                ),
+                (
+                    "file://server/users/tom FILE:////server/users/tom",
+                    "file:[share] FILE:[share]",
+                ),
+                (r"x/\\server\users\tom", "x/[share]"),
+                (r"\/\/server\/users\/tom", "[share]"),
+                ("12://server/users/tom", "12:[share]"),
+                // A longer path of a repr, not an escape before a share.
+                (r"\\temp\\server\\users\\tom", r"\\temp\\server\\users\\tom"),
+                // A web address, a longer path, mixed or too few slashes.
+                (
+                    "http://server/users/tom git+ssh://server/users/tom",
+                    "http://server/users/tom git+ssh://server/users/tom",
+                ),
+                (
+                    r"http:\/\/server\/users\/tom",
+                    r"http:\/\/server\/users\/tom",
+                ),
+                (
+                    "http%3A%2F%2Fserver%2Fusers%2Ftom",
+                    "http%3A%2F%2Fserver%2Fusers%2Ftom",
+                ),
+                ("/mnt//server/users/tom", "/mnt//server/users/tom"),
+                (
+                    "//server/users/tommy /server/users/tom",
+                    "//server/users/tommy /server/users/tom",
+                ),
+                (r"\\/server/users/tom", r"\\/server/users/tom"),
+            ],
+        );
+    }
+
+    /// ganymede#1671: a `file:` URL that names its host.
+    #[test]
+    fn redaction_reads_the_host_of_a_file_url() {
+        check_redactions(
+            PAIRS,
+            &[
+                (
+                    "file://host/home/tom/x File://my-pc.lan/home/tom",
+                    "file://host~/x File://my-pc.lan~",
+                ),
+                ("file%3A%2F%2Fhost%2Fhome%2Ftom", "file%3A%2F%2Fhost~"),
+                (
+                    "http://host/home/tom file:////mnt/home/tom /mnt/home/tom",
+                    "http://host/home/tom file:////mnt/home/tom /mnt/home/tom",
+                ),
+                ("file://host/home/tommy", "file://host/home/tommy"),
+            ],
+        );
+    }
+
+    /// ganymede#1671: a cursor move ends a name; a color doesn't.
+    #[test]
+    fn redaction_reads_a_cursor_move_as_a_break() {
+        for end in "ABCDEFGHJadefsu`".chars() {
+            check_redactions(
+                PAIRS,
+                &[(
+                    &format!("/home/tom\u{1b}[20{end}main x\u{1b}[2{end}tok12345"),
+                    &format!("~\u{1b}[20{end}main x\u{1b}[2{end}[token]"),
+                )],
+            );
+        }
+        check_redactions(PAIRS, &[("/home/to\u{1b}[5Gm", "~\u{1b}[5G")]);
+    }
+
+    /// ganymede#1671: an OSC that never ends.
+    #[test]
+    fn redaction_reads_past_an_unterminated_osc() {
+        check_redactions(
+            PAIRS,
+            &[
+                (
+                    "\u{1b}]0;t \u{1b}[31m/home/\u{1b}[0mtom",
+                    "\u{1b}]0;t \u{1b}[31m~\u{1b}[0m",
+                ),
+                // One ended by BEL, with no ST anywhere.
+                ("tok\u{1b}]0;t\u{7}12345", "[token]\u{1b}]0;t\u{7}"),
+                // After one that ends, which still hides its own text.
+                (
+                    "\u{1b}]0;a\u{7}tok\u{1b}]0;b\u{1b}\\12345 \u{1b}]x /home/\u{1b}[mtom",
+                    "\u{1b}]0;a\u{7}[token]\u{1b}]0;b\u{1b}\\ \u{1b}]x ~\u{1b}[m",
+                ),
+            ],
+        );
+    }
+
+    /// `text` as a text/plain output, on the page and in the copy.
+    fn published(text: &str, want: &str) {
+        let (page, copy) = page_and_copy(&text_output(text), PAIRS);
+        assert_eq!(copy["cells"][0]["outputs"][0]["data"]["text/plain"], want);
+        assert!(
+            page.contains(&format!("<pre class=\"text\">{}</pre>", esc(want))),
+            "{page}"
+        );
+    }
+
+    /// ganymede#1671, each spelling on the page and in the copy.
+    #[test]
+    fn published_paths_in_other_spellings_are_redacted() {
+        published(
+            r"\/home\/tom\/nb \/home\/zo\u00e9 /home/zo\303\251 \/home\/tommy",
+            r". ~z ~z \/home\/tommy",
+        );
+        published(
+            "/home/Tom%20Lee %2Fhome%2Ftom%2Fnb %2Fhome%2Ftommy",
+            "~l . %2Fhome%2Ftommy",
+        );
+        published(r"'\\n/home/tom' '\\ntok12345'", r"'\\n~' '\\n[token]'");
+        published(r"c:\users\ann //server/users/tom", "~a [share]");
+        published("file://host/home/tom/x", "file://host~/x");
+    }
+
+    /// ganymede#1671: cursor moves and an unterminated OSC, in every kind
+    /// of terminal output.
+    #[test]
+    fn published_terminal_output_is_redacted() {
+        let moved = "/home/tom\u{1b}[20Gmain x\u{1b}[1Gtok12345";
+        let titled = "a\u{1b}]0;t \u{1b}[32m/home/tom\u{1b}[0m";
+        let n = nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [
+                {"output_type": "stream", "name": "stdout", "text": moved},
+                {"output_type": "error", "ename": "E", "evalue": "v", "traceback": [moved, titled]},
+                {"output_type": "display_data", "metadata": {}, "data": {"text/plain": moved}},
+                {"output_type": "stream", "name": "stdout", "text": titled}
+            ]}]),
+        );
+        let (page, copy) = page_and_copy(&n, PAIRS);
+        let want = "~\u{1b}[20Gmain x\u{1b}[1G[token]";
+        let colored = "a\u{1b}]0;t \u{1b}[32m~\u{1b}[0m";
+        let outputs = &copy["cells"][0]["outputs"];
+        assert_eq!(outputs[0]["text"], want);
+        assert_eq!(outputs[1]["traceback"], json!([want, colored]));
+        assert_eq!(outputs[2]["data"]["text/plain"], want);
+        assert_eq!(outputs[3]["text"], colored);
+        for shown in [
+            "<pre class=\"stream\">~main x[token]</pre>",
+            "<pre class=\"error\">~main x[token]\na</pre>",
+            "<pre class=\"text\">~main x[token]</pre>",
+            "<pre class=\"stream\">a</pre>",
+        ] {
+            assert!(page.contains(shown), "{shown} {page}");
+        }
+    }
+
+    /// ganymede#1671: a number that holds a token.
+    #[test]
+    fn published_numbers_are_redacted() {
+        let n = table_output(json!({
+            "schema": {"fields": [{"name": 12345678, "type": "number"}, {"name": "b"}],
+                       "primaryKey": [12345678]},
+            "data": [{"12345678": 912, "b": 12345678}, {"12345678": 7, "b": 1.5}]
+        }));
+        let (page, copy) = page_and_copy(&n, &[("12345678", "[token]")]);
+        let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
+        assert_eq!(
+            table["data"],
+            json!([{"[token]": 912, "b": "[token]"}, {"[token]": 7, "b": 1.5}])
+        );
+        assert_eq!(table["schema"]["fields"][0]["name"], "[token]");
+        assert_eq!(table["schema"]["primaryKey"], json!(["[token]"]));
+        assert!(page.contains(">[token]</td>"), "{page}");
+        assert!(page.contains(">912</td>"), "{page}");
+        assert!(!page.contains("12345678"), "{page}");
+        assert!(!copy.to_string().contains("12345678"), "{copy}");
+    }
+
     /// ganymede#1655: a repr or JSON doubles a Windows path's backslashes.
     #[test]
     fn published_paths_with_doubled_backslashes_are_redacted() {
@@ -3034,9 +3431,9 @@ mod tests {
     /// ganymede#1655: the `n` of a repr's `\n` isn't part of a name.
     #[test]
     fn published_paths_after_a_written_newline_are_redacted() {
-        let n = text_output(r"b'/home/tom/a\n/home/tom/b\ttok12345' \\n/home/tom");
+        let n = text_output(r"b'/home/tom/a\n/home/tom/b\ttok12345' \\n/home/tom \q/home/tom");
         let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("tok12345", "[token]")]);
-        let want = r"b'~/a\n~/b\t[token]' \\n/home/tom";
+        let want = r"b'~/a\n~/b\t[token]' \\n~ \q/home/tom";
         assert_eq!(copy["cells"][0]["outputs"][0]["data"]["text/plain"], want);
         assert!(
             page.contains(&format!("<pre class=\"text\">{}</pre>", esc(want))),

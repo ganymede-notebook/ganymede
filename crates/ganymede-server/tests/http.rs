@@ -18045,3 +18045,42 @@ async fn mcp_a_delete_keeps_what_it_removes_with_the_kernel_that_holds_it() {
     let state = &nb["metadata"]["widgets"][WIDGET_STATE]["state"];
     assert_eq!(state["a"]["state"]["value"], 42);
 }
+
+/// A root given with a trailing slash is redacted from a published page
+/// as it is without one (#1671).
+#[tokio::test]
+async fn publishing_redacts_a_root_given_with_a_trailing_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let text = format!("at {0}/a.py in {0}\n", root.display());
+    let nb = json!({"cells": [
+        {"cell_type": "code", "id": "c", "execution_count": 1, "metadata": {},
+         "source": "x", "outputs": [{"output_type": "stream", "name": "stdout", "text": text}]}],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+    std::fs::write(root.join("q.ipynb"), nb.to_string()).unwrap();
+    let given = std::path::PathBuf::from(format!("{}/", root.display()));
+    let app = build_router(state(&given));
+    let (status, _, body) = raw(
+        &app,
+        Request::get("/nbconvert/html/q.ipynb?copy=true")
+            .header(header::AUTHORIZATION, format!("token {TOKEN}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let page = String::from_utf8(body).unwrap();
+    assert!(page.contains("at ./a.py in ."), "{page}");
+    assert!(!page.contains(&root.display().to_string()), "{page}");
+
+    // The server resolves its own roots; one given here is trimmed, and
+    // listed once. A filesystem root stays as it is.
+    let roots = [given, root.clone(), "/".into()];
+    let redact = ganymede_server::routes::publish_redactions_for_roots(&roots, None);
+    let listed: Vec<&str> = redact
+        .iter()
+        .filter(|(_, with)| with == ".")
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(listed, [&root.display().to_string(), "/"]);
+}

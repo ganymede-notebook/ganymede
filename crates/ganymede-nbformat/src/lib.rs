@@ -34,6 +34,7 @@ mod multiline;
 mod params;
 mod reader;
 mod results;
+mod spellings;
 mod types;
 mod upgrade;
 mod writer;
