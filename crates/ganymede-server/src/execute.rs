@@ -55,8 +55,10 @@
 //! The state of the widgets the outputs show goes into the notebook's
 //! `metadata.widgets` as each cell ends, however it ends, in the same edit
 //! as its outputs (`widget_state` has the rules, which keep what an open
-//! app wrote). The room remembers what its runs heard of each widget until
-//! it closes.
+//! app wrote). A running cell passes its widget changes to the room as they
+//! come, at most about once a second, so the room knows which came before an
+//! app's write. What runs heard of each widget is kept with the kernel's
+//! process, not the room, so a room opened later has it too.
 
 use crate::collab::{send_to_notebook_room, Cmd};
 use crate::restart::Running;
@@ -71,7 +73,7 @@ use ganymede_api::KernelManager;
 use ganymede_documents::schema::{self, Roots};
 use ganymede_documents::yrs::{Any, Array, Map, MapRef, Out, Transact};
 use ganymede_documents::{Effects, Room};
-use ganymede_exec::{CellStatus, Event, NotebookRun, Options, WidgetChanges};
+use ganymede_exec::{CellStatus, Event, NotebookRun, Options, WidgetChange, WidgetChanges};
 use ganymede_nbformat::Cell;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -89,6 +91,9 @@ const MAX_REMEMBERED_CELLS: usize = 256;
 const MAX_QUEUED_IDS: usize = 10_000;
 /// The longest `wait` a request may ask for.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
+/// The shortest time between a running cell's widget changes going to the
+/// room.
+const WIDGETS_EVERY: Duration = Duration::from_secs(1);
 /// What a run is told while a restart is under way.
 pub(crate) const RESTARTING: &str = "the server is restarting";
 /// Who a run is credited to when a REST request names no one.
@@ -196,6 +201,9 @@ pub(crate) enum RoomCmd {
         cell_id: String,
         outputs: Vec<Value>,
     },
+    /// What the running cell's comm messages changed since the last of
+    /// these.
+    Widgets(WidgetChanges),
     /// A cell finished (or was skipped): its final outputs, if it ran, and
     /// the kernel's execution count.
     Done {
@@ -204,8 +212,9 @@ pub(crate) enum RoomCmd {
         execution_count: Option<i64>,
         /// The hash of the source that ran, for a cell that ran.
         ran_source_hash: Option<String>,
-        /// What the cell's comm messages changed.
-        widgets: WidgetChanges,
+        /// The rest of what the cell's comm messages changed, and what
+        /// the kernel's process is known to hold; none for a cell not run.
+        widgets: CellWidgets,
         /// The cell was not run: its source changed after its hash was
         /// checked (#943).
         changed: bool,
@@ -232,6 +241,36 @@ pub(crate) struct BatchEnd {
 /// A queued cell: its id, and the hash its source must still have when
 /// its turn comes (`None`: run whatever it holds).
 type Queued = (String, Option<String>);
+
+/// A cell's widgets, for [`RoomCmd::Done`].
+#[derive(Default)]
+pub(crate) struct CellWidgets {
+    changes: WidgetChanges,
+    known: Option<Arc<widget_state::Known>>,
+}
+
+/// A running cell's widget changes that have not gone to the room yet.
+#[derive(Default)]
+struct Outbox {
+    pending: WidgetChanges,
+    sent: Option<tokio::time::Instant>,
+}
+
+impl Outbox {
+    fn push(&mut self, id: String, change: WidgetChange) {
+        self.pending.entry(id).or_default().then(change);
+    }
+
+    /// The changes to send now, if any and it is time.
+    fn due(&mut self) -> Option<WidgetChanges> {
+        let soon = self.sent.is_some_and(|t| t.elapsed() < WIDGETS_EVERY);
+        if self.pending.is_empty() || soon {
+            return None;
+        }
+        self.sent = Some(tokio::time::Instant::now());
+        Some(std::mem::take(&mut self.pending))
+    }
+}
 
 impl RoomCmd {
     /// The cell whose outputs this replaces with a run's, if it does. Not
@@ -285,50 +324,68 @@ pub(crate) struct RoomExec {
     widgets: Widgets,
 }
 
-/// What a room's runs know of its widgets.
+/// A room's side of the running cell's widgets.
 #[derive(Default)]
 struct Widgets {
-    /// Every widget heard of (`widget_state::remember`).
-    known: WidgetChanges,
     /// `metadata.widgets` when the running cell's turn came; `None` for a
     /// cell that had no turn (skipped after a failure).
     before: Option<Option<Any>>,
+    /// What the running cell changed, once it has changed something.
+    turn: Option<widget_state::Turn>,
     /// The server made the saved state object.
     created: bool,
 }
 
 impl Widgets {
+    /// The running cell's turn, with the changes `new` added to it.
+    fn arrive<T: ganymede_documents::yrs::ReadTxn>(
+        &mut self,
+        txn: &T,
+        roots: &Roots,
+        new: WidgetChanges,
+    ) -> (Option<Value>, &widget_state::Turn) {
+        let current = schema::widgets(txn, roots).map(|a| schema::any_to_json(&a));
+        let before = &self.before;
+        let turn = self.turn.get_or_insert_with(|| match before {
+            Some(found) => {
+                widget_state::Turn::new(found.as_ref().map(schema::any_to_json).as_ref())
+            }
+            // No turn, so nothing was written during one.
+            None => widget_state::Turn::new(current.as_ref()),
+        });
+        turn.arrive(current.as_ref(), new);
+        (current, turn)
+    }
+
     /// Bring `metadata.widgets` up to date after a cell ran, whose outputs
-    /// the document has by now. Nothing to do, and nothing read, for a room
-    /// whose runs have met no widget.
+    /// the document has by now. Nothing to do, and nothing read, for a cell
+    /// that changed no widget on a kernel that has none.
     fn save(
         &mut self,
         txn: &mut ganymede_documents::yrs::TransactionMut,
         roots: &Roots,
-        cell: &WidgetChanges,
+        cell: CellWidgets,
     ) {
-        let before = self.before.take();
-        if cell.is_empty() && self.known.is_empty() {
-            return;
+        let known = cell.known.unwrap_or_default();
+        let known = known.lock().expect("known widgets");
+        if self.turn.is_some() || !cell.changes.is_empty() || !known.is_empty() {
+            let shown = schema::kept_widget_view_ids(txn, roots);
+            let mut created = self.created;
+            let (current, turn) = self.arrive(txn, roots, cell.changes);
+            let run = widget_state::Run {
+                current: current.as_ref(),
+                turn,
+                known: &known,
+                shown: &shown,
+            };
+            let value = run.merge(&mut created);
+            self.created = created;
+            if let Some(value) = value {
+                schema::set_widgets(txn, roots, value);
+            }
         }
-        widget_state::remember(&mut self.known, cell);
-        let current = schema::widgets(txn, roots).map(|a| schema::any_to_json(&a));
-        let before = match before {
-            Some(found) => found.map(|a| schema::any_to_json(&a)),
-            // No turn, so nothing was written during one.
-            None => current.clone(),
-        };
-        let shown = schema::widget_view_ids(txn, roots);
-        let run = widget_state::Run {
-            current: current.as_ref(),
-            before: before.as_ref(),
-            cell,
-            known: &self.known,
-            shown: &shown,
-        };
-        if let Some(value) = run.merge(&mut self.created) {
-            schema::set_widgets(txn, roots, value);
-        }
+        self.before = None;
+        self.turn = None;
     }
 }
 
@@ -399,7 +456,7 @@ impl RoomExec {
         execution_count: Option<i64>,
         ran_source_hash: Option<String>,
         changed: bool,
-        widgets: WidgetChanges,
+        widgets: CellWidgets,
     ) -> (Option<u64>, Effects) {
         self.pending = self.pending.saturating_sub(1);
         // Also when the cell is gone, so a later cell of that id starts
@@ -429,7 +486,7 @@ impl RoomExec {
         room.edit(|txn, roots| {
             let Some(cell) = schema::find_cell(txn, roots, cell_id) else {
                 // Deleted while it ran: its widgets changed all the same.
-                saved.save(txn, roots, &widgets);
+                saved.save(txn, roots, widgets);
                 return None;
             };
             if let Some(outputs) = outputs {
@@ -460,7 +517,7 @@ impl RoomExec {
                     cell.remove(txn, "execution_by");
                 }
             }
-            saved.save(txn, roots, &widgets);
+            saved.save(txn, roots, widgets);
             execution_count
                 .filter(|_| code)
                 .and_then(|n| u64::try_from(n).ok())
@@ -528,6 +585,7 @@ impl RoomExec {
                 // A plain value is shared, not copied.
                 let roots = Roots::get(room.doc());
                 self.widgets.before = Some(schema::widgets(&room.doc().transact(), &roots));
+                self.widgets.turn = None;
                 self.handle(room, notebook, RoomCmd::Get(id, reply))
             }
             RoomCmd::Get(id, reply) => {
@@ -565,6 +623,12 @@ impl RoomExec {
                     schema::set_outputs(txn, &cell, outputs);
                 })
                 .1
+            }
+            RoomCmd::Widgets(changes) => {
+                // Nothing is written until the cell is done.
+                let roots = Roots::get(room.doc());
+                self.widgets.arrive(&room.doc().transact(), &roots, changes);
+                Effects::default()
             }
             RoomCmd::Append { cell_id, outputs } => {
                 room.edit(|txn, roots| {
@@ -852,7 +916,7 @@ fn send_done(
     execution_count: Option<i64>,
     ran_source_hash: Option<String>,
     changed: bool,
-    widgets: WidgetChanges,
+    widgets: CellWidgets,
     on_done: Option<OnCellDone>,
 ) {
     let _ = room.send(Cmd::Exec(RoomCmd::Done {
@@ -883,10 +947,10 @@ impl Run {
             run: NotebookRun::new(Options {
                 record_timing: false,
                 coalesce_streams: true,
+                // The room merges it into the notebook itself.
+                store_widget_state: false,
                 ..Default::default()
-            })
-            // The room merges them into the notebook itself.
-            .record_widget_changes(),
+            }),
             cells: Vec::new(),
             ids: Vec::new(),
             counts: Vec::new(),
@@ -951,7 +1015,11 @@ impl Run {
         let index = self.cells.len() - 1;
         kernel.touch();
 
+        let known = kernel.process_state::<widget_state::Known>();
+        let outbox = Arc::new(Mutex::new(Outbox::default()));
         let mut handler = RoomCellHandler {
+            known: known.clone(),
+            outbox: outbox.clone(),
             room,
             kernel: kernel.clone(),
             notebook: notebook.map(str::to_string),
@@ -964,10 +1032,22 @@ impl Run {
             live: LiveOutputs::default(),
             msg_id: None,
         };
-        let status = self
-            .run
-            .execute_cell_with(&kernel.session(), &mut self.cells, index, &mut handler)
-            .await;
+        let status = {
+            let session = kernel.session();
+            let run = self
+                .run
+                .execute_cell_with(&session, &mut self.cells, index, &mut handler);
+            tokio::pin!(run);
+            // Changes held back go out in time also when no message follows.
+            let mut tick = tokio::time::interval(WIDGETS_EVERY / 4);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    status = &mut run => break status,
+                    _ = tick.tick() => send_widgets(room, &outbox),
+                }
+            }
+        };
         let count = handler.count;
         if let Err(e) = &status {
             if !matches!(e, ganymede_exec::Error::CellTimeout { .. }) {
@@ -999,7 +1079,10 @@ impl Run {
             count,
             hash_if_ran(count, ran_hash),
             false,
-            self.run.take_widget_changes(),
+            CellWidgets {
+                changes: std::mem::take(&mut outbox.lock().expect("outbox").pending),
+                known: Some(known),
+            },
             on_done,
         );
         if ok {
@@ -1022,6 +1105,18 @@ struct RoomCellHandler<'a> {
     count: Option<i64>,
     live: LiveOutputs,
     msg_id: Option<String>,
+    known: Arc<widget_state::Known>,
+    outbox: Arc<Mutex<Outbox>>,
+}
+
+/// Send the room the widget changes that are due.
+fn send_widgets(room: &mpsc::UnboundedSender<Cmd>, outbox: &Mutex<Outbox>) {
+    let due = outbox.lock().expect("outbox").due();
+    if let Some(changes) = due {
+        if room.send(Cmd::Exec(RoomCmd::Widgets(changes))).is_err() {
+            tracing::debug!("the room closed while a cell ran in it");
+        }
+    }
 }
 
 impl ganymede_exec::NotebookHandler for RoomCellHandler<'_> {
@@ -1054,6 +1149,11 @@ impl ganymede_exec::NotebookHandler for RoomCellHandler<'_> {
         } = event
         {
             let msg_type = msg.msg_type();
+            if let Some((id, change)) = ganymede_exec::widget_change(msg) {
+                widget_state::remember(&self.known, &id, &change);
+                self.outbox.lock().expect("outbox").push(id, change);
+                send_widgets(self.room, &self.outbox);
+            }
             if msg_type == "execute_input" {
                 self.count = msg.content["execution_count"].as_i64();
             }
@@ -2509,5 +2609,24 @@ mod request_tests {
         );
         assert!(x.is_idle());
         assert!(reply_rx.try_recv().unwrap().is_err());
+    }
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_go_at_most_once_a_second() {
+        let mut outbox = Outbox::default();
+        assert!(outbox.due().is_none());
+        outbox.push("a".into(), WidgetChange::default());
+        assert!(outbox.due().is_some());
+        outbox.push("b".into(), WidgetChange::default());
+        tokio::time::advance(WIDGETS_EVERY - Duration::from_millis(1)).await;
+        assert!(outbox.due().is_none());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(outbox.due().unwrap().keys().collect::<Vec<_>>(), ["b"]);
+        assert!(outbox.due().is_none());
     }
 }

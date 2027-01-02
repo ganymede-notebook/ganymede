@@ -288,6 +288,14 @@ queues them as one batch, and answers `200 null`. It answers `409
 client hashed it, and `408` if `previous_request_id` wasn't queued within
 ten seconds. A cell that fails stops the rest of its batch.
 
+As each cell ends, the server also saves the state of the widgets the
+outputs show in the notebook's `metadata.widgets`, keeping what an open
+app wrote after the cell's last change.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ![Running cells into a room. A client such as nb-cli or ganymede mcp sends POST /api/kernels/{id}/execute with the document id and each cell's id and source hash (MurmurHash2, seed 0). Ganymede checks each cell's source in the room against its hash: if one changed it answers 409 source_mismatch, and if the previous request wasn't queued within ten seconds it answers 408, and nothing runs. Otherwise it clears the cells, queues them as one batch and answers 200 null. It sends the cells to the kernel one after another; a cell that fails stops the rest of the batch. As outputs arrive on iopub, Ganymede writes them and the execution count into the room, so every client sees them and autosave writes them to the file even with no client connected.](images/rooms/execute.svg)
 
 ### A cell that changed while queued

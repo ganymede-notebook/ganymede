@@ -638,30 +638,64 @@ pub fn set_widgets(txn: &mut TransactionMut, roots: &Roots, value: Option<Value>
 /// each `application/vnd.jupyter.widget-view+json` in their data. Reads only
 /// that entry, not the rest of each output.
 pub fn widget_view_ids<T: ReadTxn>(txn: &T, roots: &Roots) -> Vec<String> {
-    const VIEW: &str = "application/vnd.jupyter.widget-view+json";
-    let field = |out: &Out, key: &str| match out {
+    roots
+        .cells
+        .iter(txn)
+        .flat_map(|cell| view_ids(txn, &cell))
+        .collect()
+}
+
+/// [`widget_view_ids`] without the cells marked to leave their outputs out
+/// of the notebook (`metadata.ganymede.outputs` is `"dropped"`).
+pub fn kept_widget_view_ids<T: ReadTxn>(txn: &T, roots: &Roots) -> Vec<String> {
+    let dropped = |cell: &Out| {
+        let mark = field(txn, cell, "metadata")
+            .and_then(|m| field(txn, &m, "ganymede"))
+            .and_then(|g| field(txn, &g, "outputs"));
+        matches!(mark, Some(Out::Any(Any::String(s))) if &*s == "dropped")
+    };
+    roots
+        .cells
+        .iter(txn)
+        .filter(|cell| !dropped(cell))
+        .flat_map(|cell| view_ids(txn, &cell))
+        .collect()
+}
+
+/// [`widget_view_ids`] of one cell.
+pub fn cell_widget_view_ids<T: ReadTxn>(txn: &T, cell: &MapRef) -> Vec<String> {
+    view_ids(txn, &Out::YMap(cell.clone()))
+}
+
+/// `key` of a shared map or a plain one.
+fn field<T: ReadTxn>(txn: &T, of: &Out, key: &str) -> Option<Out> {
+    match of {
         Out::YMap(m) => m.get(txn, key),
         Out::Any(Any::Map(m)) => m.get(key).cloned().map(Out::Any),
         _ => None,
-    };
-    let mut ids = Vec::new();
-    for cell in roots.cells.iter(txn) {
-        if !matches!(field(&cell, "cell_type"), Some(Out::Any(Any::String(t))) if &*t == "code") {
-            continue;
-        }
-        let outputs: Vec<Out> = match field(&cell, "outputs") {
-            Some(Out::YArray(a)) => a.iter(txn).collect(),
-            Some(Out::Any(Any::Array(a))) => a.iter().cloned().map(Out::Any).collect(),
-            _ => continue,
-        };
-        for output in outputs {
-            let view = field(&output, "data").and_then(|d| field(&d, VIEW));
-            if let Some(Out::Any(Any::String(id))) = view.and_then(|v| field(&v, "model_id")) {
-                ids.push(id.to_string());
-            }
-        }
     }
-    ids
+}
+
+fn view_ids<T: ReadTxn>(txn: &T, cell: &Out) -> Vec<String> {
+    const VIEW: &str = "application/vnd.jupyter.widget-view+json";
+    if !matches!(field(txn, cell, "cell_type"), Some(Out::Any(Any::String(t))) if &*t == "code") {
+        return Vec::new();
+    }
+    let outputs: Vec<Out> = match field(txn, cell, "outputs") {
+        Some(Out::YArray(a)) => a.iter(txn).collect(),
+        Some(Out::Any(Any::Array(a))) => a.iter().cloned().map(Out::Any).collect(),
+        _ => return Vec::new(),
+    };
+    outputs
+        .iter()
+        .filter_map(|output| {
+            let view = field(txn, output, "data").and_then(|d| field(txn, &d, VIEW))?;
+            match field(txn, &view, "model_id")? {
+                Out::Any(Any::String(id)) => Some(id.to_string()),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Write `metadata.ganymede.ran_source_hash` on a code cell the server
@@ -976,5 +1010,83 @@ pub fn restore_numbers(new: Value, old: &Value) -> Value {
             )
         }
         (new, _) => new,
+    }
+}
+
+#[cfg(test)]
+mod widget_tests {
+    use super::*;
+    use serde_json::json;
+    use yrs::{Doc, MapPrelim, Transact};
+
+    const VIEW: &str = "application/vnd.jupyter.widget-view+json";
+
+    fn output(id: &str) -> Value {
+        json!({"output_type": "display_data", "data": {VIEW: {"model_id": id}}, "metadata": {}})
+    }
+
+    fn cell(kind: &str, id: &str, metadata: Value) -> Value {
+        json!({"cell_type": kind, "id": id, "source": "", "metadata": metadata,
+            "outputs": [output(id)], "execution_count": null})
+    }
+
+    #[test]
+    fn view_ids_of_code_cells_with_outputs_plain_or_shared() {
+        let doc = Doc::new();
+        let roots = Roots::get(&doc);
+        let mut txn = doc.transact_mut();
+        let dropped = json!({"ganymede": {"outputs": "dropped"}});
+        // Shared maps, as the room inserts them.
+        insert_cell(&mut txn, &roots.cells, 0, cell("code", "a", json!({})));
+        insert_cell(&mut txn, &roots.cells, 1, cell("markdown", "m", json!({})));
+        insert_cell(
+            &mut txn,
+            &roots.cells,
+            2,
+            cell("code", "d", dropped.clone()),
+        );
+        // Plain values, as a client may write them.
+        roots
+            .cells
+            .push_back(&mut txn, json_to_any(&cell("code", "p", json!({}))));
+        roots
+            .cells
+            .push_back(&mut txn, json_to_any(&cell("raw", "r", json!({}))));
+        roots
+            .cells
+            .push_back(&mut txn, json_to_any(&cell("code", "q", dropped)));
+        assert_eq!(widget_view_ids(&txn, &roots), ["a", "d", "p", "q"]);
+        assert_eq!(kept_widget_view_ids(&txn, &roots), ["a", "p"]);
+        let a = find_cell(&txn, &roots, "a").unwrap();
+        assert_eq!(cell_widget_view_ids(&txn, &a), ["a"]);
+    }
+
+    #[test]
+    fn widgets_are_read_and_written_beside_other_metadata() {
+        let was = json!({"other": 1, "widgets": {"x": 1}});
+        for shared in [false, true] {
+            let doc = Doc::new();
+            let roots = Roots::get(&doc);
+            let mut txn = doc.transact_mut();
+            if shared {
+                let meta = roots
+                    .meta
+                    .insert(&mut txn, "metadata", MapPrelim::default());
+                meta.insert(&mut txn, "other", 1);
+                meta.insert(&mut txn, "widgets", json_to_any(&was["widgets"]));
+            } else {
+                roots.meta.insert(&mut txn, "metadata", json_to_any(&was));
+            }
+            let read = |txn: &TransactionMut| widgets(txn, &roots).map(|a| any_to_json(&a));
+            let meta =
+                |txn: &TransactionMut| out_to_json(txn, &roots.meta.get(txn, "metadata").unwrap());
+            assert_eq!(read(&txn), Some(json!({"x": 1})), "{shared}");
+            set_widgets(&mut txn, &roots, Some(json!({"y": 2})));
+            assert_eq!(read(&txn), Some(json!({"y": 2})), "{shared}");
+            assert_eq!(meta(&txn)["other"], 1, "{shared}");
+            set_widgets(&mut txn, &roots, None);
+            assert_eq!(read(&txn), None, "{shared}");
+            assert_eq!(meta(&txn), json!({"other": 1}), "{shared}");
+        }
     }
 }

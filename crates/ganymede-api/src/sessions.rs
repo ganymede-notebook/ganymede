@@ -1680,6 +1680,9 @@ pub(crate) mod tests {
         m.wait_started(&id).await.unwrap();
         let weak = Arc::downgrade(&m.get(&id).unwrap());
         let mut c = m.connect_client(&id).unwrap();
+        // Held by whoever still has the dead kernel, so let go at once.
+        let dead = m.get(&id).unwrap();
+        let state = dead.process_state::<u32>();
         c.send(
             Channel::Shell,
             Message::new("execute_request", "sess", "u", &ExecuteRequest::new("die")),
@@ -1695,7 +1698,8 @@ pub(crate) mod tests {
         assert!(m.list().is_empty());
         assert_eq!(m.get(&id).unwrap_err().status, 404);
         assert!(sm.list().is_empty(), "its session goes too");
-        drop(c);
+        assert_eq!(Arc::strong_count(&state), 1);
+        drop((c, dead));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(weak.upgrade().is_none(), "RunningKernel leaked");
     }

@@ -17858,3 +17858,107 @@ mod run_ledger {
         assert!(!logged.contains(SECRET), "{logged}");
     }
 }
+
+const WIDGET_STATE: &str = "application/vnd.jupyter.widget-state+json";
+
+fn widget_view(id: &str) -> Value {
+    json!({"application/vnd.jupyter.widget-view+json": {"model_id": id}})
+}
+
+/// A fake kernel's script that shows widget `id`.
+fn showing(id: &str) -> String {
+    let content = json!({"data": widget_view(id), "metadata": {}});
+    format!("script\ndisplay_data {content}")
+}
+
+/// A notebook with saved state for widgets `a`, `b` and `z`, as an app
+/// wrote it; cell `c0` shows `a` (marked to drop its outputs when
+/// `marked`) and `c1` shows `b`.
+fn widget_notebook(marked: bool) -> Value {
+    let entry = |n: u32| json!({"model_name": "M", "state": {"_model_name": "M", "value": n}});
+    let cell = |id: &str, shows: &str, outputs: bool| {
+        let output =
+            json!({"output_type": "display_data", "data": widget_view(shows), "metadata": {}});
+        json!({"cell_type": "code", "id": id, "source": showing(shows), "metadata": {},
+            "outputs": if outputs { vec![output] } else { Vec::new() }, "execution_count": null})
+    };
+    let mut c0 = cell("c0", "a", !marked);
+    if marked {
+        c0["metadata"] = json!({"ganymede": {"outputs": "dropped"}});
+    }
+    json!({"cells": [c0, cell("c1", "b", true)], "nbformat": 4, "nbformat_minor": 5,
+        "metadata": {"widgets": {WIDGET_STATE: {"version_major": 2, "version_minor": 0,
+            "state": {"a": entry(1), "b": entry(2), "z": entry(3)}}}}})
+}
+
+/// The ids of the widgets the file has state for, once they are `want`.
+async fn saved_widget_ids(file: &std::path::Path, want: &[&str]) {
+    let mut ids = Vec::new();
+    for _ in 0..200 {
+        if let Ok(s) = std::fs::read_to_string(file) {
+            let nb: Value = serde_json::from_str(&s).unwrap();
+            let state = nb["metadata"]["widgets"][WIDGET_STATE]["state"].as_object();
+            ids = state
+                .map(|s| s.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            if ids == want {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("saved {ids:?}, not {want:?}");
+}
+
+/// Each MCP tool that drops outputs takes the state of the widgets only
+/// those showed, whoever wrote it.
+#[tokio::test]
+async fn mcp_dropping_outputs_drops_their_widget_state() {
+    let cases = [
+        ("cell_clear_outputs", json!({"id": "c0"}), false),
+        ("cell_delete", json!({"id": "c0"}), false),
+        (
+            "cell_edit",
+            json!({"id": "c0", "source": "x", "run": true, "keep_outputs": false}),
+            false,
+        ),
+        (
+            "cell_run",
+            json!({"source": showing("z"), "keep_outputs": false}),
+            false,
+        ),
+        ("notebook_run_all", json!({}), true),
+    ];
+    for (tool, args, marked) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("t.ipynb");
+        std::fs::write(&file, widget_notebook(marked).to_string()).unwrap();
+        let app = mcp_app(dir.path());
+        let sid = mcp_connect(&app, "agent").await;
+        mcp_tool(&app, &sid, "notebook_open", json!({"path": "t.ipynb"})).await;
+        mcp_tool(&app, &sid, "notebook_read", json!({})).await;
+        let out = mcp_text(&mcp_tool(&app, &sid, tool, args).await);
+        println!("{tool}: {out}");
+        let left: &[&str] = if tool == "cell_run" {
+            &["a", "b"]
+        } else {
+            &["b", "z"]
+        };
+        saved_widget_ids(&file, left).await;
+    }
+}
+
+/// A widget made by a scratch run and shown by a recorded cell is saved.
+#[tokio::test]
+async fn mcp_scratch_runs_are_known_to_later_cells() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = mcp_app(dir.path());
+    let sid = mcp_connect(&app, "agent").await;
+    mcp_tool(&app, &sid, "notebook_open", json!({"path": "t.ipynb"})).await;
+    let open = json!({"comm_id": "w", "target_name": "jupyter.widget",
+        "data": {"state": {"_model_name": "M"}, "buffer_paths": []}});
+    let scratch = json!({"source": format!("script\ncomm_open {open}"), "record": false});
+    mcp_tool(&app, &sid, "cell_run", scratch).await;
+    mcp_tool(&app, &sid, "cell_run", json!({"source": showing("w")})).await;
+    saved_widget_ids(&dir.path().join("t.ipynb"), &["w"]).await;
+}

@@ -376,7 +376,14 @@ the notebook sees them live.
 
 A run also saves the state of the widgets the outputs show in the
 notebook's metadata, as `ganymede execute` does, so they can be drawn with
-no kernel; state an open app wrote is not replaced with older values.
+no kernel. An open app writes the same state and knows what a person set,
+so in an entry already there the server changes only what the cell changed
+since the app last wrote it. Both write the state as a whole, so when they
+write at the same moment one write can be lost. A widget a scratch run
+makes is saved if a recorded cell shows it, but a scratch run's change to
+a widget already saved isn't written to the notebook. Dropping a cell's
+outputs (`keep_outputs: false`, `cell_clear_outputs`) or deleting it also
+takes the saved state of the widgets only those outputs showed.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

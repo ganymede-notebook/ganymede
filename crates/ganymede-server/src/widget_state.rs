@@ -3,24 +3,85 @@
 //!
 //! An open app writes that state too, and knows what the server doesn't:
 //! a person's clicks and sliders. So the server writes an entry it finds in
-//! the file only with what the running cell changed, leaves one that changed
-//! while the cell ran, and removes one no output shows only if it still says
-//! what the server last heard from the kernel.
+//! the file only with what the running cell changed after the last time
+//! someone else wrote it, and removes one no output shows only if it still
+//! says what the server last heard from the kernel. Outputs dropped on
+//! purpose take the entries only they showed with them.
 
+use ganymede_documents::schema::{self, Roots};
+use ganymede_documents::yrs::TransactionMut;
 use ganymede_exec::{saved_widget, WidgetChange, WidgetChanges};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 const MIME: &str = "application/vnd.jupyter.widget-state+json";
 
-/// Every widget the room's runs have heard of: comm id to its whole state
-/// and buffers. A closed one is forgotten.
-pub(crate) fn remember(known: &mut WidgetChanges, cell: &WidgetChanges) {
-    for (id, change) in cell {
-        if change.closed {
-            known.remove(id);
-        } else {
-            known.entry(id.clone()).or_default().then(change.clone());
+/// Every widget runs have heard of from one kernel process: comm id to its
+/// whole state and buffers.
+pub(crate) type Known = Mutex<WidgetChanges>;
+
+/// Add a change to what is known. A closed widget is forgotten.
+pub(crate) fn remember(known: &Known, id: &str, change: &WidgetChange) {
+    let mut known = known.lock().expect("known widgets");
+    if change.closed {
+        known.remove(id);
+    } else {
+        known
+            .entry(id.to_string())
+            .or_default()
+            .then(change.clone());
+    }
+}
+
+/// The saved entries of `metadata.widgets`.
+fn entries(widgets: Option<&Value>) -> Option<&Map<String, Value>> {
+    widgets?.get(MIME)?.get("state")?.as_object()
+}
+
+/// What the running cell has changed, and who else wrote meanwhile.
+pub(crate) struct Turn {
+    /// The file's entries as last seen.
+    before: Map<String, Value>,
+    /// The cell's changes not overtaken by someone else's write.
+    pending: WidgetChanges,
+    /// Entries someone else wrote or removed while the cell ran.
+    written: BTreeSet<String>,
+}
+
+impl Turn {
+    /// A turn that starts with `metadata.widgets` as it is.
+    pub(crate) fn new(widgets: Option<&Value>) -> Self {
+        Turn {
+            before: entries(widgets).cloned().unwrap_or_default(),
+            pending: WidgetChanges::new(),
+            written: BTreeSet::new(),
+        }
+    }
+
+    /// Changes `new` from the cell, with `metadata.widgets` as it is now:
+    /// an entry written since it was last seen was written after what the
+    /// cell had changed so far, which is dropped.
+    pub(crate) fn arrive(&mut self, current: Option<&Value>, new: WidgetChanges) {
+        let none = Map::new();
+        let now = entries(current).unwrap_or(&none);
+        let written: Vec<String> = self
+            .before
+            .keys()
+            .chain(now.keys().filter(|id| !self.before.contains_key(*id)))
+            .filter(|id| !same_entry(self.before.get(*id), now.get(*id)))
+            .cloned()
+            .collect();
+        for id in written {
+            self.pending.remove(&id);
+            match now.get(&id) {
+                Some(e) => self.before.insert(id.clone(), e.clone()),
+                None => self.before.remove(&id),
+            };
+            self.written.insert(id);
+        }
+        for (id, change) in new {
+            self.pending.entry(id).or_default().then(change);
         }
     }
 }
@@ -29,11 +90,9 @@ pub(crate) fn remember(known: &mut WidgetChanges, cell: &WidgetChanges) {
 pub(crate) struct Run<'a> {
     /// `metadata.widgets` now.
     pub current: Option<&'a Value>,
-    /// `metadata.widgets` when the cell's turn came.
-    pub before: Option<&'a Value>,
-    /// What the cell's comm messages changed.
-    pub cell: &'a WidgetChanges,
-    /// [`remember`]ed, this cell's changes included.
+    /// The cell's turn, brought up to `current`.
+    pub turn: &'a Turn,
+    /// What is known of the kernel's widgets, this cell's changes included.
     pub known: &'a WidgetChanges,
     /// The widgets the notebook's outputs show now.
     pub shown: &'a [String],
@@ -59,15 +118,13 @@ impl Run<'_> {
             Some(Value::Object(s)) => s.clone(),
             _ => return None,
         };
-        let before = |id: &str| self.before.and_then(|w| w.get(MIME)?.get("state")?.get(id));
-        // Written by someone else while the cell ran.
-        let theirs = |id: &str| !same(file.get(id), before(id));
+        // Someone else's last word: written while the cell ran, with nothing
+        // from the cell since.
+        let theirs =
+            |id: &str| self.turn.written.contains(id) && !self.turn.pending.contains_key(id);
 
         let mut next = file.clone();
-        for (id, change) in self.cell {
-            if theirs(id) {
-                continue;
-            }
+        for (id, change) in &self.turn.pending {
             if change.closed {
                 next.remove(id);
             } else if let Some(entry) = next.get_mut(id) {
@@ -89,7 +146,8 @@ impl Run<'_> {
             }
         }
         for (id, w) in self.known {
-            if !shown.contains(id) && !theirs(id) && same(next.get(id), whole(w).as_ref()) {
+            if !shown.contains(id) && !theirs(id) && next.get(id).is_some_and(|e| still_says(e, w))
+            {
                 next.remove(id);
             }
         }
@@ -125,6 +183,64 @@ fn buffer_key(buffer: &Value) -> Option<&str> {
     buffer.get("path")?.get(0)?.as_str()
 }
 
+/// The order saved buffers go in, as [`saved_widget`] writes them.
+fn buffer_path(buffer: &Value) -> String {
+    buffer["path"].to_string()
+}
+
+/// An entry's buffers, by path.
+fn buffers(entry: &Value) -> Vec<&Value> {
+    let found = entry.get("buffers").and_then(Value::as_array);
+    let mut found: Vec<&Value> = found.into_iter().flatten().collect();
+    found.sort_by_cached_key(|b| buffer_path(b));
+    found
+}
+
+/// Whether an entry of the file says nothing the kernel didn't: each of its
+/// state keys as the server knows it, and the same buffers. An app leaves
+/// out the keys that hold their defaults.
+fn still_says(entry: &Value, known: &WidgetChange) -> bool {
+    let Some(state) = entry.get("state").and_then(Value::as_object) else {
+        return false;
+    };
+    let mine: Vec<&Value> = known.buffers.values().collect();
+    known.state.contains_key("_model_name")
+        && state.iter().all(|(k, v)| same(Some(v), known.state.get(k)))
+        && buffers(entry) == mine
+}
+
+/// Take out of `metadata.widgets` what only the outputs just dropped
+/// showed: `dropped` is what they showed ([`schema::cell_widget_view_ids`]
+/// before they went), and the document no longer has them.
+pub(crate) fn forget_dropped(txn: &mut TransactionMut, roots: &Roots, dropped: &[String]) {
+    if dropped.is_empty() {
+        return;
+    }
+    let Some(current) = schema::widgets(txn, roots).map(|a| schema::any_to_json(&a)) else {
+        return;
+    };
+    let kept = schema::widget_view_ids(txn, roots);
+    if let Some(next) = without(&current, dropped, &kept) {
+        schema::set_widgets(txn, roots, Some(next));
+    }
+}
+
+/// `widgets` without the entries that `dropped` refers to and `kept`
+/// doesn't; `None` when that is all of them still.
+fn without(widgets: &Value, dropped: &[String], kept: &[String]) -> Option<Value> {
+    let state = entries(Some(widgets))?;
+    let find = |shown| referenced(shown, state.keys(), |id| state.get(id).cloned());
+    let kept = find(kept);
+    let gone: Vec<String> = find(dropped).difference(&kept).cloned().collect();
+    if gone.is_empty() {
+        return None;
+    }
+    let mut next = widgets.clone();
+    let left = next.get_mut(MIME)?.get_mut("state")?.as_object_mut()?;
+    left.retain(|id, _| !gone.contains(id));
+    Some(next)
+}
+
 /// Apply a cell's changes to an entry of the file.
 fn apply(entry: &mut Value, change: &WidgetChange) {
     if change.opened {
@@ -145,6 +261,7 @@ fn apply(entry: &mut Value, change: &WidgetChange) {
         .unwrap_or_default();
     buffers.retain(|b| buffer_key(b).is_none_or(|k| !change.keys.contains(k)));
     buffers.extend(change.buffers.values().cloned());
+    buffers.sort_by_cached_key(buffer_path);
     let Value::Object(entry) = entry else {
         return;
     };
@@ -165,7 +282,8 @@ fn referenced<'a>(
 ) -> BTreeSet<String> {
     let mut queue: Vec<String> = shown.to_vec();
     let mut found = BTreeSet::new();
-    // Links show nothing: nothing refers to them.
+    // A link (`jslink`, `jsdlink`) has no view and no widget names it: it
+    // is found by its ends.
     let links: Vec<(&String, Vec<String>)> = all
         .filter_map(|id| {
             let w = entry(id)?;
@@ -233,6 +351,19 @@ fn same_value(a: &Value, b: &Value) -> bool {
         (Value::Object(a), Value::Object(b)) => same_map(a, b),
         _ => a == b,
     }
+}
+
+/// [`same`] for saved entries, whose buffers may be in any order.
+fn same_entry(a: Option<&Value>, b: Option<&Value>) -> bool {
+    let (Some(a @ Value::Object(x)), Some(b @ Value::Object(y))) = (a, b) else {
+        return same(a, b);
+    };
+    let rest = |m: &Map<String, Value>| {
+        let mut m = m.clone();
+        m.remove("buffers");
+        m
+    };
+    same_map(&rest(x), &rest(y)) && buffers(a) == buffers(b)
 }
 
 fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
@@ -321,6 +452,10 @@ mod tests {
             "LinkModel",
             json!({"source": ["IPY_MODEL_a", "value"], "target": ["IPY_MODEL_b", "value"]}),
         );
+        let mut dlink = link.clone();
+        dlink
+            .state
+            .insert("_model_name".into(), json!("DirectionalLinkModel"));
         let case = |name, current: Option<Value>, cell, known, shown, want| Case {
             name,
             before: current.clone(),
@@ -501,13 +636,55 @@ mod tests {
                 vec![],
                 Some(Some(file(&[]))),
             ),
+            case(
+                "a directional link between two kept widgets is kept",
+                None,
+                changes([]),
+                changes([("a", slider(1)), ("b", slider(2)), ("l", dlink.clone())]),
+                vec!["a", "b"],
+                Some(Some(file(&[
+                    ("a", s(1)),
+                    ("b", s(2)),
+                    ("l", entry(&dlink)),
+                ]))),
+            ),
+            case(
+                "a widget opened again replaces the entry whole",
+                Some(file(&[(
+                    "a",
+                    entry(&open("IntSliderModel", json!({"value": 7, "max": 10}))),
+                )])),
+                changes([("a", slider(1))]),
+                changes([("a", slider(1))]),
+                vec!["a"],
+                Some(one(1)),
+            ),
+            case(
+                "one no output shows goes though an app left defaults out",
+                one(1),
+                changes([]),
+                changes([("a", open("IntSliderModel", json!({"value": 1, "max": 100})))]),
+                vec![],
+                Some(Some(file(&[]))),
+            ),
+            case(
+                "and stays if one of the values left differs",
+                one(7),
+                changes([]),
+                changes([("a", open("IntSliderModel", json!({"value": 1, "max": 100})))]),
+                vec![],
+                None,
+            ),
         ];
         for c in cases {
             let shown: Vec<String> = c.shown.iter().map(|s| s.to_string()).collect();
+            let mut turn = Turn::new(c.before.as_ref());
+            // The cell's changes arrive with the file as it is at the end.
+            turn.arrive(c.before.as_ref(), c.cell);
+            turn.arrive(c.current.as_ref(), WidgetChanges::new());
             let run = Run {
                 current: c.current.as_ref(),
-                before: c.before.as_ref(),
-                cell: &c.cell,
+                turn: &turn,
                 known: &c.known,
                 shown: &shown,
             };
@@ -515,16 +692,109 @@ mod tests {
         }
     }
 
+    /// A cell's changes as they arrive, with the file as it is then.
+    #[test]
+    fn a_write_drops_only_what_came_before_it() {
+        let s = |v| entry(&slider(v));
+        let value = |v| changes([("a", update(json!({ "value": v })))]);
+        let (start, app) = (file(&[("a", s(1))]), file(&[("a", s(42))]));
+        let end = |steps: Vec<(&Value, WidgetChanges)>, last: &Value| {
+            let mut turn = Turn::new(Some(&start));
+            for (now, new) in steps {
+                turn.arrive(Some(now), new);
+            }
+            // As at the cell's end.
+            turn.arrive(Some(last), WidgetChanges::new());
+            let known = changes([("a", slider(100))]);
+            let shown = ["a".to_string()];
+            let run = Run {
+                current: Some(last),
+                turn: &turn,
+                known: &known,
+                shown: &shown,
+            };
+            run.merge(&mut false).map(Option::unwrap)
+        };
+        // The app wrote, then the kernel changed it: the kernel's.
+        assert_eq!(
+            end(vec![(&start, value(5)), (&app, value(100))], &app),
+            Some(file(&[("a", s(100))]))
+        );
+        // The kernel changed it, then the app wrote: the app's.
+        assert_eq!(end(vec![(&start, value(5))], &app), None);
+        // A close after the app's write.
+        assert_eq!(
+            end(vec![(&app, changes([("a", closed())]))], &app),
+            Some(file(&[]))
+        );
+        // A close before it.
+        assert_eq!(end(vec![(&start, changes([("a", closed())]))], &app), None);
+        // The app removed it, and the kernel changed it after: back it is.
+        let gone = file(&[]);
+        assert_eq!(
+            end(vec![(&gone, value(100))], &gone),
+            Some(file(&[("a", s(100))]))
+        );
+    }
+
+    #[test]
+    fn buffers_in_another_order_are_no_write() {
+        let buffer = |key: &str| json!({"data": "AA==", "encoding": "base64", "path": [key]});
+        let with = |order: [&str; 2]| {
+            let mut e = entry(&slider(1));
+            e["buffers"] = json!(order.map(buffer));
+            file(&[("a", e)])
+        };
+        let mut turn = Turn::new(Some(&with(["x", "y"])));
+        turn.arrive(
+            Some(&with(["x", "y"])),
+            changes([("a", update(json!({"value": 5})))]),
+        );
+        turn.arrive(Some(&with(["y", "x"])), WidgetChanges::new());
+        assert!(turn.pending.contains_key("a"));
+    }
+
+    #[test]
+    fn dropped_outputs_take_what_only_they_showed() {
+        let boxed = entry(&open("VBoxModel", json!({"children": ["IPY_MODEL_a"]})));
+        let link = entry(&open(
+            "LinkModel",
+            json!({"source": ["IPY_MODEL_a", "value"], "target": ["IPY_MODEL_b", "value"]}),
+        ));
+        let widgets = file(&[
+            ("v", boxed),
+            ("a", entry(&slider(1))),
+            ("b", entry(&slider(2))),
+            ("l", link),
+            ("z", entry(&slider(3))),
+        ]);
+        let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let left = |dropped: &[&str], kept: &[&str]| {
+            without(&widgets, &ids(dropped), &ids(kept)).map(|w| {
+                entries(Some(&w))
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        };
+        // The box, its child, and the link between two that go.
+        assert_eq!(left(&["v", "b"], &[]), Some(ids(&["z"])));
+        // What another output still shows stays.
+        assert_eq!(left(&["v"], &["a"]), Some(ids(&["a", "b", "l", "z"])));
+        assert_eq!(left(&["a"], &["v"]), None);
+        assert_eq!(left(&[], &[]), None);
+    }
+
     #[test]
     fn a_state_the_server_made_goes_once_empty() {
         let known = changes([("a", slider(1))]);
-        let none = changes([]);
         let mut created = false;
         let shown = ["a".to_string()];
+        let turn = Turn::new(None);
         let made = Run {
             current: None,
-            before: None,
-            cell: &none,
+            turn: &turn,
             known: &known,
             shown: &shown,
         }
@@ -532,15 +802,37 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(created);
+        let turn = Turn::new(Some(&made));
         let gone = Run {
             current: Some(&made),
-            before: Some(&made),
-            cell: &none,
+            turn: &turn,
             known: &known,
             shown: &[],
         }
         .merge(&mut created);
         assert_eq!(gone, Some(None));
+    }
+
+    #[test]
+    fn buffers_keep_path_order_and_compare_by_path() {
+        let buffer = |key: &str| json!({"data": "AA==", "encoding": "base64", "path": [key]});
+        let mut w = entry(&open("M", json!({})));
+        w["buffers"] = json!([buffer("y")]);
+        let mut change = update(json!({}));
+        change.keys.insert("x".into());
+        change.buffers.insert(r#"["x"]"#.into(), buffer("x"));
+        apply(&mut w, &change);
+        assert_eq!(w["buffers"], json!([buffer("x"), buffer("y")]));
+        let mut turned = w.clone();
+        turned["buffers"] = json!([buffer("y"), buffer("x")]);
+        assert!(same_entry(Some(&w), Some(&turned)));
+        let mut known = open("M", json!({}));
+        for key in ["x", "y"] {
+            known.buffers.insert(format!(r#"["{key}"]"#), buffer(key));
+        }
+        assert!(still_says(&turned, &known));
+        known.buffers.remove(r#"["y"]"#);
+        assert!(!still_says(&turned, &known));
     }
 
     #[test]
@@ -557,7 +849,7 @@ mod tests {
         apply(&mut w, &change);
         assert_eq!(
             w["buffers"],
-            json!([buffer("AQ==", "y"), buffer("Ag==", "x")])
+            json!([buffer("Ag==", "x"), buffer("AQ==", "y")])
         );
         // Both set to plain values: no buffers are left.
         apply(&mut w, &update(json!({"x": 2, "y": 3})));
@@ -606,42 +898,64 @@ mod run_tests {
     }
 
     struct Server {
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
         file: PathBuf,
         fake: Fake,
         kernel: String,
     }
 
+    /// A notebook whose code cells `c0`, `c1`, ... hold `sources`.
+    fn notebook(sources: &[String]) -> Value {
+        let cells: Vec<Value> = sources
+            .iter()
+            .enumerate()
+            .map(|(i, source)| {
+                json!({"cell_type": "code", "id": format!("c{i}"), "source": source,
+                    "metadata": {}, "outputs": [], "execution_count": null})
+            })
+            .collect();
+        json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+    }
+
+    /// The line of a script that holds it until [`Server::go`].
+    const WAIT: &str = "wait {go}";
+
+    fn waiting() -> String {
+        format!("stream {}", json!({"name": "stdout", "text": "waiting"}))
+    }
+
     impl Server {
         /// Serving `nb.ipynb`, whose cells `c0`, `c1`, ... hold `sources`.
         async fn new(sources: &[String]) -> Server {
+            Server::with(notebook(sources)).await
+        }
+
+        async fn with(nb: Value) -> Server {
             let dir = tempfile::tempdir().unwrap();
             let fake = Fake::new(dir.path());
-            let cells: Vec<Value> = sources
-                .iter()
-                .enumerate()
-                .map(|(i, source)| {
-                    json!({"cell_type": "code", "id": format!("c{i}"), "source": source,
-                        "metadata": {}, "outputs": [], "execution_count": null})
-                })
-                .collect();
-            let nb = json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+            let go = dir.path().join("go");
             let file = dir.path().join("nb.ipynb");
-            std::fs::write(&file, nb.to_string()).unwrap();
+            let nb = nb.to_string().replace("{go}", go.to_str().unwrap());
+            std::fs::write(&file, nb).unwrap();
             let kernels = &fake.state.kernels;
             let kernel = kernels.start(Some("fake"), None).await.unwrap().id;
             Server {
-                _dir: dir,
+                dir,
                 file,
                 fake,
                 kernel,
             }
         }
 
-        async fn run(&self, cell: &str) -> bool {
+        /// Let a script held at [`WAIT`] go on.
+        fn go(&self) {
+            std::fs::write(self.dir.path().join("go"), "").unwrap();
+        }
+
+        async fn run_in(&self, path: &str, cell: &str) -> bool {
             let end = crate::execute::run_and_wait(
                 &self.fake.state,
-                "nb.ipynb",
+                path,
                 &self.kernel,
                 vec![cell.into()],
                 "test".into(),
@@ -654,9 +968,24 @@ mod run_tests {
             end.all_ok
         }
 
-        async fn room(&self, cmd: Cmd) {
+        async fn run(&self, cell: &str) -> bool {
+            self.run_in("nb.ipynb", cell).await
+        }
+
+        /// Run `cell`, and once it shows "waiting", do `meanwhile` and
+        /// let it go on.
+        async fn run_while(&self, cell: &str, meanwhile: impl std::future::Future<Output = ()>) {
+            let (ok, ()) = tokio::join!(self.run(cell), async {
+                self.shows("\"waiting\"").await;
+                meanwhile.await;
+                self.go();
+            });
+            assert!(ok);
+        }
+
+        async fn room_of(&self, path: &str, cmd: Cmd) {
             let state = &self.fake.state;
-            let room = notebook_room_id(&state.collab, &state.contents, "nb.ipynb")
+            let room = notebook_room_id(&state.collab, &state.contents, path)
                 .await
                 .unwrap();
             send_to_notebook_room(&state.collab, &state.contents, &room, cmd)
@@ -664,18 +993,29 @@ mod run_tests {
                 .expect("a room");
         }
 
-        /// `metadata.widgets` as the room has it.
-        async fn widgets(&self) -> Option<Value> {
+        async fn room(&self, cmd: Cmd) {
+            self.room_of("nb.ipynb", cmd).await
+        }
+
+        /// `metadata.widgets` as the room of `path` has it.
+        async fn widgets_of(&self, path: &str) -> Option<Value> {
             let (tx, rx) = tokio::sync::oneshot::channel();
-            self.room(Cmd::With(Box::new(move |room| {
-                let (found, fx) = room.edit(|txn, roots| {
-                    schema::widgets(txn, roots).map(|a| schema::any_to_json(&a))
-                });
-                let _ = tx.send(found);
-                fx
-            })))
+            self.room_of(
+                path,
+                Cmd::With(Box::new(move |room| {
+                    let (found, fx) = room.edit(|txn, roots| {
+                        schema::widgets(txn, roots).map(|a| schema::any_to_json(&a))
+                    });
+                    let _ = tx.send(found);
+                    fx
+                })),
+            )
             .await;
             rx.await.unwrap()
+        }
+
+        async fn widgets(&self) -> Option<Value> {
+            self.widgets_of("nb.ipynb").await
         }
 
         /// Write widget `id`'s `value`, as an open app does.
@@ -693,6 +1033,11 @@ mod run_tests {
             self.widgets().await.expect("saved state")[MIME]["state"][id]["state"].clone()
         }
 
+        async fn ids(&self) -> Vec<String> {
+            let state = self.widgets().await.expect("saved state")[MIME]["state"].clone();
+            state.as_object().unwrap().keys().cloned().collect()
+        }
+
         /// Wait until the room shows `text` in some output.
         async fn shows(&self, text: &str) {
             for _ in 0..1000 {
@@ -708,7 +1053,6 @@ mod run_tests {
             panic!("never showed {text}");
         }
     }
-
     /// `metadata` of the file once the room has saved `cell`'s run `count`.
     async fn saved(file: &Path, cell: usize, count: i64) -> Value {
         for _ in 0..1000 {
@@ -740,25 +1084,118 @@ mod run_tests {
         assert_eq!(metadata["widgets"][MIME]["state"]["a"]["state"]["value"], 5);
     }
 
+    /// `c0` makes and shows slider `a`; `c1` runs `then`.
+    async fn slider_then(then: &[String]) -> Server {
+        let s = Server::new(&[script(&[open("a", 1), show("a")]), script(then)]).await;
+        assert!(s.run("c0").await);
+        s
+    }
+
     #[tokio::test]
-    async fn an_apps_write_survives_the_run_it_happens_in() {
-        let printed = json!({"name": "stdout", "text": "waiting"});
-        let s = Server::new(&[
-            script(&[open("a", 1), show("a")]),
-            script(&[
-                set("a", "value", 5),
-                format!("stream {printed}"),
-                "sleep 1500".into(),
-            ]),
+    async fn an_apps_write_after_the_kernels_change_wins() {
+        let s = slider_then(&[set("a", "value", 5), waiting(), WAIT.into()]).await;
+        s.run_while("c1", s.app_sets("a", 42)).await;
+        assert_eq!(s.state_of("a").await["value"], 42);
+    }
+
+    #[tokio::test]
+    async fn the_kernels_change_after_an_apps_write_wins() {
+        let s = slider_then(&[
+            set("a", "value", 5),
+            waiting(),
+            WAIT.into(),
+            set("a", "value", 100),
         ])
         .await;
-        assert!(s.run("c0").await);
-        let (ok, ()) = tokio::join!(s.run("c1"), async {
-            s.shows("\"waiting\"").await;
+        s.run_while("c1", s.app_sets("a", 5)).await;
+        assert_eq!(s.state_of("a").await["value"], 100);
+    }
+
+    #[tokio::test]
+    async fn a_close_after_an_apps_write_removes_the_entry() {
+        let close = format!("comm_close {}", json!({"comm_id": "a"}));
+        let s = slider_then(&[waiting(), WAIT.into(), close]).await;
+        s.run_while("c1", s.app_sets("a", 42)).await;
+        // The state object was the server's, so it goes too.
+        assert_eq!(s.widgets().await, None);
+    }
+
+    /// A change held back, with no message after it, still reaches the room
+    /// about a second later: before what an app writes then.
+    #[tokio::test(start_paused = true)]
+    async fn a_held_change_goes_to_the_room_in_time() {
+        let s = slider_then(&[
+            set("a", "value", 5),
+            set("a", "value", 6),
+            waiting(),
+            WAIT.into(),
+        ])
+        .await;
+        s.run_while("c1", async {
+            tokio::time::sleep(Duration::from_secs(2)).await; // allow-sleep: paused clock
             s.app_sets("a", 42).await;
-        });
-        assert!(ok);
+        })
+        .await;
         assert_eq!(s.state_of("a").await["value"], 42);
+    }
+
+    #[tokio::test]
+    async fn a_cell_deleted_while_it_ran_still_saves() {
+        let s = slider_then(&[set("a", "value", 5), waiting(), WAIT.into()]).await;
+        s.run_while(
+            "c1",
+            s.room(Cmd::With(Box::new(|room| {
+                room.edit(|txn, roots| assert!(crate::room_ops::delete(txn, roots, "c1")))
+                    .1
+            }))),
+        )
+        .await;
+        assert_eq!(s.state_of("a").await["value"], 5);
+    }
+
+    #[tokio::test]
+    async fn a_widget_closed_by_the_run_that_made_it_is_not_saved() {
+        let close = format!("comm_close {}", json!({"comm_id": "a"}));
+        let s = Server::new(&[script(&[open("a", 1), show("a"), close])]).await;
+        assert!(s.run("c0").await);
+        assert_eq!(s.widgets().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_widget_shown_only_by_a_cell_that_drops_outputs_is_not_saved() {
+        let mut nb = notebook(&[script(&[open("a", 1), show("a")])]);
+        nb["cells"][0]["metadata"] = json!({"ganymede": {"outputs": "dropped"}});
+        let s = Server::with(nb).await;
+        assert!(s.run("c0").await);
+        assert_eq!(s.widgets().await, None);
+    }
+
+    #[tokio::test]
+    async fn known_widgets_belong_to_the_kernels_process() {
+        let s = Server::new(&[script(&[open("a", 1)])]).await;
+        let other = notebook(&[script(&[show("a")])]).to_string();
+        for name in ["two.ipynb", "three.ipynb"] {
+            std::fs::write(s.dir.path().join(name), &other).unwrap();
+        }
+        assert!(s.run("c0").await);
+        // Another room, on the same kernel.
+        assert!(s.run_in("two.ipynb", "c0").await);
+        let state = s.widgets_of("two.ipynb").await.unwrap();
+        assert_eq!(state[MIME]["state"]["a"]["state"]["value"], 1);
+
+        let kernels = &s.fake.state.kernels;
+        let held = || {
+            let kernel = kernels.get(&s.kernel).unwrap();
+            kernel.process_state::<super::Known>()
+        };
+        let before = held();
+        kernels.restart(&s.kernel).await.unwrap();
+        assert_eq!(std::sync::Arc::strong_count(&before), 1);
+        assert!(s.run_in("three.ipynb", "c0").await);
+        assert_eq!(s.widgets_of("three.ipynb").await, None);
+        let before = held();
+        kernels.shutdown(&s.kernel).await.unwrap();
+        assert_eq!(std::sync::Arc::strong_count(&before), 1);
     }
 
     #[tokio::test]
@@ -793,9 +1230,7 @@ mod run_tests {
         })))
         .await;
         assert!(s.run("c0").await);
-        let state = s.widgets().await.unwrap()[MIME]["state"].clone();
-        let ids: Vec<&String> = state.as_object().unwrap().keys().collect();
-        assert_eq!(ids, ["new"]);
+        assert_eq!(s.ids().await, ["new"]);
     }
 
     #[tokio::test]
