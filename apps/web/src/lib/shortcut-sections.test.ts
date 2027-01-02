@@ -38,6 +38,18 @@ describe('searching the shortcuts by key (#1681)', () => {
       expect(search(query)).toEqual(['Keyboard Shortcuts']);
     });
 
+    it.each([
+      ['cmd+shift+p', 'Command palette'],
+      ['shift+command+p', 'Command palette'],
+      ['⇧⌘P', 'Command palette'],
+      ['cmd+option+/', 'Keyboard Shortcuts'],
+      ['shift+enter', 'Run cell, select below'],
+      ['cmd+enter', 'Run cell'],
+      ['shift+up', 'Extend selection above'],
+    ])('finds by %s the command %s', (query, label) => {
+      expect(search(query)).toContain(label);
+    });
+
     it('finds a key of two keystrokes', () => {
       expect(search('d d')).toContain('Delete cells');
     });
@@ -46,6 +58,7 @@ describe('searching the shortcuts by key (#1681)', () => {
   it('finds a key as Windows and Linux write it', async () => {
     const search = await load('Linux x86_64');
     expect(search('ctrl+alt+/')).toEqual(['Keyboard Shortcuts']);
+    expect(search('alt+ctrl+/')).toEqual(['Keyboard Shortcuts']);
     expect(search('ctrl+s')).toContain('Save');
   });
 });

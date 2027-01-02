@@ -1,3 +1,4 @@
+import { CommandRegistry } from '@lumino/commands';
 import { PALETTE_GROUPS } from './palette-commands';
 import {
   GROUPS,
@@ -52,38 +53,50 @@ const APP_PREFIX = 'app:';
 /** What the editing view says above the palette's commands. */
 const PALETTE_NOTE = `Any command in the command palette can take a key. It runs wherever the key is pressed, so it needs ${IS_MAC ? '⌘, ⌃ or ⌥' : 'Ctrl or Alt'} (or a key like F5).`;
 
-/** Apple's modifiers in the order Lumino writes them, with the names they are searched by. */
-const APPLE_MODIFIERS: ReadonlyArray<readonly [string, string]> = [
-  ['⌃', 'Ctrl'],
-  ['⌥', 'Option'],
-  ['⇧', 'Shift'],
-  ['⌘', 'Cmd'],
-];
-const APPLE_ORDER = APPLE_MODIFIERS.map(([sign]) => sign).join('');
+/** The modifiers as Lumino names and orders them, with the sign and the other names people type. */
+const MODIFIERS = [
+  { name: 'ctrl', sign: '⌃', also: ['control'] },
+  { name: 'alt', sign: '⌥', also: ['option', 'opt'] },
+  { name: 'shift', sign: '⇧', also: [] },
+  { name: 'cmd', sign: '⌘', also: ['command'] },
+] as const;
+const NAMES = MODIFIERS.flatMap(m => [m.name, ...m.also]).join('|');
+const NAMED_MODIFIERS = new RegExp(`^(?:(?:${NAMES})\\+)+`);
 
 /**
  * The key's searchable text: as shown ("⌘ S", "Ctrl+S"), as Lumino names it
- * ("Accel S"), and for Apple's signs as they are typed ("⌘S") and by name
- * ("Cmd+S"), so any of them matches.
+ * ("Accel S"), with Apple's signs as they are typed ("⌘S"), and by name
+ * ("Cmd+S", "Shift+Up"), so any of them matches.
  */
 export function keyText(keys: Keys): string {
   return keys
     .map(k => {
-      const typed = k.map(stroke => formatKeys([stroke]).replaceAll(' ', '')).join(' ');
-      const named = APPLE_MODIFIERS.reduce(
-        (t, [sign, name]) => t.replaceAll(sign, `${name}+`),
-        typed,
+      const signs = k.map(stroke => formatKeys([stroke]).replaceAll(' ', ''));
+      const names = k.map(stroke =>
+        CommandRegistry.normalizeKeystroke(stroke).replace('Arrow', '').split(' ').join('+'),
       );
-      return `${formatKeys(k)} ${k.join(' ')} ${typed} ${named}`;
+      return [formatKeys(k), ...k, ...signs, ...names].join(' ');
     })
     .join(' ');
 }
 
-/** A query's word with Apple's modifier signs in Lumino's order: "⌥⌘/" and "⌘⌥/" are one key. */
+/**
+ * A lowercase query word with its modifiers in Lumino's order and by its
+ * names: "⌥⌘/" and "⌘⌥/" are one key, as "cmd+shift+p" and "shift+cmd+p" are.
+ */
 function inKeyOrder(word: string): string {
-  return word.replace(/[⌃⌥⇧⌘]{2,}/g, signs =>
-    [...signs].sort((a, b) => APPLE_ORDER.indexOf(a) - APPLE_ORDER.indexOf(b)).join(''),
-  );
+  return word
+    .replace(/[⌃⌥⇧⌘]{2,}/, signs =>
+      MODIFIERS.map(m => m.sign)
+        .filter(sign => signs.includes(sign))
+        .join(''),
+    )
+    .replace(NAMED_MODIFIERS, typed => {
+      const names = typed.split('+');
+      return MODIFIERS.filter(m => [m.name, ...m.also].some(n => names.includes(n)))
+        .map(m => `${m.name}+`)
+        .join('');
+    });
 }
 
 /**
