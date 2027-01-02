@@ -54,7 +54,8 @@ fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + C
                     if ('\u{40}'..='\u{7e}').contains(&c) {
                         let moved = matches!(
                             c,
-                            'A'..='J' | 'Z' | 'a' | 'd'..='f' | 'h' | 'l' | 'r' | 's' | 'u' | '`'
+                            'A'..='J' | 'L' | 'M' | 'S' | 'T' | 'Z' | '`'
+                                | 'a' | 'd'..='f' | 'h' | 'l' | 'r' | 's' | 'u'
                         );
                         if moves && moved {
                             return Some((at, 0, '\n'));

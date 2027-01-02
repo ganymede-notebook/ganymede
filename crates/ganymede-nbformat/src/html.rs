@@ -3364,7 +3364,9 @@ mod tests {
     /// ganymede#1671: a cursor move ends a name; a color doesn't.
     #[test]
     fn redaction_reads_a_cursor_move_as_a_break() {
-        let moves = "ABCDEFGHIJZadefhlrsu`".chars().map(|c| format!("[20{c}"));
+        let moves = "ABCDEFGHIJLMSTZadefhlrsu`"
+            .chars()
+            .map(|c| format!("[20{c}"));
         let screens = ["[?1049h", "[?1049l", "D", "E", "M", "8", "c"];
         for seq in moves.chain(screens.map(str::to_owned)) {
             check_redactions(

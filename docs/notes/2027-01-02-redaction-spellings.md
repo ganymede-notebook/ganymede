@@ -20,7 +20,7 @@ absolute and trimmed; an absolute one is also searched for as typed, as
   `D:\\2024`, `\202` is not octal.
 - On the page, cursor moves are read before the escape sequences are
   removed. After that, `/home/tom`, a move and `main` is one word. Screen
-  switches, scrolling and resets end a name the same way.
+  switches, scrolling, inserted lines and resets end a name the same way.
 - A terminal title (OSC) that doesn't end on its own line counts as
   unfinished: a BEL far below would otherwise hide all the text between.
   The reading where it does end there is searched too.
