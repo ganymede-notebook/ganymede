@@ -12,35 +12,55 @@
 /// An unterminated sequence runs to the end of the text.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
+    out.extend(visible(s).map(|(_, c)| c));
+    out
+}
+
+/// The characters of `s` that [`strip_ansi`] keeps, each with its byte
+/// offset in `s`.
+pub(crate) fn visible(s: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
+    let mut chars = s.char_indices().peekable();
+    std::iter::from_fn(move || loop {
+        let (at, c) = chars.next()?;
         if c != '\u{1b}' {
-            out.push(c);
-            continue;
+            return Some((at, c));
         }
-        match chars.next() {
+        match chars.next().map(|(_, c)| c) {
             Some('[') => {
-                for c in chars.by_ref() {
+                for (_, c) in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
                         break;
                     }
                 }
             }
             Some(']') => {
-                while let Some(c) = chars.next() {
+                while let Some((_, c)) = chars.next() {
                     if c == '\u{7}' {
                         break;
                     }
-                    if c == '\u{1b}' && chars.peek() == Some(&'\\') {
-                        chars.next();
+                    if c == '\u{1b}' && chars.next_if(|&(_, c)| c == '\\').is_some() {
                         break;
                     }
                 }
             }
             _ => {}
         }
+    })
+}
+
+/// Whether the visible text of `s` contains `part`, found without building
+/// that text.
+pub(crate) fn shows(s: &str, part: &str) -> bool {
+    let mut rest = visible(s);
+    loop {
+        let mut look = rest.clone().map(|(_, c)| c);
+        if part.chars().all(|c| look.next() == Some(c)) {
+            return true;
+        }
+        if rest.next().is_none() {
+            return false;
+        }
     }
-    out
 }
 
 #[cfg(test)]

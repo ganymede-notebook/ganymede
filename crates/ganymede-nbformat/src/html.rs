@@ -39,6 +39,7 @@
 //! are left out. Outputs keep every entry of their bundles, also ones the
 //! page doesn't show.
 
+use crate::ansi;
 use crate::controls::{self, Control, Kind, WIDGET_NOTE};
 use crate::export::decode_base64;
 use crate::highlight::highlight;
@@ -47,7 +48,8 @@ use base64::Engine as _;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 /// How code cells show in the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -101,6 +103,17 @@ pub struct HtmlOptions {
     /// page. Longer texts are replaced first, so a path under the home
     /// directory is matched before the home directory. Empty texts are
     /// ignored.
+    ///
+    /// A match is a whole name: `/home/tom` is left alone in
+    /// `/home/tommy`. It also matches text written another way:
+    ///
+    /// - A run of backslashes in `text` matches one at least as long, as a
+    ///   repr or JSON writes a path, and, unless `text` starts with it,
+    ///   forward slashes.
+    /// - The `n` of a written `\n`, `\r` or `\t` before a match isn't part
+    ///   of a name.
+    /// - Terminal escape sequences, such as colors, are looked past. Those
+    ///   inside a match stay, after the replacement.
     pub redact: Vec<(String, String)>,
     /// Put a copy of the notebook in the page, with a button that saves
     /// it as `<name>.ipynb` (see the module notes for what the copy
@@ -206,8 +219,15 @@ impl<'a> Page<'a> {
     fn r<'s>(&self, s: &'s str) -> Cow<'s, str> {
         let mut out = Cow::Borrowed(s);
         for (text, with) in &self.redact {
-            if out.contains(text) {
-                out = Cow::Owned(replace_bounded(&out, text, with));
+            // The text a terminal would show, then all of it: an OSC 8
+            // link's URL isn't shown.
+            if out.contains('\u{1b}') {
+                if let Some(next) = replace_visible(&out, text, with) {
+                    out = Cow::Owned(next);
+                }
+            }
+            if let Cow::Owned(next) = replace_bounded(&out, text, with) {
+                out = Cow::Owned(next);
             }
         }
         out
@@ -385,7 +405,7 @@ impl<'a> Page<'a> {
         if self.language.is_empty() {
             "Code".to_owned()
         } else {
-            format!("Code · {}", language_label(&self.language))
+            format!("Code · {}", language_label(&self.r(&self.language)))
         }
     }
 
@@ -518,11 +538,11 @@ impl<'a> Page<'a> {
         if controls::is_widget(data) {
             return widget_note();
         }
-        let kinds: BTreeSet<&str> = data.iter().map(|(m, _)| m.as_str()).collect();
+        let kinds: BTreeSet<Cow<str>> = data.iter().map(|(m, _)| self.r(m)).collect();
         if kinds.is_empty() {
             return String::new();
         }
-        let kinds: Vec<&str> = kinds.into_iter().collect();
+        let kinds: Vec<Cow<str>> = kinds.into_iter().collect();
         format!(
             "<p class=\"left-out\">An interactive output ({}) is left out: it needs the notebook to show.</p>",
             esc(&kinds.join(", "))
@@ -570,7 +590,10 @@ impl<'a> Page<'a> {
             let class = if numeric(kind) { " class=\"num\"" } else { "" };
             html.push_str(&format!("<th{class}>{}", esc(label)));
             if !kind.is_empty() {
-                html.push_str(&format!("<span class=\"type\">{}</span>", esc(kind)));
+                html.push_str(&format!(
+                    "<span class=\"type\">{}</span>",
+                    esc(&self.r(kind))
+                ));
             }
             html.push_str("</th>");
         }
@@ -815,11 +838,13 @@ impl<'a> Page<'a> {
             .and_then(|k| k.get("display_name"))
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(|s| self.r(s));
         let mut kept_by: Vec<String> = nb
             .cells
             .iter()
-            .filter_map(|c| agent(c)?.get("by")?.as_str().map(str::to_owned))
+            // Redacted first, so names that become equal show once.
+            .filter_map(|c| Some(self.r(agent(c)?.get("by")?.as_str()?).into_owned()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -839,7 +864,7 @@ impl<'a> Page<'a> {
             meta.push(format!("Journal kept by {}", esc(&who)));
         }
         if let Some(k) = kernel {
-            meta.push(esc(k));
+            meta.push(esc(&k));
         }
         let meta = if meta.is_empty() {
             String::new()
@@ -987,35 +1012,128 @@ impl<'a> Page<'a> {
     /// in it, but not to a bitmap entry that decodes as base64, as the page
     /// re-encodes it; one that doesn't decode is redacted like text. A key
     /// that would become another's gets a number, so that both values stay.
+    /// A table entry's columns are renamed together (`redact_table`).
     fn redact_value(&self, value: Value) -> Value {
         match value {
             Value::String(s) => Value::String(self.r(&s).into_owned()),
             Value::Array(a) => Value::Array(a.into_iter().map(|v| self.redact_value(v)).collect()),
             Value::Object(o) => {
-                let keys: Vec<String> = o.keys().map(|k| self.r(k).into_owned()).collect();
-                // Keys that stay as they are keep their names.
-                let mut used: HashSet<String> = o
-                    .keys()
-                    .zip(&keys)
-                    .filter(|(k, key)| k == key)
-                    .map(|(k, _)| k.clone())
-                    .collect();
+                let names = new_names(o.keys().map(|k| (k.clone(), self.r(k).into_owned())));
                 let mut out = Map::new();
-                for ((k, v), key) in o.into_iter().zip(keys) {
+                for (k, v) in o {
                     let base64 =
                         is_bitmap(&k) && v.as_str().is_some_and(|t| decode_base64(t).is_some());
-                    let v = if base64 { v } else { self.redact_value(v) };
-                    let mut name = key.clone();
-                    let mut n = 2;
-                    while name != k && !used.insert(name.clone()) {
-                        name = format!("{key} ({n})");
-                        n += 1;
-                    }
-                    out.insert(name, v);
+                    let v = if base64 {
+                        v
+                    } else if k == TABLE_MIME {
+                        self.redact_table(v)
+                    } else {
+                        self.redact_value(v)
+                    };
+                    out.insert(self.renamed(&names, &k), v);
                 }
                 Value::Object(out)
             }
             other => other,
+        }
+    }
+
+    /// A table entry redacted so that each column keeps its own values: one
+    /// new name per column for its field, the primary key and every row's
+    /// key. A field name that isn't a string stays one when redaction gives
+    /// the name its rows now use. Anything not shaped like a table is
+    /// redacted like any other value.
+    fn redact_table(&self, mut table: Value) -> Value {
+        let (Some(fields), Some(rows)) = (
+            table
+                .pointer("/schema/fields")
+                .and_then(Value::as_array)
+                .cloned(),
+            table.get("data").and_then(Value::as_array),
+        ) else {
+            return self.redact_value(table);
+        };
+        // As in `table`, a name that isn't a string is keyed by its JSON.
+        let field_keys = fields.iter().filter_map(|f| match f.get("name")? {
+            Value::Null => None,
+            Value::String(s) => Some((s.clone(), self.r(s).into_owned())),
+            v => Some((v.to_string(), self.redacted_json(v))),
+        });
+        let row_keys = rows
+            .iter()
+            .filter_map(Value::as_object)
+            .flat_map(Map::keys)
+            .map(|k| (k.clone(), self.r(k).into_owned()));
+        let names = new_names(field_keys.chain(row_keys));
+        let primary = table.pointer("/schema/primaryKey").cloned();
+        // The rows are renamed here, and everything else as usual.
+        let rows = match table.get_mut("data").map(Value::take) {
+            Some(Value::Array(rows)) => rows,
+            _ => Vec::new(),
+        };
+        let rows = rows.into_iter().map(|row| match row {
+            Value::Object(cells) => Value::Object(
+                cells
+                    .into_iter()
+                    .map(|(k, v)| (self.renamed(&names, &k), self.redact_value(v)))
+                    .collect(),
+            ),
+            other => self.redact_value(other),
+        });
+        let rows = Value::Array(rows.collect());
+        let mut out = self.redact_value(table);
+        if let Some(data) = out.get_mut("data") {
+            *data = rows;
+        }
+        if let Some(new) = out
+            .pointer_mut("/schema/fields")
+            .and_then(Value::as_array_mut)
+        {
+            for (field, old) in new.iter_mut().zip(&fields) {
+                let (Some(name), Some(old)) = (field.get_mut("name"), old.get("name")) else {
+                    continue;
+                };
+                *name = match old {
+                    Value::Null => Value::Null,
+                    Value::String(s) => Value::String(self.renamed(&names, s)),
+                    v => {
+                        let key = self.renamed(&names, &v.to_string());
+                        let redacted = self.redact_value(v.clone());
+                        let text = redacted.to_string();
+                        if text == key {
+                            redacted
+                        } else {
+                            Value::String(key)
+                        }
+                    }
+                };
+            }
+        }
+        if let (Some(new), Some(old)) = (out.pointer_mut("/schema/primaryKey"), primary) {
+            let renamed = |v: &Value| v.as_str().and_then(|s| names.get(s)).cloned();
+            match (new, &old) {
+                (Value::Array(new), Value::Array(old)) => {
+                    for (new, old) in new.iter_mut().zip(old) {
+                        if let Some(name) = renamed(old) {
+                            *new = Value::String(name);
+                        }
+                    }
+                }
+                (new, old) => {
+                    if let Some(name) = renamed(old) {
+                        *new = Value::String(name);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The new name [`new_names`] gave `key`.
+    fn renamed(&self, names: &HashMap<String, String>, key: &str) -> String {
+        match names.get(key) {
+            Some(name) => name.clone(),
+            None => self.r(key).into_owned(),
         }
     }
 
@@ -1310,32 +1428,163 @@ fn name_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-')
 }
 
-/// `text` replaced by `with` wherever it stands on its own: not inside a
+/// Each key's new name, from `(key, redacted key)` pairs, where a key may
+/// repeat. Keys that redaction leaves alone keep their names, and a new
+/// name never equals another's: one that would gets a number.
+fn new_names(keys: impl Iterator<Item = (String, String)>) -> HashMap<String, String> {
+    let keys: Vec<(String, String)> = keys.collect();
+    let mut used: HashSet<String> = keys
+        .iter()
+        .filter(|(k, redacted)| k == redacted)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut names = HashMap::new();
+    for (k, redacted) in keys {
+        if names.contains_key(&k) {
+            continue;
+        }
+        let mut name = redacted.clone();
+        let mut n = 2;
+        while name != k && !used.insert(name.clone()) {
+            name = format!("{redacted} ({n})");
+            n += 1;
+        }
+        names.insert(k, name);
+    }
+    names
+}
+
+/// `text` replaced by `with` wherever [`find_bounded`] finds it.
+fn replace_bounded<'s>(s: &'s str, text: &str, with: &str) -> Cow<'s, str> {
+    let found = find_bounded(s, text);
+    if found.is_empty() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut from = 0;
+    for range in found {
+        out.push_str(s.get(from..range.start).unwrap_or_default());
+        out.push_str(with);
+        from = range.end;
+    }
+    out.push_str(s.get(from..).unwrap_or_default());
+    Cow::Owned(out)
+}
+
+/// [`replace_bounded`] on the text a terminal would show of `s`, without
+/// its escape sequences. Those inside a match stay, after the replacement.
+/// `None` when nothing matches.
+fn replace_visible(s: &str, text: &str, with: &str) -> Option<String> {
+    if !ansi::shows(s, anchor(text)) {
+        return None;
+    }
+    let shown: String = ansi::visible(s).map(|(_, c)| c).collect();
+    let found = find_bounded(&shown, text);
+    if found.is_empty() {
+        return None;
+    }
+    let mut found = found.into_iter().peekable();
+    let mut out = String::with_capacity(s.len());
+    // Bytes of `s` dealt with, and the character's offset in `shown`.
+    let (mut done, mut at) = (0, 0);
+    for (i, c) in ansi::visible(s) {
+        while found.next_if(|range| range.end <= at).is_some() {}
+        if let Some(range) = found.peek().filter(|range| range.contains(&at)) {
+            // What is before the match, or an escape sequence inside it.
+            out.push_str(s.get(done..i).unwrap_or_default());
+            if at == range.start {
+                out.push_str(with);
+            }
+            done = i + c.len_utf8();
+        }
+        at += c.len_utf8();
+    }
+    out.push_str(s.get(done..).unwrap_or_default());
+    Some(out)
+}
+
+/// The start of `text` that every match of it begins with: its leading
+/// backslashes, or what is before its first one.
+fn anchor(text: &str) -> &str {
+    let leading = text.len() - text.trim_start_matches('\\').len();
+    let end = match leading {
+        0 => text.find('\\').unwrap_or(text.len()),
+        n => n,
+    };
+    text.get(..end).unwrap_or(text)
+}
+
+/// Where a match of `text` that starts at byte `at` of `s` ends. A run of
+/// backslashes in `text` matches as many or more, all of them, as a repr or
+/// JSON writes a path; one that doesn't start `text` also matches forward
+/// slashes, as in `file:///C:/Users`.
+fn match_at(s: &str, at: usize, text: &str) -> Option<usize> {
+    let mut s_rest = s.as_bytes().get(at..)?;
+    let mut text_rest = text.as_bytes();
+    let mut leading = true;
+    while let Some((&c, tail)) = text_rest.split_first() {
+        if c == b'\\' {
+            let n = text_rest.iter().take_while(|&&b| b == b'\\').count();
+            let m = s_rest
+                .iter()
+                .take_while(|&&b| b == b'\\' || !leading && b == b'/')
+                .count();
+            if m < n {
+                return None;
+            }
+            (s_rest, text_rest) = (s_rest.get(m..)?, text_rest.get(n..)?);
+        } else {
+            let (_, s_tail) = s_rest.split_first().filter(|(&b, _)| b == c)?;
+            (s_rest, text_rest) = (s_tail, tail);
+        }
+        leading = false;
+    }
+    Some(s.len() - s_rest.len())
+}
+
+/// The byte ranges of `s` where `text` stands on its own: not inside a
 /// longer name (`/home/tom` in `/home/tommy`, `/srv/nb` in
 /// `/srv/nb-old`). A `.` after it ends the match only when no name
 /// character follows the dot, so a sentence can end on the path but
-/// `/srv/nb.bak` is left alone.
-fn replace_bounded(s: &str, text: &str, with: &str) -> String {
+/// `/srv/nb.bak` is left alone. Backslashes match as [`match_at`] says.
+fn find_bounded(s: &str, text: &str) -> Vec<Range<usize>> {
     let separator_led = text.starts_with(['/', '\\']);
-    let mut out = String::with_capacity(s.len());
+    let anchor = anchor(text);
+    let mut found = Vec::new();
     let mut from = 0;
-    while let Some(i) = s[from..].find(text) {
+    while let Some(i) = s.get(from..).and_then(|rest| rest.find(anchor)) {
         let at = from + i;
-        let end = at + text.len();
-        let mut next = s[end..].chars();
+        let rest = s.get(at..).unwrap_or_default();
+        let Some(end) = match_at(s, at, text) else {
+            // A run of backslashes that doesn't match doesn't from inside
+            // it either, so it is passed whole.
+            let run = rest.len() - rest.trim_start_matches('\\').len();
+            from = at
+                + match run {
+                    0 => rest.chars().next().map_or(1, char::len_utf8),
+                    n => n,
+                };
+            continue;
+        };
+        let mut next = s.get(end..).unwrap_or_default().chars();
         let ends = match next.next() {
             None => true,
             Some('.') => !next.next().is_some_and(name_char),
             Some(c) => !name_char(c),
         };
+        let head = s.get(..at).unwrap_or_default();
+        // A written `\n`, `\r` or `\t`, as in a repr: the letter isn't part
+        // of a name. After an even number of backslashes it is no escape.
+        let before = head.trim_end_matches(name_char);
+        let escape = matches!(head.get(before.len()..), Some("n" | "r" | "t"))
+            && (before.len() - before.trim_end_matches('\\').len()) % 2 == 1;
         // A path is inside a longer one (`/mnt` + `/srv/nb`) when the
         // name run before it follows a separator; after a flag or word
         // (`-I/home/tom`, `-v/srv/nb`) it stands on its own.
-        let head = &s[..at];
         let starts = if separator_led {
             // Dots count here: `/mnt/v1.2` and `/mnt/.cache` are directories.
             let run = head.trim_end_matches(|c| name_char(c) || c == '.');
-            let prefix = &head[run.len()..];
+            let prefix = head.get(run.len()..).unwrap_or_default();
             // A dots-only prefix (`../home/tom`, `.../home/tom`) can still
             // reach the directory, so it doesn't protect the match.
             let dots = prefix.chars().all(|c| c == '.');
@@ -1343,12 +1592,12 @@ fn replace_bounded(s: &str, text: &str, with: &str) -> String {
         } else {
             !head.ends_with(name_char)
         };
-        out.push_str(&s[from..at]);
-        out.push_str(if ends && starts { with } else { text });
+        if ends && (starts || escape) {
+            found.push(at..end);
+        }
         from = end;
     }
-    out.push_str(&s[from..]);
-    out
+    found
 }
 
 /// A raw cell's target MIME type.
@@ -2471,6 +2720,326 @@ mod tests {
             },
         );
         assert!(page.contains("https://x.org/a"));
+    }
+
+    #[test]
+    fn redaction_matches_a_path_written_another_way() {
+        let home = |s: &str| replace_bounded(s, r"C:\Users\tom", "~").into_owned();
+        // Single, doubled and quadrupled backslashes, and longer names.
+        assert_eq!(
+            home(r"C:\Users\tom\a C:\\Users\\tom\\b C:\\\\Users\\\\tom C:\\Users\\tommy"),
+            r"~\a ~\\b ~ C:\\Users\\tommy"
+        );
+        assert_eq!(home(r"xC:\\Users\\tom"), r"xC:\\Users\\tom");
+        assert_eq!(
+            home("C:/Users/tom/x file:///C:/Users/tom/x C:\\/Users//tom"),
+            "~/x file:///~/x ~"
+        );
+        // A separator-led path inside a longer one.
+        assert_eq!(
+            replace_bounded(r"D:\\x\\srv\\nb \\srv\\nb", r"\srv\nb", "."),
+            r"D:\\x\\srv\\nb ."
+        );
+        // A leading run matches backslashes only.
+        assert_eq!(
+            replace_bounded(
+                r"\\server\share \\\\server\\share http://server/share \server\share",
+                r"\\server\share",
+                "[s]"
+            ),
+            r"[s] [s] http://server/share \server\share"
+        );
+        // The letter of a written `\n`, `\r` or `\t`.
+        assert_eq!(
+            replace_bounded(
+                r"b'/home/tom/a\n/home/tom/b\n' \r/home/tom \t/home/tom \\\n/home/tom",
+                "/home/tom",
+                "~"
+            ),
+            r"b'~/a\n~/b\n' \r~ \t~ \\\n~"
+        );
+        assert_eq!(
+            replace_bounded(r"\\n/home/tom \x/home/tom", "/home/tom", "~"),
+            r"\\n/home/tom \x/home/tom"
+        );
+        assert_eq!(
+            replace_bounded(r"a\ntok123 a\\ntok123 a\nxtok123", "tok123", "[t]"),
+            r"a\n[t] a\\ntok123 a\nxtok123"
+        );
+        // Nothing found: nothing is copied.
+        assert!(matches!(
+            replace_bounded(r"C:\Users\ann", r"C:\Users\tom", "~"),
+            Cow::Borrowed(_)
+        ));
+        assert!(replace_visible("\u{1b}[32mnothing here", "/home/tom", "~").is_none());
+    }
+
+    #[test]
+    fn redaction_looks_past_escape_sequences() {
+        for (s, text, want) in [
+            (
+                "\u{1b}[32mtok123\u{1b}[0m",
+                "tok123",
+                Some("\u{1b}[32m[r]\u{1b}[0m"),
+            ),
+            (
+                "\u{1b}[35m/home/\u{1b}[95mtom\u{1b}[0m",
+                "/home/tom",
+                Some("\u{1b}[35m[r]\u{1b}[95m\u{1b}[0m"),
+            ),
+            // The visible name is longer.
+            ("é✓\u{1b}[1m/home/tom\u{1b}[0mé", "/home/tom", None),
+            (
+                "é ✓\u{1b}[1m/home/tom\u{1b}[0m é",
+                "/home/tom",
+                Some("é ✓\u{1b}[1m[r]\u{1b}[0m é"),
+            ),
+            // The visible name is longer.
+            ("/home/tom\u{1b}[0mmy", "/home/tom", None),
+        ] {
+            assert_eq!(replace_visible(s, text, "[r]").as_deref(), want, "{s:?}");
+        }
+    }
+
+    /// The page without its notebook copy, and the copy.
+    fn page_and_copy(n: &Notebook, redact: &[(&str, &str)]) -> (String, Value) {
+        let opts = HtmlOptions {
+            redact: redact
+                .iter()
+                .map(|&(t, r)| (t.to_owned(), r.to_owned()))
+                .collect(),
+            download: true,
+            ..Default::default()
+        };
+        let page = html(n, &opts);
+        let start = page.find("<script type=\"application/json\"").unwrap();
+        let end = start + page[start..].find("</script>").unwrap();
+        let shown = format!("{}{}", &page[..start], &page[end..]);
+        (shown, copy(&page))
+    }
+
+    fn text_output(text: &str) -> Notebook {
+        nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [{"output_type": "display_data", "metadata": {},
+                "data": {"text/plain": text}}]}]),
+        )
+    }
+
+    /// ganymede#1655: a repr or JSON doubles a Windows path's backslashes.
+    #[test]
+    fn published_paths_with_doubled_backslashes_are_redacted() {
+        let n = text_output(concat!(
+            r"'C:\\Users\\tom\\proj\\a' 'C:\\Users\\tom\\f' C:\\\\Users\\\\tom ",
+            r"C:\\Users\\tommy file:///C:/Users/tom/x.ts \\\\server\\share http://server/share",
+        ));
+        let (page, copy) = page_and_copy(
+            &n,
+            &[
+                (r"C:\Users\tom", "~"),
+                (r"C:\Users\tom\proj", "."),
+                (r"\\server\share", "[share]"),
+            ],
+        );
+        let want = concat!(
+            r"'.\\a' '~\\f' ~ C:\\Users\\tommy file:///~/x.ts [share] ",
+            "http://server/share",
+        );
+        assert_eq!(copy["cells"][0]["outputs"][0]["data"]["text/plain"], want);
+        assert!(
+            page.contains(&format!("<pre class=\"text\">{}</pre>", esc(want))),
+            "{page}"
+        );
+    }
+
+    /// ganymede#1655: the `n` of a repr's `\n` isn't part of a name.
+    #[test]
+    fn published_paths_after_a_written_newline_are_redacted() {
+        let n = text_output(r"b'/home/tom/a\n/home/tom/b\ttok12345' \\n/home/tom");
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("tok12345", "[token]")]);
+        let want = r"b'~/a\n~/b\t[token]' \\n/home/tom";
+        assert_eq!(copy["cells"][0]["outputs"][0]["data"]["text/plain"], want);
+        assert!(
+            page.contains(&format!("<pre class=\"text\">{}</pre>", esc(want))),
+            "{page}"
+        );
+    }
+
+    /// ganymede#1655: colors in the notebook copy.
+    #[test]
+    fn published_colored_text_is_redacted() {
+        let n = nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [
+                {"output_type": "stream", "name": "stdout",
+                 "text": "a \u{1b}[32mtok12345\u{1b}[0m é✓ \u{1b}[31m/home/tom/é\u{1b}[0m"},
+                {"output_type": "error", "ename": "E", "evalue": "v", "traceback": [
+                    "at \u{1b}[35m/home/\u{1b}[95mtom\u{1b}[0m/x.py",
+                    "\u{1b}]8;;file:///home/tom/x\u{7}link\u{1b}]8;;\u{7}",
+                    "split /home/tom\u{1b}[0mmy"
+                ]}
+            ]}]),
+        );
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("tok12345", "[token]")]);
+        let outputs = &copy["cells"][0]["outputs"];
+        assert_eq!(
+            outputs[0]["text"],
+            "a \u{1b}[32m[token]\u{1b}[0m é✓ \u{1b}[31m~/é\u{1b}[0m"
+        );
+        assert_eq!(
+            outputs[1]["traceback"],
+            json!([
+                "at \u{1b}[35m~\u{1b}[95m\u{1b}[0m/x.py",
+                "\u{1b}]8;;file://~/x\u{7}link\u{1b}]8;;\u{7}",
+                // Only the escape sequence ends the name here, and the
+                // copy keeps it.
+                "split ~\u{1b}[0mmy"
+            ])
+        );
+        assert!(
+            page.contains("<pre class=\"stream\">a [token] é✓ ~/é</pre>"),
+            "{page}"
+        );
+        assert!(
+            page.contains("<pre class=\"error\">at ~/x.py\nlink\nsplit /home/tommy</pre>"),
+            "{page}"
+        );
+        assert!(!page.contains("tok12345"), "{page}");
+    }
+
+    /// ganymede#1655: text from the notebook's metadata and bundles that the
+    /// page draws itself.
+    #[test]
+    fn published_names_are_redacted() {
+        let mut n = nb(json!([
+            {"cell_type": "markdown", "metadata": {"ganymede": {"agent": {"by": "/home/tom/bot"}}}, "source": "a"},
+            {"cell_type": "markdown", "metadata": {"ganymede": {"agent": {"by": "~/bot"}}}, "source": "b"},
+            {"cell_type": "code", "metadata": {"ganymede": {"agent": {"by": "~/bot"}}}, "execution_count": 1,
+             "source": "x", "outputs": [
+                {"output_type": "display_data", "metadata": {},
+                 "data": {"application/vnd.tok12345+json": {}}},
+                {"output_type": "display_data", "metadata": {},
+                 "data": {"application/vnd.dataresource+json": {
+                    "schema": {"fields": [{"name": "a", "type": "tok12345"}]}, "data": [[1]]}}}
+             ]}
+        ]));
+        n.metadata.insert(
+            "kernelspec".into(),
+            json!({"name": "k", "display_name": "Python (/home/tom/env)"}),
+        );
+        n.metadata
+            .insert("language_info".into(), json!({"name": "tok12345"}));
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("tok12345", "[token]")]);
+        assert!(page.contains("Journal kept by ~/bot<"), "{page}");
+        assert!(page.contains(">Python (~/env)</p>"), "{page}");
+        assert!(page.contains("<summary>Code · [token]</summary>"), "{page}");
+        assert!(
+            page.contains("<span class=\"type\">[token]</span>"),
+            "{page}"
+        );
+        assert!(page.contains("(application/vnd.[token]+json) is left out"));
+        assert!(!page.contains("/home/tom"), "{page}");
+        assert!(!page.contains("tok12345"), "{page}");
+        let copy = copy.to_string();
+        assert!(!copy.contains("/home/tom"), "{copy}");
+        assert!(!copy.contains("tok12345"), "{copy}");
+    }
+
+    fn table_output(resource: Value) -> Notebook {
+        nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [{"output_type": "display_data", "metadata": {},
+                "data": {"application/vnd.dataresource+json": resource}}]}]),
+        )
+    }
+
+    /// Each column's values in the copy, looked up as the page does.
+    fn columns(copy: &Value) -> Vec<Vec<Value>> {
+        let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
+        table["schema"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                let name = match &f["name"] {
+                    Value::String(s) => s.clone(),
+                    v => v.to_string(),
+                };
+                let rows = table["data"].as_array().unwrap();
+                rows.iter().map(|r| r[&name].clone()).collect()
+            })
+            .collect()
+    }
+
+    /// ganymede#1655: a column whose name isn't a string keys its rows with
+    /// the name's JSON.
+    #[test]
+    fn published_table_rows_keyed_by_a_name_that_is_not_a_string() {
+        let name = json!([r"C:\Users\tom\f"]);
+        let key = name.to_string();
+        let n = table_output(json!({
+            "schema": {"fields": [{"name": name}, {"name": 0}, {"name": 41}, {"name": null}],
+                       "primaryKey": [key.clone()]},
+            "data": [{key: "v1", "0": "v2", "41": "v3"}]
+        }));
+        let (page, copy) = page_and_copy(&n, &[(r"C:\Users\tom", "~"), ("41", "[n]")]);
+        assert!(page.contains("<td>v1</td><td>v2</td><td>v3</td>"), "{page}");
+        assert!(page.contains(r"<th>[&quot;~\\f&quot;]<"), "{page}");
+        assert!(!page.contains("Users"), "{page}");
+        assert!(!copy.to_string().contains("Users"), "{copy}");
+        let schema = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME]["schema"];
+        assert_eq!(
+            schema["fields"],
+            json!([{"name": [r"~\f"]}, {"name": 0}, {"name": "[n]"}, {"name": null}])
+        );
+        assert_eq!(schema["primaryKey"], json!([r#"["~\\f"]"#]));
+        assert_eq!(
+            columns(&copy)[..3],
+            [[json!("v1")], [json!("v2")], [json!("v3")]]
+        );
+    }
+
+    /// ganymede#1655: two columns whose names redact to one.
+    #[test]
+    fn published_table_columns_that_redact_to_one_name_keep_their_values() {
+        let n = table_output(json!({
+            "schema": {"fields": [
+                {"name": "/home/tom/a", "type": "string", "title": "/home/tom/t"},
+                {"name": "~/a"},
+                {"name": "/srv/a"}
+            ], "primaryKey": "/srv/a"},
+            "data": [{"/home/tom/a": "v1", "~/a": "v2", "/srv/a": "v3"}, ["/home/tom/x"]]
+        }));
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~"), ("/srv", "~")]);
+        assert!(page.contains("<td>v1</td><td>v2</td><td>v3</td>"), "{page}");
+        assert!(!page.contains("/home/tom"), "{page}");
+        let table = &copy["cells"][0]["outputs"][0]["data"][TABLE_MIME];
+        assert_eq!(
+            table["schema"],
+            json!({"fields": [
+                {"name": "~/a (2)", "type": "string", "title": "~/t"},
+                {"name": "~/a"},
+                {"name": "~/a (3)"}
+            ], "primaryKey": "~/a (3)"})
+        );
+        assert_eq!(
+            table["data"],
+            json!([{"~/a (2)": "v1", "~/a": "v2", "~/a (3)": "v3"}, ["~/x"]])
+        );
+    }
+
+    /// ganymede#1655: a plain string field name is drawn redacted, and the
+    /// cells of a column whose name isn't a string are found.
+    #[test]
+    fn published_table_names_and_cells() {
+        let n = table_output(json!({
+            "schema": {"fields": [{"name": "/home/tom/col"}, {"name": 7}]},
+            "data": [{"/home/tom/col": "v1", "7": "v2"}]
+        }));
+        let (page, copy) = page_and_copy(&n, &[("/home/tom", "~")]);
+        assert!(page.contains("<th>~/col</th><th>7</th>"), "{page}");
+        assert!(page.contains("<td>v1</td><td>v2</td>"), "{page}");
+        assert_eq!(columns(&copy), [[json!("v1")], [json!("v2")]]);
     }
 
     #[test]
