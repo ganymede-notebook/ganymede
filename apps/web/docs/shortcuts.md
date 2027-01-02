@@ -195,6 +195,15 @@ character (with or without Shift) types into the cell, so the sheet asks
 for ⌘, ⌃ or ⌥ (Ctrl or Alt elsewhere) with it, and it refuses a binding
 another shortcut already has where both could fire.
 
+The field above the list searches it by command name, group or key (`⌘S` or
+`cmd+s`; `ctrl+s` on Windows and Linux). A row you change stays listed until
+you change the search, even when it no longer matches. Reset All is hidden
+during a search, since it clears the changes to the hidden rows too. In the apps' Settings, `Esc` clears the search.
+
+> [!NOTE]
+> **Unreleased.** The search field is available only from a build of `main`
+> (HEAD), not in the latest release.
+
 Keyboard Shortcuts is a palette command too, so its key (`⌥⌘/` to start
 with) can be rebound like the others; the same key closes the list. In the
 Mac app the Help menu item has no key of its own, so the page's is the only
