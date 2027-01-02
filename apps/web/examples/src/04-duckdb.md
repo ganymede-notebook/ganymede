@@ -1,8 +1,8 @@
-# DuckDB
+# SQL with DuckDB
 
 [DuckDB](https://duckdb.org) is an analytical SQL database. It runs in the
 notebook with no server: it reads CSV, JSON and Parquet files over HTTP
-and keeps tables in memory.
+and keeps tables in memory. **13 Your Own Data** reads a file of yours the same way.
 
 ## A first query
 

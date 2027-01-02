@@ -165,16 +165,18 @@ kernels and were saved with their outputs, marked trusted.
 > **Unreleased.** 10 Explore an API, 11 Math, 12 Parameters and Results,
 > 13 Your Own Data, 14 From Question to Answer, 15 Python, 16 A Journal
 > with an Agent, 17 Writing Code in a Cell and 18 Run a Model, the SQL cells
-> and controls in the others, and the reworked 03 Charts and Diagrams are
-> available only from a build of `main` (HEAD), not in the latest release.
+> and controls in the others, the reworked 01 Start Here and 03 Charts and
+> Diagrams, and the additions to 02, 05, 07 and 08 are available only from a
+> build of `main` (HEAD), not in the latest release. There, 04 is called
+> 04 DuckDB.
 
 | Notebook                   | What it shows                                                              |
 | :------------------------- | :------------------------------------------------------------------------- |
 | 01 Start Here              | Cells, state, and every kind of output                                     |
-| 02 Web APIs                | `fetch` from public APIs, tables, progress that updates in place           |
+| 02 Web APIs                | `fetch` from public APIs, tables, a map, progress that updates in place    |
 | 03 Charts and Diagrams     | Common charts and a map with `ganymede.chart`; Plotly, Graphviz, d3        |
-| 04 DuckDB                  | `%%sql` cells over CSV and Parquet by URL, shown as tables, charts         |
-| 05 Generative Art          | Seeded randomness, `OffscreenCanvas` and SVG, animation, controls          |
+| 04 SQL with DuckDB         | `%%sql` cells over CSV and Parquet by URL, shown as tables, charts         |
+| 05 Generative Art          | Seeded randomness, `OffscreenCanvas` and SVG, 3D, animation, controls      |
 | 06 Widgets                 | `ganymede.controls`, `interact`, and your own views with `ganymede.widget` |
 | 07 UI Frameworks           | React, Preact and Lit components as output                                 |
 | 08 Device                  | The `device` API, each call checked with `device.has`                      |

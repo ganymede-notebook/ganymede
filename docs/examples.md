@@ -30,19 +30,21 @@ Python kernels bundled with the apps, with no external server.
 > **Unreleased.** Explore an API, Math, Parameters and Results, Your Own
 > Data, From Question to Answer, Python, A Journal with an Agent,
 > Writing Code in a Cell, and Run a Model, the SQL cells and controls in
-> the others, and the reworked Charts and Diagrams are available only from a
-> build of `main` (HEAD), not in the latest release.
+> the others, the reworked Start Here and Charts and Diagrams, and the
+> additions to Web APIs, Generative Art, UI Frameworks and Device are
+> available only from a build of `main` (HEAD), not in the latest release.
+> There, SQL with DuckDB is called DuckDB.
 
 | Notebook | What it shows |
 | :--- | :--- |
 | [Start Here](examples/01-start-here.md) | Cells, state, and the kinds of output a cell can show |
-| [Web APIs](examples/02-web-apis.md) | `fetch` from public APIs, tables, progress that updates in place |
+| [Web APIs](examples/02-web-apis.md) | `fetch` from public APIs, tables, a map, progress that updates in place |
 | [Charts and Diagrams](examples/03-charts-and-diagrams.md) | Bars, histograms, scatter plots, lines and maps with `ganymede.chart`; 3D, diagrams, d3 |
-| [DuckDB](examples/04-duckdb.md) | SQL cells over CSV and Parquet by URL, results as tables and charts |
-| [Generative Art](examples/05-generative-art.md) | Seeded randomness, canvas and SVG, animation, controls |
+| [SQL with DuckDB](examples/04-duckdb.md) | SQL cells over CSV and Parquet by URL, results as tables and charts |
+| [Generative Art](examples/05-generative-art.md) | Seeded randomness, canvas and SVG, 3D, animation, controls |
 | [Widgets](examples/06-widgets.md) | Ready-made controls, and views of your own that talk to the kernel |
 | [UI Frameworks](examples/07-ui-frameworks.md) | React, Preact and Lit components as output |
-| [Device](examples/08-device.md) | The `device` API: clipboard, dialogs, files, maps, text in pictures, secrets |
+| [Device](examples/08-device.md) | The `device` API: clipboard, dialogs, files, camera, maps, reminders, widgets, secrets |
 | [Document an API](examples/09-document-an-api.md) | A guide to a public API, with `probe`: calls, checks and a form |
 | [Explore an API](examples/10-explore-an-api.md) | Finding out how an API behaves, then its data in SQL and a chart |
 | [Math](examples/11-math.md) | TeX, symbolic math, 3D surfaces, and controls to try values |

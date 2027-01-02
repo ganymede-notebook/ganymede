@@ -4,10 +4,24 @@ Pictures from rules and randomness. A seeded random number generator makes
 every run of a cell draw the same picture; change the seed for another.
 Cells draw on a canvas and show it as an image, or build SVG as text.
 
+## A first drawing
+
+Thirty squares, one inside the other, each turned a little more than the last.
+Change `4` to another angle and run the cell again.
+
+```ts
+const squares = Array.from({ length: 30 }, (_, i) =>
+  `<rect x="-100" y="-100" width="200" height="200" transform="rotate(${i * 4}) scale(${(0.93 ** i).toFixed(3)})"/>`);
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="-145 -145 290 290">
+  <g fill="none" stroke="#2a9d8f" stroke-width="1.2" vector-effect="non-scaling-stroke">${squares.join("")}</g>
+</svg>`;
+```
+
 ## Seeded randomness
 
 `Math.random()` can't be seeded. Mulberry32 is a small generator that can:
-the same seed gives the same sequence.
+the same seed gives the same sequence. The rest of this cell sets up a canvas
+for the pictures further down; you can skip over it.
 
 ```ts
 function rng(seed: number) {
@@ -140,6 +154,50 @@ function pack(seed: number, width = 720, height = 360, tries = 6000) {
   </svg>`;
 }
 pack(11);
+```
+
+## A landscape in 3D
+
+[three.js](https://threejs.org) draws 3D scenes with WebGL. Here, a block for each
+square of a grid, as high as the noise says. It needs a canvas with WebGL, which
+the apps' kernel has; on Node, Deno and Bun the cell only says so.
+
+```ts
+import * as THREE from "npm:three@0.170.0";
+
+async function landscape(seed: number, n = 48, width = 720, height = 420) {
+  const noise = createNoise2D(rng(seed));
+  const canvas = new OffscreenCanvas(width, height);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setSize(width, height, false);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#10182a");
+  scene.add(new THREE.AmbientLight("#9fb4d8", 1.1));
+  const sun = new THREE.DirectionalLight("#ffe2b8", 2.6);
+  sun.position.set(-3, 4, 1);
+  scene.add(sun);
+
+  const blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.92, 1, 0.92), new THREE.MeshLambertMaterial(), n * n);
+  const colors = ["#1d4e6b", "#2a9d8f", "#8ab17d", "#e9c46a", "#f4f1e8"].map(c => new THREE.Color(c));
+  for (let i = 0; i < n * n; i++) {
+    const x = (i % n) - n / 2, z = Math.floor(i / n) - n / 2;
+    const h = Math.max(0.12, (noise(x / 18, z / 18) + noise(x / 7, z / 7) / 3 + 0.5) / 1.8);
+    blocks.setMatrixAt(i, new THREE.Matrix4().makeScale(1, h * 12, 1).setPosition(x, h * 6, z));
+    blocks.setColorAt(i, colors[Math.min(4, Math.floor(h * 5))]);
+  }
+  scene.add(blocks);
+
+  const camera = new THREE.PerspectiveCamera(32, width / height, 1, 300);
+  camera.position.set(53, 45, 53);
+  camera.lookAt(0, 0, 0);
+  renderer.render(scene, camera);
+  const picture = await show(canvas, "image/jpeg");
+  renderer.dispose();
+  return picture;
+}
+const webgl = offscreen && new OffscreenCanvas(1, 1).getContext("webgl2") !== null;
+webgl ? await landscape(5) : "No WebGL in this kernel.";
 ```
 
 ## Animation

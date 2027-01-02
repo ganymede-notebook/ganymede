@@ -75,6 +75,9 @@ const drawing = await ganymede.controls.interact(
 If the function throws, its error shows in place of the result. If a control
 moves while it runs, it runs once more afterwards with the latest values.
 
+That is all most notebooks need. The rest of this one is for building a control that
+`ganymede.controls` doesn't have, and takes some JavaScript for web pages.
+
 ## A view of your own
 
 `ganymede.widget` makes a widget in the [anywidget](https://anywidget.dev)
@@ -112,7 +115,7 @@ counter.set("count", 10);
 counter.get("count");
 ```
 
-## The kernel reacts
+### The kernel reacts
 
 A slider sets a planet's orbit; a listener in the kernel works out its
 period with Kepler's third law and sends it back for the view to show.
@@ -142,7 +145,7 @@ orbit.on("change:au", au => {
 orbit;
 ```
 
-## A chart the kernel redraws
+### A chart the kernel redraws
 
 The view sends the chosen seed with `model.send`; the kernel draws a new
 SVG and sets it in the state, and the view shows it. The work happens in
@@ -179,7 +182,7 @@ chart.on("msg:custom", content => chart.set("svg", walk((content as { seed: numb
 chart;
 ```
 
-## One model, several views
+### One model, several views
 
 Display the same widget again and both views stay in step: move either
 slider.
@@ -188,7 +191,7 @@ slider.
 orbit;
 ```
 
-## Binary data
+### Binary data
 
 State can hold bytes. Here the kernel draws a picture as SVG and sets its
 bytes; the view shows them as an image and asks for a new hue.

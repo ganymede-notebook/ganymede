@@ -45,23 +45,25 @@ ganymede.table([...rows].sort((a, b) => b.magnitude - a.magnitude), {
 });
 ```
 
-And on a map, drawn as SVG: longitude and latitude straight to x and y, the
-circle's size from the magnitude.
+And on a map. [Observable Plot](https://observablehq.com/plot/) draws it; the
+coastlines are a file from the `world-atlas` package. Most of the dots trace the
+edges of the Earth's plates.
 
 ```ts
-const W = 720, H = 360;
-const x = (lon: number) => ((lon + 180) / 360) * W;
-const y = (lat: number) => ((90 - lat) / 180) * H;
-const grid = [];
-for (let lon = -180; lon <= 180; lon += 30) grid.push(`<line x1="${x(lon)}" y1="0" x2="${x(lon)}" y2="${H}"/>`);
-for (let lat = -90; lat <= 90; lat += 30) grid.push(`<line x1="0" y1="${y(lat)}" x2="${W}" y2="${y(lat)}"/>`);
-const dots = rows.map(q =>
-  `<circle cx="${x(q.lon).toFixed(1)}" cy="${y(q.lat).toFixed(1)}" r="${(2 ** (q.magnitude - 4)).toFixed(1)}"><title>${q.magnitude} ${q.place}</title></circle>`);
-ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
-  <rect width="${W}" height="${H}" fill="#7a8ca61a"/>
-  <g stroke="#88888840">${grid.join("")}</g>
-  <g fill="#d9534f" fill-opacity="0.45" stroke="#d9534f">${dots.join("")}</g>
-</svg>`;
+import * as Plot from "npm:@observablehq/plot@0.6.17";
+import * as topojson from "npm:topojson-client@3";
+const world = await getJson("https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json");
+ganymede.chart(Plot, {
+  title: "Where they were",
+  width: 720,
+  projection: "equal-earth",
+  r: { type: "identity" },
+  marks: [
+    Plot.geo(topojson.feature(world, world.objects.land), { fill: "#8883" }),
+    Plot.sphere({ stroke: "#8888" }),
+    Plot.dot(rows, { x: "lon", y: "lat", r: q => 2 ** (q.magnitude - 4), fill: "#d9534f", fillOpacity: 0.45, stroke: "#d9534f" }),
+  ],
+});
 ```
 
 ## Several requests at once: npm downloads
@@ -82,12 +84,17 @@ const downloads = await Promise.all(
   }),
 );
 await ganymede.display(ganymede.md`Fetched ${packages.length} packages.`, { display_id: "npm", update: true });
-downloads.sort((a, b) => b.downloads - a.downloads);
-const most = downloads[0].downloads;
-ganymede.html`<table>${downloads
-  .map(d => `<tr><td>${d.name}</td><td style="text-align:right">${d.downloads.toLocaleString("en-US")}</td>
-    <td><div style="background:#4f7cac;height:12px;width:${((d.downloads / most) * 260).toFixed(0)}px"></div></td></tr>`)
-  .join("")}</table>`;
+ganymede.chart({
+  title: "npm downloads in the past week",
+  width: 480,
+  height: 180,
+  data: { values: downloads },
+  mark: { type: "bar", color: "#4f7cac" },
+  encoding: {
+    x: { field: "downloads", type: "quantitative", axis: { format: "~s" }, title: null },
+    y: { field: "name", type: "nominal", sort: "-x", title: null },
+  },
+});
 ```
 
 ## Errors from the network
