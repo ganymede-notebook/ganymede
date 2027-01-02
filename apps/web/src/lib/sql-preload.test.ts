@@ -508,7 +508,9 @@ function duckDatabase(files: Record<string, string> = {}) {
   const pinned = new Set<string>();
   /** Names `dropFile` always refuses. */
   const busy = new Set<string>();
-  /** What `query` refuses, as with `lock_configuration` set. */
+  /** `lock_configuration`: DuckDB then refuses every `set`. */
+  const locked = { on: false };
+  /** What `query` refuses. */
   const refused = new Set<string>();
   /** A statement that holds this text waits for the promise. */
   const holdUps = new Map<string, Promise<void>>();
@@ -572,7 +574,7 @@ function duckDatabase(files: Record<string, string> = {}) {
   const conn = {
     bindings,
     query: vi.fn(async (text: string, signal?: AbortSignal): Promise<unknown> => {
-      if (refused.has(text)) {
+      if (refused.has(text) || (locked.on && text.startsWith('set '))) {
         ran.push(text);
         throw new Error('the configuration has been locked');
       }
@@ -583,10 +585,10 @@ function duckDatabase(files: Record<string, string> = {}) {
         cached.on = text.endsWith('true');
         if (!cached.on) cache.clear();
       }
-      return { toArray: () => [{ v: cached.on }] };
+      return { toArray: () => [{ v: cached.on, locked: locked.on }] };
     }),
   };
-  return { conn, bindings, held, ran, pinned, busy, refused, holdUps, cached };
+  return { conn, bindings, held, ran, pinned, busy, refused, holdUps, cached, locked };
 }
 
 class SqlCellError extends Error {}
@@ -731,6 +733,7 @@ describe('installSqlFiles preload: copy ... to, which file (#1653)', () => {
     ["COPY (v) TO 'z.csv'", 'z.csv'],
     ["Copy (v)\n-- why\nTo /* here */ 'd/z.csv' (format csv);", 'd/z.csv'],
     ['copy (v) to "z.csv"', 'z.csv'],
+    ['copy (v) to "a""b.csv"', 'a"b.csv'],
     ['copy (v) to outfile', 'outfile'],
     ['copy t to res.csv', 'res.csv'],
     ['copy t to "Res" . "CSV" (header)', 'Res.CSV'],
@@ -789,6 +792,7 @@ describe('installSqlFiles preload: copy ... to, which file (#1653)', () => {
     // Only a text of one statement is rewritten.
     "select 1; copy (v) to 'z.csv'",
     "copy (v) to 'z.csv'; select 1",
+    "copy (v) to 'z.csv' (header); select 1",
     "copy (v) to 'z.csv'; copy (w) to 'y.csv'",
     // Something doesn't end.
     "copy (v) to 'z.csv",
@@ -1015,6 +1019,14 @@ describe('installSqlFiles preload: copy ... to, what it does (#1653)', () => {
     expect(k.held).toEqual({ 'z.parquet': 'new' });
   });
 
+  it('sends no `set` with the configuration locked, as a refused one ends a transaction', async () => {
+    const k = kernel();
+    k.duck.locked.on = true;
+    await k.sql.query("copy (new) to 'z.parquet'");
+    expect(k.held).toEqual({ 'z.parquet': 'new' });
+    expect(k.duck.ran.filter(s => s.startsWith('set '))).toEqual([]);
+  });
+
   it('leaves the connection as it is', async () => {
     const k = kernel({}, { 'z.csv': 'old' });
     const conn = await k.sql.connection();
@@ -1062,6 +1074,31 @@ describe('installSqlFiles preload: copy ... to in a %%sql cell (#1653)', () => {
       /^stopped$/,
     );
     expect(k.runCell).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives an interrupted statement's reason as it is", async () => {
+    const k = kernel();
+    const { opened, open } = gate();
+    k.duck.holdUps.set('select 1', opened);
+    const stop = k.interruptible();
+    const cell = k.cell("copy (v) to 'z.csv'", 'select 1');
+    await vi.waitFor(() => expect(k.duck.ran).toContain('select 1'));
+    // As a browser's DOMException, which jsdom's is not: an Error whose message
+    // can't be set.
+    const reason = Object.defineProperty(new Error(), 'message', { get: () => 'stopped' });
+    stop.abort(reason);
+    open();
+    await expect(cell).rejects.toBe(reason);
+  });
+
+  it('fails a cell interrupted as its last statement ends', async () => {
+    const k = kernel();
+    const stop = k.interruptible();
+    k.runCell.mockImplementationOnce(async () => {
+      stop.abort(new Error('stopped'));
+      return [];
+    });
+    await expect(k.cell("copy (v) to 'z.csv'")).rejects.toThrow('stopped');
   });
 
   it('runs a cell with no copy to rewrite whole', async () => {
@@ -1243,6 +1280,32 @@ describe('installSqlFiles preload: the order of copies and files (#1653, #1657)'
       await k.sql.load('t', 'runs.csv');
       await k.sql.query("copy (new) to 'y.csv'");
       expect(k.held).toEqual({ 'runs.csv': 'folder', 'y.csv': 'new' });
+    },
+  );
+
+  it.each(['load', 'copy'] as const)(
+    'runs nothing more on a database closed while a %s registers',
+    async kind => {
+      const k = kernel({ 'runs.csv': 'before' });
+      await k.sql.load('t', 'runs.csv');
+      // Read again by the load below: what would empty the file cache.
+      k.folder['runs.csv'] = 'after';
+      const old = k.duck;
+      let closing: Promise<void> | undefined;
+      const real = old.bindings.registerFileBuffer.getMockImplementation()!;
+      old.bindings.registerFileBuffer.mockImplementationOnce(async (name, bytes) => {
+        closing = k.sql.close();
+        await real(name, bytes);
+      });
+      const sent =
+        kind === 'load' ? k.sql.load('t', 'runs.csv') : k.sql.query("copy (v) to 'z.csv'");
+      await sent.catch(() => {
+        // The next database has no file for the load.
+      });
+      await closing;
+      expect(closing).toBeDefined();
+      expect(old.ran).not.toContain(OFF);
+      expect(old.bindings.dropFile).not.toHaveBeenCalled();
     },
   );
 

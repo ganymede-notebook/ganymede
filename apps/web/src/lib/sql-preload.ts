@@ -284,16 +284,18 @@ async function holds(bindings: BindingsLike, name: string): Promise<boolean> {
 /**
  * DuckDB keeps blocks of a file it has read, and reads them for new content of
  * that name too: a parquet file then fails or hangs. Off and on empties them.
- * Where DuckDB refuses (`lock_configuration`), it is left as it is.
+ * With `lock_configuration` on it is left as it is: a refused `set` would abort
+ * the person's open transaction, and lose its rows.
  */
 async function resetCache(conn: ConnectionLike): Promise<void> {
   try {
     const rows = (await conn.query!(
-      "select current_setting('enable_external_file_cache') as v",
+      "select current_setting('enable_external_file_cache') as v, current_setting('lock_configuration') as locked",
     )) as {
-      toArray?(): { v?: unknown }[];
+      toArray?(): { v?: unknown; locked?: unknown }[];
     };
-    if (rows.toArray?.()[0]?.v === false) return;
+    const now = rows.toArray?.()[0];
+    if (now?.v === false || now?.locked === true) return;
     await conn.query!('set enable_external_file_cache = false');
     await conn.query!('set enable_external_file_cache = true');
   } catch {

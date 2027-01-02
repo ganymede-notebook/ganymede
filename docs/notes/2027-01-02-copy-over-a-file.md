@@ -21,10 +21,10 @@ the `%%sql` cell). The connection object isn't touched.
 - A statement or `load` sent while a copy is queued or running waits for it.
   An interrupt ends the wait.
 - DuckDB kept blocks of a parquet file it had read and used them for the new
-  content, which failed. After a copy, and after a `load` or query reads a
-  changed file of the folder again, the preload turns
-  `enable_external_file_cache` off and on. Where DuckDB refuses
-  (`lock_configuration`), it leaves it.
+  content, which failed. After a copy, and after a `load` reads a changed file
+  of the folder again, the preload turns `enable_external_file_cache` off and
+  on. With `lock_configuration` on it leaves it: a refused `set` would abort
+  the open transaction and lose its rows.
 - File registrations and copies take turns, so two requests for one folder
   file can no longer mark it as written by a query (#1657).
 - `close` starts a new queue, as duckdb-wasm never settles what was pending
@@ -45,6 +45,10 @@ What it can't do. These run as written and can still keep old content (#1670):
   `query(text, params)`;
 - a URL, a backslash or a leading `~` in the target, or anything after it but
   options in parentheses or after `with`.
+
+With `parquet_metadata_cache` turned on, reading a parquet file that a copy or
+a `load` replaced can still fail, give wrong values or hang. Turning the setting
+off and on doesn't clear it. Restarting the kernel does.
 
 Also: with `enable_external_access` off and the target listed in
 `allowed_paths`, a rewritten copy now fails, as the temporary name isn't

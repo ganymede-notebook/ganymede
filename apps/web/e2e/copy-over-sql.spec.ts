@@ -76,6 +76,8 @@ test('a copy replaces a CSV file, and a failed one leaves it', async ({ page }) 
   await run("%%sql\nselect * from 'runs.csv' limit 20", '2026-');
 });
 
+// DuckDB fetches its parquet extension from extensions.duckdb.org, as in
+// duckdb-console.spec.ts.
 test('a copy replaces a parquet file DuckDB has read', async ({ page }) => {
   test.setTimeout(180_000);
   const { run } = await openExample(page);
