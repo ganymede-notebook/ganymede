@@ -5,6 +5,10 @@ import XCTest
 /// backed by an external `ganymede serve` configured via UITEST_REMOTE_URL/TOKEN.
 @MainActor
 final class IOSConnectedMachineUITests: GanymedeUITestCase {
+    /// For waits on a machine's notebook: a busy runner can take over 10 s for
+    /// one accessibility lookup, so 30 s can leave room for only two checks (#1648).
+    private let slow: TimeInterval = 90
+
     /// Set while the machine's server is stopped, so a failed test starts it again.
     private var stopped = false
 
@@ -87,12 +91,12 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         let devRow = app.collectionViews["navigator-sidebar"].buttons
             .matching(NSPredicate(format: "label CONTAINS 'ios-device'"))
             .firstMatch
-        waitFor(devRow, timeout: 15)
+        waitFor(devRow, timeout: slow)
         devRow.tap()
-        waitForNotebookOpen(timeout: 30)
-        waitForTextInWebView("invokeRemoteDevice", timeout: 25)
+        waitForNotebookOpen(timeout: slow)
+        waitForTextInWebView("invokeRemoteDevice", timeout: slow)
         element("run-button").tap()
-        waitForTextInWebView("IOS_DEVICE_ERR:unavailable", timeout: 30)
+        waitForTextInWebView("IOS_DEVICE_ERR:unavailable", timeout: slow)
 
         // Verify #868 ganymede:// links & refusal alert.
         if !isPad {
@@ -101,23 +105,23 @@ final class IOSConnectedMachineUITests: GanymedeUITestCase {
         let linksRow = app.collectionViews["navigator-sidebar"].buttons
             .matching(NSPredicate(format: "label CONTAINS 'ios-links'"))
             .firstMatch
-        waitFor(linksRow, timeout: 15)
+        waitFor(linksRow, timeout: slow)
         linksRow.tap()
-        waitForNotebookOpen(timeout: 30)
-        waitForTextInWebView("jupyter.display", timeout: 25)
+        waitForNotebookOpen(timeout: slow)
+        waitForTextInWebView("jupyter.display", timeout: slow)
         element("run-button").tap()
 
-        let web = selectedWebView(timeout: 25)
-        waitFor(web.links["RefusedRun"], timeout: 25)
+        let web = selectedWebView(timeout: slow)
+        waitFor(web.links["RefusedRun"], timeout: slow)
         web.links["RefusedRun"].tap()
         let refusedAlert = app.alerts.staticTexts.containing(
             NSPredicate(format: "label CONTAINS 'another computer'")
         ).firstMatch
-        waitFor(refusedAlert, timeout: 10)
+        waitFor(refusedAlert, timeout: slow)
         app.alerts.buttons["OK"].firstMatch.tap()
 
         web.links["OpenNext"].tap()
-        waitForTextInWebView("ios-machine-next", timeout: 25)
+        waitForTextInWebView("ios-machine-next", timeout: slow)
     }
 
     /// Rename and Delete in the iPad's sidebar act on the machine's file, and

@@ -163,7 +163,7 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
                 .firstMatch
             waitFor(nbRow, timeout: 25)
             nbRow.tap()
-            waitForNotebookOpen(timeout: 35)
+            waitForNotebookOpen(timeout: 90)
         } else {
             usesRemoteKernel = false
             try writeNotebook(relativePath: "ipad-inspect.ipynb", cells: cells)
@@ -184,7 +184,7 @@ final class IOSWorkspaceUITests: GanymedeUITestCase {
         runButton.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         runButton.tap()
-        waitForTextInWebView("ipad-vars-42", timeout: 25)
+        waitForTextInWebView("ipad-vars-42", timeout: 90)
 
         // Open inspector via toolbar button; verify Variables opens directly alongside Agent without Outline (#276, #123).
         toggle.tap()
