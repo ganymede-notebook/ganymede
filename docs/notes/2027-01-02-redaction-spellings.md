@@ -30,6 +30,7 @@ Left as they are:
 
 - Two spellings at once: a color inside an escaped or percent-encoded
   path, or text encoded twice (`%252F`).
+- A share address with a user name, `smb://tom@server/users`.
 - `+` for a space, `\u{e9}`, HTML entities and base64.
 - A Windows path whose non-ASCII letters differ in case.
 - A longer name that goes on with an escape, such as
