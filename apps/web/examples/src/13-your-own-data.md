@@ -9,8 +9,8 @@ someone might log it by hand. The runs are made up. The mistakes in it are the
 usual ones.
 
 To use a file of yours, put it in the same folder as the notebook and change
-the name below. On iPhone and iPad that folder is in the Files app, under Ganymede. CSV, TSV,
-JSON and Parquet files all work.
+the name below. On iPhone and iPad that folder is in the Files app, under
+Ganymede. CSV, TSV, JSON and Parquet files all work.
 
 ## Look at it
 
@@ -22,7 +22,8 @@ database behind SQL cells, which takes a moment.
 select * from 'runs.csv' limit 8
 ```
 
-Loading it into a table lets the next cells use it by a short name.
+Loading it into a table lets the next cells use it by a short name. Run this
+cell again when the file changes: until then, queries use the copy DuckDB has.
 `summarize` then describes each column: its type, its range, about how many
 different values it has, and the percentage missing.
 
@@ -213,10 +214,17 @@ const [file] = await device.files.pick();
 if (file) {
   const opened = new ExcelJS.Workbook();
   await opened.xlsx.load(await file.arrayBuffer());
-  // A formula's cell holds its result; a link's holds its text.
-  const value = (cell: any) => cell?.result ?? cell?.text ?? cell ?? null;
+  // A plain cell is its value. Formatted text, links, formulas and errors are objects.
+  const value = (cell: any): any => {
+    if (cell === undefined || cell === null) return null;
+    if (typeof cell !== "object" || cell instanceof Date) return cell;
+    if (cell.richText) return cell.richText.map((part: any) => part.text).join("");
+    return value(cell.text ?? cell.result);
+  };
   const [header, ...body] = opened.worksheets[0].getSheetValues().filter(Boolean).map((row: any) => Array.from(row.slice(1), value));
-  const rows = body.map(row => Object.fromEntries(header.map((name, i) => [String(name ?? `column ${i + 1}`), row[i] ?? null])));
+  // Every column needs a name of its own.
+  const names = header.map((name, i) => (name === null || header.indexOf(name) < i ? `${name ?? "column"} ${i + 1}` : String(name)));
+  const rows = body.map(row => Object.fromEntries(names.map((name, i) => [name, row[i] ?? null])));
   await ganymede.sql.load("picked", rows);
   ganymede.table(rows, { title: file.name });
 }
@@ -230,4 +238,4 @@ query a Parquet file by its URL, which reads only the parts a query needs.
 **04 DuckDB** shows how.
 
 Opening a data file from the sidebar shows it as a table. **New Notebook from
-File** there starts a notebook that has already loaded it.
+File** there starts a notebook with a cell that loads it.

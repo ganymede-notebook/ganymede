@@ -1,8 +1,9 @@
 /**
  * Worker-side preload for browser and in-app kernels (#678): wraps
  * `jupyter.sql` so files referenced in `jupyter.sql.load(name, path)` or
- * `jupyter.sql` / `jupyter.sql.query` queries, or in a `%%sql` cell, are fetched from the page
- * over a subshell comm and registered in DuckDB wasm before running.
+ * `jupyter.sql` / `jupyter.sql.query` queries, or in a `%%sql` cell, are
+ * fetched from the page over a subshell comm and registered in DuckDB wasm
+ * before running.
  *
  * Self-contained with zero runtime dependencies outside the worker's own
  * `jupyter` namespace so Rollup bundles it as one standalone chunk.
@@ -53,6 +54,7 @@ export interface PreloadSql {
 
 interface BindingsLike {
   registerFileBuffer?(name: string, buffer: Uint8Array): Promise<void> | void;
+  globFiles?(path: string): Promise<{ fileName: string }[]>;
 }
 
 interface ConnectionLike {
@@ -274,6 +276,14 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
       const name = names[i];
       const bytes = buffers[i];
       if (!name || !bytes) continue;
+      // A file a query wrote (`copy ... to 'a.csv'`) is only in DuckDB: keep it.
+      if (!registered.has(name)) {
+        const held = (await bindings.globFiles?.(name)) ?? [];
+        if (held.some(f => f.fileName === name)) {
+          registered.add(name);
+          continue;
+        }
+      }
       // registerFileBuffer transfers the underlying ArrayBuffer to DuckDB's worker.
       const owned =
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
@@ -295,6 +305,40 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     await registerBuffers(reply.names, buffers);
   };
 
+  /**
+   * `run`, once the files are there. The running cell's signal is read before
+   * the wait, which can be long (DuckDB's first load): a cell stopped while it
+   * waits must not run its query later, in another cell's time.
+   */
+  const withFiles = async <T>(
+    payload: { op: 'read'; path: string } | { op: 'sql'; sql: string },
+    run: () => Promise<T>,
+  ): Promise<T> => {
+    const signal = jupyter.signal;
+    const files = ensureFiles(
+      payload.op === 'sql' ? { ...payload, loaded: [...registered] } : payload,
+    );
+    if (signal && !signal.aborted) {
+      let stopped!: () => void;
+      const stop = new Promise<void>(resolve => (stopped = resolve));
+      signal.addEventListener('abort', stopped, { once: true });
+      try {
+        await Promise.race([files, stop]);
+      } finally {
+        signal.removeEventListener('abort', stopped);
+      }
+    } else if (!signal) {
+      await files;
+    }
+    if (signal?.aborted) {
+      files.catch(() => {
+        // The cell was stopped, which is what it says: its files no longer matter.
+      });
+      throw abortReason(signal);
+    }
+    return run();
+  };
+
   const sqlTextFor = (strings: readonly string[], values: readonly unknown[]): string => {
     let out = strings[0] ?? '';
     for (let i = 0; i < values.length; i++) {
@@ -314,20 +358,14 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     if (!SQL_DATA_EXT.test(text)) {
       return origSql(strings, ...values);
     }
-    return (async () => {
-      await ensureFiles({ op: 'sql', sql: text, loaded: [...registered] });
-      return origSql(strings, ...values);
-    })();
+    return withFiles({ op: 'sql', sql: text }, () => origSql(strings, ...values));
   }) as PreloadSql;
 
   wrapped.query = (text: string, params?: unknown[]): Promise<unknown> => {
     if (typeof text !== 'string' || !SQL_DATA_EXT.test(text)) {
       return origSql.query(text, params);
     }
-    return (async () => {
-      await ensureFiles({ op: 'sql', sql: text, loaded: [...registered] });
-      return origSql.query(text, params);
-    })();
+    return withFiles({ op: 'sql', sql: text }, () => origSql.query(text, params));
   };
 
   wrapped.raw = (text: string): unknown => {
@@ -343,7 +381,7 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
       typeof source === 'string' &&
       isLocalCandidate(source)
     ) {
-      await ensureFiles({ op: 'read', path: source });
+      return withFiles({ op: 'read', path: source }, () => origSql.load(name, source));
     }
     await origSql.load(name, source);
   };
@@ -365,10 +403,8 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
   if (cells && runCell) {
     cells.sqlCell = async statements => {
       const text = statements.map(s => sqlTextFor(s.strings, s.values)).join(';\n');
-      if (SQL_DATA_EXT.test(text)) {
-        await ensureFiles({ op: 'sql', sql: text, loaded: [...registered] });
-      }
-      return runCell(statements);
+      if (!SQL_DATA_EXT.test(text)) return runCell(statements);
+      return withFiles({ op: 'sql', sql: text }, () => runCell(statements));
     };
   }
 }

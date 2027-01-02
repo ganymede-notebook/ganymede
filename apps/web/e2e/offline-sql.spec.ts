@@ -196,4 +196,18 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
   await expect(cell.locator('.jp-OutputArea-output')).toContainText('1:10:06', {
     timeout: 60_000,
   });
+
+  // A new kernel that writes a file of that name reads its own, not the folder's.
+  await toolbarMenu(page, 'More run actions', 'Restart Kernel');
+  await waitForReady(page);
+  await cell.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText("%%sql\ncopy (select 'fresh' as made) to 'runs.csv'");
+  await page.keyboard.press('Shift+Enter');
+  await waitForReady(page);
+  await cell.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText("%%sql\nselect * from 'runs.csv'");
+  await page.keyboard.press('Shift+Enter');
+  await expect(cell.locator('.jp-OutputArea-output')).toContainText('fresh', { timeout: 60_000 });
 });

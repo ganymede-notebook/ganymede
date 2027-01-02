@@ -14,5 +14,10 @@ mixed units, repeated rows, missing times, and one name spelled two ways.
   preload leaves `%%sql` cells as they were, and the end-to-end test in
   `offline-sql.spec.ts` fails.
 - Open Example Notebooks now copies the `.csv` files in `examples/` too.
-- DuckDB is the only way the apps' TypeScript kernel reads a file by name.
-  Arquero and ExcelJS take their data from a query's rows or a picked file.
+- A query that waits for its file reads the cell's signal before the wait.
+  Without that, a cell stopped while DuckDB loads ran its statements later.
+  And a file that a query wrote (`copy ... to`) exists only in DuckDB, so one
+  of that name in the folder no longer replaces it.
+- DuckDB is the only way the apps' TypeScript kernel reads a file beside the
+  notebook without a picker. Arquero and ExcelJS take their data from a
+  query's rows or a picked file.

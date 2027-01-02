@@ -111,6 +111,23 @@ test('runs the app kernels in the kernel web view', async ({ page }) => {
   // A restart under the same id is a new run, with fresh state.
   await deliver(page, { kernel: 'k1', op: 'start', run: 2 });
   expect(await execute('typeof moon', 2)).toContain('undefined');
+  // A `%%sql` cell asks the page for a file beside the notebook (#1645).
+  const sql = request('execute_request', {
+    code: "%%sql\nselect * from 'moons.csv'",
+    silent: false,
+    store_history: true,
+    user_expressions: {},
+    allow_stdin: false,
+    stop_on_error: true,
+  });
+  await deliver(page, { kernel: 'k1', op: 'send', channel: 'shell', json: sql.json });
+  await expect
+    .poll(() =>
+      replies(sql.id, 2).some(
+        m => m.header.msg_type === 'comm_open' && m.content.target_name === 'ganymede.sql.files.v1',
+      ),
+    )
+    .toBe(true);
   // A stop ends it without saying it closed: the server asked.
   await deliver(page, { kernel: 'k1', op: 'stop' });
   await page.waitForTimeout(500);
