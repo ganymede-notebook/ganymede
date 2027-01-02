@@ -3,7 +3,7 @@ import SwiftUI
 /// The notebook's run menu (#812), in the run group's menu on the Mac,
 /// beside the split button's menu on the iPad and iPhone: the same items in
 /// the same order everywhere. Each item enables on its own; the control
-/// carrying the menu is enabled while a notebook is open.
+/// carrying the menu is enabled once the notebook has opened (#1637).
 struct RunMenuItems: View {
     var page: PageModel
 
@@ -13,7 +13,7 @@ struct RunMenuItems: View {
         Button { page.run("run-with-params") } label: {
             Label("Run with Parameters…", systemImage: "slider.horizontal.3")
         }
-        .disabled(!page.state.hasNotebook || page.state.runParams != true || page.state.readOnly == true)
+        .disabled(!page.state.notebookTakesCommands || page.state.runParams != true || page.state.readOnly == true)
         Button { page.run("clear-outputs") } label: { Label("Clear All Outputs", systemImage: "eraser") }
             .disabled(!page.state.editsCells)
         Divider()
@@ -29,10 +29,10 @@ struct RunMenuItems: View {
 /// Run Cell with its run menu (#812): pressing the button runs the selected
 /// cell and selects the next; the arrow opens the menu. On the iPad and
 /// iPhone a menu's `.disabled` would disable the primary action along with
-/// its items, so the button stays enabled with a notebook open and does
-/// nothing in the journal view, which has no cell to run. The Mac's Run is a
-/// button of its own, dimmed there (#1264); its arrow stays on, as Restart
-/// Kernel works in a journal.
+/// its items, so the button stays enabled once the notebook has opened and
+/// does nothing in the journal view, which has no cell to run. The Mac's Run
+/// is a button of its own, dimmed there (#1264); its arrow stays on, as
+/// Restart Kernel works in a journal.
 ///
 /// On the Mac it is the toolbar's whole run group (#892): an `HStack` of Run,
 /// its menu's arrow and Interrupt inside the toolbar item's own glass
@@ -87,7 +87,7 @@ struct RunCellMenu: View {
             .accessibilityLabel("Run Cell Menu")
             .accessibilityIdentifier("run-menu")
             .help("Run All, Run with Parameters, Clear All Outputs, Restart…")
-            .disabled(!page.state.hasNotebook)
+            .disabled(!page.state.notebookTakesCommands)
 
             Divider().frame(height: 16)
 
@@ -116,7 +116,7 @@ struct RunCellMenu: View {
         .labelStyle(.titleAndIcon)
         .accessibilityIdentifier("run-button")
         .help("Run the selected cell and select the next (⇧↩)")
-        .disabled(!page.state.hasNotebook)
+        .disabled(!page.state.notebookTakesCommands)
         #endif
     }
 }

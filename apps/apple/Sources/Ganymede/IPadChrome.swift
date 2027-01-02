@@ -2086,7 +2086,7 @@ struct IPadCommands: Commands {
                 "Run All Cells", "run-all", key: AppMenuShortcut.runAllCells.key,
                 modifiers: AppMenuShortcut.runAllCells.modifiers) { $0.editsCells }
             IPadPageButton("Run with Parameters…", "run-with-params") {
-                $0.hasNotebook && $0.runParams == true && $0.readOnly != true
+                $0.notebookTakesCommands && $0.runParams == true && $0.readOnly != true
             }
             IPadPageButton("Clear All Outputs", "clear-outputs") { $0.editsCells }
             IPadPageButton("Insert Cell Below", "insert-below") { $0.editsCells }

@@ -135,7 +135,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
                     .fixedSize()
                     .accessibilityLabel("Run Cell")
                     .accessibilityIdentifier("run-button")
-                    .disabled(!page.state.hasNotebook)
+                    .disabled(!page.state.notebookTakesCommands)
                 }
                 .sharedBackgroundVisibility(.hidden)
 
@@ -148,7 +148,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
                     }
                     .accessibilityLabel("Run Cell Menu")
                     .accessibilityIdentifier("run-menu")
-                    .disabled(!page.state.hasNotebook)
+                    .disabled(!page.state.notebookTakesCommands)
 
                     Button {
                         page.run("interrupt")
@@ -580,20 +580,20 @@ struct IPadRunCapsule: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Run Cell")
             .accessibilityIdentifier("run-button")
-            .disabled(!page.state.hasNotebook)
+            .disabled(!page.state.notebookTakesCommands)
 
             Menu {
                 RunMenuItems(page: page)
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(page.state.hasNotebook ? Color.primary : Color.secondary)
+                    .foregroundStyle(page.state.notebookTakesCommands ? Color.primary : Color.secondary)
                     .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Run Cell Menu")
             .accessibilityIdentifier("run-menu")
-            .disabled(!page.state.hasNotebook)
+            .disabled(!page.state.notebookTakesCommands)
 
             Divider()
                 .frame(height: 16)
