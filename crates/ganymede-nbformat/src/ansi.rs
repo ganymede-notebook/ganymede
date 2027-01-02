@@ -204,6 +204,7 @@ mod tests {
             ("a\u{1b}\nb", "a\nb"),
             ("a\u{1b}\u{1b}[31mb", "ab"),
             ("a\u{1b}éb", "aéb"),
+            ("a\u{1b}\u{7f}b", "a\u{7f}b"),
             ("a\u{1b}[3\nmain", "a\nmain"),
             ("a\u{1b}[3\u{1b}[1mb", "ab"),
             ("a\u{1b}[3éb", "aéb"),

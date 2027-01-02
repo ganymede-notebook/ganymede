@@ -3458,6 +3458,23 @@ mod tests {
                 "main\u{1b}[5G[token]\u{1b}[5Y",
                 "main[token]",
             ),
+            // The last of two moves before it, and after a wider character.
+            (
+                "a\u{1b}[5Gx/abc\u{1b}[5G/home/\u{1b}[5Ytom",
+                "a\u{1b}[5Gx/abc\u{1b}[5G~\u{1b}[5Y",
+                "ax/abc~",
+            ),
+            (
+                "é /home/\u{1b}[5Ytom\u{1b}[5Gmain",
+                "é ~\u{1b}[5Y\u{1b}[5Gmain",
+                "é ~main",
+            ),
+            // No web address: a move is between the scheme and the share.
+            (
+                "http:\u{1b}[5G//server/users/\u{1b}[5Ytom",
+                "http:\u{1b}[5G[share]\u{1b}[5Y",
+                "http:[share]",
+            ),
             // A sentence ends where a move does.
             (
                 "/home/\u{1b}[5Ytom.\u{1b}[5Gmain",
