@@ -5,8 +5,10 @@ no key. This one turns a sentence into numbers that stand for its meaning, so
 you can search notes by what they say instead of by the words in them.
 
 The model is downloaded once, about 23 MB, from [Hugging Face](https://huggingface.co).
-After that the work happens on your own device: the text you give it isn't sent
-anywhere. [Transformers.js](https://huggingface.co/docs/transformers.js) runs it.
+[Transformers.js](https://huggingface.co/docs/transformers.js), the library that runs
+it, adds about 6 MB in the apps, and over 100 MB the first time on Node, Deno or
+Bun. After that the work happens on your own device: the text you give it isn't
+sent anywhere.
 
 ## Load the model
 
@@ -56,8 +58,7 @@ Texts with similar meanings get rows that point the same way. Multiply two rows
 number by number and add it all up: 1 is the same meaning, near 0 is unrelated.
 
 Type a question and press Enter. The notes don't have to share a word with it:
-"What can I make for dinner?" finds the soup. Whole questions work better than single
-words.
+"What can I make for dinner?" finds the soup.
 
 ```ts
 const closeness = (a: number[], b: number[]) => a.reduce((sum, n, i) => sum + n * b[i], 0);
@@ -78,7 +79,7 @@ const finder = await ganymede.controls.interact(
 ## See what it sees
 
 Each row is a note and each column a question. The stronger the color, the closer
-the two are. The best match is right each time, and the second best shows how sure
+the two are. The best match is right each time here, and the second best shows how sure
 to be: a closeness of 0.2 is often chance.
 
 ```ts
@@ -91,7 +92,7 @@ const cells = (await Promise.all(questions.map(async question =>
 ganymede.chart(Plot, {
   title: "How close each note is to each question",
   width: 680,
-  height: 390,
+  height: 90 + 25 * notes.length,
   marginLeft: 310,
   marginTop: 60,
   x: { label: null, domain: questions, axis: "top", tickFormat: (question: string) => question.replace(/(\S.{6,}?) /g, "$1\n") },
@@ -114,8 +115,9 @@ const [love, hate, other] = await vectors(["I love this cafe", "I hate this cafe
 ({ opposite: closeness(love, hate).toFixed(2), unrelated: closeness(love, other).toFixed(2) });
 ```
 
-It was also trained on English. For other languages, use
-`Xenova/multilingual-e5-small`, which is about five times larger.
+Short topics can miss too: "home repairs" finds the dentist before the tap. And the
+model was trained on English. For other languages, use
+`Xenova/paraphrase-multilingual-MiniLM-L12-v2`, which is about five times larger.
 
 ## Other models
 
