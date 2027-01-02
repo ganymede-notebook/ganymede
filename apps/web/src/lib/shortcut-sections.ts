@@ -62,6 +62,13 @@ const MODIFIERS = [
 ] as const;
 const NAMES = MODIFIERS.flatMap(m => [m.name, ...m.also]).join('|');
 const NAMED_MODIFIERS = new RegExp(`^(?:(?:${NAMES})\\+)+`);
+/** A word of modifiers' names and nothing else, the last "+" typed or not yet. */
+const ONLY_MODIFIERS = new RegExp(`^(?:${NAMES})(?:\\+(?:${NAMES}))*\\+?$`);
+
+/** The modifiers `typed` names, once each, as Lumino names and orders them. */
+function canonical(typed: string[]): string[] {
+  return MODIFIERS.filter(m => [m.name, ...m.also].some(n => typed.includes(n))).map(m => m.name);
+}
 
 /**
  * The key's searchable text: as shown ("⌘ S", "Ctrl+S"), as Lumino names it
@@ -91,12 +98,31 @@ function inKeyOrder(word: string): string {
         .filter(sign => signs.includes(sign))
         .join(''),
     )
-    .replace(NAMED_MODIFIERS, typed => {
-      const names = typed.split('+');
-      return MODIFIERS.filter(m => [m.name, ...m.also].some(n => names.includes(n)))
-        .map(m => `${m.name}+`)
-        .join('');
-    });
+    .replace(NAMED_MODIFIERS, typed =>
+      canonical(typed.split('+'))
+        .map(name => `${name}+`)
+        .join(''),
+    );
+}
+
+/**
+ * Whether a row's text has the query word. Modifiers' names alone also find
+ * a key that holds them all, with others between: "cmd+option" finds ⌥⇧⌘K,
+ * and the list stays as it is when the next "+" is typed. The word as typed
+ * still counts, for a label that says "command".
+ */
+function matcher(word: string): (text: string) => boolean {
+  if (!ONLY_MODIFIERS.test(word)) {
+    const ordered = inKeyOrder(word);
+    return text => text.includes(ordered);
+  }
+  // Only "name+" parts may sit between, so two keystrokes are never joined.
+  const held = new RegExp(
+    canonical(word.split('+'))
+      .map(name => `${name}\\+`)
+      .join('(?:[a-z]+\\+)*'),
+  );
+  return text => text.includes(word) || held.test(text);
 }
 
 /**
@@ -201,7 +227,7 @@ export function filterSections(
   query: string,
   keep?: ReadonlySet<string>,
 ): ShortcutSection[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean).map(inKeyOrder);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean).map(matcher);
   if (!words.length) return sections;
   return sections
     .map(s => ({
@@ -209,7 +235,7 @@ export function filterSections(
       rows: s.rows.filter(r => {
         if (keep?.has(r.id)) return true;
         const text = `${r.label} ${s.title} ${keyText(r.keys)}`.toLowerCase();
-        return words.every(w => text.includes(w));
+        return words.every(matches => matches(text));
       }),
     }))
     .filter(s => s.rows.length > 0);
