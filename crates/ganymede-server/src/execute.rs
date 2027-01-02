@@ -310,9 +310,8 @@ pub(crate) struct RoomExec {
 /// A room's side of the running cell's widgets.
 #[derive(Default)]
 struct Widgets {
-    /// The path the running cell's changes are kept under
-    /// ([`widget_state::Heard`]), from its first widget change on.
-    turn: Option<String>,
+    /// The kernels batches ran on, for what a run removes.
+    kernels: Option<Arc<KernelManager>>,
     /// The widgets that outputs replaced by runs showed, since the last
     /// save.
     replaced: Vec<String>,
@@ -328,17 +327,15 @@ fn saved_widgets<T: ReadTxn>(txn: &T, roots: &Roots) -> Option<Value> {
 impl Widgets {
     /// Changes from the running cell.
     fn arrive<T: ReadTxn>(
-        &mut self,
         txn: &T,
         roots: &Roots,
-        path: &str,
+        doc: &str,
         known: &widget_state::Known,
         new: WidgetChanges,
     ) {
         let current = saved_widgets(txn, roots);
-        let path = self.turn.get_or_insert_with(|| path.to_string());
         let mut heard = known.lock().expect("known widgets");
-        heard.arrive(path, current.as_ref(), new);
+        heard.arrive(doc, current.as_ref(), new);
     }
 
     /// [`schema::set_outputs`] for a run, noting what the old outputs
@@ -354,15 +351,13 @@ impl Widgets {
     /// nothing read, when no widget is involved. With no kernel (a cell not
     /// run), what was replaced waits for the next cell that has one.
     fn save(&mut self, txn: &mut TransactionMut, roots: &Roots, path: &str, cell: CellWidgets) {
-        let turn = self.turn.take();
         let Some(known) = cell.known else {
             return;
         };
         let replaced = std::mem::take(&mut self.replaced);
         let mut heard = known.lock().expect("known widgets");
-        // The path the turn began under, if the notebook has moved since.
-        let path = turn.as_deref().unwrap_or(path);
-        if !heard.has_turn(path)
+        let doc = txn.doc().guid().to_string();
+        if !heard.has_turn(&doc)
             && cell.changes.is_empty()
             && replaced.is_empty()
             && heard.is_empty()
@@ -370,11 +365,14 @@ impl Widgets {
             return;
         }
         let current = saved_widgets(txn, roots);
-        let changes = heard.end_turn(path, current.as_ref(), cell.changes);
+        let changes = heard.end_turn(&doc, current.as_ref(), cell.changes);
+        // Entries of widgets this kernel holds nothing of may go to one
+        // that does.
+        let unheld = widget_state::unheld(current.as_ref(), &heard);
         let shown = schema::widget_view_ids(txn, roots);
         let added = schema::kept_widget_view_ids(txn, roots);
         let run = widget_state::Run {
-            path,
+            doc: &doc,
             current: current.as_ref(),
             changes: &changes,
             shown: &shown,
@@ -383,6 +381,10 @@ impl Widgets {
         };
         if let Some(value) = run.merge(&mut heard, &mut self.created) {
             schema::set_widgets(txn, roots, value);
+        }
+        drop(heard);
+        if let Some(kernels) = &self.kernels {
+            widget_state::hand_over(kernels, path, &known, &unheld);
         }
     }
 }
@@ -562,6 +564,7 @@ impl RoomExec {
                     return fx;
                 }
                 self.pending += queued.len() + usize::from(finished.is_some());
+                self.widgets.kernels = Some(kernels.clone());
                 let worker = self.worker.get_or_insert_with(|| {
                     let (tx, rx) = mpsc::unbounded_channel();
                     tokio::spawn(run_worker(self.me.clone(), rx));
@@ -620,8 +623,8 @@ impl RoomExec {
             RoomCmd::Widgets(known, changes) => {
                 // Nothing is written until the cell is done.
                 let roots = Roots::get(room.doc());
-                let (txn, path) = (room.doc().transact(), notebook.unwrap_or_default());
-                self.widgets.arrive(&txn, &roots, path, &known, changes);
+                let doc = room.doc().guid().to_string();
+                Widgets::arrive(&room.doc().transact(), &roots, &doc, &known, changes);
                 Effects::default()
             }
             RoomCmd::Append { cell_id, outputs } => {
@@ -1763,7 +1766,7 @@ mod request_tests {
     }
 
     /// The running cell's widget changes stay with it if the notebook is
-    /// renamed under it.
+    /// renamed under it, for a removal too.
     #[test]
     fn a_rename_keeps_the_running_cells_widget_changes() {
         let (mut room, mut x) = (room_of(5), exec());
@@ -1781,6 +1784,27 @@ mod request_tests {
         let changes = [("w".to_string(), change)].into();
         let changed = RoomCmd::Widgets(known.clone(), changes);
         x.handle(&mut room, Some("a.ipynb"), changed);
+        // Another notebook's cell on the same kernel has its own changes.
+        let (mut other, mut y) = (room_of(5), exec());
+        other.edit(|txn, roots| schema::set_widgets(txn, roots, Some(widgets(1))));
+        let change = ganymede_exec::WidgetChange {
+            keys: ["v".to_string()].into(),
+            state: [("v".to_string(), json!(7))].into_iter().collect(),
+            ..Default::default()
+        };
+        let changed = RoomCmd::Widgets(known.clone(), [("w".to_string(), change)].into());
+        y.handle(&mut other, Some("b.ipynb"), changed);
+        // A tool takes the entry out before the cell ends, and it is shown
+        // again.
+        room.edit(|txn, roots| {
+            let kernels = widget_state::Kernels::only(known.clone());
+            widget_state::forget_dropped(txn, roots, &["w".to_string()], &kernels);
+            let cell = schema::find_cell(txn, roots, "a").unwrap();
+            let view = json!({"model_id": "w"});
+            let data = json!({"application/vnd.jupyter.widget-view+json": view});
+            let shown = json!({"output_type": "display_data", "data": data, "metadata": {}});
+            schema::set_outputs(txn, &cell, vec![shown]);
+        });
         let done = RoomCmd::Done {
             cell_id: "a".into(),
             outputs: None,

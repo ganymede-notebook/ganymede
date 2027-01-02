@@ -35,7 +35,8 @@ pub(crate) struct Heard {
     /// What [`Heard::widgets`] takes, and may.
     size: usize,
     limit: usize,
-    /// The running cells, by the path of the notebook each is for.
+    /// The running cells, by their room's document (its `guid`, which a
+    /// rename keeps).
     turns: BTreeMap<String, Turn>,
 }
 
@@ -52,7 +53,7 @@ enum Held {
     /// A widget runs have heard of: its whole state and buffers.
     Known(WidgetChange),
     /// An entry the server took out of a file, as the file had it, with
-    /// what runs have heard since.
+    /// what runs have heard since. Kept when it is put back.
     Removed(Value),
 }
 
@@ -158,12 +159,12 @@ impl Heard {
         self.trim(|other| other == id);
     }
 
-    /// Changes `new` from the cell running for the notebook at `path`, with
+    /// Changes `new` from the cell running in the room `doc`, with
     /// `metadata.widgets` as it is now: an entry written with other content
     /// since it was last seen was written after what the cell had changed
     /// so far, which is dropped. An entry that went is no newer value.
-    pub(crate) fn arrive(&mut self, path: &str, current: Option<&Value>, new: WidgetChanges) {
-        let mut turn = self.turns.remove(path).unwrap_or_else(|| Turn {
+    pub(crate) fn arrive(&mut self, doc: &str, current: Option<&Value>, new: WidgetChanges) {
+        let mut turn = self.turns.remove(doc).unwrap_or_else(|| Turn {
             before: entries(current).cloned().unwrap_or_default(),
             pending: WidgetChanges::new(),
         });
@@ -187,14 +188,14 @@ impl Heard {
             }
             turn.pending.entry(id).or_default().then(change);
         }
-        self.turns.insert(path.to_string(), turn);
+        self.turns.insert(doc.to_string(), turn);
     }
 
-    /// Keep `entry`, just taken out of the file of the notebook at `path`,
-    /// with what the cell running for it has changed and not had
+    /// Keep `entry`, just taken out of the file of the room `doc`, with
+    /// what the cell running there has changed and not had
     /// overtaken.
-    fn removed(&mut self, path: &str, id: &str, mut entry: Value) {
-        if let Some(turn) = self.turns.get_mut(path) {
+    fn removed(&mut self, doc: &str, id: &str, mut entry: Value) {
+        if let Some(turn) = self.turns.get_mut(doc) {
             if let Some(change) = turn.pending.remove(id) {
                 if change.closed {
                     self.take(id);
@@ -210,14 +211,11 @@ impl Heard {
     }
 
     /// The entry to write for a widget the file lacks. A removed one is
-    /// then the file's again.
-    fn put_back(&mut self, id: &str) -> Option<Value> {
+    /// kept, for a notebook that shows it later or loses this write.
+    fn put_back(&self, id: &str) -> Option<Value> {
         match &self.widgets.get(id)?.held {
             Held::Known(w) => whole(w),
-            Held::Removed(_) => match self.take(id)?.held {
-                Held::Removed(entry) => Some(entry),
-                Held::Known(_) => None,
-            },
+            Held::Removed(entry) => Some(entry.clone()),
         }
     }
 
@@ -240,24 +238,26 @@ impl Heard {
         }
     }
 
-    /// Whether a running cell of the notebook at `path` changed a widget.
-    pub(crate) fn has_turn(&self, path: &str) -> bool {
-        self.turns.contains_key(path)
+    /// Whether a cell running in the room `doc` changed a widget.
+    pub(crate) fn has_turn(&self, doc: &str) -> bool {
+        self.turns.contains_key(doc)
     }
 
-    /// The cell of the notebook at `path` is done, its last changes `new`:
+    /// The cell running in the room `doc` is done, its last changes `new`:
     /// what is left to apply to the file's entries.
     pub(crate) fn end_turn(
         &mut self,
-        path: &str,
+        doc: &str,
         current: Option<&Value>,
         new: WidgetChanges,
     ) -> WidgetChanges {
-        self.arrive(path, current, new);
-        self.turns
-            .remove(path)
-            .map(|t| t.pending)
-            .unwrap_or_default()
+        self.arrive(doc, current, new);
+        let turn = self.turns.remove(doc);
+        turn.map(|t| t.pending).unwrap_or_default()
+    }
+
+    fn holds(&self, id: &str) -> bool {
+        self.widgets.contains_key(id)
     }
 }
 
@@ -331,8 +331,8 @@ fn entries(widgets: Option<&Value>) -> Option<&Map<String, Value>> {
 
 /// `metadata.widgets` after a cell ran.
 pub(crate) struct Run<'a> {
-    /// The notebook's path.
-    pub path: &'a str,
+    /// The room's document.
+    pub doc: &'a str,
     /// `metadata.widgets` now.
     pub current: Option<&'a Value>,
     /// The cell's changes to apply to the file's entries
@@ -379,30 +379,41 @@ impl Run<'_> {
                 apply(entry, change);
             }
         }
+        // A widget the cell changed and left open: whole if it opened it,
+        // should the limit have let that go.
+        let own = |id: &str| self.changes.get(id).filter(|w| !w.closed);
         // What the replaced outputs showed, as things were before the cell
         // changed them; what is shown, as they are now.
         let find = |from: &[String], entries: &Map<String, Value>| {
             let entry = |id: &str| {
                 let saved = entries.get(id).map(Entry::Saved);
-                saved.or_else(|| heard.entry(id))
+                let opened = || own(id).map(Entry::Heard);
+                saved.or_else(|| heard.entry(id)).or_else(opened)
             };
-            referenced(from, entries.keys().chain(heard.ids()), entry)
+            let all = entries.keys().chain(heard.ids());
+            referenced(from, all.chain(self.changes.keys()), entry)
         };
         let shown = find(self.shown, &next);
-        let gone = find(self.replaced, &file)
-            .difference(&shown)
-            .cloned()
-            .collect();
+        // What replaced outputs showed, and what the widgets the cell
+        // closed or changed held.
+        let mut had = self.replaced.to_vec();
+        for id in self.changes.keys() {
+            if let Some(state) = file.get(id).and_then(|e| Entry::Saved(e).state()) {
+                refs_in(state, &mut had);
+            }
+        }
+        let gone = find(&had, &file).difference(&shown).cloned().collect();
         let added = find(self.added, &next);
         for id in added {
             if next.contains_key(&id) {
                 continue;
             }
-            if let Some(entry) = heard.put_back(&id) {
+            let opened = || whole(own(&id)?);
+            if let Some(entry) = heard.put_back(&id).or_else(opened) {
                 next.insert(id, entry);
             }
         }
-        remove(&mut next, gone, closed, self.path, heard);
+        remove(&mut next, gone, closed, self.doc, heard);
 
         if same_map(&next, &file) {
             return None;
@@ -422,14 +433,14 @@ impl Run<'_> {
     }
 }
 
-/// Take `gone` out of `state`, the entries of the notebook at `path`,
+/// Take `gone` out of `state`, the entries of the room `doc`,
 /// keeping each in `heard`. Links with an end among them or among `closed`
 /// (widgets already taken out for good) go the same way.
 fn remove(
     state: &mut Map<String, Value>,
     mut gone: BTreeSet<String>,
     closed: BTreeSet<String>,
-    path: &str,
+    doc: &str,
     heard: &mut Heard,
 ) {
     let links: Vec<String> = state
@@ -445,7 +456,7 @@ fn remove(
     gone.extend(links);
     for id in &gone {
         if let Some(entry) = state.remove(id) {
-            heard.removed(path, id, entry);
+            heard.removed(doc, id, entry);
         }
     }
     heard.trim(|id| gone.contains(id));
@@ -491,6 +502,12 @@ fn buffers(entry: &Value) -> Vec<&Value> {
     found
 }
 
+/// The ids of the entries in `widgets` that `heard` holds nothing of.
+pub(crate) fn unheld(widgets: Option<&Value>, heard: &Heard) -> Vec<String> {
+    let ids = entries(widgets).into_iter().flatten().map(|(id, _)| id);
+    ids.filter(|id| !heard.holds(id)).cloned().collect()
+}
+
 /// What is kept about the widgets of the kernel `kernel_id`, if it runs.
 pub(crate) fn known_of(kernels: &KernelManager, kernel_id: &str) -> Option<Arc<Known>> {
     Some(kernels.get(kernel_id).ok()?.process_state())
@@ -507,21 +524,81 @@ pub(crate) struct Kernels {
 
 impl Kernels {
     /// Where to keep entries dropped from outputs that showed `dropped`: a
-    /// kernel that holds one of those widgets, the one that last ran the
-    /// notebook if several do; else its session's; else the last to run
-    /// it (`POST /api/kernels/{id}/execute` needs no session).
+    /// kernel that holds one of those widgets; else the notebook's
+    /// session's; else the last to run it
+    /// (`POST /api/kernels/{id}/execute` needs no session).
     pub(crate) fn choose(&self, dropped: &[String]) -> Option<&Arc<Known>> {
-        type Ran = (Option<String>, Arc<Known>);
-        fn last<'a>(of: impl Iterator<Item = &'a Ran>) -> Option<&'a Arc<Known>> {
-            of.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, k)| k)
-        }
-        let holds = |(_, known): &&Ran| {
-            let heard = known.lock().expect("known widgets");
-            dropped.iter().any(|id| heard.widgets.contains_key(id))
-        };
-        last(self.running.iter().filter(holds))
+        self.holder(dropped)
             .or(self.session.as_ref())
-            .or_else(|| last(self.running.iter().filter(|(ran, _)| ran.is_some())))
+            .or_else(|| latest(self.running.iter().filter(|(ran, _)| ran.is_some())))
+    }
+
+    /// The kernel that holds one of `ids`, the one that last ran the
+    /// notebook if several do.
+    fn holder(&self, ids: &[String]) -> Option<&Arc<Known>> {
+        latest(self.running.iter().filter(|(_, known)| {
+            let heard = known.lock().expect("known widgets");
+            ids.iter().any(|id| heard.holds(id))
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn only(known: Arc<Known>) -> Self {
+        Kernels {
+            running: Vec::new(),
+            session: Some(known),
+        }
+    }
+}
+
+/// Of `kernels`, the one that last ran the notebook.
+fn latest<'a>(
+    kernels: impl Iterator<Item = &'a (Option<String>, Arc<Known>)>,
+) -> Option<&'a Arc<Known>> {
+    kernels.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, k)| k)
+}
+
+/// Each running kernel's [`Known`], with when it last ran something for the
+/// notebook at `path`.
+fn running(kernels: &KernelManager, path: &str) -> Vec<(Option<String>, Arc<Known>)> {
+    let running = kernels.list().into_iter().filter_map(|model| {
+        let kernel = kernels.get(&model.id).ok()?;
+        let runs = kernel.executions(usize::MAX);
+        let ran = runs
+            .into_iter()
+            .find(|e| e.notebook.as_deref() == Some(path))
+            .map(|e| e.started_at);
+        Some((ran, kernel.process_state()))
+    });
+    running.collect()
+}
+
+/// Move each of `ids` that a run on the kernel keeping `own` removed from
+/// the notebook at `path` to a running kernel that holds that widget, if
+/// one does.
+pub(crate) fn hand_over(kernels: &KernelManager, path: &str, own: &Arc<Known>, ids: &[String]) {
+    // The lock on `own` is never held with another's.
+    let removed: Vec<&String> = {
+        let heard = own.lock().expect("known widgets");
+        ids.iter().filter(|id| heard.holds(id)).collect()
+    };
+    if removed.is_empty() {
+        return;
+    }
+    let mut others = Kernels {
+        running: running(kernels, path),
+        session: None,
+    };
+    others.running.retain(|(_, k)| !Arc::ptr_eq(k, own));
+    for id in removed {
+        let Some(to) = others.holder(std::slice::from_ref(id)) else {
+            continue;
+        };
+        let kept = own.lock().expect("known widgets").take(id);
+        if let Some(Kept { held, size, .. }) = kept {
+            let mut heard = to.lock().expect("known widgets");
+            heard.keep(id, held, size);
+        }
     }
 }
 
@@ -532,29 +609,18 @@ pub(crate) fn kernels_of(state: &AppState, path: &str) -> Kernels {
         .into_iter()
         .find(|s| s.path == path)
         .and_then(|s| known_of(&state.kernels, &s.kernel.id));
-    let running = state.kernels.list().into_iter().filter_map(|model| {
-        let kernel = state.kernels.get(&model.id).ok()?;
-        let runs = kernel.executions(usize::MAX);
-        let ran = runs
-            .into_iter()
-            .find(|e| e.notebook.as_deref() == Some(path))
-            .map(|e| e.started_at);
-        Some((ran, kernel.process_state()))
-    });
     Kernels {
-        running: running.collect(),
+        running: running(&state.kernels, path),
         session,
     }
 }
 
 /// Take out of `metadata.widgets` what only the outputs just dropped
 /// showed: `dropped` is what they showed ([`schema::cell_widget_view_ids`]
-/// before they went), and the document no longer has them. `path` is the
-/// notebook's.
+/// before they went), and the document no longer has them.
 pub(crate) fn forget_dropped(
     txn: &mut TransactionMut,
     roots: &Roots,
-    path: &str,
     dropped: &[String],
     kernels: &Kernels,
 ) {
@@ -568,7 +634,8 @@ pub(crate) fn forget_dropped(
     let none = Arc::<Known>::default();
     let known = kernels.choose(dropped).unwrap_or(&none);
     let mut heard = known.lock().expect("known widgets");
-    if let Some(next) = without(&current, dropped, &kept, path, &mut heard) {
+    let doc = txn.doc().guid().to_string();
+    if let Some(next) = without(&current, dropped, &kept, &doc, &mut heard) {
         schema::set_widgets(txn, roots, Some(next));
     }
 }
@@ -579,7 +646,7 @@ fn without(
     widgets: &Value,
     dropped: &[String],
     kept: &[String],
-    path: &str,
+    doc: &str,
     heard: &mut Heard,
 ) -> Option<Value> {
     let state = entries(Some(widgets))?;
@@ -591,7 +658,7 @@ fn without(
     }
     let mut next = widgets.clone();
     let left = next.get_mut(MIME)?.get_mut("state")?.as_object_mut()?;
-    remove(left, gone, BTreeSet::new(), path, heard);
+    remove(left, gone, BTreeSet::new(), doc, heard);
     Some(next)
 }
 
@@ -627,8 +694,9 @@ fn apply(entry: &mut Value, change: &WidgetChange) {
 }
 
 /// The widgets in `shown`, those they refer to, directly or through others,
-/// and the links (`jslink`, `jsdlink`) between any of them, as the app's
-/// `referencedIds` finds them.
+/// and the links (`jslink`, `jsdlink`) between any of them. The references
+/// are followed as the app's `referencedIds` follows them; the links are
+/// the server's own addition.
 fn referenced<'a>(
     shown: &[String],
     all: impl Iterator<Item = &'a String>,
@@ -1054,7 +1122,7 @@ pub(super) mod tests {
             let changes = heard.end_turn(P, c.current.as_ref(), WidgetChanges::new());
             let replaced: Vec<String> = c.replaced.iter().map(|s| s.to_string()).collect();
             let run = Run {
-                path: P,
+                doc: P,
                 current: c.current.as_ref(),
                 changes: &changes,
                 shown: &shown,
@@ -1084,7 +1152,7 @@ pub(super) mod tests {
             let changes = heard.end_turn(P, Some(last), WidgetChanges::new());
             let shown = ["a".to_string()];
             let run = Run {
-                path: P,
+                doc: P,
                 current: Some(last),
                 changes: &changes,
                 shown: &shown,
@@ -1257,9 +1325,9 @@ pub(super) mod tests {
     }
 
     /// A removed entry says what its widget holds, over what was heard,
-    /// and is kept no longer once it is back.
+    /// and is still kept once it is back.
     #[test]
-    fn a_removed_entry_is_put_back_for_good() {
+    fn a_removed_entry_is_put_back_and_kept() {
         let boxed = |child: &str| {
             let children = [format!("IPY_MODEL_{child}")];
             open("VBoxModel", json!({ "children": children }))
@@ -1271,7 +1339,7 @@ pub(super) mod tests {
         heard.keep("v", Held::Removed(gone), size);
         let (empty, shown) = (file(&[]), ids(&["v"]));
         let run = Run {
-            path: P,
+            doc: P,
             current: Some(&empty),
             changes: &changes([]),
             shown: &shown,
@@ -1281,7 +1349,7 @@ pub(super) mod tests {
         let next = run.merge(&mut heard, &mut false).unwrap().unwrap();
         let want = file(&[("b", entry(&slider(2))), ("v", entry(&boxed("b")))]);
         assert_eq!(next, want);
-        assert!(removed(&heard).is_empty());
+        assert_eq!(removed(&heard)["v"], &entry(&boxed("b")));
     }
 
     /// What [`Heard::size`] should be.
@@ -1402,7 +1470,7 @@ pub(super) mod tests {
             }
             let (replaced, shown) = (ids(&["v"]), ids(&[new_box]));
             let run = Run {
-                path: P,
+                doc: P,
                 current: Some(&now),
                 changes: &cell,
                 shown: &shown,
@@ -1431,7 +1499,7 @@ pub(super) mod tests {
         ]);
         let shown = ["b".to_string()];
         let run = Run {
-            path: P,
+            doc: P,
             current: Some(&now),
             changes: &changes([("a", closed())]),
             shown: &shown,
@@ -1451,7 +1519,7 @@ pub(super) mod tests {
         let mut created = false;
         let a = ids(&["a"]);
         let made = Run {
-            path: P,
+            doc: P,
             current: None,
             changes: &none,
             shown: &a,
@@ -1463,7 +1531,7 @@ pub(super) mod tests {
         .unwrap();
         assert!(created);
         let gone = Run {
-            path: P,
+            doc: P,
             current: Some(&made),
             changes: &none,
             shown: &[],
@@ -1738,6 +1806,15 @@ mod run_tests {
         async fn ids(&self) -> Vec<String> {
             let state = self.widgets().await.expect("saved state")[MIME]["state"].clone();
             state.as_object().unwrap().keys().cloned().collect()
+        }
+
+        async fn sorted_ids(&self) -> Vec<String> {
+            if self.widgets().await.is_none() {
+                return Vec::new();
+            }
+            let mut ids = self.ids().await;
+            ids.sort();
+            ids
         }
 
         /// Wait until the room shows `text` in some output.
@@ -2160,7 +2237,7 @@ mod run_tests {
                 let cell = schema::find_cell(txn, roots, cell).unwrap();
                 let showed = schema::cell_widget_view_ids(txn, &cell);
                 schema::set_outputs(txn, &cell, Vec::new());
-                super::forget_dropped(txn, roots, "nb.ipynb", &showed, &kernels);
+                super::forget_dropped(txn, roots, &showed, &kernels);
             })
             .1
         }))
@@ -2373,6 +2450,140 @@ mod run_tests {
         let own = session("nb.ipynb").await;
         assert_eq!(chosen("x"), Some(own));
         assert_eq!(chosen("a"), Some(second));
+    }
+
+    /// The views of `ids`, as a script's line.
+    fn boxed(id: &str, children: &[&str]) -> String {
+        let children: Vec<String> = children.iter().map(|c| format!("IPY_MODEL_{c}")).collect();
+        let state = json!({"_model_name": "VBoxModel", "children": children});
+        let content = json!({"comm_id": id, "target_name": "jupyter.widget",
+            "data": {"state": state, "buffer_paths": []}});
+        format!("comm_open {content}")
+    }
+
+    fn children(id: &str, of: &str) -> String {
+        let state = json!({"children": [format!("IPY_MODEL_{of}")]});
+        let content = json!({"comm_id": id,
+            "data": {"method": "update", "state": state, "buffer_paths": []}});
+        format!("comm_msg {content}")
+    }
+
+    fn close(id: &str) -> String {
+        format!("comm_close {}", json!({"comm_id": id, "data": {}}))
+    }
+
+    /// A box that a later cell closes or empties takes what it held.
+    #[tokio::test]
+    async fn what_a_widget_held_before_the_cell_goes_with_it() {
+        let first = script(&[open("s", 1), boxed("v", &["s"]), show("v")]);
+        let closed: &[&str] = &[];
+        for (then, left) in [
+            (vec![close("v")], closed),
+            (vec![open("o", 2), children("v", "o")], &["o", "v"]),
+        ] {
+            let s = Server::new(&[first.clone(), script(&then)]).await;
+            assert!(s.run("c0").await);
+            assert_eq!(s.sorted_ids().await, ["s", "v"]);
+            assert!(s.run("c1").await);
+            assert_eq!(s.sorted_ids().await, left);
+        }
+    }
+
+    /// An entry put back is still the kernel's to give: to another
+    /// notebook's removal of it, and to this one after a lost write.
+    #[tokio::test]
+    async fn an_entry_put_back_can_be_put_back_again() {
+        let sources = [
+            script(&[open("a", 1), show("a")]),
+            "x".into(),
+            script(&[show("a")]),
+        ];
+        let s = Server::new(&sources).await;
+        let other = notebook(&[script(&[show("a")])]);
+        std::fs::write(s.dir.path().join("other.ipynb"), other.to_string()).unwrap();
+        assert!(s.run("c0").await);
+        s.app_sets("a", 42).await;
+        let saved = s.entry_of("a").await;
+        // Rerun without it.
+        s.room(edit("c0", "x".into())).await;
+        assert!(s.run("c0").await);
+        assert_eq!(s.widgets().await, None);
+        assert!(s.run_in("other.ipynb", "c0").await);
+        assert!(s.run("c2").await);
+        assert_eq!(s.entry_of("a").await, saved);
+        // Lost from the file, as a write at the same moment loses it.
+        s.room(Cmd::With(Box::new(|room| {
+            room.edit(|txn, roots| {
+                let empty = saved_state(&[]);
+                schema::set_widgets(txn, roots, Some(empty))
+            })
+            .1
+        })))
+        .await;
+        assert!(s.run("c2").await);
+        assert_eq!(s.entry_of("a").await, saved);
+    }
+
+    /// A run on another kernel leaves what it removes with the kernel that
+    /// has the widget.
+    #[tokio::test]
+    async fn a_removed_entry_goes_to_the_kernel_that_holds_its_widget() {
+        let mut s = Server::new(&[script(&[open("a", 1), show("a")]), script(&[show("a")])]).await;
+        assert!(s.run("c0").await);
+        s.app_sets("a", 42).await;
+        let first = s.kernel.clone();
+        s.kernel = s
+            .fake
+            .state
+            .kernels
+            .start(Some("fake"), None)
+            .await
+            .unwrap()
+            .id;
+        s.room(edit("c0", script(&[open("b", 2), show("b")]))).await;
+        assert!(s.run("c0").await);
+        assert_eq!(s.ids().await, ["b"]);
+        // Moved, not copied.
+        let second = super::known_of(&s.fake.state.kernels, &s.kernel).unwrap();
+        assert!(!second.lock().unwrap().holds("a"));
+        s.kernel = first;
+        assert!(s.run("c1").await);
+        assert_eq!(s.state_of("a").await["value"], 42);
+    }
+
+    /// With no kernel that holds it, what a run removes stays with its own.
+    #[tokio::test]
+    async fn a_removed_entry_no_kernel_holds_stays_with_the_run() {
+        let mut nb = notebook(&["x".into(), script(&[show("a")])]);
+        nb["cells"][0]["outputs"] = json!([view("a")]);
+        nb["metadata"]["widgets"] = saved_state(&[("a", app_slider(42))]);
+        let s = Server::with(nb).await;
+        let kernels = &s.fake.state.kernels;
+        kernels.start(Some("fake"), None).await.unwrap();
+        assert!(s.run("c0").await);
+        assert!(s.run("c1").await);
+        assert_eq!(s.entry_of("a").await, app_slider(42));
+    }
+
+    /// What the running cell opened is saved though the limit let it go.
+    #[tokio::test]
+    async fn widgets_the_cell_opened_are_saved_over_the_limit() {
+        let ends = json!({"_model_name": "LinkModel",
+            "source": ["IPY_MODEL_a", "value"], "target": ["IPY_MODEL_b", "value"]});
+        let link = json!({"comm_id": "l", "target_name": "jupyter.widget",
+            "data": {"state": ends, "buffer_paths": []}});
+        let lines = [
+            open("a", 1),
+            open("b", 2),
+            format!("comm_open {link}"),
+            boxed("h", &["a", "b"]),
+            show("h"),
+        ];
+        let s = Server::new(&[script(&lines)]).await;
+        let kernel = s.fake.state.kernels.get(&s.kernel).unwrap();
+        kernel.process_state::<super::Known>().lock().unwrap().limit = 1;
+        assert!(s.run("c0").await);
+        assert_eq!(s.sorted_ids().await, ["a", "b", "h", "l"]);
     }
 
     /// `c0` shows `a` at 1; `c1` runs `then`, and while it waits `c0` is

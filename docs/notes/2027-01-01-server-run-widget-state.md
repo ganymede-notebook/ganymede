@@ -18,6 +18,8 @@ in their saved copy.
   process keeps one or the other: what runs heard, or the entry the server
   took out of a file, as it was, with later kernel changes applied. A widget
   shown again gets that entry back, else one written from what runs heard.
+  The entry is still kept then, for another notebook or a lost write. What a
+  run removes goes to a running kernel that holds the widget, if one does.
 - The running cell's changes not yet written are kept in the same place, so
   an entry removed while it runs is kept with them, unless an app wrote the
   entry after them.
@@ -25,16 +27,18 @@ in their saved copy.
   dropped or deleted by MCP or the host API, and nothing shows it now; or when
   the kernel closes the widget. Links with a removed end go too. Entries an
   app's own edit orphans are the app's to drop.
-- What the replaced outputs showed is read from the entries as they were before
-  the cell's changes, what is shown from the entries after them, so closing a
-  box also drops its old children.
+- What the replaced outputs showed, and what widgets the cell closed or changed
+  held, is read from the entries as they were before the cell's changes; what
+  is shown from the entries after them. So a box that is closed or given other
+  children takes its old ones.
 - What an MCP or host API removal takes goes to a running kernel that holds one
   of the dropped widgets (the last to run the notebook, if several do), else
   the session's, else the last to run the notebook
   (`POST /api/kernels/{id}/execute` needs no session).
 - A kernel's kept widgets are limited to 64 MiB of state and buffers. Over it,
   those changed longest ago are dropped: one shown later for the first time, or
-  again, then has no saved state.
+  again, then has no saved state. Widgets the running cell opened are saved all
+  the same.
 - Dropped values may be private, so they leave the file. A cell marked to drop
   its outputs saves no widget state. An app that has the notebook open still
   holds the widget and can save it again.
