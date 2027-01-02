@@ -409,7 +409,7 @@ Terminals and text files cover the screen.
   > and Done button, and its Hide keyboard key puts the keyboard away.
 
 - **Example notebooks**: Open Example Notebooks, in the folder list's +
-  menu (and the File menu with a keyboard), copies TypeScript notebooks that show
+  menu (and the File menu with a keyboard), copies notebooks that show
   APIs, charts, DuckDB, generative art, widgets, UI frameworks and the `device`
   API into a new `Examples` folder. The Mac has it in the File menu too.
   The app's own folder (On My iPhone or On My iPad › Ganymede) gets a copy

@@ -155,16 +155,16 @@ storage).
 
 **Open Example Notebooks**, under New Notebook in the empty window and in
 the command palette (and in the apps' File menu), copies a set of
-TypeScript notebooks into a new `Examples` folder in the folder the
+notebooks into a new `Examples` folder in the folder the
 sidebar shows, and opens the first. On iPhone and iPad the app's own
 folder gets a copy on first launch (or the first after updating), so they
-show without this step. They run on the TypeScript kernel and
-were saved with their outputs, marked trusted.
+show without this step. They run on the app's TypeScript and Python
+kernels and were saved with their outputs, marked trusted.
 
 > [!NOTE]
 > **Unreleased.** 10 Explore an API, 11 Math, 12 Parameters and Results,
-> 13 Your Own Data and 14 From Question to Answer, the SQL cells and
-> controls in the others, and the reworked 03 Charts and Diagrams are
+> 13 Your Own Data, 14 From Question to Answer and 15 Python, the SQL cells
+> and controls in the others, and the reworked 03 Charts and Diagrams are
 > available only from a build of `main` (HEAD), not in the latest release.
 
 | Notebook                   | What it shows                                                              |
@@ -183,6 +183,7 @@ were saved with their outputs, marked trusted.
 | 12 Parameters and Results  | `ganymede.params`, `ganymede.result` and the host API                      |
 | 13 Your Own Data           | A CSV beside the notebook: read, fix, chart; Arquero, Excel                |
 | 14 From Question to Answer | Cherry blossom since 812: a question, its data, charts, a conclusion       |
+| 15 Python                  | The app's own Python: pandas, Matplotlib, controls, more packages          |
 
 They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how

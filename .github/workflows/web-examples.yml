@@ -19,6 +19,7 @@ on:
       - apps/web/scripts/examples.mjs
       - apps/web/scripts/examples-kernels.mjs
       - apps/web/scripts/ganymede-run.mjs
+      - apps/web/scripts/run-example-python.py
       # The probe package, checked on the same kernels (#1329).
       - apps/web/scripts/probe-kernels.mjs
       - apps/web/packages/probe/**
@@ -37,6 +38,7 @@ on:
       - apps/web/scripts/examples.mjs
       - apps/web/scripts/examples-kernels.mjs
       - apps/web/scripts/ganymede-run.mjs
+      - apps/web/scripts/run-example-python.py
       # The probe package, checked on the same kernels (#1329).
       - apps/web/scripts/probe-kernels.mjs
       - apps/web/packages/probe/**
@@ -85,6 +87,8 @@ jobs:
       - run: |
           npx playwright install chromium
           timeout 5m npx playwright install-deps chromium || { sudo pkill -x apt-get || true; echo "::warning::apt failed; using the runner image's libraries"; }
+      # It runs the Python example's cells (scripts/run-example-python.py).
+      - run: pipx install uv==0.11.32
       - run: node scripts/examples.mjs --run
 
   # Node, Deno and Bun, through `ganymede run` built from this tree.

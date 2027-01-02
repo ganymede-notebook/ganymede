@@ -13,13 +13,14 @@
  * cells: ```ts no-run cells are skipped, and a ```ts error cell must fail
  * while every other cell must not. Exits 1 on any other result.
  *
- * An example that imports a package only the apps serve is skipped (APP_ONLY).
+ * An example that imports a package only the apps serve is skipped (APP_ONLY),
+ * and so is a Python one, which these kernels don't run.
  *
  * The notebooks are not changed: their saved outputs come from the
  * browser kernel.
  */
 import { parseArgs, run } from './ganymede-run.mjs';
-import { filesOf, sources } from './examples.mjs';
+import { filesOf, languageOf, sources } from './examples.mjs';
 
 const { kernels, filter } = parseArgs(
   process.argv.slice(2),
@@ -54,8 +55,10 @@ const APP_ONLY = {
   '10-explore-an-api': 'the probe package is not on npm yet',
 };
 
-const selected = sources().filter(s => !filter || s.stem.includes(filter));
-if (!selected.length) throw new Error(`No example matches "${filter}".`);
+const selected = sources().filter(
+  s => (!filter || s.stem.includes(filter)) && languageOf(s.cells) === 'typescript',
+);
+if (!selected.length) throw new Error(`No TypeScript example matches "${filter}".`);
 
 /** Seconds to wait before each further run of an example that failed. */
 const RETRY_WAITS = [20, 60];
