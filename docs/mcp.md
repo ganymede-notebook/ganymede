@@ -374,6 +374,23 @@ Cells run through the server, as the
 them: outputs go into the document as they arrive, and a person watching
 the notebook sees them live.
 
+A run also saves the state of the widgets the outputs show in the
+notebook's metadata, as `ganymede execute` does, so they can be drawn with
+no kernel. An open app writes the same state and knows what a person set,
+so in an entry already there the server changes only what the cell changed
+since the app last wrote it. Both write the state as a whole, so when they
+write at the same moment one write can be lost
+([ganymede#1641](https://github.com/ganymede-notebook/ganymede/issues/1641)). A widget a scratch run
+makes is saved if a recorded cell shows it, but a scratch run's change to
+a widget already saved isn't written to the notebook. A run also removes the
+state of widgets that only the outputs it replaced showed. The server
+keeps up to 64 MiB of widget state a kernel; beyond that, a widget shown
+later may have none saved.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ### Looking up a name
 
 `kernel_inspect` asks the notebook's kernel what a name is, with the
@@ -534,6 +551,14 @@ with `record: false`. A cell still running when the call times out
 writes its outputs to the notebook when it finishes; the reply says so,
 and `cell_clear_outputs` clears them then.
 
+Dropping a cell's outputs, or deleting the cell, also removes the saved
+state of the widgets only those outputs showed. An app that has the
+notebook open still holds the widget and can save its state again.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
+
 ## Snapshots
 
 `cell_snapshot(ids)` returns cells as Markdown an agent can put in its
@@ -654,13 +679,9 @@ notebook first if its outputs may be stale. Not in read-only mode.
 > page as disabled inputs at their saved values, with a note that they are
 > locked, in one panel with the output after them. For this the page also
 > reads each control's label, chosen option, value, placeholder and range
-> from the notebook's saved widget state, or from the state saved with the output. The controls
-> need the widget state that the apps and `ganymede execute` save: a
-> notebook that only the server ran shows a note that it is an interactive
-> widget instead
-> ([ganymede#1631](https://github.com/ganymede-notebook/ganymede/issues/1631)).
-> A widget with nothing else to show gets that note in place of
-> `Widget(<id>)`.
+> from the notebook's saved widget state, or from the state saved with the output.
+> A widget with nothing else to show, or with no saved state, gets a note
+> that it is an interactive widget, in place of `Widget(<id>)`.
 
 ### Zooming into images
 

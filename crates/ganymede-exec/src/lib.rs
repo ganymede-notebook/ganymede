@@ -40,7 +40,7 @@ use ganymede_nbformat::{
     MultilineString, Notebook, Output, StreamOutput,
 };
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -450,6 +450,106 @@ impl CellStatus {
     }
 }
 
+/// What `jupyter.widget` comm messages did to one widget.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WidgetChange {
+    /// A `comm_open` gave `state` and `buffers` whole.
+    pub opened: bool,
+    /// The kernel closed the comm.
+    pub closed: bool,
+    /// The top-level state keys that were set, a key sent as a buffer
+    /// among them.
+    pub keys: BTreeSet<String>,
+    /// The latest values of those keys, but for what came as buffers.
+    pub state: Map<String, Value>,
+    /// Buffer path (as JSON) -> encoded buffer.
+    pub buffers: BTreeMap<String, Value>,
+}
+
+/// [`WidgetChange`]s by comm id.
+pub type WidgetChanges = BTreeMap<String, WidgetChange>;
+
+impl WidgetChange {
+    /// Follow these changes with `later` ones: a key set again loses its
+    /// old value and buffers.
+    pub fn then(&mut self, later: WidgetChange) {
+        if later.opened {
+            *self = later;
+            return;
+        }
+        self.closed |= later.closed;
+        self.state.retain(|k, _| !later.keys.contains(k));
+        self.buffers.retain(|_, b| {
+            b["path"][0]
+                .as_str()
+                .is_none_or(|k| !later.keys.contains(k))
+        });
+        self.keys.extend(later.keys);
+        self.state.extend(later.state);
+        self.buffers.extend(later.buffers);
+    }
+}
+
+/// What one comm message did to a widget, by its comm id: `None` for a
+/// message that is no comm's, or that changes no state.
+pub fn widget_change(m: &Message) -> Option<(String, WidgetChange)> {
+    let mut change = WidgetChange::default();
+    match m.msg_type() {
+        "comm_close" => change.closed = true,
+        t @ ("comm_open" | "comm_msg") => {
+            let data = m.content.get("data")?.as_object()?;
+            let state = data.get("state")?.as_object()?;
+            change.opened = t == "comm_open";
+            change.state = state.clone();
+            change.buffers = encoded_buffers(data, m).collect();
+            let sent = change.buffers.values();
+            change.keys = sent
+                .filter_map(|b| b["path"][0].as_str())
+                .chain(state.keys().map(String::as_str))
+                .map(str::to_string)
+                .collect();
+        }
+        _ => return None,
+    }
+    let comm_id = m.content["comm_id"].as_str().unwrap_or_default();
+    Some((comm_id.to_string(), change))
+}
+
+/// A widget's entry in the saved state (`@jupyter-widgets/schema`).
+pub fn saved_widget(state: &Map<String, Value>, buffers: &BTreeMap<String, Value>) -> Value {
+    let mut w = json!({
+        "model_name": state.get("_model_name"),
+        "model_module": state.get("_model_module"),
+        "model_module_version": state.get("_model_module_version"),
+        "state": state,
+    });
+    if !buffers.is_empty() {
+        w["buffers"] = Value::Array(buffers.values().cloned().collect());
+    }
+    w
+}
+
+/// A comm message's buffers by path (as JSON), encoded as a file holds
+/// them.
+fn encoded_buffers<'a>(
+    data: &'a Map<String, Value>,
+    m: &'a Message,
+) -> impl Iterator<Item = (String, Value)> + 'a {
+    data.get("buffer_paths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .zip(&m.buffers)
+        .map(|(path, buf)| {
+            let entry = json!({
+                "data": base64::engine::general_purpose::STANDARD.encode(buf),
+                "encoding": "base64",
+                "path": path,
+            });
+            (path.to_string(), entry)
+        })
+}
+
 /// State that spans cells: the execution counter, display ids, widget
 /// state. One per notebook execution. A host that runs cells one at a
 /// time keeps one, so a display update reaches outputs of earlier cells.
@@ -752,21 +852,12 @@ impl NotebookRun {
         for (k, v) in state {
             entry.insert(k.clone(), v.clone());
         }
-        if let Some(paths) = data.get("buffer_paths").and_then(Value::as_array) {
-            if paths.is_empty() {
-                return;
-            }
-            let buffers = self.widget_buffers.entry(comm_id).or_default();
-            for (path, buf) in paths.iter().zip(&m.buffers) {
-                buffers.insert(
-                    path.to_string(),
-                    json!({
-                        "data": base64::engine::general_purpose::STANDARD.encode(buf),
-                        "encoding": "base64",
-                        "path": path,
-                    }),
-                );
-            }
+        let mut buffers = encoded_buffers(data, m).peekable();
+        if buffers.peek().is_some() {
+            self.widget_buffers
+                .entry(comm_id)
+                .or_default()
+                .extend(buffers);
         }
     }
 
@@ -781,16 +872,9 @@ impl NotebookRun {
             if !s.contains_key("_model_name") {
                 continue;
             }
-            let mut w = json!({
-                "model_name": s.get("_model_name"),
-                "model_module": s.get("_model_module"),
-                "model_module_version": s.get("_model_module_version"),
-                "state": s,
-            });
-            if let Some(b) = self.widget_buffers.get(id).filter(|b| !b.is_empty()) {
-                w["buffers"] = Value::Array(b.values().cloned().collect());
-            }
-            state.insert(id.clone(), w);
+            let none = BTreeMap::new();
+            let buffers = self.widget_buffers.get(id).unwrap_or(&none);
+            state.insert(id.clone(), saved_widget(s, buffers));
         }
         nb.metadata.insert(
             "widgets".into(),
@@ -1214,6 +1298,58 @@ mod tests {
             &mut pending,
         );
         assert!(matches!(outputs(&cells, 1), [Output::ExecuteResult(_)]));
+    }
+
+    fn comm(t: &str, data: Value, buffers: &[&[u8]]) -> Message {
+        msg(t, json!({"comm_id": "w", "data": data}))
+            .with_buffers(buffers.iter().map(|b| b.to_vec().into()).collect())
+    }
+
+    #[test]
+    fn widget_change_says_what_a_comm_did() {
+        let of = |m: &Message| {
+            widget_change(m).map(|(id, c)| {
+                assert_eq!(id, "w");
+                c
+            })
+        };
+        let open = json!({"state": {"_model_name": "M", "v": 1}, "buffer_paths": [["b"]]});
+        let mut w = of(&comm("comm_open", open, &[b"one"])).unwrap();
+        assert!(w.opened && !w.closed);
+        assert_eq!(
+            Value::Object(w.state.clone()),
+            json!({"_model_name": "M", "v": 1})
+        );
+        assert_eq!(w.keys, ["_model_name", "b", "v"].map(String::from).into());
+        assert_eq!(w.buffers[r#"["b"]"#]["data"], "b25l");
+
+        // `update` with a buffer, then `echo_update` that sets the same
+        // key to a plain value: the buffer goes with the old value.
+        let update = json!({"method": "update", "state": {"v": 2}, "buffer_paths": [["b"]]});
+        let mut later = of(&comm("comm_msg", update, &[b"two"])).unwrap();
+        assert!(!later.opened && !later.closed);
+        assert_eq!(later.buffers[r#"["b"]"#]["data"], "dHdv");
+        let echo = json!({"method": "echo_update", "state": {"b": null}, "buffer_paths": []});
+        later.then(of(&comm("comm_msg", echo, &[])).unwrap());
+        assert_eq!(
+            Value::Object(later.state.clone()),
+            json!({"v": 2, "b": null})
+        );
+        assert!(later.buffers.is_empty());
+        w.then(later);
+        assert!(w.opened && w.buffers.is_empty());
+        // An open replaces what came before it.
+        let mut earlier = of(&comm("comm_msg", json!({"state": {"x": 1}}), &[])).unwrap();
+        earlier.then(w.clone());
+        assert_eq!(earlier, w);
+
+        // A custom message changes nothing; a close says so.
+        assert_eq!(
+            of(&comm("comm_msg", json!({"method": "custom"}), &[])),
+            None
+        );
+        assert!(of(&comm("comm_close", json!({}), &[])).unwrap().closed);
+        assert!(widget_change(&msg("stream", json!({"data": {"state": {}}}))).is_none());
     }
 
     #[test]

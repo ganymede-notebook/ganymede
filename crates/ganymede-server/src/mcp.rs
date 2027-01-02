@@ -1441,13 +1441,23 @@ impl Notebooks {
         self.can_edit()?;
         let path = self.path(a.path)?;
         let id = a.id.clone();
+        let kernels = crate::widget_state::kernels_of(&self.state, &path);
         let found = self
             .own_edit(
                 &path,
                 vec![a.id.clone()],
                 marks::Aspect::All,
                 None,
-                move |room| room.edit(|txn, roots| room_ops::delete(txn, roots, &id)),
+                move |room| {
+                    room.edit(|txn, roots| {
+                        let showed = schema::find_cell(txn, roots, &id)
+                            .map(|c| schema::cell_widget_view_ids(txn, &c))
+                            .unwrap_or_default();
+                        let found = room_ops::delete(txn, roots, &id);
+                        crate::widget_state::forget_dropped(txn, roots, &showed, &kernels);
+                        found
+                    })
+                },
             )
             .await?;
         if !found {
@@ -3479,10 +3489,12 @@ impl Notebooks {
         // place, and taking a source in would hide someone else's edit.
         // The cleared runs are this connection's own, though.
         let cleared = ids.clone();
+        let kernels = crate::widget_state::kernels_of(&self.state, path);
         let found = self
             .own_edit(path, Vec::new(), marks::Aspect::Source, None, move |room| {
                 room.edit(|txn, roots| {
                     let mut found = false;
+                    let mut showed = Vec::new();
                     for id in &ids {
                         let Some(cell) = schema::find_cell(txn, roots, id) else {
                             continue;
@@ -3496,12 +3508,14 @@ impl Notebooks {
                         }
                         found = true;
                         if drop {
+                            showed.extend(schema::cell_widget_view_ids(txn, &cell));
                             schema::set_outputs(txn, &cell, Vec::new());
                             // Outputs gone: no source ran to give them.
                             schema::clear_ran_source_hash(txn, &cell);
                         }
                         mark_dropped(txn, &cell, drop);
                     }
+                    crate::widget_state::forget_dropped(txn, roots, &showed, &kernels);
                     found
                 })
             })
@@ -3686,6 +3700,8 @@ impl Notebooks {
         // Whether the kernel took the request up: its `busy` for the
         // request (`on_busy`, which a lag doesn't lose).
         let mut handler = ScratchHandler {
+            // A widget made here may be shown by a recorded cell.
+            known: kernel.process_state::<crate::widget_state::Known>(),
             started: false,
             kernel: kernel.clone(),
             run_by: Some(self.client_name()),
@@ -4014,6 +4030,7 @@ fn strip_html(s: &str) -> String {
 /// Whether a scratch run's request was taken up by the kernel (#340),
 /// by [`ganymede_exec::Handler::on_busy`]'s rule.
 struct ScratchHandler {
+    known: Arc<crate::widget_state::Known>,
     started: bool,
     kernel: Arc<ganymede_api::RunningKernel>,
     run_by: Option<String>,
@@ -4039,6 +4056,14 @@ impl ganymede_exec::NotebookHandler for ScratchHandler {
 
     fn on_busy(&mut self, _index: usize) {
         self.started = true;
+    }
+
+    fn on_event(&mut self, event: ganymede_exec::Event<'_>) {
+        if let ganymede_exec::Event::Output { msg, .. } = event {
+            if let Some((id, change)) = ganymede_exec::widget_change(msg) {
+                crate::widget_state::remember(&self.known, &id, &change);
+            }
+        }
     }
 }
 

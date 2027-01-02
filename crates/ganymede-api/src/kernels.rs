@@ -11,6 +11,7 @@ use ganymede_kernel_host::{
     Error as HostError, KernelSession, Kernelspec, KernelspecSource, LaunchOptions, LaunchedKernel,
     Provisioner,
 };
+use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -275,6 +276,8 @@ pub struct RunningKernel {
     /// True when this kernel is backed by an external kernel provider
     /// (`[kernel_providers]`, #1059). Refreshed on relaunch.
     provider: AtomicBool,
+    /// [`RunningKernel::process_state`].
+    process_state: Mutex<Option<Arc<dyn Any + Send + Sync>>>,
 }
 
 impl std::fmt::Debug for RunningKernel {
@@ -295,6 +298,24 @@ impl RunningKernel {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// What a server keeps about what this kernel's process holds: made on
+    /// first use, and let go when the process ends (a shutdown, its death,
+    /// a restart). One type per kernel: asking for another replaces it. A
+    /// kernel a server restart or update hands over starts with none.
+    pub fn process_state<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut slot = self.process_state.lock().unwrap();
+        if let Some(found) = slot.clone().and_then(|s| s.downcast().ok()) {
+            return found;
+        }
+        let made = Arc::<T>::default();
+        *slot = Some(made.clone());
+        made
+    }
+
+    fn drop_process_state(&self) {
+        self.process_state.lock().unwrap().take();
     }
 
     pub fn session(&self) -> KernelSession {
@@ -630,6 +651,7 @@ impl RunningKernel {
             };
         }
         core.keep_log(self);
+        self.drop_process_state();
         self.executions
             .finish_all_running(ExecutionStatus::Aborted, ExecutionStatus::Aborted);
         tracing::warn!(kernel = %self.id, "kernel died");
@@ -1209,6 +1231,7 @@ impl KernelManager {
             notebook: Mutex::new(None),
             executions: ExecutionHistory::default(),
             provider: AtomicBool::new(provider),
+            process_state: Mutex::default(),
         });
         let guard = kernel.lifecycle.clone().lock_owned().await;
         kernel.pump(&session, Arc::downgrade(&self.core));
@@ -1375,6 +1398,7 @@ impl KernelManager {
         let mut ending = self.core.gate.ending(id);
         self.core.kernels.write().unwrap().remove(id);
         self.core.keep_log(&kernel);
+        kernel.drop_process_state();
         kernel
             .executions
             .finish_all_running(ExecutionStatus::Aborted, ExecutionStatus::Aborted);
@@ -1946,6 +1970,7 @@ impl Core {
         *kernel.session.write().unwrap() = session.clone();
         *kernel.launched.lock().unwrap() = Some(launched);
         kernel.provider.store(is_provider, Ordering::SeqCst);
+        kernel.drop_process_state();
         // Requests to the old session will never be answered by this one.
         kernel.unanswered.lock().unwrap().clear();
         kernel

@@ -295,6 +295,7 @@ impl KernelManager {
             notebook: Mutex::new(state.notebook),
             executions,
             provider: AtomicBool::new(false),
+            process_state: Mutex::default(),
         });
         let guard = kernel.lifecycle.clone().lock_owned().await;
         kernel.pump(&session, Arc::downgrade(&self.core));
