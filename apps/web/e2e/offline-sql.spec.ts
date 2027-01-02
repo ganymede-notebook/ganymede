@@ -217,4 +217,33 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
   await rerun(load(1), 'load 1: fresh');
   await rerun(load(2), 'load 2: fresh');
   await rerun("%%sql\nselect made || '!' as made from 'runs.csv'", 'fresh!');
+
+  // A copy replaces a file DuckDB has, in the same cell and in a later one
+  // (#1653): the one written above, and the folder's, read first.
+  for (const format of ['csv', 'parquet']) {
+    const file = `twice.${format}`;
+    await rerun(
+      `%%sql\ncopy (select 'one' as v) to '${file}';\ncopy (select 'two' as v) to '${file}';\n` +
+        `select v || '-${format}' as v from '${file}'`,
+      `two-${format}`,
+    );
+    await rerun(
+      `%%sql\ncopy (select 'three' as v) to '${file}';\n` +
+        `copy (select v || '-again' as v from '${file}') to '${file}';\nselect * from '${file}'`,
+      'three-again',
+    );
+  }
+  await toolbarMenu(page, 'More run actions', 'Restart Kernel');
+  await waitForReady(page);
+  await rerun("%%sql\nselect count(*) || ' counted' as n from 'runs.csv'", 'counted');
+  await rerun(
+    "%%sql\ncopy (select 'over' as made) to 'runs.csv';\nselect made || ' the folder' as m from 'runs.csv'",
+    'over the folder',
+  );
+
+  // A copy that fails leaves no file to be read in place of the folder's.
+  await toolbarMenu(page, 'More run actions', 'Restart Kernel');
+  await waitForReady(page);
+  await rerun("%%sql\ncopy (select error('no good')) to 'runs.csv'", 'no good');
+  await rerun("%%sql\nselect * from 'runs.csv' limit 20", '2026-');
 });
