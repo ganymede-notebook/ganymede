@@ -23,7 +23,7 @@ pub fn strip_ansi(s: &str) -> String {
 
 /// The characters of `s` that [`strip_ansi`] keeps, each with its byte
 /// offset and length in `s`.
-fn visible(s: &str) -> impl Iterator<Item = Piece> + '_ {
+pub(crate) fn visible(s: &str) -> impl Iterator<Item = Piece> + Clone + '_ {
     read(s, false, false)
 }
 

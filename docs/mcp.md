@@ -710,7 +710,11 @@ notebook** button under the title that saves it as `<name>.ipynb`. The
 copy keeps to the page's rules, so it is not the file on disk:
 
 - the same replacements (root `.`, home `~`, token `[token]`) in every
-  source, output and attachment, except base64 images
+  source, output and attachment, except base64 images; a number that
+  matches becomes a string
+
+  > **Unreleased.** The latest release leaves numbers as they are.
+
 - no notebook metadata but the kernelspec, language and (when true)
   `metadata.ganymede.journal = true`, so no recorded parameters
   (`metadata.ganymede.params`), signatures or widget state:

@@ -112,8 +112,9 @@ pub struct HtmlOptions {
     ///   repr or JSON writes a path, and, unless `text` starts with it,
     ///   forward slashes.
     /// - Escapes are read as their characters, also with the backslash
-    ///   doubled, as in a repr of JSON: `\/`, `\ ` (a space), `\uXXXX`,
-    ///   `\UXXXXXXXX`, `\xHH` and three-digit octal.
+    ///   doubled, as in a repr of JSON: `\/`, `\uXXXX`, `\UXXXXXXXX`,
+    ///   `\xHH`, three-digit octal, and a space, quote, parenthesis or `&`
+    ///   after a backslash, as a shell writes them.
     /// - `%XX` is read as UTF-8, as in a URL.
     /// - A written escape before a match (`\n`, `\x00`, a color code such
     ///   as `\x1b[32m`) isn't part of a name, nor is one with its backslash
@@ -235,10 +236,7 @@ impl<'a> Page<'a> {
             // The text as it reads where it spells characters another way,
             // then all of it: an OSC 8 link's URL isn't shown.
             if out.contains('\u{1b}') {
-                for moves in [false, true] {
-                    let next = replace_view(&out, ansi::shown(&out, moves), text, with);
-                    replaced(&mut out, next);
-                }
+                replace_shown(&mut out, text, with);
             }
             if out.contains('%') {
                 let next = replace_view(&out, percent_decoded(&out), text, with);
@@ -258,14 +256,13 @@ impl<'a> Page<'a> {
     }
 
     /// Output text without its escape sequences, as [`crate::strip_ansi`]
-    /// gives it, redacted first where a cursor move ends a name: without
-    /// the sequence it would run into what follows.
+    /// gives it, redacted first: where a cursor move ends a name, the text
+    /// would run into what follows without the sequence.
     fn stripped(&self, s: &str) -> String {
         let mut out = Cow::Borrowed(s);
         if s.contains('\u{1b}') {
             for (text, with) in &self.redact {
-                let next = replace_view(&out, ansi::shown(&out, true), text, with);
-                replaced(&mut out, next);
+                replace_shown(&mut out, text, with);
             }
         }
         crate::strip_ansi(&out)
@@ -1545,6 +1542,17 @@ fn replace_view(
     }
     out.push_str(s.get(done..).unwrap_or_default());
     Some(out)
+}
+
+/// Replaces `text` in `out` as a terminal shows it, in every reading of its
+/// escape sequences.
+fn replace_shown(out: &mut Cow<'_, str>, text: &str, with: &str) {
+    for moves in [false, true] {
+        let next = replace_view(out, ansi::shown(out, moves), text, with);
+        replaced(out, next);
+    }
+    let next = replace_view(out, ansi::visible(out), text, with);
+    replaced(out, next);
 }
 
 /// Puts the text a reading's replacement gave in `out`, if it gave one.
@@ -3380,6 +3388,8 @@ mod tests {
                     "\u{1b}]0;t \u{1b}[31m/home/\u{1b}[0mtom",
                     "\u{1b}]0;t \u{1b}[31m~\u{1b}[0m",
                 ),
+                // A sequence inside the name that could end one.
+                ("\u{1b}]0;t /home/\u{1b}[?25htom", "\u{1b}]0;t ~\u{1b}[?25h"),
                 // One ended by BEL, with no ST anywhere.
                 ("tok\u{1b}]0;t\u{7}12345\n", "[token]\u{1b}]0;t\u{7}\n"),
                 // A terminator only on a later line ends nothing.
@@ -3425,6 +3435,14 @@ mod tests {
         published(r"c:\users\ann //server/users/tom", "~a [share]");
         published("file://host/home/tom/x", "file://host~/x");
         published(r"/home/Tom\ Lee smb://server/users/tom", "~l smb:[share]");
+        for c in ["'", "\"", "(", ")", "&"] {
+            let dir = format!("/home/O{c}B");
+            let n = text_output(&format!("x /home/O\\{c}B/a"));
+            let (page, copy) = page_and_copy(&n, &[(&dir, "~")]);
+            let text = &copy["cells"][0]["outputs"][0]["data"]["text/plain"];
+            assert_eq!(text, "x ~/a");
+            assert!(page.contains("x ~/a"), "{page}");
+        }
     }
 
     /// ganymede#1671: cursor moves and an unterminated OSC, in every kind
@@ -3477,6 +3495,26 @@ mod tests {
         assert_eq!(copy["cells"][0]["outputs"][0]["text"], want);
         assert_eq!(copy["cells"][0]["outputs"][1]["data"]["text/plain"], want);
         assert!(!page.contains("/home/"), "{page}");
+    }
+
+    /// ganymede#1671: a sequence inside the root's path doesn't leave the
+    /// shorter home directory to match instead.
+    #[test]
+    fn published_root_with_a_sequence_inside_is_redacted_whole() {
+        for seq in ["\u{1b}[?25h", "\u{1b}[1G", "\u{1b}]0;a\nb\u{7}"] {
+            let text = format!("/home/tom{seq}/nb/a.csv");
+            let n = nb(
+                json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+                "outputs": [{"output_type": "stream", "name": "stdout", "text": text}]}]),
+            );
+            let (page, copy) = page_and_copy(&n, PAIRS);
+            let want = format!(".{seq}/a.csv");
+            assert_eq!(copy["cells"][0]["outputs"][0]["text"], want);
+            assert!(
+                page.contains("<pre class=\"stream\">./a.csv</pre>"),
+                "{page}"
+            );
+        }
     }
 
     /// ganymede#1671: a number that holds a token.

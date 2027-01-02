@@ -10,8 +10,8 @@ pub(crate) type Piece = (usize, usize, char);
 /// `\UXXXXXXXX`, and `\xHH` and three-digit octal, whose consecutive
 /// bytes are read as UTF-8, or a lone one as Latin-1. An even number of
 /// escapes' worth of backslashes is escaped backslashes, so `\\2024` is
-/// no octal. Any run of backslashes before a `/` or a space is that
-/// character, as JSON and a shell write them.
+/// no octal. Any run of backslashes before a `/`, space, quote,
+/// parenthesis or `&` is that character, as JSON and a shell write them.
 pub(crate) fn unescaped(s: &str, slashes: usize) -> impl Iterator<Item = Piece> + Clone + '_ {
     let mut at = 0;
     // Backslashes still to give as they are.
@@ -28,7 +28,9 @@ pub(crate) fn unescaped(s: &str, slashes: usize) -> impl Iterator<Item = Piece> 
         let (len, c) = if run == 0 {
             let c = s.get(at..)?.chars().next()?;
             (c.len_utf8(), c)
-        } else if let Some(&plain @ (b'/' | b' ')) = rest.get(run) {
+        } else if let Some(&plain @ (b'/' | b' ' | b'\'' | b'"' | b'(' | b')' | b'&')) =
+            rest.get(run)
+        {
             (run + 1, char::from(plain))
         } else {
             let escaped = run

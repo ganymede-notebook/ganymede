@@ -18046,6 +18046,22 @@ async fn mcp_a_delete_keeps_what_it_removes_with_the_kernel_that_holds_it() {
     assert_eq!(state["a"]["state"]["value"], 42);
 }
 
+/// A linked directory is redacted under both its names (#1671).
+#[cfg(unix)]
+#[test]
+fn publishing_redacts_a_linked_directory_as_given_and_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let redact = ganymede_server::routes::publish_redactions(Some(&link), None);
+    for dir in [&link, &real] {
+        let pair = (dir.to_str().unwrap().to_owned(), ".".to_owned());
+        assert!(redact.contains(&pair), "{dir:?} {redact:?}");
+    }
+}
+
 /// A root given with a trailing slash is redacted from a published page
 /// as it is without one (#1671).
 #[tokio::test]
@@ -18106,6 +18122,16 @@ fn publishing_with_a_relative_root_leaves_ordinary_words_alone() {
     assert!(redact
         .iter()
         .any(|(from, _)| std::path::Path::new(from) == notes));
+
+    // An absolute one is listed as given and normalised, and a name that
+    // ends with a colon loses its slash like any other.
+    let given = ["/data//nb/", "/x/a:/"].map(std::path::PathBuf::from);
+    let listed = ganymede_server::routes::publish_redactions_for_roots(&given, None);
+    for from in ["/data//nb", "/data/nb", "/x/a:"] {
+        let pair = (from.to_owned(), ".".to_owned());
+        assert!(listed.contains(&pair) || cfg!(windows), "{from} {listed:?}");
+    }
+    assert!(!listed.iter().any(|(from, _)| from.ends_with('/')));
 
     let text = "my notes on x open('notes/a.csv') ../data/x 2024 taxes";
     let nb = json!({"cells": [{"cell_type": "markdown", "id": "m", "metadata": {}, "source": text}],

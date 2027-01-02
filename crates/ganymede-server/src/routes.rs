@@ -392,15 +392,19 @@ pub fn publish_redactions_for_roots(
         }
     };
     let mut both = |dir: &std::path::Path, with: &str| {
-        // As given, made absolute (which fails for an empty path), and
-        // resolved.
-        let spellings = [std::path::absolute(dir), dir.canonicalize()];
-        for d in spellings.into_iter().flatten() {
+        // As given, unless relative; made absolute, which also drops a
+        // doubled slash (and fails for an empty path); and resolved.
+        let given = dir.is_absolute().then(|| dir.to_path_buf());
+        let absolute = std::path::absolute(dir).ok();
+        for d in [given, absolute, dir.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
             let d = d.to_string_lossy();
             let trimmed = d.trim_end_matches(['/', '\\']);
-            // A filesystem root (`/`, `C:\`) is kept as it is.
-            let root = trimmed.is_empty() || trimmed.ends_with(':');
-            push_unique((if root { &d } else { trimmed }).to_owned(), with);
+            // `/` is kept as it is.
+            let from = if trimmed.is_empty() { &d } else { trimmed };
+            push_unique(from.to_owned(), with);
         }
     };
     for root in roots {
