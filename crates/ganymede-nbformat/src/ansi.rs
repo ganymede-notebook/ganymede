@@ -50,18 +50,23 @@ fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + C
         }
         match chars.next().map(|(_, c)| c) {
             Some('[') => {
+                let mut space = false;
                 for (_, c) in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
                         let moved = matches!(
                             c,
-                            'A'..='J' | 'L' | 'M' | 'S' | 'T' | 'Z' | '`'
-                                | 'a' | 'd'..='f' | 'h' | 'l' | 'r' | 's' | 'u'
-                        );
+                            'A'..='J' | 'L' | 'M' | 'S'..='V' | 'Y' | 'Z' | '`'
+                                | 'a' | 'd'..='f' | 'h' | 'j'..='l' | 'r' | 's' | 'u'
+                        )
+                        // `CSI n SP P`, `Q` and `R` go to another page;
+                        // `CSI P` deletes characters.
+                        || (space && matches!(c, 'P'..='R'));
                         if moves && moved {
                             return Some((at, 0, '\n'));
                         }
                         break;
                     }
+                    space = c == ' ';
                 }
             }
             Some(']') => {
@@ -83,14 +88,24 @@ fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + C
                     }
                 }
             }
-            Some('\u{20}'..='\u{2f}') => {
+            Some(first @ '\u{20}'..='\u{2f}') => {
+                let mut alone = true;
                 while chars
                     .next_if(|&(_, c)| ('\u{20}'..='\u{2f}').contains(&c))
                     .is_some()
-                {}
-                chars.next_if(|&(_, c)| ('\u{30}'..='\u{7e}').contains(&c));
+                {
+                    alone = false;
+                }
+                let last = chars.next_if(|&(_, c)| ('\u{30}'..='\u{7e}').contains(&c));
+                // `ESC # 8` (DECALN) fills the screen and homes the cursor.
+                // `ESC #` with another digit only sets the line's size.
+                if moves && alone && first == '#' && matches!(last, Some((_, '8'))) {
+                    return Some((at, 0, '\n'));
+                }
             }
-            Some('D' | 'E' | 'M' | '8' | 'c') if moves => return Some((at, 0, '\n')),
+            Some('D' | 'E' | 'K' | 'L' | 'M' | '6' | '8' | '9' | 'c') if moves => {
+                return Some((at, 0, '\n'))
+            }
             _ => {}
         }
     })
