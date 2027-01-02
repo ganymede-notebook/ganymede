@@ -18045,3 +18045,107 @@ async fn mcp_a_delete_keeps_what_it_removes_with_the_kernel_that_holds_it() {
     let state = &nb["metadata"]["widgets"][WIDGET_STATE]["state"];
     assert_eq!(state["a"]["state"]["value"], 42);
 }
+
+/// A linked directory is redacted under both its names (#1671).
+#[cfg(unix)]
+#[test]
+fn publishing_redacts_a_linked_directory_as_given_and_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let redact = ganymede_server::routes::publish_redactions(Some(&link), None);
+    for dir in [&link, &real] {
+        let pair = (dir.to_str().unwrap().to_owned(), ".".to_owned());
+        assert!(redact.contains(&pair), "{dir:?} {redact:?}");
+    }
+}
+
+/// A root given with a trailing slash is redacted from a published page
+/// as it is without one (#1671).
+#[tokio::test]
+async fn publishing_redacts_a_root_given_with_a_trailing_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let text = format!("at {0}/a.py in {0}\n", root.display());
+    let nb = json!({"cells": [
+        {"cell_type": "code", "id": "c", "execution_count": 1, "metadata": {},
+         "source": "x", "outputs": [{"output_type": "stream", "name": "stdout", "text": text}]}],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+    std::fs::write(root.join("q.ipynb"), nb.to_string()).unwrap();
+    let given = std::path::PathBuf::from(format!("{}/", root.display()));
+    // As `serve` does: the path as given, beside the resolved one.
+    let mut app_state = state(&given);
+    app_state.collab = Arc::new(
+        ganymede_server::collab::Collab::new(
+            ganymede_contents::FileIds::in_memory(),
+            Some(root.clone()),
+        )
+        .with_configured_root(given.clone()),
+    );
+    let app = build_router(app_state);
+    let (status, _, body) = raw(
+        &app,
+        Request::get("/nbconvert/html/q.ipynb?copy=true")
+            .header(header::AUTHORIZATION, format!("token {TOKEN}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let page = String::from_utf8(body).unwrap();
+    assert!(page.contains("at ./a.py in ."), "{page}");
+    assert!(!page.contains(&root.display().to_string()), "{page}");
+
+    // A root is trimmed, and listed once. A filesystem root stays as it is.
+    let roots = [given, root.clone(), "/".into()];
+    let redact = ganymede_server::routes::publish_redactions_for_roots(&roots, None);
+    let listed: Vec<&str> = redact
+        .iter()
+        .filter(|(_, with)| with == ".")
+        .map(|(from, _)| from.as_str())
+        .collect();
+    assert_eq!(listed, [&root.display().to_string(), "/"]);
+}
+
+/// A relative root is listed as the absolute path it names, never as typed,
+/// so it doesn't rewrite the words it is made of (#1671).
+#[test]
+fn publishing_with_a_relative_root_leaves_ordinary_words_alone() {
+    let roots = ["notes", "notes/", "../", "2024/", ""].map(std::path::PathBuf::from);
+    let redact = ganymede_server::routes::publish_redactions_for_roots(&roots, None);
+    for (from, _) in &redact {
+        assert!(std::path::Path::new(from).is_absolute(), "{from:?}");
+    }
+    let notes = std::path::absolute("notes").unwrap();
+    assert!(redact
+        .iter()
+        .any(|(from, _)| std::path::Path::new(from) == notes));
+
+    // An absolute one is listed as given and normalised, and a name that
+    // ends with a colon loses its slash like any other.
+    let given = ["/data//nb/", "/x/a:/"].map(std::path::PathBuf::from);
+    let listed = ganymede_server::routes::publish_redactions_for_roots(&given, None);
+    for from in ["/data//nb", "/data/nb", "/x/a:"] {
+        let pair = (from.to_owned(), ".".to_owned());
+        assert!(listed.contains(&pair) || cfg!(windows), "{from} {listed:?}");
+    }
+    assert!(!listed.iter().any(|(from, _)| from.ends_with('/')));
+
+    let text = "my notes on x open('notes/a.csv') ../data/x 2024 taxes";
+    let nb = json!({"cells": [{"cell_type": "markdown", "id": "m", "metadata": {}, "source": text}],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+    let page = ganymede_nbformat::to_html(
+        &serde_json::from_value(nb).unwrap(),
+        "n",
+        &ganymede_nbformat::HtmlOptions {
+            redact,
+            ..Default::default()
+        },
+    )
+    .body;
+    assert!(page.contains("my notes on x open("), "{page}");
+    assert!(page.contains("notes/a.csv"), "{page}");
+    assert!(page.contains("../data/x 2024 taxes"), "{page}");
+}

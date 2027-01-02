@@ -366,8 +366,10 @@ pub(crate) fn server_redactions(s: &AppState) -> Vec<(String, String)> {
 /// with the home directory (`~`): `ganymede nb publish` passes the
 /// notebook's directory. Each directory goes in both as given and
 /// resolved, since outputs show whichever the kernel saw (on macOS a
-/// directory under `/var` or `/tmp` is `/private/...` resolved). A root
-/// such as `/` is left out by the exporter.
+/// directory under `/var` or `/tmp` is `/private/...` resolved). Both are
+/// absolute, so that a relative one such as `notes` doesn't match the
+/// word, and have no trailing separator, so that the paths under them
+/// match. A root such as `/` is left out by the exporter.
 pub fn publish_redactions(
     root: Option<&std::path::Path>,
     token: Option<&str>,
@@ -390,10 +392,19 @@ pub fn publish_redactions_for_roots(
         }
     };
     let mut both = |dir: &std::path::Path, with: &str| {
-        let mut spellings = vec![dir.to_path_buf()];
-        spellings.extend(dir.canonicalize().ok().filter(|c| c != dir));
-        for d in spellings {
-            push_unique(d.to_string_lossy().into_owned(), with);
+        // As given, unless relative; made absolute, which also drops a
+        // doubled slash (and fails for an empty path); and resolved.
+        let given = dir.is_absolute().then(|| dir.to_path_buf());
+        let absolute = std::path::absolute(dir).ok();
+        for d in [given, absolute, dir.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
+            let d = d.to_string_lossy();
+            let trimmed = d.trim_end_matches(['/', '\\']);
+            // `/` is kept as it is.
+            let from = if trimmed.is_empty() { &d } else { trimmed };
+            push_unique(from.to_owned(), with);
         }
     };
     for root in roots {

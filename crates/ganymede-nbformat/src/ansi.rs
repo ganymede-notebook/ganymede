@@ -1,5 +1,7 @@
 //! Removing terminal escape sequences from output text.
 
+use crate::spellings::Piece;
+
 /// Remove ANSI escape sequences from `s`, for text shown somewhere other
 /// than a terminal: kernels color tracebacks and some print hyperlinks.
 ///
@@ -15,28 +17,63 @@
 /// Intermediate bytes with no final byte after them go alone.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    out.extend(visible(s).map(|(_, c)| c));
+    out.extend(visible(s).map(|(_, _, c)| c));
     out
 }
 
 /// The characters of `s` that [`strip_ansi`] keeps, each with its byte
-/// offset in `s`.
-pub(crate) fn visible(s: &str) -> impl Iterator<Item = (usize, char)> + Clone + '_ {
+/// offset and length in `s`.
+pub(crate) fn visible(s: &str) -> impl Iterator<Item = Piece> + Clone + '_ {
+    read(s, false, false)
+}
+
+/// [`strip_ansi`]'s reading of `s` for redaction, which differs in two
+/// ways. An OSC that doesn't end on its own line is skipped alone, and
+/// the rest is read as text. With `moves`, a sequence that moves the
+/// cursor, clears or switches the screen, or resets the terminal breaks
+/// the text, as an empty piece holding a newline: what is on either side
+/// isn't one name.
+pub(crate) fn shown(s: &str, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
+    read(s, true, moves)
+}
+
+/// With `one_line`, an OSC runs to its terminator only if that is before
+/// the next newline; without, it always does, or to the end of `s`.
+fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
+    // The next BEL, ST and newline, as far as they have been looked for.
+    let (mut bel, mut st, mut line) = (None, None, None);
     let mut chars = s.char_indices().peekable();
     std::iter::from_fn(move || loop {
         let (at, c) = chars.next()?;
         if c != '\u{1b}' {
-            return Some((at, c));
+            return Some((at, c.len_utf8(), c));
         }
         match chars.next().map(|(_, c)| c) {
             Some('[') => {
                 for (_, c) in chars.by_ref() {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
+                        let moved = matches!(
+                            c,
+                            'A'..='J' | 'L' | 'M' | 'S' | 'T' | 'Z' | '`'
+                                | 'a' | 'd'..='f' | 'h' | 'l' | 'r' | 's' | 'u'
+                        );
+                        if moves && moved {
+                            return Some((at, 0, '\n'));
+                        }
                         break;
                     }
                 }
             }
             Some(']') => {
+                if one_line {
+                    let from = at + 2;
+                    let end = next_at(s, from, "\u{7}", &mut bel)
+                        .min(next_at(s, from, "\u{1b}\\", &mut st));
+                    // No terminator, or a newline first.
+                    if end >= next_at(s, from, "\n", &mut line) {
+                        continue;
+                    }
+                }
                 while let Some((_, c)) = chars.next() {
                     if c == '\u{7}' {
                         break;
@@ -53,22 +90,23 @@ pub(crate) fn visible(s: &str) -> impl Iterator<Item = (usize, char)> + Clone + 
                 {}
                 chars.next_if(|&(_, c)| ('\u{30}'..='\u{7e}').contains(&c));
             }
+            Some('D' | 'E' | 'M' | '8' | 'c') if moves => return Some((at, 0, '\n')),
             _ => {}
         }
     })
 }
 
-/// Whether the visible text of `s` contains `part`, found without building
-/// that text.
-pub(crate) fn shows(s: &str, part: &str) -> bool {
-    let mut rest = visible(s);
-    loop {
-        let mut look = rest.clone().map(|(_, c)| c);
-        if part.chars().all(|c| look.next() == Some(c)) {
-            return true;
-        }
-        if rest.next().is_none() {
-            return false;
+/// Where `pattern` next is in `s` at or after `from`, or the end of `s`.
+/// `last` keeps the answer for as long as it is still ahead, so that a
+/// `from` that only grows searches each byte once.
+fn next_at(s: &str, from: usize, pattern: &str, last: &mut Option<usize>) -> usize {
+    match *last {
+        Some(at) if at >= from => at,
+        _ => {
+            let found = s.get(from..).and_then(|rest| rest.find(pattern));
+            let at = found.map_or(s.len(), |i| from + i);
+            *last = Some(at);
+            at
         }
     }
 }
