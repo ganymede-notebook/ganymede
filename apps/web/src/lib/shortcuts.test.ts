@@ -824,6 +824,8 @@ describe('the app’s own commands (#1169)', () => {
       'palette:trust': '',
       'palette:notebook-access': '',
       'palette:agent-reset': '',
+      'palette:toggle-journal': '',
+      'palette:interrupt': '',
     };
     const pageKeys = (keys: Partial<typeof defaults> = {}) => ({
       id: 'page-command-keys',
@@ -831,7 +833,7 @@ describe('the app’s own commands (#1169)', () => {
     });
     const sent = () => postsOf('page-command-keys');
 
-    it('are all four, sent when the app’s list arrives', () => {
+    it('are all six, sent when the app’s list arrives', () => {
       inApp();
       expect(PAGE_COMMAND_KEYS).toEqual(Object.keys(defaults));
       registerAppCommands([zen()]);

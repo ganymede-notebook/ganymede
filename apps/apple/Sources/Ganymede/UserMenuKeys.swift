@@ -205,7 +205,6 @@ enum MacTooltip: Equatable {
     /// A tab's ×. Close's key closes the active tab, so only its × names it.
     case closeTab(active: Bool)
     case agentSettings
-    case interrupt
     /// An area's button while it fills the window, and a folded strip's item
     /// that brings the layout back.
     case restoreLayout
@@ -234,8 +233,6 @@ enum MacTooltip: Equatable {
             return ("Close tab", "menu:close-tab", active ? IPadMenuShortcut.closeTab : nil)
         case .agentSettings:
             return ("Agent Settings", "menu:agent-settings", AppMenuShortcut.agentSettings)
-        case .interrupt:
-            return ("Interrupt the kernel", "key:interrupt", AppMenuShortcut.interrupt)
         case .restoreLayout:
             return ("Restore the layout", "menu:fill-window", AppMenuShortcut.fillWindow)
         case .sidebar:
@@ -250,8 +247,8 @@ enum MacTooltip: Equatable {
     func key(user: [String: String]) -> String? {
         let (_, id, fixed) = command
         switch self {
-        // Settings can't change these two.
-        case .interrupt, .sidebar:
+        // Settings can't change it.
+        case .sidebar:
             return fixed?.glyphs
         // No key, not even the person's: it would close another tab.
         case .closeTab(active: false):
@@ -279,6 +276,7 @@ final class PageKeyStore {
     /// The rows the page reports.
     nonisolated static let ids = [
         "run-and-advance", "palette:trust", "palette:notebook-access", "palette:agent-reset",
+        "palette:toggle-journal", "palette:interrupt",
     ]
 
     /// By row id. Run Cell's is its default until the page reports.
@@ -304,6 +302,10 @@ enum PageTooltip: Equatable {
     /// What the notebook asks for that its grant doesn't give.
     case access([String])
     case newConversation
+    case journalView
+    /// The key given to the page's Interrupt Kernel, else the app's own ⌘.,
+    /// which works either way.
+    case interrupt
 
     private var command: (label: String, id: String) {
         switch self {
@@ -317,12 +319,18 @@ enum PageTooltip: Equatable {
                 "palette:notebook-access")
         case .newConversation:
             return ("Start a new agent conversation", "palette:agent-reset")
+        case .journalView:
+            return ("Show the notebook, or its journal view", "palette:toggle-journal")
+        case .interrupt:
+            return ("Interrupt the kernel", "palette:interrupt")
         }
     }
 
     /// The tooltip: the words, with the key when there is one.
     func help(keys: [String: String]) -> String {
-        UserMenuKeys.help(command.label, keys: keys[command.id])
+        var key = keys[command.id] ?? ""
+        if key.isEmpty, self == .interrupt { key = AppMenuShortcut.interrupt.glyphs }
+        return UserMenuKeys.help(command.label, keys: key)
     }
 }
 

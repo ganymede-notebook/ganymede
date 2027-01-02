@@ -33,6 +33,8 @@ describe('the Settings › Shortcuts page’s hook for the app (#1169)', () => {
         'palette:trust': '',
         'palette:notebook-access': '',
         'palette:agent-reset': '',
+        'palette:toggle-journal': '',
+        'palette:interrupt': '',
       },
     });
     // The keys, once, with the app's own.

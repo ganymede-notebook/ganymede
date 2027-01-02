@@ -261,25 +261,31 @@ final class UserMenuKeysTests: XCTestCase {
     /// The buttons whose file this target leaves out take their tooltips from
     /// `PageTooltip` and the shared store, each its own (#1684). Run's are in
     /// `IPadChromeTests`.
-    func testTheTrustAndAccessButtonsFollowThePagesKeys() throws {
-        let source = try String(
-            contentsOf: URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent() // GanymedeTests
-                .deletingLastPathComponent() // Tests
-                .deletingLastPathComponent() // apple
-                .appendingPathComponent("Sources/Ganymede/NativeChrome.swift"),
-            encoding: .utf8
-        )
-        .components(separatedBy: "\n")
-        .map { $0.trimmingCharacters(in: .whitespaces) }
-        .joined(separator: "\n")
-        for text in [
-            ".help(PageTooltip.trust.help(keys: PageKeyStore.shared.keys))\n"
-                + ".accessibilityIdentifier(\"trust-button\")",
-            ".accessibilityIdentifier(\"access-button\")\n"
-                + ".help(PageTooltip.access(wanted).help(keys: PageKeyStore.shared.keys))",
+    func testTheOtherControlsFollowThePagesKeys() throws {
+        func source(_ file: String) throws -> String {
+            try String(
+                contentsOf: URL(fileURLWithPath: #filePath)
+                    .deletingLastPathComponent() // GanymedeTests
+                    .deletingLastPathComponent() // Tests
+                    .deletingLastPathComponent() // apple
+                    .appendingPathComponent("Sources/Ganymede/\(file)"),
+                encoding: .utf8
+            )
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .joined(separator: "\n")
+        }
+        for (file, text) in [
+            ("NativeChrome.swift", ".help(PageTooltip.trust.help(keys: PageKeyStore.shared.keys))\n"
+                + ".accessibilityIdentifier(\"trust-button\")"),
+            ("NativeChrome.swift", ".accessibilityIdentifier(\"access-button\")\n"
+                + ".help(PageTooltip.access(wanted).help(keys: PageKeyStore.shared.keys))"),
+            ("JournalViewPicker.swift", ".accessibilityIdentifier(\"journal-view-picker\")\n"
+                + ".help(PageTooltip.journalView.help(keys: PageKeyStore.shared.keys))"),
+            ("RunMenu.swift", ".accessibilityIdentifier(\"interrupt-button\")\n"
+                + ".help(PageTooltip.interrupt.help(keys: PageKeyStore.shared.keys))"),
         ] {
-            XCTAssertTrue(source.contains(text), "NativeChrome.swift needs `\(text)`")
+            XCTAssertTrue(try source(file).contains(text), "\(file) needs `\(text)`")
         }
     }
 
@@ -290,14 +296,20 @@ final class UserMenuKeysTests: XCTestCase {
             (.trust, "palette:trust", "Trust this notebook's HTML and JavaScript outputs"),
             (.access(["a", "b"]), "palette:notebook-access", "Notebook Access: this notebook asks for a, b"),
             (.newConversation, "palette:agent-reset", "Start a new agent conversation"),
+            (.journalView, "palette:toggle-journal", "Show the notebook, or its journal view"),
         ]
-        XCTAssertEqual(tooltips.map { $0.1 }, PageKeyStore.ids)
+        XCTAssertEqual(tooltips.map { $0.1 } + ["palette:interrupt"], PageKeyStore.ids)
         for (tooltip, id, words) in tooltips {
             XCTAssertEqual(tooltip.help(keys: [id: "⇧↩"]), "\(words) (⇧↩)")
             XCTAssertEqual(tooltip.help(keys: [id: "D D"]), "\(words) (D D)")
             XCTAssertEqual(tooltip.help(keys: [id: ""]), words)
             XCTAssertEqual(tooltip.help(keys: [:]), words)
         }
+        // Interrupt has the app's own key when the page has none for it.
+        let interrupt = PageTooltip.interrupt
+        XCTAssertEqual(interrupt.help(keys: ["palette:interrupt": "F8"]), "Interrupt the kernel (F8)")
+        XCTAssertEqual(interrupt.help(keys: ["palette:interrupt": ""]), "Interrupt the kernel (⌘.)")
+        XCTAssertEqual(interrupt.help(keys: [:]), "Interrupt the kernel (⌘.)")
     }
 
     func testTheMacCountsTheSystemMenuKeysAsTaken() {
@@ -345,7 +357,6 @@ final class UserMenuKeysTests: XCTestCase {
         }
         // Settings can't change these keys, and a tab that isn't active has none.
         let unchanging: [(MacTooltip, String, String)] = [
-            (.interrupt, "key:interrupt", "Interrupt the kernel (⌘.)"),
             (.sidebar, "toggle-sidebar", "Show Sidebar (⌃⌘S)"),
             (.closeTab(active: false), "menu:close-tab", "Close tab"),
         ]

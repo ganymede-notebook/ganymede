@@ -346,13 +346,16 @@ let lastSentPageKeys = '';
 
 /**
  * The commands that have a native control in the apps and a key in the page
- * (#1684): Run Cell, Trust, Notebook Access and the agent's New.
+ * (#1684): Run Cell, Trust, Notebook Access, the agent's New, the
+ * Notebook/Journal control and Interrupt.
  */
 export const PAGE_COMMAND_KEYS = [
   'run-and-advance',
   'palette:trust',
   'palette:notebook-access',
   'palette:agent-reset',
+  'palette:toggle-journal',
+  'palette:interrupt',
 ] as const;
 
 /**
