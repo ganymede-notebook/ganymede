@@ -6,7 +6,9 @@
  * - Signature help is a tooltip above the cursor: it opens when `(` or `,`
  *   is typed, asks again as the cursor or text moves while it shows, and
  *   closes on Escape, on losing focus, or when the cursor leaves the call
- *   (the answer is null).
+ *   (the answer is null). While the kernel still loads TypeScript the answer
+ *   is null too: the editor waits for it to load and asks once more, unless
+ *   the cursor was moved or the help dismissed meanwhile.
  * - Resting the pointer on a name shows what a language server says about
  *   it. The kernel has no hover.
  * - Cmd-click (Ctrl-click elsewhere) and F12 go to the definition. Where
@@ -149,6 +151,11 @@ function typedArgument(update: {
 /** What an editor asks and does, about its own text: a cell's, or a text file's (#1513). */
 export interface EditorAsks {
   signature(cursor: number): Promise<SignatureHelp | null>;
+  /**
+   * For a null signature: true once what answers has loaded, so it is worth
+   * asking again (`LanguageService.loaded`). Left out, null is final.
+   */
+  loaded?(wanted: () => boolean): Promise<boolean>;
   hover(cursor: number): Promise<Hover | null>;
   can(feature: 'definition' | 'rename'): boolean;
   goToDefinition(): Promise<unknown>;
@@ -169,6 +176,7 @@ export function languageExtension(
   return editorLanguageExtension(
     {
       signature: cursor => service.signature(cell, cursor),
+      loaded: wanted => service.loaded(wanted),
       hover: cursor => service.hover(cell, cursor),
       can: feature => service.can(feature),
       goToDefinition: () => service.goToDefinition(cell),
@@ -186,14 +194,43 @@ export function editorLanguageExtension(asks: EditorAsks, rendermime?: IRenderMi
   let epoch = 0;
   /** A request is out and its answer not read yet. */
   let pendingRequest = false;
+  /** The request found nothing and waits for the language service to load. */
+  let waiting = false;
+  const cancel = () => {
+    epoch++;
+    pendingRequest = false;
+    waiting = false;
+  };
+  const show = (view: EditorView, head: number, sig: SignatureHelp | null) => {
+    // The pane or the cell went while the kernel answered (a cell that
+    // went has its editor, and so its DOM, gone with it).
+    if (asks.isDisposed || !view.dom.isConnected) return;
+    view.dispatch({
+      effects: setSignature.of(
+        sig
+          ? {
+              pos: head,
+              above: true,
+              strictSide: true,
+              arrow: false,
+              create: () => ({ dom: signatureDom(sig) }),
+            }
+          : null,
+      ),
+    });
+  };
   const signatureHelp = EditorView.updateListener.of(update => {
     const { view } = update;
     if (update.transactions.some(t => t.effects.some(e => e.is(closeSignature)))) {
-      epoch++;
-      pendingRequest = false;
+      cancel();
       return;
     }
     if (!update.docChanged && !update.selectionSet) return;
+    // What turns up later mustn't be for another call the cursor was put in.
+    if (waiting && !update.docChanged) {
+      if (!update.state.selection.eq(update.startState.selection)) cancel();
+      return;
+    }
     const open = update.state.field(signatureField) !== null;
     const wanted =
       open ||
@@ -206,32 +243,28 @@ export function editorLanguageExtension(asks: EditorAsks, rendermime?: IRenderMi
     if (!wanted) return;
     const mine = ++epoch;
     pendingRequest = true;
+    waiting = false;
     const head = update.state.selection.main.head;
-    void asks.signature(head).then(sig => {
+    // A null while the tooltip shows means the cursor left the call, and a
+    // move alone is not a reason to have it turn up later.
+    const mayWait = !open && update.docChanged;
+    const current = () => mine === epoch && !asks.isDisposed && view.dom.isConnected;
+    const answer = async () => {
+      const sig = await asks.signature(head);
+      if (sig || !mayWait || !asks.loaded || !current()) return sig;
+      waiting = true;
+      return (await asks.loaded(current)) && current() ? asks.signature(head) : null;
+    };
+    void answer().then(sig => {
       // The cursor or text moved on since: the later request answers.
       if (mine !== epoch) return;
       pendingRequest = false;
-      // The pane or the cell went while the kernel answered (a cell that
-      // went has its editor, and so its DOM, gone with it).
-      if (asks.isDisposed || !view.dom.isConnected) return;
-      view.dispatch({
-        effects: setSignature.of(
-          sig
-            ? {
-                pos: head,
-                above: true,
-                strictSide: true,
-                arrow: false,
-                create: () => ({ dom: signatureDom(sig) }),
-              }
-            : null,
-        ),
-      });
+      waiting = false;
+      show(view, head, sig);
     });
   });
   const hide = (view: EditorView) => {
-    epoch++;
-    pendingRequest = false;
+    cancel();
     if (!view.state.field(signatureField)) return false;
     view.dispatch({ effects: setSignature.of(null) });
     return true;

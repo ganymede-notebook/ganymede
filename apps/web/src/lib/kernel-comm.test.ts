@@ -145,3 +145,35 @@ describe('onRan (#1675)', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 });
+
+describe('isOpening', () => {
+  it('is true until the comm opens, and again after a restart', async () => {
+    const k = slowSubshellKernel();
+    const l = attach(k);
+    await settle();
+    expect([l.isOpen, l.isOpening]).toEqual([false, true]);
+    k.gates[0]!();
+    await settle();
+    expect([l.isOpen, l.isOpening]).toEqual([true, false]);
+    k.setStatus('restarting');
+    expect([l.isOpen, l.isOpening]).toEqual([false, true]);
+  });
+
+  it('is false for a dead kernel, a refused comm, another language, and once disposed', async () => {
+    const dead = fakeLanguageKernel(TARGET);
+    dead.kernel.status = 'dead';
+    expect(attach(dead).isOpening).toBe(false);
+    link!.dispose();
+    const refused = attach(fakeLanguageKernel(TARGET, { refuse: true }));
+    await settle();
+    expect([refused.isOpen, refused.isOpening]).toEqual([false, false]);
+    link!.dispose();
+    const other = attach(fakeLanguageKernel(TARGET, { language: 'python' }));
+    await settle();
+    expect(other.isOpening).toBe(false);
+    link!.dispose();
+    const gone = attach(slowSubshellKernel());
+    gone.dispose();
+    expect(gone.isOpening).toBe(false);
+  });
+});

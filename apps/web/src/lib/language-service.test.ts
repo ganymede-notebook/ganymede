@@ -443,6 +443,159 @@ describe('signature', () => {
   });
 });
 
+describe('loaded: until TypeScript is in', () => {
+  const SIG = { label: 'ready(value: any): void' };
+  const PROBE = 'function ready(value) {}\nready(';
+  /** The kernel has a signature only once `has` says so. */
+  let has: boolean;
+  const answer = () => ({ signature: has ? SIG : null });
+  const always = () => true;
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  beforeEach(() => {
+    has = false;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+
+  /** What a `loaded` call has come to, if anything yet. */
+  const watch = (wanted: () => boolean = always) => {
+    const result: { value?: boolean } = {};
+    service.loaded(wanted).then(
+      value => (result.value = value),
+      (e: unknown) => expect.fail(String(e)),
+    );
+    return result;
+  };
+
+  it('is true at once on a warm kernel, after one probe', async () => {
+    has = true;
+    const k = start({ answer })!;
+    await settle();
+    const got = watch();
+    await settle();
+    expect(got.value).toBe(true);
+    expect(k.comms[0]!.sent).toEqual([
+      { request: expect.any(Number), op: 'signature', code: PROBE, cursor: PROBE.length },
+    ]);
+  });
+
+  it('asks about once a second until the probe has a signature', async () => {
+    const k = start({ answer })!;
+    await settle();
+    const got = watch();
+    await advance(1000);
+    expect(k.comms[0]!.sent).toHaveLength(2);
+    expect(got.value).toBeUndefined();
+    has = true;
+    await advance(1000);
+    expect(got.value).toBe(true);
+    expect(k.comms[0]!.sent).toHaveLength(3);
+  });
+
+  it.each([
+    ['a refused comm', { refuse: true }],
+    ['a Python kernel', { language: 'python' }],
+    ['no kernel', null],
+  ])('is false for %s', async (_, options) => {
+    start(options);
+    await settle();
+    const got = watch();
+    await settle();
+    expect(got.value).toBe(false);
+  });
+
+  it('is false once the service is disposed or it isn’t wanted, and asks no more', async () => {
+    for (const stop of ['dispose', 'unwanted']) {
+      const k = start({ answer })!;
+      await settle();
+      let wanted = true;
+      const got = watch(() => wanted);
+      await settle();
+      if (stop === 'dispose') service.dispose();
+      else wanted = false;
+      await advance(1000);
+      expect(got.value).toBe(false);
+      expect(k.comms[0]!.sent).toHaveLength(1);
+    }
+  });
+
+  it('waits for a comm that is still opening', async () => {
+    has = true;
+    const k = start({ answer, subshells: true, deferSubshell: true })!;
+    await settle();
+    const got = watch();
+    await advance(3000);
+    expect(got.value).toBeUndefined();
+    expect(k.comms[0]!.sent).toEqual([]);
+    k.settleSubshell();
+    await advance(1000);
+    expect(got.value).toBe(true);
+  });
+
+  it('gives up on a comm that never opens after 30 s', async () => {
+    start({ subshells: true, deferSubshell: true });
+    await settle();
+    const got = watch();
+    await advance(29_000);
+    expect(got.value).toBeUndefined();
+    await advance(1000);
+    expect(got.value).toBe(false);
+  });
+
+  it('gives up after 30 s, then probes once a call until an answer is good', async () => {
+    const k = start({ answer })!;
+    await settle();
+    const first = watch();
+    await advance(29_000);
+    expect(first.value).toBeUndefined();
+    await advance(1000);
+    expect(first.value).toBe(false);
+    const sent = () => k.comms[0]!.sent.length;
+    const before = sent();
+    const second = watch();
+    await settle();
+    expect(second.value).toBe(false);
+    expect(sent()).toBe(before + 1);
+    // A good probe starts the 30 s afresh.
+    has = true;
+    const third = watch();
+    await settle();
+    expect(third.value).toBe(true);
+    has = false;
+    const fourth = watch();
+    await advance(2000);
+    expect(fourth.value).toBeUndefined();
+  });
+
+  it.each([
+    [
+      'a signature the editor got',
+      async () => {
+        has = true;
+        await service.signature(cell(0), 3);
+        has = false;
+      },
+    ],
+    [
+      'a restart, which closes the comm',
+      async (k: NonNullable<ReturnType<typeof start>>) => {
+        k.setStatus('restarting');
+        k.setStatus('idle');
+        await settle();
+      },
+    ],
+  ])('starts the 30 s afresh after %s', async (_, reset) => {
+    const k = start({ answer })!;
+    await settle();
+    watch();
+    await advance(30_000);
+    await reset(k);
+    const got = watch();
+    await advance(2000);
+    expect(got.value).toBeUndefined();
+  });
+});
+
 describe('go to definition', () => {
   const locate = (cellIndex: number, start: number, end: number) => ({
     locations: [{ cell: cellIndex, start, end }],

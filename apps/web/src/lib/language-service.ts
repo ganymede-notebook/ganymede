@@ -20,6 +20,9 @@
  * open, else the notebook's language servers when one is ready (#1476,
  * `lsp/features.ts`, which loads on demand). With neither, nothing is asked
  * and nothing shows. Only code cells are served.
+ *
+ * The first request of a kernel starts the worker that loads TypeScript, and
+ * gets no signature: `loaded` waits until the kernel has one to give.
  */
 import type { ISessionContext } from '@jupyterlab/apputils';
 import type { Cell } from '@jupyterlab/cells';
@@ -34,6 +37,15 @@ import { attachKernelComm } from './kernel-comm';
 export const LANGUAGE_TARGET = 'cdp-kernel.language.v1';
 /** How long a request waits for its answer before it counts as unanswered. */
 export const LANGUAGE_TIMEOUT_MS = 10_000;
+/** How long `loaded` waits between asking a kernel still loading TypeScript. */
+export const LANGUAGE_RETRY_MS = 1000;
+/** How long after it first isn't loaded `loaded` stops asking again. */
+export const LANGUAGE_LOAD_MS = 30_000;
+/**
+ * A call that has a signature whenever TypeScript and its type packages are
+ * in: plain JavaScript, no library types.
+ */
+const PROBE = 'function ready(value) {}\nready(';
 
 export type SignatureHelp = {
   label: string;
@@ -357,6 +369,13 @@ export interface LanguageService extends IDisposable {
   /** The signature of the call the cursor of `cell` is in, null for none or no answer. */
   signature(cell: Cell, cursor: number): Promise<SignatureHelp | null>;
   /**
+   * True once the kernel's language service has loaded, asking about once a
+   * second until then; false when the kernel has none, when `wanted` turns
+   * false, when disposed, or after about `LANGUAGE_LOAD_MS`. A kernel that
+   * stayed unloaded that long is asked only once by each later call.
+   */
+  loaded(wanted: () => boolean): Promise<boolean>;
+  /**
    * Jump to the definition of the name at the cursor of `cell` (the active
    * cell by default); false when nothing happened: no answer, or a
    * definition outside the notebook, which a language server's answer opens
@@ -406,6 +425,8 @@ export function createLanguageService(
     }
   >();
   let disposed = false;
+  /** When TypeScript was first found not loaded, since the comm opened. */
+  let coldSince: number | null = null;
 
   const settleAll = () => {
     for (const { resolve, cancel } of pending.values()) {
@@ -425,8 +446,12 @@ export function createLanguageService(
       wait.cancel();
       wait.resolve(data);
     },
-    // A request that waits on a comm that went is never answered.
-    onClosed: settleAll,
+    onClosed: () => {
+      // The next comm's runtime loads TypeScript afresh.
+      coldSince = null;
+      // A request that waits on a comm that went is never answered.
+      settleAll();
+    },
   });
 
   /**
@@ -482,7 +507,9 @@ export function createLanguageService(
     async signature(query) {
       const { cells, cell, cursor } = sent(query);
       const data = await ask('signature', { code: cells[cell]!, cursor });
-      return data ? toSignature(data.signature) : null;
+      const found = data ? toSignature(data.signature) : null;
+      if (found) coldSince = null;
+      return found;
     },
     async definition(query, signal) {
       const payload = sent(query);
@@ -609,6 +636,28 @@ export function createLanguageService(
       });
       view.focus();
       return true;
+    },
+
+    async loaded(wanted) {
+      const since = Date.now();
+      while (!disposed && wanted()) {
+        if (link.isOpen) {
+          const data = await ask('signature', { code: PROBE, cursor: PROBE.length });
+          if (data && toSignature(data.signature)) {
+            coldSince = null;
+            return !disposed && wanted();
+          }
+          // A comm that went while it was asked says nothing about the next.
+          if (link.isOpen) {
+            coldSince ??= Date.now();
+            if (Date.now() - coldSince >= LANGUAGE_LOAD_MS) return false;
+          }
+        } else if (!link.isOpening || Date.now() - since >= LANGUAGE_LOAD_MS) {
+          return false;
+        }
+        await new Promise(resolve => setTimeout(resolve, LANGUAGE_RETRY_MS));
+      }
+      return false;
     },
 
     async definitionAt(cell, cursor, signal) {

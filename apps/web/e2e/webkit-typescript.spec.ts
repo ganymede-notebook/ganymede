@@ -34,16 +34,13 @@ for (const mode of ['server', 'browser'] as const) {
     await page.keyboard.press('Shift+Enter');
     await waitForIdle(page);
 
-    // Cell 1: signature help via `orbit(` (retry once TS finishes cold-starting).
+    // Cell 1: signature help via `orbit(`, typed once: it shows when
+    // TypeScript has loaded (#1668).
     const cell1 = page.locator('.jp-Cell .cm-content').nth(1);
     await cell1.click();
     const sigTooltip = page.locator('.cm-signature-help');
-    await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.press('Backspace');
-      await page.keyboard.type('orbit(');
-      await expect(sigTooltip).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 30_000 });
+    await page.keyboard.type('orbit(');
+    await expect(sigTooltip).toBeVisible({ timeout: 30_000 });
     await expect(sigTooltip).toContainText('name: string');
     await expect(cell1.locator('..')).toBeVisible();
 
@@ -83,6 +80,27 @@ for (const mode of ['server', 'browser'] as const) {
     await runPaletteCommand(page, 'Run All Cells');
     await waitForIdle(page);
     await expect(outputs(page).filter({ hasText: 'Europa:3.55' })).toBeVisible();
+  });
+}
+
+for (const mode of ['server', 'browser'] as const) {
+  test(`one Tab lists a declared property on a new ${mode} kernel (#1668)`, async ({ page }) => {
+    if (mode === 'server') {
+      await openNewServerNotebook(page);
+    } else {
+      await openNewBrowserNotebook(page);
+    }
+    await page.locator('.jp-Cell .cm-content').first().click();
+    await page.keyboard.insertText("const trips = [{ destination: 'Io', days: 2 }];");
+    await page.keyboard.press('Shift+Enter');
+    await waitForIdle(page);
+
+    // `trips[0].` has no names from the runtime: they come from TypeScript,
+    // which may still be loading.
+    await page.locator('.jp-Cell .cm-content').nth(1).click();
+    await page.keyboard.type('trips[0].');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.jp-Completer:not(.lm-mod-hidden)')).toContainText('destination');
   });
 }
 
@@ -257,13 +275,11 @@ test('in-app browser kernel shows TS2322 diagnostics on hover and keeps TypeScri
     );
 
     // Signature help also keeps working offline from the cached compiler.
-    await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.press('Backspace');
-      await page.keyboard.insertText('function track(id: number): number { return id; }\n');
-      await page.keyboard.type('track(');
-      await expect(page.locator('.cm-signature-help')).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 30_000 });
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.insertText('function track(id: number): number { return id; }\n');
+    await page.keyboard.type('track(');
+    await expect(page.locator('.cm-signature-help')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('.cm-signature-help')).toContainText('id: number');
   } finally {
     await context.setOffline(false);

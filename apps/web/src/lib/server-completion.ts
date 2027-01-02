@@ -17,6 +17,10 @@
  *
  * With both a kernel and a server to ask, neither holds the other's list
  * back for long (`beside`).
+ *
+ * The notebook also hears when its kernel answered and when a list was
+ * given names (`Host`), to ask once more after a kernel that was still
+ * loading TypeScript (`attachEditing`).
  */
 import {
   type Completer,
@@ -61,6 +65,13 @@ type Server = NonNullable<ServerItem['server']>;
 type Host = {
   backend(): LanguageBackend | undefined;
   notify(message: string): void;
+  /**
+   * The kernel is being asked for completions: what is returned hears its own
+   * reply, empty when it has no names or failed.
+   */
+  asked?(): (empty: boolean) => void;
+  /** The completer was given names to list. */
+  listed?(): void;
 };
 const hosts = new WeakMap<Widget, Host>();
 /** By notebook: the server items of its last answer by name. */
@@ -68,6 +79,19 @@ const answered = new WeakMap<Widget, Map<string, ServerItem>>();
 
 export function setServerBackend(notebook: Notebook, host: Host): void {
   hosts.set(notebook, host);
+}
+
+/** Tell the notebook `widget` what its kernel says to `answer`, the request just made. */
+export function heardFromKernel(
+  widget: Widget,
+  answer: Promise<CompletionHandler.ICompletionItemsReply>,
+): void {
+  const heard = hosts.get(widget)?.asked?.();
+  if (!heard) return;
+  void answer.then(
+    reply => heard(!reply.items.length),
+    () => heard(true),
+  );
 }
 
 /** Per request, for the kernel (0) and the servers (1): that it has waited long enough. */
@@ -320,6 +344,7 @@ export class ServerCompleterModel extends CompleterModel {
   setCompletionItems(items: CompletionHandler.ICompletionItems): void {
     this.items = [...items];
     super.setCompletionItems(items);
+    if (items.length) hosts.get(this.context.widget)?.listed?.();
   }
 
   completionItems(): CompletionHandler.ICompletionItems {

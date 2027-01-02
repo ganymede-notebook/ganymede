@@ -78,6 +78,7 @@ import { bindShortcuts, SHOW_SHORTCUTS_EVENT } from './shortcuts';
 import type { LanguageServers } from './lsp/load';
 import {
   beside,
+  heardFromKernel,
   queryAt,
   SERVER_PROVIDER_ID,
   ServerCompleterModel,
@@ -422,7 +423,9 @@ class KernelProvider extends KernelCompleterProvider {
 
   fetch(request: CompletionHandler.IRequest, context: ICompletionContext) {
     const none = { start: request.offset, end: request.offset, items: [] };
-    return beside(request, 0, super.fetch(request, context), none);
+    const answer = super.fetch(request, context);
+    heardFromKernel(context.widget, answer);
+    return beside(request, 0, answer, none);
   }
 }
 completion.registerProvider(new KernelProvider());
@@ -430,8 +433,9 @@ completion.registerProvider(new ServerCompleterProvider());
 completion.registerProvider(new ContextCompleterProvider());
 // Of one name from several, the first listed stays.
 completion.activateProvider([KERNEL_PROVIDER_ID, SERVER_PROVIDER_ID, CONTEXT_PROVIDER_ID]);
-// completer-extension's default `providerTimeout`.
-completion.setTimeout(1000);
+/** completer-extension's default `providerTimeout`: a later answer is left out. */
+const PROVIDER_TIMEOUT_MS = 1000;
+completion.setTimeout(PROVIDER_TIMEOUT_MS);
 /** How long Tab waits for a server still connecting before it starts the kernel. */
 export const SERVER_WAIT_MS = 1000;
 
@@ -517,6 +521,12 @@ export type EditingOptions = {
   servers?(): Pick<LanguageServers, 'backend' | 'settling'> | undefined;
   /** A message for the person: why a chosen completion wasn't inserted as listed. */
   notify?(message: string): void;
+  /**
+   * For a Tab the kernel had nothing for, or answered too late: true once
+   * its language service has loaded (`LanguageService.loaded`), false when
+   * it has none or `wanted` turns false. Left out, Tab asks once.
+   */
+  languageLoaded?(wanted: () => boolean): Promise<boolean>;
 };
 
 /**
@@ -585,7 +595,9 @@ function panelOf(notebook: Notebook): NotebookPanel {
  *   notebook's language servers (`server-completion.ts`); Enter picks the
  *   highlighted item. At a
  *   line's start Tab indents instead. With no kernel and a server that can
- *   complete there, Tab asks it and starts no kernel.
+ *   complete there, Tab asks it and starts no kernel. A Tab that got nothing
+ *   from a kernel still loading TypeScript asks once more when it has
+ *   (`EditingOptions.languageLoaded`).
  * - Shift+Tab shows the kernel's inspection of the name at the cursor
  *   (`inspect_request`) in a tooltip; Escape dismisses it.
  * - In a code cell, either key starts the kernel first when there is none
@@ -690,10 +702,41 @@ export function attachEditing(
     if (started.unchanged()) complete();
   };
   const backend = () => options.servers?.()?.backend();
-  setServerBackend(notebook, { backend, notify: message => options.notify?.(message) });
+  /**
+   * The latest Tab in a code cell, while it may be asked again: the first
+   * request of a kernel gets no names, as it only starts loading TypeScript.
+   */
+  let tabbed: { unchanged: () => boolean; listed: boolean; heard: boolean } | undefined;
+  const askAgain = async (tab: NonNullable<typeof tabbed>) => {
+    // A list that showed, even if it was dismissed since, is not brought back.
+    const wanted = () => tab.unchanged() && !tab.listed;
+    if (!wanted() || !(await options.languageLoaded!(wanted)) || !wanted()) return;
+    completion.invoke(id);
+  };
+  setServerBackend(notebook, {
+    backend,
+    notify: message => options.notify?.(message),
+    asked: () => {
+      const tab = tabbed;
+      const since = Date.now();
+      return empty => {
+        // A press's first reply only: the one that asks again is not looked at.
+        if (!tab || tab !== tabbed || tab.heard) return;
+        tab.heard = true;
+        // Names in time are about to be listed.
+        if (!empty && Date.now() - since < PROVIDER_TIMEOUT_MS) return;
+        askAgain(tab).catch((e: unknown) => console.warn('Couldn’t complete again:', e));
+      };
+    },
+    listed: () => {
+      if (tabbed) tabbed.listed = true;
+    },
+  });
   const complete = () => {
     // The panel beside the list, where a server's items have something for it.
     completion.setShowDocumentationPanel(!!backend()?.offers?.('completion'));
+    const editor = options.languageLoaded ? target() : null;
+    tabbed = editor ? { unchanged: press(editor), listed: false, heard: false } : undefined;
     completion.invoke(id);
   };
   /** Whether a language server completes where the cursor is. */
@@ -733,6 +776,8 @@ export function attachEditing(
   commands.addCommand('tooltip:launch', {
     execute: async () => {
       dismissTooltip();
+      // A Tab still waiting opens no list over the tooltip.
+      presses++;
       if (needsStart()) {
         const started = await startKernel();
         if (!started?.ready || !started.unchanged()) return;

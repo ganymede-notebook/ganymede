@@ -50,6 +50,11 @@ export type KernelCommOptions = {
 export interface KernelComm extends IDisposable {
   /** Open, so a request can go. */
   readonly isOpen: boolean;
+  /**
+   * Not open yet, but may still open: the kernel hasn't refused it, and may
+   * be starting or restarting.
+   */
+  readonly isOpening: boolean;
   /** Send a request; false when it didn't go (the comm is not open, or the connection went). */
   send(data: Record<string, unknown>): boolean;
   /** The switch behind `enabled` changed: open the comm, or drop it. */
@@ -219,6 +224,11 @@ export function attachKernelComm(session: ISessionContext, options: KernelCommOp
   const link: KernelComm = {
     get isOpen() {
       return opened && comm !== null;
+    },
+    get isOpening() {
+      return (
+        !this.isOpen && !!kernel && kernel.status !== 'dead' && !closed && !disposed && enabled()
+      );
     },
     get isDisposed() {
       return disposed;
