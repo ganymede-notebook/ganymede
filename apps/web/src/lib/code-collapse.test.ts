@@ -17,6 +17,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 const { createCommands, createNotebook, createRendermime } = await import('./jupyterlab');
 const { attachCodeCollapse, setCollapsed } = await import('./code-collapse');
+const { resetKeys, setKeys } = await import('./shortcuts');
 const { NotebookModel } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 
@@ -84,6 +85,24 @@ describe('attachCodeCollapse', () => {
     expect(cell(2).inputHidden).toBe(true);
     expect(toggle(2)!.getAttribute('aria-expanded')).toBe('false');
     expect(toggle(0)!.getAttribute('aria-label')).toBe('Collapse Code');
+  });
+
+  it('names the key on the active cell’s button only, and follows a change', () => {
+    notebook.activeCellIndex = 0;
+    expect(toggle(0)!.title).toBe('Collapse Code (Ctrl+Alt+[)');
+    expect(toggle(2)!.title).toBe('Expand Code');
+    notebook.activeCellIndex = 2;
+    expect(toggle(0)!.title).toBe('Collapse Code');
+    expect(toggle(2)!.title).toBe('Expand Code (Ctrl+Alt+])');
+    try {
+      setKeys('expand-code', [['Alt E']]);
+      expect(toggle(2)!.title).toBe('Expand Code (Alt+E)');
+      setKeys('expand-code', []);
+      expect(toggle(2)!.title).toBe('Expand Code');
+      expect(toggle(2)!.getAttribute('aria-label')).toBe('Expand Code');
+    } finally {
+      resetKeys();
+    }
   });
 
   it('collapses and expands on a click, and saves it in the notebook', () => {

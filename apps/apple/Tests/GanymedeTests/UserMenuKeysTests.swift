@@ -203,6 +203,19 @@ final class UserMenuKeysTests: XCTestCase {
         XCTAssertNil(FixedMenuKeys.iPad.first { $0.id == "key:quit" })
     }
 
+    func testATooltipNamesTheKeyTheCommandHasNow() {
+        let fixed = IPadMenuShortcut.closeTab
+        func help(_ user: [String: String]) -> String {
+            UserMenuKeys.help("Close tab", id: "menu:close-tab", fixed: fixed, user: user)
+        }
+        XCTAssertEqual(help([:]), "Close tab (⌘W)")
+        XCTAssertEqual(help(["menu:close-tab": "Accel Shift K"]), "Close tab (⇧⌘K)")
+        XCTAssertEqual(help(["menu:close-tab": ""]), "Close tab")
+        XCTAssertEqual(
+            UserMenuKeys.help("Restore", id: "menu:api-reference", fixed: nil, user: [:]), "Restore")
+        XCTAssertEqual(UserMenuKeys.help("notes.ipynb", keys: nil), "notes.ipynb")
+    }
+
     func testTheFixedKeysOfOursEachHaveAKeystrokeThatParsesBack() {
         let keys: [MenuShortcut] = [
             AppMenuShortcut.sidebar, AppMenuShortcut.inspector, AppMenuShortcut.zen,

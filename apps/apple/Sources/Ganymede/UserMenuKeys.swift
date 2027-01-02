@@ -109,6 +109,17 @@ enum UserMenuKeys {
         effective(id: id, fixed: fixed, user: user)?.glyphs ?? ""
     }
 
+    /// A tooltip: `label`, with the key in parentheses when there is one.
+    static func help(_ label: String, keys: String?) -> String {
+        guard let keys, !keys.isEmpty else { return label }
+        return "\(label) (\(keys))"
+    }
+
+    /// A tooltip naming the command's key now, as `glyphs` writes it.
+    static func help(_ label: String, id: String, fixed: MenuShortcut?, user: [String: String]) -> String {
+        help(label, keys: glyphs(id: id, fixed: fixed, user: user))
+    }
+
     /// What the page's `app-command-keys` message changes: an id's keystroke,
     /// `""` for none, or nil for the app's own key. Only what the message
     /// names. Nil for a body that isn't one.
@@ -204,6 +215,12 @@ final class UserMenuKeyStore {
     /// The key of `id` now, given its fixed one.
     func shortcut(for id: String, fixed: MenuShortcut?) -> MenuShortcut? {
         UserMenuKeys.effective(id: id, fixed: fixed, user: keys)
+    }
+
+    /// `label` with the key of `id` now. Read it in a view's body, so the
+    /// tooltip follows a change.
+    func help(_ label: String, for id: String, fixed: MenuShortcut?) -> String {
+        UserMenuKeys.help(label, id: id, fixed: fixed, user: keys)
     }
 }
 

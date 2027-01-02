@@ -1,0 +1,16 @@
+## 2027-01-02, Keyboard shortcuts in tooltips (#1682)
+
+A tooltip now ends with the key that does the same thing, as the person has
+it now, in the web page and the Mac app.
+
+- Web: `withKeys` in `apps/web/src/lib/shortcuts.ts` leaves out keys the
+  page doesn't bind (`browserOnly` in the apps, `appOwned` under the app's
+  menus). React reads it through `useShortcutLabels`, whose snapshot is a
+  revision counter, since the app's commands can change without
+  `customizations()` changing. The cells' buttons subscribe themselves.
+- JupyterLab names a toolbar button by its tooltip unless it has a label,
+  so the move buttons get a label that CSS hides.
+- Mac: `UserMenuKeys.help`, read in the view's body. The tab strip takes its
+  keys from `TabShortcutResolver.label`, which the tab overview uses too.
+- No key where it would do something else: Fill (⇧⌘↩ fills the area with
+  the keyboard), an inactive tab's × and an inactive cell's Collapse Code.

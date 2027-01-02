@@ -2,7 +2,7 @@ import { IS_APPLE } from './apple-keys';
 import { CommandRegistry } from '@lumino/commands';
 import { DisposableDelegate, DisposableSet, type IDisposable } from '@lumino/disposable';
 import { PALETTE_COMMANDS, paletteRowId } from './palette-commands';
-import { postAppCommandKeys, type AppCommand } from './native';
+import { canRunAppCommands, nativeChrome, postAppCommandKeys, type AppCommand } from './native';
 
 /**
  * Every keyboard shortcut the app binds, in one table: the notebook's
@@ -208,7 +208,12 @@ export const PALETTE_SHORTCUTS: readonly PaletteShortcut[] = PALETTE_COMMANDS.ma
   keys: c.keys ?? [],
 }));
 
-type Row = { id: string; label: string; group: ShortcutGroup | 'Palette'; keys: Keys };
+type Row = {
+  id: string;
+  label: string;
+  group: ShortcutGroup | 'Palette';
+  keys: Keys;
+} & Pick<Shortcut, 'browserOnly' | 'appOwned'>;
 const byId = new Map<string, Row>([
   ...SHORTCUTS.map((s): [string, Row] => [s.id, s]),
   ...PALETTE_SHORTCUTS.map((s): [string, Row] => [s.id, { ...s, group: 'Palette' }]),
@@ -321,7 +326,7 @@ export function registerAppCommands(commands: readonly AppCommand[]): void {
     appShortcutList = next;
     appById.clear();
     for (const a of next) appById.set(a.id, { ...a, group: 'Palette' });
-    listeners.forEach(l => l());
+    notify();
   }
   if (!next.length && !appOwnedPalette.size) lastSentKeys = '';
   syncAppKeys();
@@ -389,6 +394,20 @@ function load(): Overrides {
 
 let overrides: Overrides = load();
 const listeners = new Set<() => void>();
+let revision = 0;
+
+function notify(): void {
+  revision++;
+  listeners.forEach(l => l());
+}
+
+/**
+ * Counts the changes `subscribe` reports: the app's commands change without
+ * changing `customizations()`.
+ */
+export function shortcutsRevision(): number {
+  return revision;
+}
 
 // Another page of this origin changed them: the Apple apps' Settings
 // window (#332), or another browser tab.
@@ -396,7 +415,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', e => {
     if (e.key !== KEY && e.key !== null) return;
     overrides = load();
-    listeners.forEach(l => l());
+    notify();
     syncAppKeys();
   });
 }
@@ -409,7 +428,7 @@ function update(next: Overrides) {
   } catch {
     // Private mode: the change lasts for this page only.
   }
-  listeners.forEach(l => l());
+  notify();
   syncAppKeys();
 }
 
@@ -602,6 +621,31 @@ export function bindShortcuts(
 /** A binding as this platform writes it: "⇧↩" on a Mac, "Shift+Enter" elsewhere. */
 export function formatKeys(keys: readonly string[]): string {
   return keys.map(k => CommandRegistry.formatKeystroke(k)).join(' ');
+}
+
+/** The rows that interrupt the kernel: the person's, else the app's menu's. */
+export const INTERRUPT_SHORTCUTS = ['palette:interrupt', 'app:key:interrupt'] as const;
+
+/**
+ * A tooltip: `label`, with the key of the first of `ids` that has one now,
+ * as "Run Cell (⇧↩)"; only `label` when none does. A key the page doesn't
+ * bind here (`browserOnly`, `appOwned`) is not named.
+ */
+export function withKeys(label: string, ...ids: readonly string[]): string {
+  for (const id of ids) {
+    const row = lookup(id);
+    if (row?.browserOnly && nativeChrome()) continue;
+    if (row?.appOwned && canRunAppCommands()) continue;
+    const first = keysFor(id)[0];
+    if (!first) continue;
+    // Lumino spaces a Mac's glyphs (⌃ ⇧ ↑), which a menu writes together;
+    // the space between a sequence's keystrokes stays.
+    const written = IS_MAC
+      ? first.map(k => formatKeys([k]).replaceAll(' ', '')).join(' ')
+      : formatKeys(first);
+    return `${label} (${written})`;
+  }
+  return label;
 }
 
 /** Whether a keydown is one of the single-keystroke bindings of `id`. */

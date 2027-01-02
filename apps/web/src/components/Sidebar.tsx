@@ -1,3 +1,4 @@
+import { useShortcutLabels } from '../lib/useShortcutLabels';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Contents } from '@jupyterlab/services';
 import type { Backend } from '../lib/backends';
@@ -176,6 +177,7 @@ export function Sidebar({
   onOpenReference,
 }: Props) {
   const services = backend?.services;
+  const withKeys = useShortcutLabels();
   // A connected machine (#701): a place label with the machine's name
   // and reachability, and Files, Journals, Running and Search as tabs.
   const machine =
@@ -563,7 +565,7 @@ export function Sidebar({
           <button
             className="tb-button sidebar-close"
             aria-label="Hide Sidebar"
-            title="Hide Sidebar"
+            title={withKeys('Hide Sidebar', 'toggle-sidebar')}
             onClick={onClose}
           >
             <SidebarIcon />
@@ -647,7 +649,7 @@ export function Sidebar({
                     ? dir === '' && isMultiRoot
                       ? 'Open a folder to create a text file'
                       : 'This folder is read-only'
-                    : 'New Text File…'
+                    : withKeys('New Text File…', 'palette:new-text-file')
                 }
                 aria-label={
                   services && !effectiveDirWritable
@@ -669,7 +671,7 @@ export function Sidebar({
                   ? dir === '' && isMultiRoot
                     ? 'Open a folder to create a notebook'
                     : 'This folder is read-only'
-                  : 'New Notebook'
+                  : withKeys('New Notebook', 'palette:new-notebook')
               }
               aria-label={
                 services && !effectiveDirWritable
@@ -933,7 +935,7 @@ export function Sidebar({
           <button
             className="icon-button settings-button"
             aria-label="Settings"
-            title="Settings"
+            title={withKeys('Settings', 'palette:show-settings')}
             onClick={onSettings}
           >
             <SettingsIcon />

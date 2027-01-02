@@ -621,7 +621,12 @@ struct AgentInspectorView: View {
         .buttonStyle(.borderless)
         .controlSize(fonts.controlSize(.small))
         .fixedSize()
+        #if os(macOS)
+        .help(UserMenuKeyStore.shared.help(
+            "Agent Settings", for: "menu:agent-settings", fixed: AppMenuShortcut.agentSettings))
+        #else
         .help("Agent Settings")
+        #endif
         .accessibilityLabel("Agent Settings")
     }
 

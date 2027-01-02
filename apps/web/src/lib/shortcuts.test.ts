@@ -20,6 +20,7 @@ import {
   resetKeys,
   setKeys,
   subscribe,
+  withKeys,
 } from './shortcuts';
 
 const key = (init: KeyboardEventInit) => new KeyboardEvent('keydown', init);
@@ -852,5 +853,60 @@ describe('the app’s own commands (#1169)', () => {
       app('toggle-sidebar', 'Hide Sidebar', 'Accel Ctrl S', false),
     ]);
     expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('withKeys', () => {
+  afterEach(() => resetKeys());
+
+  it('ends a label with the first binding the command has now', () => {
+    expect(withKeys('Run Cell', 'run-and-advance')).toBe('Run Cell (Shift+Enter)');
+    setKeys('run-and-advance', [['Alt R'], ['Alt T']]);
+    expect(withKeys('Run Cell', 'run-and-advance')).toBe('Run Cell (Alt+R)');
+    setKeys('run-and-advance', []);
+    expect(withKeys('Run Cell', 'run-and-advance')).toBe('Run Cell');
+    expect(withKeys('Delete', 'delete')).toBe('Delete (D D)');
+  });
+
+  it('takes the next id when the first has no key', () => {
+    expect(withKeys('Interrupt', 'palette:interrupt', 'run-cell')).toBe('Interrupt (Ctrl+Enter)');
+    expect(withKeys('Interrupt', 'palette:interrupt', 'nothing')).toBe('Interrupt');
+  });
+
+  it('writes a Mac’s glyphs together, and a sequence’s strokes apart', async () => {
+    const { Platform } = await import('@lumino/domutils');
+    const wasMac = Platform.IS_MAC;
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    Reflect.set(Platform, 'IS_MAC', true);
+    vi.resetModules();
+    try {
+      const mac = await import('./shortcuts');
+      expect(mac.withKeys('Move cell up', 'move-up')).toBe('Move cell up (⌃⇧↑)');
+      expect(mac.withKeys('Delete', 'delete')).toBe('Delete (D D)');
+    } finally {
+      Reflect.set(Platform, 'IS_MAC', wasMac);
+      vi.restoreAllMocks();
+      vi.resetModules();
+    }
+  });
+
+  it('names no browser-only key in the apps', () => {
+    expect(withKeys('Hide Sidebar', 'toggle-sidebar')).toBe('Hide Sidebar (Ctrl+Alt+S)');
+    history.replaceState(null, '', '/?chrome=native');
+    try {
+      expect(withKeys('Hide Sidebar', 'toggle-sidebar')).toBe('Hide Sidebar');
+    } finally {
+      history.replaceState(null, '', '/');
+    }
+  });
+
+  it('names no key the app’s menu owns', () => {
+    expect(withKeys('Close', 'toggle-inspector')).toBe('Close (Ctrl+Alt+0)');
+    vi.stubGlobal('webkit', { messageHandlers: { appCommand: { postMessage: () => {} } } });
+    try {
+      expect(withKeys('Close', 'toggle-inspector')).toBe('Close');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

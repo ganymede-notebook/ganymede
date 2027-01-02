@@ -2335,16 +2335,25 @@ struct ContentView: View {
         activePage?.notebookTitle(machineName: activeMachineName) ?? activeWindowTitle
     }
 
+    /// Restore Layout's key now.
+    private var restoreKey: String? {
+        UserMenuKeyStore.shared.shortcut(for: "menu:fill-window", fixed: AppMenuShortcut.fillWindow)?.glyphs
+    }
+
     /// The leading strip while an area fills the window: the sidebar, and
     /// the notebook when it is folded.
     private var leadingStrip: [FoldedStrip.Item] {
         var items: [FoldedStrip.Item] = []
         if sidebarShown {
-            items.append(.init(title: "Sidebar", systemImage: "sidebar.left") { layout.restore() })
+            items.append(.init(
+                title: "Sidebar", systemImage: "sidebar.left", key: AppMenuShortcut.sidebar.glyphs
+            ) { layout.restore() })
         }
         // A filled panel has the notebook's row over it instead.
         if layout.filled == .inspector {
-            items.append(.init(title: notebookTitle, systemImage: "doc.text") { layout.restore() })
+            items.append(.init(title: notebookTitle, systemImage: "doc.text", key: restoreKey) {
+                layout.restore()
+            })
             if panel.isShown {
                 items.append(.init(title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled") {
                     layout.restore()
@@ -2374,7 +2383,9 @@ struct ContentView: View {
                     .overlay {
                         if panelFills {
                             FoldedStrip(
-                                items: [.init(title: notebookTitle, systemImage: "doc.text") { layout.restore() }],
+                                items: [.init(title: notebookTitle, systemImage: "doc.text", key: restoreKey) {
+                                    layout.restore()
+                                }],
                                 axis: .horizontal
                             )
                             .background(.bar)

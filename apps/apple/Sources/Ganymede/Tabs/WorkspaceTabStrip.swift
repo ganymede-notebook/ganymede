@@ -194,7 +194,8 @@ struct WorkspaceTabStrip: View {
                                     onCloseOthers: { onCloseOthers(tab.id) },
                                     onMoveToNewWindow: { onMoveToNewWindow?(tab.id) },
                                     onDragChanged: { handleDragChanged(tab: tab) },
-                                    onDragEnded: { handleDragEnded() }
+                                    onDragEnded: { handleDragEnded() },
+                                    shortcut: TabShortcutResolver.label(index: index, tabCount: tabs.count)
                                 )
                                 .background(
                                     GeometryReader { chipGeo in
@@ -378,7 +379,7 @@ struct WorkspaceTabStrip: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .padding(.bottom, metrics.length(6))
-        .help("New tab")
+        .help(UserMenuKeyStore.shared.help("New tab", for: "menu:new-tab", fixed: IPadMenuShortcut.newTab))
         .accessibilityLabel("New tab")
         .accessibilityIdentifier("workspace-tab-new")
     }
@@ -501,6 +502,8 @@ struct TabChipView: View {
     let onMoveToNewWindow: () -> Void
     let onDragChanged: () -> Void
     let onDragEnded: () -> Void
+    /// The key that selects this tab, for its tooltip.
+    var shortcut: String? = nil
 
     /// Given only by tests, which have no pointer.
     @State var hovering = false
@@ -563,7 +566,11 @@ struct TabChipView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Close tab")
+                // Close's key closes the active tab, not the one hovered.
+                .help(isSelected
+                    ? UserMenuKeyStore.shared.help(
+                        "Close tab", for: "menu:close-tab", fixed: IPadMenuShortcut.closeTab)
+                    : "Close tab")
                 .accessibilityLabel("Close \(tab.title)")
             }
         }
@@ -582,7 +589,7 @@ struct TabChipView: View {
             .onEnded { _ in onDragEnded() }
         )
         .onHover { hovering = $0 }
-        .help(tab.toolTip)
+        .help(UserMenuKeys.help(tab.toolTip, keys: shortcut))
         .contextMenu {
             if canMoveToNewWindow {
                 Button("Move Tab to New Window", action: onMoveToNewWindow)

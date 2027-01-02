@@ -16,6 +16,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 const { createNotebook, createRendermime } = await import('./jupyterlab');
 const { RunQueue, attachRunStatus, describeRun, formatElapsed } = await import('./run-status');
+const { resetKeys, setKeys } = await import('./shortcuts');
 const { NotebookModel, NotebookActions } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 
@@ -124,6 +125,23 @@ describe('attachRunStatus', () => {
     holder.remove();
     interrupt.mockClear();
     vi.useRealTimers();
+  });
+
+  it('names the interrupt key on its button, while it is attached', () => {
+    const status = attachRunStatus(notebook, { interrupt: () => {}, now: () => clock });
+    model(0).executionState = 'running';
+    const stop = () => notebook.node.querySelector<HTMLButtonElement>('.gn-run-interrupt')!;
+    expect(stop().title).toBe('Interrupt the Kernel');
+    try {
+      setKeys('palette:interrupt', [['Alt I']]);
+      expect(stop().title).toBe('Interrupt the Kernel (Alt+I)');
+      const button = stop();
+      status.dispose();
+      setKeys('palette:interrupt', [['Alt J']]);
+      expect(button.title).toBe('Interrupt the Kernel (Alt+I)');
+    } finally {
+      resetKeys();
+    }
   });
 
   it('shows the running cell’s time with Interrupt, and the queued ones', () => {
