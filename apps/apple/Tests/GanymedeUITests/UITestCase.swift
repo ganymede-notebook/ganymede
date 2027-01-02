@@ -372,11 +372,14 @@ class GanymedeUITestCase: XCTestCase {
 
     /// Waits until Run is enabled. On the iPad it also waits for Run to stay
     /// put, in case the toolbar is still changing (#1594).
+    /// `timeout` is for each of the two waits.
     func waitForNotebookOpen(timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
         let run = element("run-button")
         waitForEnabled(run, timeout: timeout, file: file, line: line)
         #if os(iOS)
-        if isPad { waitForStill(run, file: file, line: line) }
+        // At least waitForStill's own 30 s: it needs two snapshots that agree,
+        // and one can take over 10 s on a busy runner (#1691).
+        if isPad { waitForStill(run, timeout: max(timeout, 30), file: file, line: line) }
         #endif
     }
 
