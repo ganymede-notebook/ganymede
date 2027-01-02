@@ -64,8 +64,9 @@ For a closer look, put the cursor in any name and press **Shift-Tab**.
 
 With the cursor in `speed` below, press **F12**, or ⌘-click it, to jump to where it
 is declared. Press **F2** to rename it: its declaration and every use change, in all
-the cells. Then run the first cell again, so the kernel knows the new name; until you
-do, the other cells mark it as a mistake. To take a rename back, rename it again.
+the cells. Then run the first cell again, so the kernel knows the new name. The other
+cells may mark it as a mistake: they run all the same, and the mark goes when you
+next edit the cell. To take a rename back, rename it again.
 Both are also in the Command Palette, which has no need of a function key.
 
 ```ts
@@ -89,8 +90,10 @@ const places = trips.filter(t => t.hours < 3).map(t => t.to);
 places.join(", ");
 ```
 
-**Show Variables**, in the ⋯ menu, lists the notebook's variables with their values
-now. Click one to look inside it. The **ƒ** button adds the functions.
+**Variables** lists what the notebook has defined, with the values now. On the Mac and
+iPad it is in the inspector, which the button at the right of the toolbar opens; in a
+browser, choose **Show Variables** in the ⋯ menu. Click a variable to look inside it.
+The **ƒ** button adds the functions.
 
 ## HTML and CSS inside code
 
