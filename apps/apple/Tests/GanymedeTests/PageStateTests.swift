@@ -806,6 +806,10 @@ final class PageStateTests: XCTestCase {
         state.journal = false
         state.readOnly = true
         XCTAssertFalse(state.takesReferenceExample, "read-only")
+
+        state.readOnly = false
+        state.path = nil
+        XCTAssertFalse(state.takesReferenceExample, "no notebook")
     }
 
     /// A data file open in the page has no kernel or cells: the notebook

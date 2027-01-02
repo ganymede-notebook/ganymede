@@ -31,7 +31,7 @@ struct RunMenuItems: View {
 /// iPhone a menu's `.disabled` would disable the primary action along with
 /// its items, so the button stays enabled once the notebook has opened and
 /// does nothing in the journal view, which has no cell to run. The Mac's Run
-/// is a button of its own, dimmed there (#1264); its arrow stays on, as
+/// and the wide iPad toolbar's are buttons of their own, dimmed there (#1264); its arrow stays on, as
 /// Restart Kernel works in a journal.
 ///
 /// On the Mac it is the toolbar's whole run group (#892): an `HStack` of Run,

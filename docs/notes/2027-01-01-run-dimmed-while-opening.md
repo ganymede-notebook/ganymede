@@ -2,6 +2,8 @@
 
 - The page sets its path when it starts to open a notebook, and drops `run` and the other notebook commands until the notebook is in. The apps enabled Run on the path alone, so a tap then did nothing.
 - `PageState.notebookTakesCommands` now gates the Run controls, and `editsCells` uses it. A page that doesn't report `notebookOpen` counts as open.
+- The iPhone's Run pill and its outline's run menu set their own colors, so they now also set their own dimmed look.
+- The wide iPad toolbar's Run is now dimmed, like the Mac's, where it did nothing: in the journal view and in a notebook another server owns.
 - The API reference's Insert is unchanged: it can be asked for while the notebook opens, and is held until it has.
 - A run asked for once the notebook is open already waits for the kernel, so nothing there changed.
 - The failed runs' recordings showed no run dropped while the kernel connected:

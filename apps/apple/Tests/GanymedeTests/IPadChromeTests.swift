@@ -864,6 +864,53 @@ final class IPadChromeTests: XCTestCase {
         )
     }
 
+    /// Every Run control is off until the notebook has opened (#1637): the
+    /// page drops its commands before that. `PageStateTests` covers the
+    /// properties; this, that each control reads the right one.
+    func testRunControlsWaitForTheNotebookToOpen() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // GanymedeTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // apple
+            .appendingPathComponent("Sources/Ganymede", isDirectory: true)
+        /// The file's lines without their indent, so a modifier and the one
+        /// after it can be matched together.
+        func read(_ path: String) throws -> String {
+            try String(contentsOf: sources.appendingPathComponent(path), encoding: .utf8)
+                .components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .joined(separator: "\n")
+        }
+        let params = "page.state.runParams != true || page.state.readOnly == true)"
+        for (path, text, control) in [
+            ("Touch/IPadToolbar.swift",
+             ".accessibilityIdentifier(\"run-button\")\n.disabled(!page.state.editsCells)", "the iPad's Run"),
+            ("Touch/IPadToolbar.swift",
+             ".accessibilityIdentifier(\"run-menu\")\n.disabled(!page.state.notebookTakesCommands)",
+             "the iPad's run menu"),
+            ("RunMenu.swift",
+             ".help(\"Run the selected cell and select the next (⇧↩)\")\n.disabled(!page.state.editsCells)",
+             "the Mac's Run"),
+            ("RunMenu.swift",
+             ".help(\"Run All, Run with Parameters, Clear All Outputs, Restart…\")\n"
+                 + ".disabled(!page.state.notebookTakesCommands)", "the Mac's run menu"),
+            ("RunMenu.swift",
+             ".help(\"Run the selected cell and select the next (⇧↩)\")\n"
+                 + ".disabled(!page.state.notebookTakesCommands)", "the split Run button"),
+            ("RunMenu.swift", ".disabled(!page.state.notebookTakesCommands || \(params)", "Run with Parameters"),
+            ("IPadChrome.swift",
+             "$0.notebookTakesCommands && $0.runParams == true && $0.readOnly != true",
+             "the iPad menu bar's Run with Parameters"),
+            ("Touch/PhoneBottomBar.swift", ".disabled(!barState.canOpenRunMenu)", "the iPhone's Run"),
+            ("Touch/PhoneBottomBar.swift", ".opacity(barState.canOpenRunMenu ? 1 : 0.45)", "the iPhone's Run's look"),
+            ("Touch/PhoneOutlineSheet.swift", ".disabled(!sheetState.canRunMenu)", "the outline's run menu"),
+            ("Touch/PhoneOutlineSheet.swift", ".opacity(sheetState.canRunMenu ? 1 : 0.45)",
+             "the outline's run menu's look"),
+        ] {
+            XCTAssertTrue(try read(path).contains(text), "\(path): \(control) needs `\(text)` (#1637)")
+        }
+    }
+
     // MARK: - No pull to refresh on the Reference pane (#1337)
 
     /// The iPad sidebar's Reference pane is the Mac's `ReferenceNavigator`,
