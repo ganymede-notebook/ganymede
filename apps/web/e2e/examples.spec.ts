@@ -77,7 +77,7 @@ test('the examples are signed on a server, so they stay trusted', async ({ page 
 });
 
 /** Opens one example in this browser's storage, after Open Example Notebooks made them. */
-async function openExample(page: Page, name: string) {
+async function openExample(page: Page, name: string, cell = '.jp-Cell') {
   await page.goto('/');
   await useThisBrowser(page);
   await expect(page.getByRole('button', { name: /This browser/ })).toBeVisible({
@@ -85,7 +85,7 @@ async function openExample(page: Page, name: string) {
   });
   await openExamples(page);
   await page.goto(`/?open=${encodeURIComponent(`Examples/${name}.ipynb`)}`);
-  await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(cell).first()).toBeVisible({ timeout: 60_000 });
   await waitForReady(page);
 }
 
@@ -155,6 +155,14 @@ test('08 Device runs top to bottom in the browser with no cell failing', async (
       .filter({ hasText: /No device here\.|doesn't offer|isn't available/ })
       .first(),
   ).toBeVisible();
+});
+
+test('the journal example opens in the journal view', async ({ page }) => {
+  await openExample(page, '16 A Journal with an Agent', '.journal-content');
+  await expect(page.getByText('Agent ran it').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /Go to reply/ })).toBeVisible();
+  await page.getByRole('button', { name: /Revision 3/ }).click();
+  await expect(page.getByText('Answer so far.')).toBeVisible();
 });
 
 test.describe('on the in-page Python', () => {

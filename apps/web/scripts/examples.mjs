@@ -5,11 +5,14 @@
  *
  * Each source is Markdown: a ```ts fence is a code cell, everything between
  * fences a Markdown cell. A line `<!-- cell -->` splits Markdown into two
- * cells. A fence written ```ts no-run is kept without outputs (a cell that
- * needs the app, such as one that calls `device`); one written ```ts error
- * is meant to fail, to show an error. A ```sql fence is a SQL cell: its first
- * line is `%%sql`, with any options. A ```py fence is a Python cell, and makes
- * the notebook a Python one: it has no ```ts or ```sql cells.
+ * cells; `<!-- cell {...} -->` also gives the next cell that JSON as its
+ * `metadata.ganymede`, for a journal (an agent's `agent`, a `request` whose
+ * `answer` is how many cells further on the answer is). A fence written
+ * ```ts no-run is kept without outputs (a cell that needs the app, such as one
+ * that calls `device`); one written ```ts error is meant to fail, to show an
+ * error. A ```sql fence is a SQL cell: its first line is `%%sql`, with any
+ * options. A ```py fence is a Python cell, and makes the notebook a Python
+ * one: it has no ```ts or ```sql cells.
  *
  *   node scripts/examples.mjs           # sources to notebooks, keeping outputs
  *                                       # of cells whose source is unchanged
@@ -93,9 +96,14 @@ export const languageOf = cells => (cells.some(c => c.python) ? 'python' : 'type
 export function parseSource(text) {
   const cells = [];
   let markdown = [];
+  let ganymede;
+  const push = cell => {
+    cells.push(ganymede ? { ...cell, ganymede } : cell);
+    ganymede = undefined;
+  };
   const flush = () => {
     const source = markdown.join('\n').trim();
-    if (source) cells.push({ cell_type: 'markdown', source });
+    if (source) push({ cell_type: 'markdown', source });
     markdown = [];
   };
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -109,15 +117,17 @@ export function parseSource(text) {
       if (i >= lines.length) throw new Error(`A \`\`\`${lang} fence is not closed.`);
       if (lang === 'sql' && !/^%%sql(\s|$)/.test(code[0] ?? ''))
         throw new Error('A ```sql fence starts with a %%sql line.');
-      cells.push({
+      push({
         cell_type: 'code',
         source: code.join('\n'),
         run: mode !== 'no-run',
         error: mode === 'error',
         ...(lang === 'py' && { python: true }),
       });
-    } else if (lines[i].trim() === '<!-- cell -->') {
+    } else if (/^<!-- cell( \{.*\})? -->$/.test(lines[i].trim())) {
       flush();
+      const json = lines[i].trim().slice('<!-- cell'.length, -'-->'.length);
+      ganymede = json.trim() ? JSON.parse(json) : undefined;
     } else {
       markdown.push(lines[i]);
     }
@@ -148,6 +158,15 @@ const multiline = s => s.split(/(?<=\n)/);
 
 const cellId = (stem, i) => `${stem.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${i + 1}`;
 
+/** Cell `i`'s `metadata.ganymede`, with a request's ids as the server writes them. */
+function cellMetadata(stem, { ganymede }, i) {
+  if (!ganymede) return {};
+  const { request, ...rest } = ganymede;
+  if (!request) return { ganymede };
+  const ids = { answer: cellId(stem, i + request.answer), id: cellId(stem, i) };
+  return { ganymede: { ...rest, request: { ...request, ...ids } } };
+}
+
 /** The notebook for `stem`'s cells, with `outputs[i]` for each code cell. */
 export function buildNotebook(stem, cells, outputs = [], widgets) {
   let count = 0;
@@ -162,7 +181,7 @@ export function buildNotebook(stem, cells, outputs = [], widgets) {
       const base = {
         id: cellId(stem, i),
         cell_type: c.cell_type,
-        metadata: {},
+        metadata: cellMetadata(stem, c, i),
         source: multiline(c.source),
       };
       if (c.cell_type !== 'code') return base;
