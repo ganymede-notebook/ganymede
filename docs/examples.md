@@ -27,15 +27,16 @@ folder of your choice with **Open Example Notebooks**. They run on the
 TypeScript kernel bundled with the apps, with no external server.
 
 > [!NOTE]
-> **Unreleased.** Explore an API, Math, and Parameters and Results,
-> and the SQL cells and controls in the others, are available only from a
-> build of `main` (HEAD), not in the latest release.
+> **Unreleased.** Explore an API, Math, and Parameters and Results, the
+> SQL cells and controls in the others, and the reworked Charts and
+> Diagrams are available only from a build of `main` (HEAD), not in the
+> latest release.
 
 | Notebook | What it shows |
 | :--- | :--- |
 | [Start Here](examples/01-start-here.md) | Cells, state, and the kinds of output a cell can show |
 | [Web APIs](examples/02-web-apis.md) | `fetch` from public APIs, tables, progress that updates in place |
-| [Charts and Diagrams](examples/03-charts-and-diagrams.md) | `ganymede.chart` with Vega-Lite, Observable Plot and Plotly, d3, Graphviz |
+| [Charts and Diagrams](examples/03-charts-and-diagrams.md) | Bars, histograms, scatter plots, lines and maps with `ganymede.chart`; 3D, diagrams, d3 |
 | [DuckDB](examples/04-duckdb.md) | SQL cells over CSV and Parquet by URL, results as tables and charts |
 | [Generative Art](examples/05-generative-art.md) | Seeded randomness, canvas and SVG, animation, controls |
 | [Widgets](examples/06-widgets.md) | Ready-made controls, and views of your own that talk to the kernel |

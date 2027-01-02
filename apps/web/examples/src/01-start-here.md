@@ -12,7 +12,7 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | :--- | :--- |
 | 01 Start Here | Cells, state, and the kinds of output a cell can show |
 | 02 Web APIs | `fetch` from public APIs, tables, progress that updates in place |
-| 03 Charts and Diagrams | `ganymede.chart` with Vega-Lite, Observable Plot and Plotly, d3, Graphviz |
+| 03 Charts and Diagrams | Bars, histograms, scatter plots, lines and maps with `ganymede.chart`; 3D, diagrams, d3 |
 | 04 DuckDB | SQL cells over files and the notebook's own data, results as tables and charts |
 | 05 Generative Art | Seeded randomness, canvas and SVG, animation, controls |
 | 06 Widgets | Ready-made controls, and views of your own that talk to the kernel |
