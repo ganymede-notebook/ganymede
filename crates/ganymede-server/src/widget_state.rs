@@ -412,11 +412,7 @@ impl Run<'_> {
         let mut staying: Vec<String> = shown.iter().cloned().collect();
         staying.extend(
             next.iter()
-                .filter(|(id, e)| {
-                    !gone.contains(*id)
-                        && !dropped.contains(*id)
-                        && link_ends(Entry::Saved(e)).is_none()
-                })
+                .filter(|(id, e)| !dropped.contains(*id) && link_ends(Entry::Saved(e)).is_none())
                 .map(|(id, _)| id.clone()),
         );
         // Only through what the file will still have.
@@ -424,7 +420,9 @@ impl Run<'_> {
             let entry = next.get(id).filter(|_| !gone.contains(id));
             entry.map(Entry::Saved)
         });
-        gone.extend(dropped.difference(&held).cloned());
+        // What is shown may have no entry yet, and then isn't in `held`.
+        let dropped = dropped.difference(&held);
+        gone.extend(dropped.filter(|&id| !shown.contains(id)).cloned());
         let added = find(self.added, &next);
         for id in added {
             if next.contains_key(&id) {
@@ -2605,6 +2603,36 @@ mod run_tests {
         assert!(s.run("c1").await);
         assert_eq!(s.sorted_ids().await, ["a", "v"]);
         assert_eq!(s.state_of("v").await["x"], 1);
+    }
+
+    /// A widget that had no entry in the file, as no output showed it, gets
+    /// one when a cell takes it out of its box and shows it.
+    #[tokio::test]
+    async fn a_child_let_go_and_shown_is_saved() {
+        let both = json!({"comm_id": "v", "data": {"method": "update", "buffer_paths": [],
+            "state": {"children": ["IPY_MODEL_a", "IPY_MODEL_b"]}}});
+        let closed: &[&str] = &["b"];
+        for (lets_go, left) in [
+            (children("v", "a"), &["a", "b", "v"][..]),
+            (close("v"), closed),
+        ] {
+            let s = Server::new(&[
+                script(&[open("a", 1), boxed("v", &["a"]), show("v")]),
+                script(&[open("b", 2), format!("comm_msg {both}")]),
+                script(&[lets_go, show("b")]),
+            ])
+            .await;
+            assert!(s.run("c0").await);
+            s.room(Cmd::With(Box::new(|room| {
+                room.edit(|txn, roots| assert!(crate::room_ops::delete(txn, roots, "c0")))
+                    .1
+            })))
+            .await;
+            assert!(s.run("c1").await);
+            assert_eq!(s.sorted_ids().await, ["a", "v"]);
+            assert!(s.run("c2").await);
+            assert_eq!(s.sorted_ids().await, left);
+        }
     }
 
     /// A tool that clears the only output with a widget leaves no saved
