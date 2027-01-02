@@ -32,6 +32,7 @@ const FIELD_VARIABLES: Record<string, string> = {
   attribute: '--jp-mirror-editor-attribute-color',
   header: '--jp-mirror-editor-header-color',
   link: '--jp-mirror-editor-link-color',
+  meta: '--jp-mirror-editor-meta-color',
 };
 
 const NAMED_COLORS: Record<string, string> = {

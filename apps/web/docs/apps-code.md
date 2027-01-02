@@ -421,10 +421,13 @@ kernels may use a newer TypeScript.
 
 Some of what a cell holds is another language, and is highlighted as
 that language, in the cell editor, the expanded source view, code fences
-in Markdown cells and the reference pages. In the browser it is too in
-the file editor and in code in the agent's replies; the Mac, iPad and
-iPhone apps draw those two with their own highlighter, which leaves the
-text a string. It needs no kernel and no language server.
+in Markdown cells, the reference pages, the file editor and code in the
+agent's replies. It needs no kernel and no language server.
+
+> [!NOTE]
+> **Unreleased.** In the Mac, iPad and iPhone apps, code in the agent's
+> replies shows this only in a build of `main` (HEAD). The latest release
+> leaves the text there a string.
 
 - **TypeScript and JavaScript:** a template tagged `html` or `css`
   (`` html`…` ``, `` ganymede.html`…` ``), with `${…}` left as

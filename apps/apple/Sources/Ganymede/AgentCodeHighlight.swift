@@ -73,6 +73,26 @@ enum AgentCodeHighlighter {
         guard !code.isEmpty, code.utf16.count <= maxLength else { return nil }
         let key = "\(language.rawValue)\u{0}\(code)"
         if let cached = cache[key] { return cached.isEmpty ? nil : cached }
+        guard let parsed = grammarSpans(code, language: language) else { return nil }
+        // HTML, CSS and SQL inside the code's strings (#1536).
+        let spans = AgentEmbeddedCode.embed(
+            into: parsed.spans, code: code, tree: parsed.tree, language: language,
+            parse: { grammarSpans($0, language: language) })
+        // An empty result is cached too, so a fence with nothing to color
+        // is not parsed again on every re-render.
+        cache[key] = spans
+        order.append(key)
+        if order.count > cacheLimit {
+            cache.removeValue(forKey: order.removeFirst())
+        }
+        return spans.isEmpty ? nil : spans
+    }
+
+    /// The captures of `code`'s own grammar, without what its strings embed,
+    /// and its tree.
+    static func grammarSpans(
+        _ code: String, language: TextLanguage
+    ) -> (spans: [AgentCodeHighlightSpan], tree: MutableTree)? {
         guard let configuration = configuration(for: language),
               let query = configuration.queries[.highlights]
         else { return nil }
@@ -116,14 +136,7 @@ enum AgentCodeHighlighter {
         // Neither pinned grammar parses `using` declarations (see
         // `addingUsingDeclarations`), so they are colored from the text.
         if isScript { spans = addingUsingDeclarations(to: spans, code: code, jsx: language != .typescript) }
-        // An empty result is cached too, so a fence with nothing to color
-        // is not parsed again on every re-render.
-        cache[key] = spans
-        order.append(key)
-        if order.count > cacheLimit {
-            cache.removeValue(forKey: order.removeFirst())
-        }
-        return spans.isEmpty ? nil : spans
+        return (spans, tree)
     }
 
     /// Added to the second query's pattern indexes so its spans win over the
@@ -752,6 +765,7 @@ struct NotebookSyntaxPalette: Equatable {
     let attribute: SidebarRGB
     let header: SidebarRGB
     let link: SidebarRGB
+    let meta: SidebarRGB
 
     /// Light tokens. The `//` comments name the CSS variable each value is
     /// copied from; keep them next to the value so a JupyterLab theme update
@@ -776,7 +790,8 @@ struct NotebookSyntaxPalette: Equatable {
             tag: color("#117700"), // --jp-mirror-editor-tag-color (#170)
             attribute: color("#0000cc"), // --jp-mirror-editor-attribute-color (#00c)
             header: color("#0000ff"), // --jp-mirror-editor-header-color (blue)
-            link: color("#0000cc") // --jp-mirror-editor-link-color (#00c)
+            link: color("#0000cc"), // --jp-mirror-editor-link-color (#00c)
+            meta: color("#aa22ff") // --jp-mirror-editor-meta-color (#a2f)
         )
     }
 
@@ -801,7 +816,8 @@ struct NotebookSyntaxPalette: Equatable {
             tag: color("#388e3c"), // --jp-mirror-editor-tag-color (var(--md-green-700, #388e3c))
             attribute: color("#64b5f6"), // --jp-mirror-editor-attribute-color (var(--md-blue-300, #64b5f6))
             header: color("#2196f3"), // --jp-mirror-editor-header-color (var(--md-blue-500, #2196f3))
-            link: color("#1976d2") // --jp-mirror-editor-link-color (var(--md-blue-700, #1976d2))
+            link: color("#1976d2"), // --jp-mirror-editor-link-color (var(--md-blue-700, #1976d2))
+            meta: color("#aa22ff") // --jp-mirror-editor-meta-color (#a2f)
         )
     }
 
@@ -886,6 +902,8 @@ struct NotebookSyntaxPalette: Equatable {
             return attribute
         case "label":
             return string2
+        case "meta":
+            return meta
         case "text", "markup":
             if name.contains("title") || name.contains("heading") { return header }
             if name.contains("uri") || name.contains("link") || name.contains("reference") { return link }
@@ -998,7 +1016,7 @@ struct NotebookSyntaxPalette: Equatable {
     /// in the queries and `function_definition name: @function` refines it).
     /// The query cursor's own order follows where a match starts, not the
     /// pattern, so it can't be relied on for this.
-    private static func sorted(_ spans: [AgentCodeHighlightSpan]) -> [AgentCodeHighlightSpan] {
+    static func sorted(_ spans: [AgentCodeHighlightSpan]) -> [AgentCodeHighlightSpan] {
         spans.enumerated()
             .sorted { lhs, rhs in
                 if lhs.element.range.location != rhs.element.range.location {
