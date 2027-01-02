@@ -2,18 +2,20 @@
 //! the widgets its outputs show can be drawn with no kernel.
 //!
 //! An open app writes that state too, and knows what the server doesn't:
-//! a person's clicks and sliders. So the server writes an entry it finds in
-//! the file only with what the running cell changed after the last time
-//! someone else wrote it, and removes one no output shows only if it still
-//! says what the server last heard from the kernel. Outputs dropped on
-//! purpose take the entries only they showed with them.
+//! a person's clicks and sliders. So the server changes an entry it finds in
+//! the file only with what the running cell changed since someone else last
+//! wrote it. It removes the entries that outputs it replaced or dropped
+//! showed and nothing shows now, and those that say only what the kernel
+//! did. What it removes it keeps, as the file had it, so showing the widget
+//! again saves the same values.
 
+use ganymede_api::KernelManager;
 use ganymede_documents::schema::{self, Roots};
 use ganymede_documents::yrs::TransactionMut;
 use ganymede_exec::{saved_widget, WidgetChange, WidgetChanges};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 const MIME: &str = "application/vnd.jupyter.widget-state+json";
 
@@ -39,14 +41,12 @@ fn entries(widgets: Option<&Value>) -> Option<&Map<String, Value>> {
     widgets?.get(MIME)?.get("state")?.as_object()
 }
 
-/// What the running cell has changed, and who else wrote meanwhile.
+/// What the running cell has changed, from its first widget change on.
 pub(crate) struct Turn {
     /// The file's entries as last seen.
     before: Map<String, Value>,
     /// The cell's changes not overtaken by someone else's write.
-    pending: WidgetChanges,
-    /// Entries someone else wrote or removed while the cell ran.
-    written: BTreeSet<String>,
+    pub pending: WidgetChanges,
 }
 
 impl Turn {
@@ -55,7 +55,6 @@ impl Turn {
         Turn {
             before: entries(widgets).cloned().unwrap_or_default(),
             pending: WidgetChanges::new(),
-            written: BTreeSet::new(),
         }
     }
 
@@ -78,7 +77,6 @@ impl Turn {
                 Some(e) => self.before.insert(id.clone(), e.clone()),
                 None => self.before.remove(&id),
             };
-            self.written.insert(id);
         }
         for (id, change) in new {
             self.pending.entry(id).or_default().then(change);
@@ -90,19 +88,25 @@ impl Turn {
 pub(crate) struct Run<'a> {
     /// `metadata.widgets` now.
     pub current: Option<&'a Value>,
-    /// The cell's turn, brought up to `current`.
-    pub turn: &'a Turn,
-    /// What is known of the kernel's widgets, this cell's changes included.
-    pub known: &'a WidgetChanges,
+    /// The cell's changes to apply to the file's entries ([`Turn::pending`]).
+    pub changes: &'a WidgetChanges,
     /// The widgets the notebook's outputs show now.
     pub shown: &'a [String],
+    /// The widgets that outputs replaced by runs showed.
+    pub replaced: &'a [String],
 }
 
 impl Run<'_> {
     /// What `metadata.widgets` should be: `None` to leave it, `Some(None)`
-    /// to remove it. `created` says whether the server made the state
-    /// object, which it then removes once it holds nothing.
-    pub(crate) fn merge(&self, created: &mut bool) -> Option<Option<Value>> {
+    /// to remove it. `known` is what is known of the kernel's widgets, this
+    /// cell's changes included; removed entries are added to it. `created`
+    /// says whether the server made the state object, which it then removes
+    /// once it holds nothing.
+    pub(crate) fn merge(
+        &self,
+        known: &mut WidgetChanges,
+        created: &mut bool,
+    ) -> Option<Option<Value>> {
         let mut widgets = match self.current {
             None => Map::new(),
             Some(Value::Object(m)) => m.clone(),
@@ -118,15 +122,13 @@ impl Run<'_> {
             Some(Value::Object(s)) => s.clone(),
             _ => return None,
         };
-        // Someone else's last word: written while the cell ran, with nothing
-        // from the cell since.
-        let theirs =
-            |id: &str| self.turn.written.contains(id) && !self.turn.pending.contains_key(id);
 
         let mut next = file.clone();
-        for (id, change) in &self.turn.pending {
+        let mut closed = BTreeSet::new();
+        for (id, change) in self.changes {
             if change.closed {
                 next.remove(id);
+                closed.insert(id.clone());
             } else if let Some(entry) = next.get_mut(id) {
                 apply(entry, change);
             }
@@ -135,22 +137,27 @@ impl Run<'_> {
         let entry = |id: &str| {
             next.get(id)
                 .cloned()
-                .or_else(|| self.known.get(id).and_then(whole))
+                .or_else(|| known.get(id).and_then(whole))
         };
-        let shown = referenced(self.shown, self.known.keys().chain(next.keys()), entry);
+        let find = |from| referenced(from, known.keys().chain(next.keys()), entry);
+        let shown = find(self.shown);
+        let mut gone: BTreeSet<String> = find(self.replaced).difference(&shown).cloned().collect();
+        gone.extend(
+            known
+                .iter()
+                .filter(|(id, w)| {
+                    !shown.contains(*id) && next.get(*id).is_some_and(|e| still_says(e, w))
+                })
+                .map(|(id, _)| id.clone()),
+        );
         for id in &shown {
-            if !file.contains_key(id) && !theirs(id) {
-                if let Some(w) = self.known.get(id).and_then(whole) {
+            if !next.contains_key(id) {
+                if let Some(w) = known.get(id).and_then(whole) {
                     next.insert(id.clone(), w);
                 }
             }
         }
-        for (id, w) in self.known {
-            if !shown.contains(id) && !theirs(id) && next.get(id).is_some_and(|e| still_says(e, w))
-            {
-                next.remove(id);
-            }
-        }
+        remove(&mut next, gone, closed, known);
 
         if same_map(&next, &file) {
             return None;
@@ -168,6 +175,68 @@ impl Run<'_> {
         }
         Some((!widgets.is_empty()).then_some(Value::Object(widgets)))
     }
+}
+
+/// Take `gone` out of `state`, keeping in `known` what the file said of each,
+/// over what the kernel did. Links with an end among them or among `closed`
+/// (widgets already taken out for good) go the same way.
+fn remove(
+    state: &mut Map<String, Value>,
+    mut gone: BTreeSet<String>,
+    closed: BTreeSet<String>,
+    known: &mut WidgetChanges,
+) {
+    let links: Vec<String> = state
+        .iter()
+        .filter(|(_, e)| {
+            link_ends(e).is_some_and(|ends| {
+                ends.iter()
+                    .any(|end| gone.contains(end) || closed.contains(end))
+            })
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    gone.extend(links);
+    for id in gone {
+        if let Some(entry) = state.remove(&id) {
+            known.entry(id).or_default().then(said(&entry));
+        }
+    }
+}
+
+/// An entry of the file as a change: its state keys and its buffers.
+fn said(entry: &Value) -> WidgetChange {
+    let state = entry.get("state").and_then(Value::as_object).cloned();
+    let state = state.unwrap_or_default();
+    let buffers: BTreeMap<String, Value> = buffers(entry)
+        .into_iter()
+        .map(|b| (buffer_path(b), b.clone()))
+        .collect();
+    let keys = buffers
+        .values()
+        .filter_map(buffer_key)
+        .chain(state.keys().map(String::as_str))
+        .map(str::to_string)
+        .collect();
+    WidgetChange {
+        keys,
+        state,
+        buffers,
+        ..Default::default()
+    }
+}
+
+/// The two widgets a link's (`jslink`, `jsdlink`) entry joins.
+fn link_ends(entry: &Value) -> Option<[String; 2]> {
+    let name = entry.get("model_name")?.as_str()?;
+    if name != "LinkModel" && name != "DirectionalLinkModel" {
+        return None;
+    }
+    let end = |key: &str| {
+        let end = entry.get("state")?.get(key)?.get(0)?;
+        end.as_str()?.strip_prefix("IPY_MODEL_").map(str::to_string)
+    };
+    Some([end("source")?, end("target")?])
 }
 
 /// A known widget's saved entry. One with no `_model_name` is not a widget,
@@ -209,10 +278,21 @@ fn still_says(entry: &Value, known: &WidgetChange) -> bool {
         && buffers(entry) == mine
 }
 
+/// What is known of the widgets of the kernel `kernel_id`, if it runs.
+pub(crate) fn known_of(kernels: &KernelManager, kernel_id: &str) -> Option<Arc<Known>> {
+    Some(kernels.get(kernel_id).ok()?.process_state())
+}
+
 /// Take out of `metadata.widgets` what only the outputs just dropped
 /// showed: `dropped` is what they showed ([`schema::cell_widget_view_ids`]
-/// before they went), and the document no longer has them.
-pub(crate) fn forget_dropped(txn: &mut TransactionMut, roots: &Roots, dropped: &[String]) {
+/// before they went), and the document no longer has them. `known` is the
+/// notebook's kernel's, if it has one.
+pub(crate) fn forget_dropped(
+    txn: &mut TransactionMut,
+    roots: &Roots,
+    dropped: &[String],
+    known: Option<&Known>,
+) {
     if dropped.is_empty() {
         return;
     }
@@ -220,24 +300,31 @@ pub(crate) fn forget_dropped(txn: &mut TransactionMut, roots: &Roots, dropped: &
         return;
     };
     let kept = schema::widget_view_ids(txn, roots);
-    if let Some(next) = without(&current, dropped, &kept) {
+    let none = Known::default();
+    let mut known = known.unwrap_or(&none).lock().expect("known widgets");
+    if let Some(next) = without(&current, dropped, &kept, &mut known) {
         schema::set_widgets(txn, roots, Some(next));
     }
 }
 
 /// `widgets` without the entries that `dropped` refers to and `kept`
-/// doesn't; `None` when that is all of them still.
-fn without(widgets: &Value, dropped: &[String], kept: &[String]) -> Option<Value> {
+/// doesn't, which go to `known`; `None` when that is all of them still.
+fn without(
+    widgets: &Value,
+    dropped: &[String],
+    kept: &[String],
+    known: &mut WidgetChanges,
+) -> Option<Value> {
     let state = entries(Some(widgets))?;
     let find = |shown| referenced(shown, state.keys(), |id| state.get(id).cloned());
     let kept = find(kept);
-    let gone: Vec<String> = find(dropped).difference(&kept).cloned().collect();
+    let gone: BTreeSet<String> = find(dropped).difference(&kept).cloned().collect();
     if gone.is_empty() {
         return None;
     }
     let mut next = widgets.clone();
     let left = next.get_mut(MIME)?.get_mut("state")?.as_object_mut()?;
-    left.retain(|id, _| !gone.contains(id));
+    remove(left, gone, BTreeSet::new(), known);
     Some(next)
 }
 
@@ -284,19 +371,8 @@ fn referenced<'a>(
     let mut found = BTreeSet::new();
     // A link (`jslink`, `jsdlink`) has no view and no widget names it: it
     // is found by its ends.
-    let links: Vec<(&String, Vec<String>)> = all
-        .filter_map(|id| {
-            let w = entry(id)?;
-            let name = w.get("model_name")?.as_str()?;
-            if name != "LinkModel" && name != "DirectionalLinkModel" {
-                return None;
-            }
-            let end = |key: &str| {
-                let end = w.get("state")?.get(key)?.get(0)?;
-                end.as_str()?.strip_prefix("IPY_MODEL_")
-            };
-            Some((id, vec![end("source")?.into(), end("target")?.into()]))
-        })
+    let links: Vec<(&String, [String; 2])> = all
+        .filter_map(|id| Some((id, link_ends(&entry(id)?)?)))
         .collect();
     loop {
         while let Some(id) = queue.pop() {
@@ -378,7 +454,7 @@ fn same_map(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A change as a `comm_open` of `name` with `state` gives it.
@@ -390,7 +466,7 @@ mod tests {
         }
     }
 
-    fn update(state: Value) -> WidgetChange {
+    pub(super) fn update(state: Value) -> WidgetChange {
         let Value::Object(state) = state else {
             panic!("an object")
         };
@@ -436,6 +512,7 @@ mod tests {
         cell: WidgetChanges,
         known: WidgetChanges,
         shown: Vec<&'static str>,
+        replaced: Vec<&'static str>,
         want: Option<Option<Value>>,
     }
 
@@ -463,7 +540,12 @@ mod tests {
             cell,
             known,
             shown,
+            replaced: vec![],
             want,
+        };
+        let replaced = |name, current: Option<Value>, shown, want| Case {
+            replaced: vec!["a"],
+            ..case(name, current, changes([]), changes([]), shown, want)
         };
         let cases = [
             case(
@@ -555,6 +637,7 @@ mod tests {
                 cell: changes([("a", update(json!({"value": 2})))]),
                 known: changes([("a", slider(2))]),
                 shown: vec!["a"],
+                replaced: vec![],
                 want: None,
             },
             Case {
@@ -564,17 +647,32 @@ mod tests {
                 cell: changes([("a", closed())]),
                 known: changes([]),
                 shown: vec![],
+                replaced: vec![],
                 want: None,
             },
-            Case {
-                name: "an entry removed while the cell ran stays removed",
-                current: Some(file(&[])),
-                before: one(1),
-                cell: changes([]),
-                known: changes([("a", slider(1))]),
-                shown: vec!["a"],
-                want: None,
-            },
+            case(
+                "a shown widget the file lacks is written from what is known",
+                Some(file(&[])),
+                changes([]),
+                changes([("a", slider(1))]),
+                vec!["a"],
+                Some(one(1)),
+            ),
+            replaced(
+                "what replaced outputs showed goes, whoever wrote it",
+                one(7),
+                vec![],
+                Some(Some(file(&[]))),
+            ),
+            replaced("unless something shows it", one(7), vec!["a"], None),
+            case(
+                "widgets that are no object are left alone",
+                Some(json!(3)),
+                changes([]),
+                changes([("a", slider(1))]),
+                vec!["a"],
+                None,
+            ),
             case(
                 "a closed widget goes",
                 one(1),
@@ -682,13 +780,15 @@ mod tests {
             // The cell's changes arrive with the file as it is at the end.
             turn.arrive(c.before.as_ref(), c.cell);
             turn.arrive(c.current.as_ref(), WidgetChanges::new());
+            let replaced: Vec<String> = c.replaced.iter().map(|s| s.to_string()).collect();
             let run = Run {
                 current: c.current.as_ref(),
-                turn: &turn,
-                known: &c.known,
+                changes: &turn.pending,
                 shown: &shown,
+                replaced: &replaced,
             };
-            assert_eq!(run.merge(&mut false), c.want, "{}", c.name);
+            let mut known = c.known.clone();
+            assert_eq!(run.merge(&mut known, &mut false), c.want, "{}", c.name);
         }
     }
 
@@ -699,21 +799,24 @@ mod tests {
         let value = |v| changes([("a", update(json!({ "value": v })))]);
         let (start, app) = (file(&[("a", s(1))]), file(&[("a", s(42))]));
         let end = |steps: Vec<(&Value, WidgetChanges)>, last: &Value| {
+            // A closed widget is forgotten as the close arrives.
+            let closed = steps.iter().any(|(_, new)| new.values().any(|c| c.closed));
             let mut turn = Turn::new(Some(&start));
             for (now, new) in steps {
                 turn.arrive(Some(now), new);
             }
             // As at the cell's end.
             turn.arrive(Some(last), WidgetChanges::new());
-            let known = changes([("a", slider(100))]);
+            let mut known = changes([("a", slider(100))]);
+            known.retain(|_, _| !closed);
             let shown = ["a".to_string()];
             let run = Run {
                 current: Some(last),
-                turn: &turn,
-                known: &known,
+                changes: &turn.pending,
                 shown: &shown,
+                replaced: &[],
             };
-            run.merge(&mut false).map(Option::unwrap)
+            run.merge(&mut known, &mut false).map(Option::unwrap)
         };
         // The app wrote, then the kernel changed it: the kernel's.
         assert_eq!(
@@ -770,12 +873,15 @@ mod tests {
         ]);
         let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let left = |dropped: &[&str], kept: &[&str]| {
-            without(&widgets, &ids(dropped), &ids(kept)).map(|w| {
-                entries(Some(&w))
-                    .unwrap()
-                    .keys()
-                    .cloned()
-                    .collect::<Vec<_>>()
+            let mut known = WidgetChanges::new();
+            without(&widgets, &ids(dropped), &ids(kept), &mut known).map(|w| {
+                let mut left: Vec<String> = entries(Some(&w)).unwrap().keys().cloned().collect();
+                left.sort();
+                // What went is kept as the file had it.
+                let mut all: Vec<String> = known.keys().chain(&left).cloned().collect();
+                all.sort();
+                assert_eq!(all, ids(&["a", "b", "l", "v", "z"]));
+                left
             })
         };
         // The box, its child, and the link between two that go.
@@ -784,32 +890,87 @@ mod tests {
         assert_eq!(left(&["v"], &["a"]), Some(ids(&["a", "b", "l", "z"])));
         assert_eq!(left(&["a"], &["v"]), None);
         assert_eq!(left(&[], &[]), None);
+        // A link goes with either of its ends.
+        assert_eq!(left(&["a"], &["b", "z"]), Some(ids(&["b", "v", "z"])));
+        let odd = without(&json!(3), &ids(&["a"]), &[], &mut WidgetChanges::new());
+        assert_eq!(odd, None);
+    }
+
+    #[test]
+    fn a_removed_entry_is_known_as_the_file_had_it() {
+        let buffer = |data: &str| json!({"data": data, "encoding": "base64", "path": ["x"]});
+        let mut saved = entry(&slider(42));
+        saved["buffers"] = json!([buffer("AQ==")]);
+        let mut known = changes([(
+            "a",
+            open("IntSliderModel", json!({"value": 1, "max": 9, "x": 0})),
+        )]);
+        let mut state = file(&[("a", saved)])[MIME]["state"]
+            .as_object()
+            .unwrap()
+            .clone();
+        remove(
+            &mut state,
+            ["a".to_string()].into(),
+            BTreeSet::new(),
+            &mut known,
+        );
+        assert!(state.is_empty());
+        // The file's values and buffers, over what the kernel did.
+        let a = whole(&known["a"]).unwrap();
+        assert_eq!(a["state"]["value"], 42);
+        assert_eq!(a["state"]["max"], 9);
+        assert_eq!(a["state"].get("x"), None);
+        assert_eq!(a["buffers"], json!([buffer("AQ==")]));
+    }
+
+    #[test]
+    fn a_closed_widget_takes_its_links_and_stays_forgotten() {
+        let link = open(
+            "LinkModel",
+            json!({"source": ["IPY_MODEL_a", "value"], "target": ["IPY_MODEL_b", "value"]}),
+        );
+        let now = file(&[
+            ("a", entry(&slider(1))),
+            ("b", entry(&slider(2))),
+            ("l", entry(&link)),
+        ]);
+        let mut known = WidgetChanges::new();
+        let shown = ["b".to_string()];
+        let run = Run {
+            current: Some(&now),
+            changes: &changes([("a", closed())]),
+            shown: &shown,
+            replaced: &[],
+        };
+        let next = run.merge(&mut known, &mut false);
+        assert_eq!(next, Some(Some(file(&[("b", entry(&slider(2)))]))));
+        assert_eq!(known.keys().collect::<Vec<_>>(), ["l"]);
     }
 
     #[test]
     fn a_state_the_server_made_goes_once_empty() {
-        let known = changes([("a", slider(1))]);
+        let mut known = changes([("a", slider(1))]);
+        let none = changes([]);
         let mut created = false;
         let shown = ["a".to_string()];
-        let turn = Turn::new(None);
         let made = Run {
             current: None,
-            turn: &turn,
-            known: &known,
+            changes: &none,
             shown: &shown,
+            replaced: &[],
         }
-        .merge(&mut created)
+        .merge(&mut known, &mut created)
         .unwrap()
         .unwrap();
         assert!(created);
-        let turn = Turn::new(Some(&made));
         let gone = Run {
             current: Some(&made),
-            turn: &turn,
-            known: &known,
+            changes: &none,
             shown: &[],
+            replaced: &[],
         }
-        .merge(&mut created);
+        .merge(&mut known, &mut created);
         assert_eq!(gone, Some(None));
     }
 
@@ -866,6 +1027,7 @@ mod tests {
 mod run_tests {
     use super::MIME;
     use crate::collab::{notebook_room_id, send_to_notebook_room, Cmd};
+    use crate::execute::{RoomCmd, Selector};
     use crate::restart::testing::Fake;
     use ganymede_documents::schema;
     use serde_json::{json, Value};
@@ -922,6 +1084,17 @@ mod run_tests {
 
     fn waiting() -> String {
         format!("stream {}", json!({"name": "stdout", "text": "waiting"}))
+    }
+
+    /// Replace `cell`'s source in the room.
+    fn edit(cell: &'static str, source: String) -> Cmd {
+        Cmd::With(Box::new(move |room| {
+            room.edit(|txn, roots| {
+                let cell = schema::find_cell(txn, roots, cell).unwrap();
+                ganymede_documents::yrs::Map::insert(&cell, txn, "source", source.as_str());
+            })
+            .1
+        }))
     }
 
     impl Server {
@@ -1092,13 +1265,6 @@ mod run_tests {
     }
 
     #[tokio::test]
-    async fn an_apps_write_after_the_kernels_change_wins() {
-        let s = slider_then(&[set("a", "value", 5), waiting(), WAIT.into()]).await;
-        s.run_while("c1", s.app_sets("a", 42)).await;
-        assert_eq!(s.state_of("a").await["value"], 42);
-    }
-
-    #[tokio::test]
     async fn the_kernels_change_after_an_apps_write_wins() {
         let s = slider_then(&[
             set("a", "value", 5),
@@ -1120,10 +1286,10 @@ mod run_tests {
         assert_eq!(s.widgets().await, None);
     }
 
-    /// A change held back, with no message after it, still reaches the room
-    /// about a second later: before what an app writes then.
+    /// A change reaches the room about a second later, with no message after
+    /// it: before what an app writes then.
     #[tokio::test(start_paused = true)]
-    async fn a_held_change_goes_to_the_room_in_time() {
+    async fn an_apps_write_after_the_kernels_change_wins() {
         let s = slider_then(&[
             set("a", "value", 5),
             set("a", "value", 6),
@@ -1231,6 +1397,210 @@ mod run_tests {
         .await;
         assert!(s.run("c0").await);
         assert_eq!(s.ids().await, ["new"]);
+    }
+
+    /// Each run drops what the outputs it replaced showed, though the
+    /// kernel that made it is gone.
+    #[tokio::test]
+    async fn reruns_across_restarts_leave_one_widget() {
+        let id = |id: &str| script(&[open(id, 1), show(id)]);
+        let s = Server::new(&[id("one")]).await;
+        assert!(s.run("c0").await);
+        for next in ["two", "three"] {
+            s.fake.state.kernels.restart(&s.kernel).await.unwrap();
+            s.room(edit("c0", id(next))).await;
+            assert!(s.run("c0").await);
+        }
+        assert_eq!(s.ids().await, ["three"]);
+    }
+
+    #[tokio::test]
+    async fn a_skipped_cells_cleared_outputs_take_their_widgets() {
+        let s = Server::new(&["x".into(), script(&[open("a", 1), show("a")])]).await;
+        assert!(s.run("c1").await);
+        s.fake.state.kernels.restart(&s.kernel).await.unwrap();
+        s.room(edit("c0", script(&["raise".into()]))).await;
+        let end = crate::execute::run_and_wait(
+            &s.fake.state,
+            "nb.ipynb",
+            &s.kernel,
+            vec!["c0".into(), "c1".into()],
+            "test".into(),
+            Duration::from_secs(30),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!end.all_ok);
+        assert_eq!(s.widgets().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_widget_shown_again_has_the_values_it_was_saved_with() {
+        let s = slider_then(&[show("a")]).await;
+        s.app_sets("a", 42).await;
+        s.room(edit("c0", "x".into())).await;
+        assert!(s.run("c0").await);
+        assert_eq!(s.widgets().await, None);
+        assert!(s.run("c1").await);
+        assert_eq!(s.state_of("a").await["value"], 42);
+    }
+
+    /// The notebook's own code deleting a cell, as the MCP tools do.
+    #[tokio::test]
+    async fn a_cell_deleted_by_the_host_api_takes_its_widgets() {
+        use ganymede_host::Responder;
+        let mut s = Server::new(&[script(&[open("a", 1), show("a")]), script(&[show("a")])]).await;
+        // On the notebook's own kernel, as the host API answers only that.
+        let create = ganymede_api::SessionCreate {
+            path: "nb.ipynb".into(),
+            type_: Some("notebook".into()),
+            ..Default::default()
+        };
+        s.kernel = s
+            .fake
+            .state
+            .sessions
+            .create(create)
+            .await
+            .unwrap()
+            .kernel
+            .id;
+        assert!(s.run("c0").await);
+        s.app_sets("a", 42).await;
+        let api = crate::host::HostApi::new(s.fake.state.clone(), &Default::default());
+        let caller = ganymede_host::Caller {
+            kernel_id: s.kernel.clone(),
+        };
+        let source = script(&[open("a", 1), show("a")]);
+        let hash = ganymede_documents::murmur2(source.as_bytes(), 0).to_string();
+        api.call(
+            &caller,
+            "self.delete",
+            json!({"id": "c0", "source_hash": hash}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(s.ids().await, Vec::<String>::new());
+        assert!(s.run("c1").await);
+        assert_eq!(s.state_of("a").await["value"], 42);
+    }
+
+    /// A notebook whose cell `c0` shows `a`, saved at 1.
+    fn saved_slider() -> Value {
+        let mut nb = notebook(&["x".into()]);
+        nb["cells"][0]["outputs"] = json!([{"output_type": "display_data",
+            "data": {VIEW: {"model_id": "a"}}, "metadata": {}}]);
+        nb["metadata"]["widgets"] = json!({MIME: {"version_major": 2, "version_minor": 0,
+            "state": {"a": {"model_name": "M", "state": {"_model_name": "M", "value": 1}}}}});
+        nb
+    }
+
+    /// What a run's worker tells the room when `c0` is done.
+    fn done(outputs: Option<Vec<Value>>) -> Cmd {
+        Cmd::Exec(RoomCmd::Done {
+            cell_id: "c0".into(),
+            outputs,
+            execution_count: None,
+            ran_source_hash: None,
+            widgets: Default::default(),
+            changed: false,
+            on_done: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn outputs_a_run_replaces_take_their_widgets() {
+        // With the final outputs, and with the ones shown while it runs.
+        let live = Cmd::Exec(RoomCmd::Outputs {
+            cell_id: "c0".into(),
+            outputs: Vec::new(),
+            only_if: None,
+        });
+        for cmds in [vec![done(Some(Vec::new()))], vec![live, done(None)]] {
+            let s = Server::with(saved_slider()).await;
+            let before = s.widgets().await;
+            for cmd in cmds {
+                s.room(cmd).await;
+            }
+            assert_eq!(s.ids().await, Vec::<String>::new());
+            // Once: what is written after stays.
+            s.room(Cmd::With(Box::new(move |room| {
+                room.edit(|txn, roots| schema::set_widgets(txn, roots, before))
+                    .1
+            })))
+            .await;
+            s.room(done(None)).await;
+            assert_eq!(s.ids().await, ["a"]);
+        }
+    }
+
+    /// Changes sent while a cell runs are written when it is done, and
+    /// only then.
+    #[tokio::test]
+    async fn a_cells_changes_end_with_it() {
+        let s = Server::with(saved_slider()).await;
+        let five = [("a".to_string(), super::tests::update(json!({"value": 5})))];
+        s.room(Cmd::Exec(RoomCmd::Widgets(five.into()))).await;
+        assert_eq!(s.state_of("a").await["value"], 1);
+        s.room(done(None)).await;
+        assert_eq!(s.state_of("a").await["value"], 5);
+        // As it was when the cell started: not applied again.
+        s.app_sets("a", 1).await;
+        s.room(done(None)).await;
+        assert_eq!(s.state_of("a").await["value"], 1);
+    }
+
+    /// A cell that is not run, its outputs cleared, still keeps what was
+    /// saved of their widgets.
+    #[tokio::test]
+    async fn a_cell_not_run_keeps_the_values_of_what_it_showed() {
+        for deleted in [false, true] {
+            let made = script(&[open("a", 1), show("a")]);
+            let s = Server::new(&[made.clone(), script(&[show("a")])]).await;
+            assert!(s.run("c0").await);
+            s.app_sets("a", 42).await;
+            // A kernel still starting holds the run before the cell's turn.
+            let kernels = s.fake.state.kernels.clone();
+            let permits = s.fake.kernels.open.available_permits() as u32;
+            let closed = s.fake.kernels.open.acquire_many(permits).await;
+            let (starting, id) = (kernels.clone(), s.kernel.clone());
+            let restart = tokio::spawn(async move { starting.restart(&id).await });
+            while kernels.get(&s.kernel).unwrap().model().execution_state != "restarting" {
+                tokio::task::yield_now().await;
+            }
+            let (reply, queued) = tokio::sync::oneshot::channel();
+            let (finished, end) = tokio::sync::oneshot::channel();
+            // Deleted with no hash to check; else its source changes.
+            let hash = (!deleted).then(|| ganymede_nbformat::source_hash(&made));
+            s.room(Cmd::Exec(RoomCmd::Enqueue {
+                work: s.fake.state.restart.work.begin(Some(&s.kernel)).unwrap(),
+                kernels: kernels.clone(),
+                kernel_id: s.kernel.clone(),
+                cells: vec![Selector::Id("c0".into(), hash)],
+                by: "test".into(),
+                reply,
+                finished: Some(finished),
+                on_cell_done: None,
+            }))
+            .await;
+            queued.await.unwrap().unwrap();
+            if deleted {
+                s.room(Cmd::With(Box::new(|room| {
+                    room.edit(|txn, roots| assert!(crate::room_ops::delete(txn, roots, "c0")))
+                        .1
+                })))
+                .await;
+            } else {
+                s.room(edit("c0", "changed".into())).await;
+            }
+            drop(closed);
+            restart.await.unwrap().unwrap();
+            end.await.unwrap();
+            assert_eq!(s.widgets().await, None, "{deleted}");
+            assert!(s.run("c1").await);
+            assert_eq!(s.state_of("a").await["value"], 42, "{deleted}");
+        }
     }
 
     #[tokio::test]

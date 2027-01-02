@@ -302,7 +302,8 @@ impl RunningKernel {
 
     /// What a server keeps about what this kernel's process holds: made on
     /// first use, and let go when the process ends (a shutdown, its death,
-    /// a restart). One type per kernel: asking for another replaces it.
+    /// a restart). One type per kernel: asking for another replaces it. A
+    /// kernel a server restart or update hands over starts with none.
     pub fn process_state<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
         let mut slot = self.process_state.lock().unwrap();
         if let Some(found) = slot.clone().and_then(|s| s.downcast().ok()) {

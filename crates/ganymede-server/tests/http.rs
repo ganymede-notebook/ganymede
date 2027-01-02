@@ -17962,3 +17962,32 @@ async fn mcp_scratch_runs_are_known_to_later_cells() {
     mcp_tool(&app, &sid, "cell_run", json!({"source": showing("w")})).await;
     saved_widget_ids(&dir.path().join("t.ipynb"), &["w"]).await;
 }
+
+/// Dropping outputs keeps what the file said of their widgets with the
+/// kernel, so showing one again saves the person's values.
+#[tokio::test]
+async fn mcp_a_widget_shown_again_after_a_drop_keeps_its_values() {
+    for tool in ["cell_clear_outputs", "cell_delete"] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("t.ipynb");
+        let mut nb = widget_notebook(false);
+        nb["metadata"]["widgets"][WIDGET_STATE]["state"]["a"]["state"]["value"] = json!(42);
+        std::fs::write(&file, nb.to_string()).unwrap();
+        let app = mcp_app(dir.path());
+        let sid = mcp_connect(&app, "agent").await;
+        mcp_tool(&app, &sid, "notebook_open", json!({"path": "t.ipynb"})).await;
+        mcp_tool(&app, &sid, "notebook_read", json!({})).await;
+        // The kernel made it at 1; only the file has the 42.
+        let open = json!({"comm_id": "a", "target_name": "jupyter.widget",
+            "data": {"state": {"_model_name": "M", "value": 1}, "buffer_paths": []}});
+        let scratch = json!({"source": format!("script\ncomm_open {open}"), "record": false});
+        mcp_tool(&app, &sid, "cell_run", scratch).await;
+        mcp_tool(&app, &sid, tool, json!({"id": "c0"})).await;
+        saved_widget_ids(&file, &["b", "z"]).await;
+        mcp_tool(&app, &sid, "cell_run", json!({"source": showing("a")})).await;
+        saved_widget_ids(&file, &["a", "b", "z"]).await;
+        let nb: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let state = &nb["metadata"]["widgets"][WIDGET_STATE]["state"];
+        assert_eq!(state["a"]["state"]["value"], 42, "{tool}");
+    }
+}

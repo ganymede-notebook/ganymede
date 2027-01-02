@@ -290,7 +290,9 @@ ten seconds. A cell that fails stops the rest of its batch.
 
 As each cell ends, the server also saves the state of the widgets the
 outputs show in the notebook's `metadata.widgets`, keeping what an open
-app wrote after the cell's last change.
+app wrote after the cell's last change. A cell marked
+`metadata.ganymede.outputs: "dropped"` gets no saved widget state from a
+run into the room, however the run is started.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

@@ -381,9 +381,8 @@ so in an entry already there the server changes only what the cell changed
 since the app last wrote it. Both write the state as a whole, so when they
 write at the same moment one write can be lost. A widget a scratch run
 makes is saved if a recorded cell shows it, but a scratch run's change to
-a widget already saved isn't written to the notebook. Dropping a cell's
-outputs (`keep_outputs: false`, `cell_clear_outputs`) or deleting it also
-takes the saved state of the widgets only those outputs showed.
+a widget already saved isn't written to the notebook. A run also removes the
+state of widgets that only the outputs it replaced showed.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in
@@ -548,6 +547,14 @@ between: keep credentials out of outputs altogether, or look at them
 with `record: false`. A cell still running when the call times out
 writes its outputs to the notebook when it finishes; the reply says so,
 and `cell_clear_outputs` clears them then.
+
+Dropping a cell's outputs, or deleting the cell, also removes the saved
+state of the widgets only those outputs showed. An app that has the
+notebook open still holds the widget and can save its state again.
+
+> [!NOTE]
+> **Unreleased.** Available only from a build of `main` (HEAD), not in
+> the latest release.
 
 ## Snapshots
 
