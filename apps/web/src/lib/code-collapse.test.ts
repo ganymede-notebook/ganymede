@@ -1,5 +1,5 @@
 import '../test/notebook-env';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as nbformat from '@jupyterlab/nbformat';
 import type { Notebook } from '@jupyterlab/notebook';
 import type { ISessionContext } from '@jupyterlab/apputils';
@@ -10,6 +10,15 @@ import type { IDisposable } from '@lumino/disposable';
 // disclosure button, the commands, and the saved `source_hidden`. How the
 // button looks is left to e2e.
 
+// The real module, with each unsubscribe `subscribe` returns watched.
+vi.mock('./shortcuts', async importOriginal => {
+  const real = await importOriginal<typeof import('./shortcuts')>();
+  return {
+    ...real,
+    subscribe: vi.fn((listener: () => void) => vi.fn(real.subscribe(listener))),
+  };
+});
+
 globalThis.requestIdleCallback ??= ((cb: () => void) =>
   setTimeout(cb, 0)) as unknown as typeof requestIdleCallback;
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
@@ -17,7 +26,7 @@ Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 const { createCommands, createNotebook, createRendermime } = await import('./jupyterlab');
 const { attachCodeCollapse, setCollapsed } = await import('./code-collapse');
-const { resetKeys, setKeys } = await import('./shortcuts');
+const { resetKeys, setKeys, subscribe } = await import('./shortcuts');
 const { NotebookModel } = await import('@jupyterlab/notebook');
 const { Widget } = await import('@lumino/widgets');
 
@@ -103,6 +112,16 @@ describe('attachCodeCollapse', () => {
     } finally {
       resetKeys();
     }
+  });
+
+  it('stops following the keys once disposed', () => {
+    vi.mocked(subscribe).mockClear();
+    const other = attachCodeCollapse(notebook);
+    expect(subscribe).toHaveBeenCalledOnce();
+    const unsubscribe = vi.mocked(subscribe).mock.results[0]!.value as () => void;
+    expect(unsubscribe).not.toHaveBeenCalled();
+    other.dispose();
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
   it('updates nothing once disposed', () => {

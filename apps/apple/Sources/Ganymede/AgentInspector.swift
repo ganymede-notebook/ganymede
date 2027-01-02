@@ -622,8 +622,7 @@ struct AgentInspectorView: View {
         .controlSize(fonts.controlSize(.small))
         .fixedSize()
         #if os(macOS)
-        .help(UserMenuKeyStore.shared.help(
-            "Agent Settings", for: "menu:agent-settings", fixed: AppMenuShortcut.agentSettings))
+        .help(MacTooltip.agentSettings.help(user: UserMenuKeyStore.shared.keys))
         #else
         .help("Agent Settings")
         #endif

@@ -2337,7 +2337,7 @@ struct ContentView: View {
 
     /// Restore Layout's key now.
     private var restoreKey: String? {
-        UserMenuKeyStore.shared.shortcut(for: "menu:fill-window", fixed: AppMenuShortcut.fillWindow)?.glyphs
+        MacTooltip.restoreLayout.key(user: UserMenuKeyStore.shared.keys)
     }
 
     /// The leading strip while an area fills the window: the sidebar, and
@@ -2346,7 +2346,8 @@ struct ContentView: View {
         var items: [FoldedStrip.Item] = []
         if sidebarShown {
             items.append(.init(
-                title: "Sidebar", systemImage: "sidebar.left", key: AppMenuShortcut.sidebar.glyphs
+                title: "Sidebar", systemImage: "sidebar.left",
+                key: MacTooltip.sidebar.key(user: UserMenuKeyStore.shared.keys)
             ) { layout.restore() })
         }
         // A filled panel has the notebook's row over it instead.
@@ -2423,8 +2424,8 @@ struct ContentView: View {
                     FoldedStrip(
                         items: [.init(
                             title: "Terminal Panel", systemImage: "rectangle.bottomthird.inset.filled",
-                            key: TerminalStripKey.glyphs(
-                                panelShown: panel.isShown, user: UserMenuKeyStore.shared.keys)
+                            key: MacTooltip.terminalPanel(shown: panel.isShown).key(
+                                user: UserMenuKeyStore.shared.keys)
                         ) {
                             layout.restore()
                             panel.show(startingOn: activeWindowTerminal)

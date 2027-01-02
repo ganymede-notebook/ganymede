@@ -17,8 +17,7 @@ struct FillButton: View {
         // No key on Fill: ⇧⌘↩ fills the area with the keyboard, which may not
         // be this one.
         .help(fills
-            ? UserMenuKeyStore.shared.help(
-                "Restore the layout", for: "menu:fill-window", fixed: AppMenuShortcut.fillWindow)
+            ? MacTooltip.restoreLayout.help(user: UserMenuKeyStore.shared.keys)
             : "Fill the window with the \(area)")
         .accessibilityLabel(fills ? "Restore Layout" : "Fill Window")
         .accessibilityIdentifier("\(area)-fill-button")

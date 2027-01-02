@@ -115,11 +115,6 @@ enum UserMenuKeys {
         return "\(label) (\(keys))"
     }
 
-    /// A tooltip naming the command's key now, as `glyphs` writes it.
-    static func help(_ label: String, id: String, fixed: MenuShortcut?, user: [String: String]) -> String {
-        help(label, keys: glyphs(id: id, fixed: fixed, user: user))
-    }
-
     /// What the page's `app-command-keys` message changes: an id's keystroke,
     /// `""` for none, or nil for the app's own key. Only what the message
     /// names. Nil for a body that isn't one.
@@ -179,16 +174,84 @@ enum UserMenuKeys {
     }
 }
 
-/// The key a folded "Terminal Panel" strip names (#1682). A shown panel that is
-/// folded comes back with Restore Layout; a hidden one with the panel's
-/// own command.
-enum TerminalStripKey {
-    static func glyphs(panelShown: Bool, user: [String: String]) -> String? {
-        let id = panelShown ? "menu:fill-window" : "menu:terminal-panel"
-        let fixed = panelShown ? AppMenuShortcut.fillWindow : IPadMenuShortcut.terminalPanel
-        return UserMenuKeys.effective(id: id, fixed: fixed, user: user)?.glyphs
+#if os(macOS)
+/// The Mac's tooltips that name a command's key (#1682): each one's words,
+/// command id and fixed key, so a test can check them without the view. A
+/// view passes `UserMenuKeyStore.shared.keys` in its body, so the tooltip
+/// follows a change.
+enum MacTooltip: Equatable {
+    case inspector(shown: Bool)
+    case hidePanel
+    case newTerminal
+    /// The tab strip's +.
+    case newTab
+    /// The tab overview's +.
+    case openNewTab
+    /// A tab's ×. Close's key closes the active tab, so only its × names it.
+    case closeTab(active: Bool)
+    case agentSettings
+    case interrupt
+    /// An area's button while it fills the window, and a folded strip's item
+    /// that brings the layout back.
+    case restoreLayout
+    /// The folded strip's Sidebar.
+    case sidebar
+    /// The folded strip under the bottom panel. A shown panel that is folded
+    /// comes back with Restore Layout; a hidden one with the panel's own
+    /// command.
+    case terminalPanel(shown: Bool)
+
+    private var command: (label: String, id: String, fixed: MenuShortcut?) {
+        switch self {
+        case .inspector(let shown):
+            return (
+                shown ? "Hide the inspector" : "Show the inspector", "toggle-inspector",
+                AppMenuShortcut.inspector)
+        case .hidePanel:
+            return ("Hide the panel", "menu:terminal-panel", IPadMenuShortcut.terminalPanel)
+        case .newTerminal:
+            return ("New Terminal", "menu:new-terminal", AppMenuShortcut.newTerminal)
+        case .newTab:
+            return ("New tab", "menu:new-tab", IPadMenuShortcut.newTab)
+        case .openNewTab:
+            return ("Open a new tab", "menu:new-tab", IPadMenuShortcut.newTab)
+        case .closeTab(let active):
+            return ("Close tab", "menu:close-tab", active ? IPadMenuShortcut.closeTab : nil)
+        case .agentSettings:
+            return ("Agent Settings", "menu:agent-settings", AppMenuShortcut.agentSettings)
+        case .interrupt:
+            return ("Interrupt the kernel", "key:interrupt", AppMenuShortcut.interrupt)
+        case .restoreLayout:
+            return ("Restore the layout", "menu:fill-window", AppMenuShortcut.fillWindow)
+        case .sidebar:
+            return ("Show Sidebar", "toggle-sidebar", AppMenuShortcut.sidebar)
+        case .terminalPanel(let shown):
+            let (_, id, fixed) = (shown ? MacTooltip.restoreLayout : .hidePanel).command
+            return ("Show Terminal Panel", id, fixed)
+        }
+    }
+
+    /// The glyphs of the key now; nil for none.
+    func key(user: [String: String]) -> String? {
+        let (_, id, fixed) = command
+        switch self {
+        // Settings can't change these two.
+        case .interrupt, .sidebar:
+            return fixed?.glyphs
+        // No key, not even the person's: it would close another tab.
+        case .closeTab(active: false):
+            return nil
+        default:
+            return UserMenuKeys.effective(id: id, fixed: fixed, user: user)?.glyphs
+        }
+    }
+
+    /// The tooltip: the words, with the key when there is one.
+    func help(user: [String: String]) -> String {
+        UserMenuKeys.help(command.label, keys: key(user: user))
     }
 }
+#endif
 
 /// The person's keys for the app's commands, kept in `UserDefaults` so the
 /// menus have them at launch, and observable so a menu takes a new key as
@@ -226,12 +289,6 @@ final class UserMenuKeyStore {
     /// The key of `id` now, given its fixed one.
     func shortcut(for id: String, fixed: MenuShortcut?) -> MenuShortcut? {
         UserMenuKeys.effective(id: id, fixed: fixed, user: keys)
-    }
-
-    /// `label` with the key of `id` now. Read it in a view's body, so the
-    /// tooltip follows a change.
-    func help(_ label: String, for id: String, fixed: MenuShortcut?) -> String {
-        UserMenuKeys.help(label, id: id, fixed: fixed, user: keys)
     }
 }
 

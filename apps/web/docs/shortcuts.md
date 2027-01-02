@@ -36,8 +36,10 @@ A button whose action has a key names it in its tooltip, as in
 `Run Cell (⇧↩)`, with the key you have now. The Mac app's tabs name theirs
 too (`⌘1`–`⌘8`, and `⌘9` for the last of nine or more). Collapse Code names
 its key only on the active cell, which the key acts on, and a tab's × only
-on the active tab. In the Mac app, Run always names `⇧↩`, and Trust,
-Notebook Access and the agent's New name no key given in Settings.
+on the active tab. A cell's own Run button and its + Code and + Text
+buttons name no key, since those keys act on the active cell. In the Mac
+app, Run always names `⇧↩`, and Trust, Notebook Access and the agent's New
+name no key given in Settings.
 
 > [!NOTE]
 > **Unreleased.** Available only from a build of `main` (HEAD), not in

@@ -203,30 +203,50 @@ final class UserMenuKeysTests: XCTestCase {
         XCTAssertNil(FixedMenuKeys.iPad.first { $0.id == "key:quit" })
     }
 
-    func testATooltipNamesTheKeyTheCommandHasNow() {
-        let fixed = IPadMenuShortcut.closeTab
-        func help(_ user: [String: String]) -> String {
-            UserMenuKeys.help("Close tab", id: "menu:close-tab", fixed: fixed, user: user)
-        }
-        XCTAssertEqual(help([:]), "Close tab (⌘W)")
-        XCTAssertEqual(help(["menu:close-tab": "Accel Shift K"]), "Close tab (⇧⌘K)")
-        XCTAssertEqual(help(["menu:close-tab": ""]), "Close tab")
-        XCTAssertEqual(
-            UserMenuKeys.help("Restore", id: "menu:api-reference", fixed: nil, user: [:]), "Restore")
+    func testATooltipAddsTheKeyOnlyWhenThereIsOne() {
+        XCTAssertEqual(UserMenuKeys.help("Close tab", keys: "⌘W"), "Close tab (⌘W)")
+        XCTAssertEqual(UserMenuKeys.help("Restore", keys: ""), "Restore")
         XCTAssertEqual(UserMenuKeys.help("notes.ipynb", keys: nil), "notes.ipynb")
     }
 
-    func testTheTerminalStripNamesTheKeyThatBringsThePanelBack() {
-        func key(_ shown: Bool, _ user: [String: String] = [:]) -> String? {
-            TerminalStripKey.glyphs(panelShown: shown, user: user)
+    #if os(macOS)
+    /// Each Mac tooltip with no key changed, with its command's key changed,
+    /// and with it taken away.
+    func testEachMacTooltipNamesTheKeyItsCommandHasNow() {
+        // The words, the command, and the tooltip with its fixed key.
+        let rebindable: [(MacTooltip, String, String)] = [
+            (.inspector(shown: true), "toggle-inspector", "Hide the inspector (⌥⌘0)"),
+            (.inspector(shown: false), "toggle-inspector", "Show the inspector (⌥⌘0)"),
+            (.hidePanel, "menu:terminal-panel", "Hide the panel (⌃`)"),
+            (.newTerminal, "menu:new-terminal", "New Terminal (⌃⇧`)"),
+            (.newTab, "menu:new-tab", "New tab (⌘T)"),
+            (.openNewTab, "menu:new-tab", "Open a new tab (⌘T)"),
+            (.closeTab(active: true), "menu:close-tab", "Close tab (⌘W)"),
+            (.agentSettings, "menu:agent-settings", "Agent Settings (⌥⌘,)"),
+            (.restoreLayout, "menu:fill-window", "Restore the layout (⇧⌘↩)"),
+            (.terminalPanel(shown: true), "menu:fill-window", "Show Terminal Panel (⇧⌘↩)"),
+            (.terminalPanel(shown: false), "menu:terminal-panel", "Show Terminal Panel (⌃`)"),
+        ]
+        for (tooltip, id, fixed) in rebindable {
+            let words = String(fixed.prefix(upTo: fixed.range(of: " (")!.lowerBound))
+            XCTAssertEqual(tooltip.help(user: [:]), fixed)
+            XCTAssertEqual(tooltip.help(user: [id: "Accel Shift K"]), "\(words) (⇧⌘K)")
+            XCTAssertEqual(tooltip.help(user: [id: ""]), words)
+            XCTAssertNil(tooltip.key(user: [id: ""]), words)
         }
-        XCTAssertEqual(key(true), "⇧⌘↩")
-        XCTAssertEqual(key(false), "⌃`")
-        XCTAssertEqual(key(false, ["menu:terminal-panel": "Accel Shift K"]), "⇧⌘K")
-        XCTAssertEqual(key(true, ["menu:terminal-panel": "Accel Shift K"]), "⇧⌘↩")
-        XCTAssertNil(key(false, ["menu:terminal-panel": ""]))
-        XCTAssertNil(key(true, ["menu:fill-window": ""]))
+        // Settings can't change these keys, and a tab that isn't active has none.
+        let unchanging: [(MacTooltip, String, String)] = [
+            (.interrupt, "key:interrupt", "Interrupt the kernel (⌘.)"),
+            (.sidebar, "toggle-sidebar", "Show Sidebar (⌃⌘S)"),
+            (.closeTab(active: false), "menu:close-tab", "Close tab"),
+        ]
+        for (tooltip, id, help) in unchanging {
+            for user: [String: String] in [[:], [id: "Accel Shift K"], [id: ""]] {
+                XCTAssertEqual(tooltip.help(user: user), help)
+            }
+        }
     }
+    #endif
 
     func testTheFixedKeysOfOursEachHaveAKeystrokeThatParsesBack() {
         let keys: [MenuShortcut] = [

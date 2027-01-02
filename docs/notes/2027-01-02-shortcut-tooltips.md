@@ -10,13 +10,15 @@ it now, in the web page and the Mac app.
   `customizations()` changing. The cells' buttons subscribe themselves.
 - JupyterLab names a toolbar button by its tooltip unless it has a label,
   so the move buttons get a label that CSS hides.
-- Mac: `UserMenuKeys.help`, read in the view's body. The tab strip takes its
-  keys from `TabShortcutResolver.label`, which the tab overview uses too.
+- Mac: `MacTooltip` in `UserMenuKeys.swift` holds each tooltip's words,
+  command id and fixed key, and views pass it the person's keys in their
+  body, so a table test covers the views the test target leaves out. The
+  tabs take theirs from `TabShortcutResolver.label`, as the overview does.
 - No key where it would do something else: Fill (⇧⌘↩ fills the area with
   the keyboard), an inactive tab's × and an inactive cell's Collapse Code.
 - Mac folded strips: Sidebar, the notebook and a shown Terminal Panel name
   the key that restores them; the strip that brings back a hidden panel
-  names the panel's own (`TerminalStripKey`). The inspector tabs' strips name
+  names the panel's own. The inspector tabs' strips name
   none: the inspector has one key, which shows whichever tab was last.
 - Left for [#1684](https://github.com/ganymede-notebook/ganymede/issues/1684):
   in the Mac app Run always names ⇧↩, and Trust, Notebook Access and the

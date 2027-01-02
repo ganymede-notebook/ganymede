@@ -883,6 +883,7 @@ describe('withKeys', () => {
       const mac = await import('./shortcuts');
       expect(mac.withKeys('Move cell up', 'move-up')).toBe('Move cell up (⌃⇧↑)');
       expect(mac.withKeys('Delete', 'delete')).toBe('Delete (D D)');
+      expect(mac.withKeys('Run Cell', 'run-and-advance')).toBe('Run Cell (⇧↩)');
     } finally {
       Reflect.set(Platform, 'IS_MAC', wasMac);
       vi.restoreAllMocks();

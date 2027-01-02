@@ -101,7 +101,7 @@ struct RunCellMenu: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Interrupt")
             .accessibilityIdentifier("interrupt-button")
-            .help(UserMenuKeys.help("Interrupt the kernel", keys: AppMenuShortcut.interrupt.glyphs))
+            .help(MacTooltip.interrupt.help(user: UserMenuKeyStore.shared.keys))
             .disabled(!page.state.isBusy)
         }
         .padding(.horizontal, 4)

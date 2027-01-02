@@ -638,10 +638,11 @@ export function withKeys(label: string, ...ids: readonly string[]): string {
     if (row?.appOwned && canRunAppCommands()) continue;
     const first = keysFor(id)[0];
     if (!first) continue;
-    // Lumino spaces a Mac's glyphs (⌃ ⇧ ↑), which a menu writes together;
-    // the space between a sequence's keystrokes stays.
+    // Lumino spaces a Mac's glyphs (⌃ ⇧ ↑), which a menu writes together,
+    // and writes Return as ⏎ where a menu has ↩; the space between a
+    // sequence's keystrokes stays.
     const written = IS_MAC
-      ? first.map(k => formatKeys([k]).replaceAll(' ', '')).join(' ')
+      ? first.map(k => formatKeys([k]).replaceAll(' ', '').replaceAll('⏎', '↩')).join(' ')
       : formatKeys(first);
     return `${label} (${written})`;
   }

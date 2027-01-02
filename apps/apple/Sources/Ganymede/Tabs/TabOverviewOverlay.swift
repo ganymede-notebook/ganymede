@@ -184,8 +184,7 @@ struct TabOverviewOverlay: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help(UserMenuKeyStore.shared.help(
-                "Open a new tab", for: "menu:new-tab", fixed: IPadMenuShortcut.newTab))
+            .help(MacTooltip.openNewTab.help(user: UserMenuKeyStore.shared.keys))
 
             Button("Done", action: dismiss)
                 .keyboardShortcut(.cancelAction)

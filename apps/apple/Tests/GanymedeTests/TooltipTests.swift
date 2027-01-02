@@ -26,7 +26,9 @@ final class TooltipTests: XCTestCase {
             )
             Spacer(minLength: 0)
         }
-        let expected: Set<String> = ["tab-1 (⌘1)", "tab-8 (⌘8)", "tab-9", "tab-10 (⌘9)"]
+        let expected: Set<String> = [
+            "tab-1 (⌘1)", "tab-8 (⌘8)", "tab-9", "tab-10 (⌘9)", "New tab (⌘T)",
+        ]
         // Wide enough that every tab is drawn.
         let shown = helps(of: strip, width: 2400) { expected.isSubset(of: $0) }
         XCTAssertTrue(expected.isSubset(of: shown), "\(shown)")
@@ -76,6 +78,22 @@ final class TooltipTests: XCTestCase {
             }
             XCTAssertTrue(shown.contains(help), "\(shown)")
         }
+    }
+
+    func testAgentSettingsNamesItsKey() {
+        let page = PageModel()
+        var state = PageState()
+        state.path = "New.ipynb"
+        page.update(state)
+        page.updateAgent(
+            AgentSnapshot(
+                enabled: true, messages: [], pendingApproval: nil, pendingEdits: [],
+                sessionScopes: [], kernelLanguage: "typescript", modelLabel: "Test"))
+        let help = "Agent Settings (⌥⌘,)"
+        let shown = helps(of: AgentInspectorView(page: page, agent: page.agent), width: 340) {
+            $0.contains(help)
+        }
+        XCTAssertTrue(shown.contains(help), "\(shown)")
     }
 
     /// The accessibility help of what `view` shows, which `.help` sets, once

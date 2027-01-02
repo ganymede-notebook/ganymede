@@ -379,7 +379,7 @@ struct WorkspaceTabStrip: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .padding(.bottom, metrics.length(6))
-        .help(UserMenuKeyStore.shared.help("New tab", for: "menu:new-tab", fixed: IPadMenuShortcut.newTab))
+        .help(MacTooltip.newTab.help(user: UserMenuKeyStore.shared.keys))
         .accessibilityLabel("New tab")
         .accessibilityIdentifier("workspace-tab-new")
     }
@@ -566,11 +566,7 @@ struct TabChipView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                // Close's key closes the active tab, not the one hovered.
-                .help(isSelected
-                    ? UserMenuKeyStore.shared.help(
-                        "Close tab", for: "menu:close-tab", fixed: IPadMenuShortcut.closeTab)
-                    : "Close tab")
+                .help(MacTooltip.closeTab(active: isSelected).help(user: UserMenuKeyStore.shared.keys))
                 .accessibilityLabel("Close \(tab.title)")
             }
         }
