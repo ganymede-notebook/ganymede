@@ -251,6 +251,42 @@ describe('installSqlFiles preload', () => {
     await q3;
   });
 
+  it('fetches the files a %%sql cell reads, in any of its statements, before it runs', async () => {
+    const fake = fakeSql();
+    let channel: PairedFrontend | undefined;
+    const comms = fakeComms((_announce, fe) => {
+      channel = fe;
+    });
+    const jupyter: SqlPreloadJupyter = { sql: fake.sql, comm: comms.api };
+    const ran = vi.fn(async (_statements: unknown) => 'rows');
+    const cells = { sqlCell: ran as (statements: readonly unknown[]) => Promise<unknown> };
+    installSqlFiles(jupyter, { cells });
+
+    // A cell that names no file goes straight on.
+    await cells.sqlCell([{ strings: ['select ', ''], values: [1] }]);
+    expect(comms.announcements).toHaveLength(0);
+    expect(ran).toHaveBeenCalledTimes(1);
+
+    const statements = [
+      { strings: ['create table t as select 1'], values: [] },
+      { strings: ["select * from 'a.csv' where x > ", ''], values: ["'b.csv'"] },
+    ];
+    const cell = cells.sqlCell(statements);
+    await vi.waitFor(() => expect(comms.sentToFrontend).toHaveLength(1));
+    // A value is a parameter: it names no file.
+    expect(comms.sentToFrontend[0].data).toMatchObject({
+      op: 'sql',
+      sql: "create table t as select 1;\nselect * from 'a.csv' where x > ?",
+    });
+    expect(ran).toHaveBeenCalledTimes(1);
+    channel!.sendFromFrontend({ id: comms.sentToFrontend[0].data.id, names: ['a.csv'] }, [
+      new TextEncoder().encode('x\n1\n'),
+    ]);
+    expect(await cell).toBe('rows');
+    expect(fake.registered.map(r => r.name)).toEqual(['a.csv']);
+    expect(ran).toHaveBeenLastCalledWith(statements);
+  });
+
   it('rejects on server error without running DuckDB, and lets skip or timeout fall through', async () => {
     const fake = fakeSql();
     let channel: PairedFrontend | undefined;

@@ -1,7 +1,7 @@
 /**
  * Worker-side preload for browser and in-app kernels (#678): wraps
  * `jupyter.sql` so files referenced in `jupyter.sql.load(name, path)` or
- * `jupyter.sql` / `jupyter.sql.query` queries are fetched from the page
+ * `jupyter.sql` / `jupyter.sql.query` queries, or in a `%%sql` cell, are fetched from the page
  * over a subshell comm and registered in DuckDB wasm before running.
  *
  * Self-contained with zero runtime dependencies outside the worker's own
@@ -69,9 +69,25 @@ export interface SqlPreloadContext {
   jupyter?: SqlPreloadJupyter;
 }
 
+/** One statement of a `%%sql` cell, as cdp-kernel passes it on. */
+interface SqlStatement {
+  strings: readonly string[];
+  values: readonly unknown[];
+}
+
+/**
+ * What cdp-kernel's cells call (`globalThis.__cdpk`). A `%%sql` cell runs
+ * through `sqlCell`, not through `jupyter.sql`.
+ */
+export interface SqlCellHost {
+  sqlCell?: (statements: readonly SqlStatement[]) => Promise<unknown>;
+}
+
 export interface InstallOptions {
   /** How long to wait for the frontend to open the calls comm, in ms. */
   timeoutMs?: number;
+  /** Where `%%sql` cells run. */
+  cells?: SqlCellHost;
 }
 
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -279,7 +295,7 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     await registerBuffers(reply.names, buffers);
   };
 
-  const sqlTextFor = (strings: TemplateStringsArray, values: unknown[]): string => {
+  const sqlTextFor = (strings: readonly string[], values: readonly unknown[]): string => {
     let out = strings[0] ?? '';
     for (let i = 0; i < values.length; i++) {
       const v = values[i];
@@ -343,8 +359,21 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
   wrapped.connection = () => origSql.connection();
 
   jupyter.sql = wrapped;
+
+  const cells = options.cells;
+  const runCell = cells?.sqlCell;
+  if (cells && runCell) {
+    cells.sqlCell = async statements => {
+      const text = statements.map(s => sqlTextFor(s.strings, s.values)).join(';\n');
+      if (SQL_DATA_EXT.test(text)) {
+        await ensureFiles({ op: 'sql', sql: text, loaded: [...registered] });
+      }
+      return runCell(statements);
+    };
+  }
 }
 
 export default function preload({ jupyter }: SqlPreloadContext): void {
-  if (jupyter) installSqlFiles(jupyter);
+  const { __cdpk: cells } = globalThis as { __cdpk?: SqlCellHost };
+  if (jupyter) installSqlFiles(jupyter, { cells });
 }

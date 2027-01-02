@@ -35,6 +35,14 @@ The script also runs the guides that show their outputs, such as
 `docs/probe.md`: its ` ```ts cell ` fences are the cells of
 `docs/notebooks/probe.ipynb`. `--run probe-guide` runs that one.
 
+## Data files
+
+A `.csv` file here, such as `runs.csv`, is copied beside the notebooks, so a
+cell can read it by name. Both scripts give a notebook the files its cells
+name: `examples.mjs` hands them to DuckDB, as the app does
+(`src/lib/sql-files.ts`), and `examples-kernels.mjs` puts them in the folder
+the kernel runs in.
+
 ## Other kernels
 
 The examples also run on cdp-kernel's Node, Deno and Bun kernels, the

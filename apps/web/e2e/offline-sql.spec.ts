@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { useThisBrowser, waitForReady } from './helpers';
+import { toolbarMenu, useThisBrowser, waitForReady } from './helpers';
 
 const DIST = join(process.cwd(), 'node_modules/@duckdb/duckdb-wasm/dist');
 const JSDELIVR =
@@ -176,4 +176,24 @@ test('a fresh page opened offline runs a TypeScript cell and asks for no DuckDB'
   });
   expect(cdn).toEqual([]);
   expect(await cached(page)).toBe(0);
+});
+
+test('a SQL cell reads a file beside the notebook: the Your Own Data example', async ({ page }) => {
+  test.setTimeout(180_000);
+  await online(page);
+  await openApp(page, true);
+  await page.getByRole('button', { name: 'Open Example Notebooks' }).click();
+  await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+  await page.goto(`/?open=${encodeURIComponent('Examples/13 Your Own Data.ipynb')}`);
+  const cell = page.locator('.jp-CodeCell:visible').first();
+  await expect(cell).toBeVisible({ timeout: 60_000 });
+  await waitForReady(page);
+  // Without the saved output, so that what shows is this run's.
+  await toolbarMenu(page, 'More run actions', 'Clear All Outputs');
+  await expect(cell.locator('.jp-OutputArea-output')).toHaveCount(0);
+  await cell.click();
+  await page.keyboard.press('Shift+Enter');
+  await expect(cell.locator('.jp-OutputArea-output')).toContainText('1:10:06', {
+    timeout: 60_000,
+  });
 });
