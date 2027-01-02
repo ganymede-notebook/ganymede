@@ -220,7 +220,9 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
 
   // A copy replaces a file DuckDB has, in the same cell and in a later one
   // (#1653): the one written above, and the folder's, read first.
-  for (const format of ['csv', 'parquet']) {
+  // DuckDB fetches its parquet extension from extensions.duckdb.org.
+  const formats = process.env.E2E_NETWORK === '1' ? ['csv', 'parquet'] : ['csv'];
+  for (const format of formats) {
     const file = `twice.${format}`;
     await rerun(
       `%%sql\ncopy (select 'one' as v) to '${file}';\ncopy (select 'two' as v) to '${file}';\n` +
