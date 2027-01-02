@@ -3,6 +3,11 @@
 The view that changes shortcuts (Settings › Shortcuts in the apps, the sheet
 in a browser) has a search field, with the matching the read-only list has.
 
+- Lumino writes Apple's keys with spaces (`⌘ S`), so a typed `⌘S` found nothing
+  in the read-only list either. Both lists now match the signs typed together,
+  in any order, and the names (`cmd+s`).
+- The field keeps the focus while a row records on an iPad: WebKit sends the
+  page hardware keys only while a text field has it. Not tried on an iPad.
 - Searching by key and then removing that key took the row away before it
   could get a new one. A changed row now stays until the search changes.
 - Reset All is hidden during a search: it also resets the rows the search hides.

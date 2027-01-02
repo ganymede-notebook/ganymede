@@ -170,3 +170,14 @@ test('the editing view’s search stays in view over the list, in a window and i
     ).toBeInViewport();
   }
 });
+
+test('the search field is large enough on a touch screen that iOS doesn’t zoom (#1681)', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await page.goto('/?view=shortcuts');
+  const field = page.getByRole('searchbox', { name: 'Search shortcuts' });
+  await expect(field).toHaveCSS('font-size', '16px');
+  await context.close();
+});

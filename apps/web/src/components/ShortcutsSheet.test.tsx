@@ -175,15 +175,60 @@ describe('ShortcutsSheet', () => {
     render(<ShortcutsSheet onClose={vi.fn()} />);
     const field = screen.getByRole('searchbox', { name: 'Search shortcuts' });
     await searchFor('insert cell');
-    // As on iOS, where tapping a button leaves the focus in the field.
-    fireEvent.click(screen.getByRole('button', { name: 'Add a shortcut to Insert cell below' }));
-    expect(field).not.toHaveFocus();
+    // As on iOS, where tapping a button leaves the focus in the field: an iPad
+    // sends the page hardware keys only while it is there.
+    const add = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Add a shortcut to Insert cell below' }));
+    add();
+    expect(field).toHaveFocus();
+    fireEvent.keyDown(field, { key: 'n', code: 'KeyN', keyCode: 78 });
+    expect(keysFor('insert-below')).toEqual([['B'], ['N']]);
+    expect(field).toHaveValue('insert cell');
+
+    add();
     expect(screen.getByText('Type a shortcut…')).toBeInTheDocument();
     await userEvent.click(field);
     expect(screen.queryByText('Type a shortcut…')).not.toBeInTheDocument();
     await userEvent.keyboard(' b');
     expect(field).toHaveValue('insert cell b');
-    expect(keysFor('insert-below')).toEqual([['B']]);
+    expect(keysFor('insert-below')).toEqual([['B'], ['N']]);
+
+    // The field's own clear button, or text that arrives without a keydown.
+    add();
+    fireEvent.change(field, { target: { value: 'insert' } });
+    expect(screen.queryByText('Type a shortcut…')).not.toBeInTheDocument();
+  });
+
+  it('leaves Esc to an input method that is composing (#1681)', async () => {
+    const onClose = vi.fn();
+    const sheet = render(<ShortcutsSheet onClose={onClose} />);
+    await searchFor('insert');
+    const field = () => screen.getByRole('searchbox', { name: 'Search shortcuts' });
+    fireEvent.keyDown(field(), { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(field(), { key: 'Escape', keyCode: 229 });
+    expect(onClose).not.toHaveBeenCalled();
+    sheet.unmount();
+
+    render(<ShortcutsSheet embedded onClose={vi.fn()} />);
+    await searchFor('insert');
+    fireEvent.keyDown(field(), { key: 'Escape', isComposing: true });
+    expect(field()).toHaveValue('insert');
+  });
+
+  it('drops a refusal and the groups’ notes when the search changes (#1681)', async () => {
+    render(<ShortcutsSheet embedded onClose={vi.fn()} />);
+    expect(screen.getByText(/press Esc/)).toBeInTheDocument();
+    expect(screen.getByText(/^Any command in the command palette can take a key/)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add a shortcut to Insert cell below' }),
+    );
+    press('A');
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await searchFor('c');
+    expect(screen.getByText('Insert cell below')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/press Esc/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Any command in the command palette/)).not.toBeInTheDocument();
   });
 
   it('hides Reset All while a search hides rows (#1681)', async () => {

@@ -57,6 +57,7 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
   const search = (text: string) => {
     setQuery(text);
     setTouched(new Set());
+    setRecording(undefined);
     setProblem(undefined);
   };
   const touch = (id: string) => setTouched(ids => new Set(ids).add(id));
@@ -65,7 +66,8 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
     // Capture phase, ahead of the notebook's bindings and the app's ⌘S.
     const onKey = (e: KeyboardEvent) => {
       if (!recording) {
-        if (e.key !== 'Escape') return;
+        // An input method's own Esc puts its candidates away.
+        if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
         if (!embedded) {
           e.preventDefault();
           e.stopPropagation();
@@ -108,9 +110,6 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
   const record = (id: string) => {
     setProblem(undefined);
     touch(id);
-    // The keystroke is for the row: a field that kept the focus (iOS doesn't
-    // move it to a tapped button) gives it up.
-    filter.current?.blur();
     setRecording(id);
   };
 
@@ -192,7 +191,10 @@ export function ShortcutsSheet({ onClose, embedded = false }: Props) {
         autoCapitalize="off"
         spellCheck={false}
         value={query}
-        onFocus={() => setRecording(undefined)}
+        // A click, not focus: the field can keep the focus while a row records
+        // (iOS doesn't move it to a tapped button). It is left there, since an
+        // iPad sends the page hardware keys only while a text field has it.
+        onClick={() => setRecording(undefined)}
         onChange={e => search(e.target.value)}
       />
       <div className="shortcuts-list">

@@ -52,9 +52,38 @@ const APP_PREFIX = 'app:';
 /** What the editing view says above the palette's commands. */
 const PALETTE_NOTE = `Any command in the command palette can take a key. It runs wherever the key is pressed, so it needs ${IS_MAC ? '⌘, ⌃ or ⌥' : 'Ctrl or Alt'} (or a key like F5).`;
 
-/** The key's searchable text: as shown ("⌘S", "Ctrl+S") and as Lumino names it ("Accel S"), so either matches. */
+/** Apple's modifiers in the order Lumino writes them, with the names they are searched by. */
+const APPLE_MODIFIERS: ReadonlyArray<readonly [string, string]> = [
+  ['⌃', 'Ctrl'],
+  ['⌥', 'Option'],
+  ['⇧', 'Shift'],
+  ['⌘', 'Cmd'],
+];
+const APPLE_ORDER = APPLE_MODIFIERS.map(([sign]) => sign).join('');
+
+/**
+ * The key's searchable text: as shown ("⌘ S", "Ctrl+S"), as Lumino names it
+ * ("Accel S"), and for Apple's signs as they are typed ("⌘S") and by name
+ * ("Cmd+S"), so any of them matches.
+ */
 export function keyText(keys: Keys): string {
-  return keys.map(k => `${formatKeys(k)} ${k.join(' ')}`).join(' ');
+  return keys
+    .map(k => {
+      const typed = k.map(stroke => formatKeys([stroke]).replaceAll(' ', '')).join(' ');
+      const named = APPLE_MODIFIERS.reduce(
+        (t, [sign, name]) => t.replaceAll(sign, `${name}+`),
+        typed,
+      );
+      return `${formatKeys(k)} ${k.join(' ')} ${typed} ${named}`;
+    })
+    .join(' ');
+}
+
+/** A query's word with Apple's modifier signs in Lumino's order: "⌥⌘/" and "⌘⌥/" are one key. */
+function inKeyOrder(word: string): string {
+  return word.replace(/[⌃⌥⇧⌘]{2,}/g, signs =>
+    [...signs].sort((a, b) => APPLE_ORDER.indexOf(a) - APPLE_ORDER.indexOf(b)).join(''),
+  );
 }
 
 /**
@@ -159,7 +188,7 @@ export function filterSections(
   query: string,
   keep?: ReadonlySet<string>,
 ): ShortcutSection[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean).map(inKeyOrder);
   if (!words.length) return sections;
   return sections
     .map(s => ({
