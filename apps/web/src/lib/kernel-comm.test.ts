@@ -24,14 +24,21 @@ function slowSubshellKernel() {
 let link: KernelComm | undefined;
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
-function attach(k: ReturnType<typeof slowSubshellKernel>) {
+/** Give the session last attached another kernel. */
+let changeKernel: (next: ReturnType<typeof fakeLanguageKernel>) => void;
+
+function attach(k: ReturnType<typeof fakeLanguageKernel>, onRan?: () => void) {
   const owner = {};
   const session = {
     session: { kernel: k.kernel },
     kernelChanged: new Signal(owner),
     sessionChanged: new Signal(owner),
   } as unknown as ISessionContext;
-  link = attachKernelComm(session, { target: TARGET, onMessage: () => {} });
+  changeKernel = next => {
+    (session as unknown as { session: unknown }).session = { kernel: next.kernel };
+    (session.kernelChanged as unknown as Signal<object, unknown>).emit({});
+  };
+  link = attachKernelComm(session, { target: TARGET, onMessage: () => {}, onRan });
   return link;
 }
 
@@ -81,5 +88,60 @@ describe('a request before the comm’s open has gone', () => {
     expect(l.isOpen).toBe(true);
     expect(l.send({ op: 'now' })).toBe(true);
     expect(k.comms[1]!.sent).toEqual([{ op: 'now' }]);
+  });
+});
+
+describe('onRan (#1675)', () => {
+  const idle = { execution_state: 'idle' };
+
+  it('fires once at the idle of a request that published execute_input', () => {
+    const k = fakeLanguageKernel(TARGET);
+    const ran = vi.fn();
+    attach(k, ran);
+    k.iopub('execute_input', 'a');
+    k.iopub('status', 'a', { execution_state: 'busy' });
+    expect(ran).not.toHaveBeenCalled();
+    k.iopub('status', 'a', idle);
+    expect(ran).toHaveBeenCalledTimes(1);
+    k.iopub('status', 'a', idle);
+    // A silent request, or a comm message: no execute_input.
+    k.iopub('status', 'b', idle);
+    expect(ran).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets what was running at a restart', () => {
+    const k = fakeLanguageKernel(TARGET);
+    const ran = vi.fn();
+    attach(k, ran);
+    k.iopub('execute_input', 'a');
+    k.setStatus('restarting');
+    k.iopub('status', 'a', idle);
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('stops listening when disposed, when the kernel is, and when it changes', () => {
+    for (const end of ['link', 'kernel', 'change']) {
+      const k = fakeLanguageKernel(TARGET);
+      const disconnect = vi.spyOn(k.kernel.iopubMessage, 'disconnect');
+      const ran = vi.fn();
+      const l = attach(k, ran);
+      expect(disconnect).not.toHaveBeenCalled();
+      if (end === 'link') l.dispose();
+      else if (end === 'kernel') k.kernel.disposed.emit();
+      else changeKernel(fakeLanguageKernel(TARGET));
+      expect(disconnect, end).toHaveBeenCalledTimes(1);
+      expect(disconnect, end).toHaveReturnedWith(true);
+      k.iopub('execute_input', 'a');
+      k.iopub('status', 'a', idle);
+      expect(ran).not.toHaveBeenCalled();
+      l.dispose();
+    }
+  });
+
+  it('does not listen to iopub when nobody asks', () => {
+    const k = fakeLanguageKernel(TARGET);
+    const connect = vi.spyOn(k.kernel.iopubMessage, 'connect');
+    attach(k);
+    expect(connect).not.toHaveBeenCalled();
   });
 });

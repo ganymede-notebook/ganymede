@@ -64,9 +64,9 @@ For a closer look, put the cursor in any name and press **Shift-Tab**.
 
 With the cursor in `speed` below, press **F12**, or ⌘-click it, to jump to where it
 is declared. Press **F2** to rename it: its declaration and every use change, in all
-the cells. Then run the first cell again, so the kernel knows the new name. The other
-cells may mark it as a mistake: they run all the same, and the mark goes when you
-next edit the cell. To take a rename back, rename it again.
+the cells. Then run the first cell again, so the kernel knows the new name. Until
+you do, the other cells may mark it as a mistake: once it has run, the mark goes by
+itself. To take a rename back, rename it again.
 Both are also in the Command Palette, which has no need of a function key.
 
 ```ts
