@@ -380,6 +380,38 @@ describe('signature help while TypeScript loads', () => {
     expect(requests(k).at(-1)).toMatchObject({ code: 'add(1', cursor: 5 });
   });
 
+  it('asks for where the cursor went while the request of typing on is out', async () => {
+    const k = (await start())!;
+    type(2, '(');
+    await settle();
+    k.reply({ signature: null });
+    await settle();
+    // The probe is out, so it waits; typing on asks anew.
+    type(2, '1');
+    await settle();
+    expect(requests(k)).toHaveLength(3);
+    view(2).dispatch({ selection: { anchor: 4 } });
+    await settle();
+    expect(requests(k)).toHaveLength(4);
+    expect(requests(k).at(-1)).toMatchObject({ code: 'add(1', cursor: 4 });
+  });
+
+  it('does not wait on a late null while a newer request is out', async () => {
+    const k = (await start())!;
+    type(2, '(');
+    await settle();
+    const first = requests(k)[0]!.request as number;
+    type(2, '1');
+    await settle();
+    k.reply({ signature: null }, first);
+    await settle();
+    expect(requests(k)).toHaveLength(2);
+    view(2).dispatch({ selection: { anchor: 4 } });
+    await settle();
+    expect(requests(k)).toHaveLength(3);
+    expect(requests(k).at(-1)).toMatchObject({ code: 'add(1', cursor: 4 });
+  });
+
   it.each([
     ['Escape', () => press(2, 'Escape')],
     ['losing the focus', () => view(2).contentDOM.dispatchEvent(new FocusEvent('blur'))],

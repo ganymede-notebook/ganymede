@@ -204,16 +204,16 @@ can't tell.
 
 A signature you asked for while TypeScript was loading shows once it has
 loaded, unless you moved the cursor or dismissed it; you can type on
-meanwhile. The app waits about 30 seconds: if TypeScript takes longer, type
-on once it has loaded. Tab is the same: when the kernel had no names, or answered too
+meanwhile. Tab is the same: when the kernel had no names, or answered too
 late to be listed, the app asks once more when TypeScript has loaded and
 opens the list, unless a list has shown, or you have edited, moved the
-cursor or left the cell. After the 30 seconds, press Tab again.
+cursor or left the cell. The app waits about 30 seconds. If TypeScript
+takes longer, type the `(` again or the next `,`, or press Tab again.
 
 > [!NOTE]
-> **Unreleased.** The signature and the list that show once TypeScript has
-> loaded are in a build of `main` (HEAD) only. In the latest release, type
-> on, or press Tab again.
+> **Unreleased.** The app waits for TypeScript only in a build of `main`
+> (HEAD). In the latest release, type the `(` again or the next `,`, or
+> press Tab again.
 
 A kernel that doesn't answer at all within 10 seconds is
 treated as not answering: the request is dropped, and a rename does

@@ -27,7 +27,11 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** Give the session last attached another kernel. */
 let changeKernel: (next: ReturnType<typeof fakeLanguageKernel>) => void;
 
-function attach(k: ReturnType<typeof fakeLanguageKernel>, onRan?: () => void) {
+function attach(
+  k: ReturnType<typeof fakeLanguageKernel>,
+  onRan?: () => void,
+  enabled?: () => boolean,
+) {
   const owner = {};
   const session = {
     session: { kernel: k.kernel },
@@ -38,7 +42,7 @@ function attach(k: ReturnType<typeof fakeLanguageKernel>, onRan?: () => void) {
     (session as unknown as { session: unknown }).session = { kernel: next.kernel };
     (session.kernelChanged as unknown as Signal<object, unknown>).emit({});
   };
-  link = attachKernelComm(session, { target: TARGET, onMessage: () => {}, onRan });
+  link = attachKernelComm(session, { target: TARGET, onMessage: () => {}, onRan, enabled });
   return link;
 }
 
@@ -159,7 +163,7 @@ describe('isOpening', () => {
     expect([l.isOpen, l.isOpening]).toEqual([false, true]);
   });
 
-  it('is false for a dead kernel, a refused comm, another language, and once disposed', async () => {
+  it('is false for a dead kernel, a refused comm, another language, switched off, and once disposed', async () => {
     const dead = fakeLanguageKernel(TARGET);
     dead.kernel.status = 'dead';
     expect(attach(dead).isOpening).toBe(false);
@@ -171,6 +175,10 @@ describe('isOpening', () => {
     const other = attach(fakeLanguageKernel(TARGET, { language: 'python' }));
     await settle();
     expect(other.isOpening).toBe(false);
+    link!.dispose();
+    const off = attach(fakeLanguageKernel(TARGET), undefined, () => false);
+    await settle();
+    expect(off.isOpening).toBe(false);
     link!.dispose();
     const gone = attach(slowSubshellKernel());
     gone.dispose();
