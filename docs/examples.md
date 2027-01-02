@@ -22,15 +22,15 @@ scripts that fetch their data, and `run.sh`, which re-runs them, are in
 
 ## The apps' example notebooks
 
-The Mac, iPad and iPhone apps copy these TypeScript notebooks into a
-folder of your choice with **Open Example Notebooks**. They run on the
-TypeScript kernel bundled with the apps, with no external server.
+The Mac, iPad and iPhone apps copy these notebooks into a folder of your
+choice with **Open Example Notebooks**. They run on the TypeScript and
+Python kernels bundled with the apps, with no external server.
 
 > [!NOTE]
 > **Unreleased.** Explore an API, Math, Parameters and Results, Your Own
-> Data, and From Question to Answer, the SQL cells and controls in the
-> others, and the reworked Charts and Diagrams are available only from a
-> build of `main` (HEAD), not in the latest release.
+> Data, From Question to Answer, and Python, the SQL cells and controls in
+> the others, and the reworked Charts and Diagrams are available only from
+> a build of `main` (HEAD), not in the latest release.
 
 | Notebook | What it shows |
 | :--- | :--- |
@@ -48,6 +48,7 @@ TypeScript kernel bundled with the apps, with no external server.
 | [Parameters and Results](examples/12-parameters-and-results.md) | A notebook that takes values in and gives named results |
 | [Your Own Data](examples/13-your-own-data.md) | Reading a CSV beside the notebook, fixing it, charting it, Excel files |
 | [From Question to Answer](examples/14-from-question-to-answer.md) | One question worked through: the data, a check, charts, a conclusion to share |
+| [Python](examples/15-python.md) | The app's own Python: pandas, Matplotlib, controls, installing packages |
 
 The pages are built from the notebooks in
 [`apps/web/examples/`](https://github.com/ganymede-notebook/ganymede/tree/main/apps/web/examples),

@@ -9,6 +9,7 @@ import {
   runAll,
   sidebarItem,
   statusLine,
+  toolbarMenu,
   useThisBrowser,
   waitForIdle,
   waitForReady,
@@ -154,4 +155,42 @@ test('08 Device runs top to bottom in the browser with no cell failing', async (
       .filter({ hasText: /No device here\.|doesn't offer|isn't available/ })
       .first(),
   ).toBeVisible();
+});
+
+test.describe('on the in-page Python', () => {
+  // WebKit's project blocks them, and Python may need one to read a file.
+  test.use({ serviceWorkers: 'allow' });
+
+  test('the Python example runs on the in-page Python, and reads the file beside it', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await openExample(page, '15 Python');
+    await expect(statusLine(page)).toHaveAccessibleName(/ · Python \(Pyodide\)$/);
+    await toolbarMenu(page, 'More run actions', 'Clear All Outputs');
+    await expect(outputs(page)).toHaveCount(0);
+
+    // Up to the table: the cells after it need the network or a click.
+    const cells = page.locator('.jp-CodeCell');
+    const last = cells.filter({ hasText: 'ganymede.table(' });
+    const count = (await cells.allInnerTexts()).findIndex(t => t.includes('ganymede.table(')) + 1;
+    await cells.first().click();
+    for (let i = 0; i < count; i++) {
+      await cells.nth(i).click();
+      await page.keyboard.press('Shift+Enter');
+    }
+    await expect(last.getByText('65 rows')).toBeVisible({ timeout: 180_000 });
+    await expect(page.locator('[data-mime-type="image/png"] img')).toHaveCount(1);
+    await expect(page.locator('[data-mime-type="application/vnd.jupyter.stderr"]')).toHaveCount(0);
+
+    // The slider calls the function again in the kernel.
+    const slider = cells.filter({ hasText: '@interact(' });
+    await slider.click();
+    await page.keyboard.press('Shift+Enter');
+    const rows = slider.locator('iframe').contentFrame().locator('tbody tr');
+    await expect(rows).toHaveCount(17, { timeout: 60_000 });
+    await slider.getByRole('slider').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(rows).toHaveCount(16, { timeout: 60_000 });
+  });
 });
