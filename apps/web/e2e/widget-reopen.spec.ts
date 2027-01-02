@@ -16,7 +16,7 @@ import { McpClient } from './mcp-client';
 
 const FILE = 'Widget Reopen.ipynb';
 const OTHER = 'Widget Reopen Other.ipynb';
-/** Files the reconnect test and the kernel signal each other with. */
+/** Files a test and the kernel signal each other with. */
 const GO = join(ROOT_DIR, 'widget-reopen-go');
 const ACK = join(ROOT_DIR, 'widget-reopen-ack');
 

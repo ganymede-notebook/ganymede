@@ -2,9 +2,10 @@
 
 - A cell's change to a widget takes out only what that widget named before and
   no longer does, not everything it names: setting another key of a box no
-  output shows keeps its children. What a changed widget that stays still
-  reaches is kept, for a child that shares a style or grandchild with one let
-  go, or moved to another box. Replaced outputs still take everything.
+  output shows keeps its children. Of what it let go, what an output shows or
+  another entry that stays in the file names is kept: a child in two boxes, or
+  moved to another, or a style two children share. A link's ends don't count:
+  it goes with either of them. Replaced outputs still take everything.
 - Entries handed to another kernel count toward its 64 MiB at once: older ones
   are dropped, never the ones just handed over.
 - Taking the last entry out, by a run or a tool, removes the state object when

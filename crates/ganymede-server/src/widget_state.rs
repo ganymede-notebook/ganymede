@@ -391,32 +391,35 @@ impl Run<'_> {
             referenced(from, all.chain(self.changes.keys()), entry)
         };
         let shown = find(self.shown, &next);
-        // What replaced outputs showed goes, and what a widget the cell
-        // changed or closed named before and no longer does: not all it
-        // names, or a change to a box no output shows would take its
-        // children. What a changed widget that stays still reaches is kept:
-        // one let go may share something with one it names, or have moved to
-        // another box.
+        let mut gone: BTreeSet<String> = find(self.replaced, &file)
+            .difference(&shown)
+            .cloned()
+            .collect();
+        // So does what a widget the cell changed or closed named before and
+        // no longer does: not all it names, or a change to a box no output
+        // shows would take its children.
         let mut let_go = Vec::new();
         for id in self.changes.keys() {
             let now = named(next.get(id));
             let before = named(file.get(id)).into_iter();
             let_go.extend(before.filter(|r| !now.contains(r)));
         }
-        let mut gone: BTreeSet<String> = find(self.replaced, &file)
-            .difference(&shown)
-            .cloned()
-            .collect();
         let dropped = find(&let_go, &file);
-        let staying: Vec<String> = self
-            .changes
-            .keys()
-            .filter(|&id| next.contains_key(id) && !gone.contains(id) && !dropped.contains(id))
-            .cloned()
-            .collect();
-        let reached = find(&staying, &next);
-        let dropped = dropped.difference(&shown);
-        gone.extend(dropped.filter(|&id| !reached.contains(id)).cloned());
+        // But not what is shown or what another entry that stays names: a
+        // widget may be in two boxes, or have moved. A link names its ends
+        // but doesn't hold them.
+        let mut staying = self.shown.to_vec();
+        staying.extend(
+            next.iter()
+                .filter(|(id, e)| {
+                    !gone.contains(*id)
+                        && !dropped.contains(*id)
+                        && link_ends(Entry::Saved(e)).is_none()
+                })
+                .map(|(id, _)| id.clone()),
+        );
+        let held = find(&staying, &next);
+        gone.extend(dropped.difference(&held).cloned());
         let added = find(self.added, &next);
         for id in added {
             if next.contains_key(&id) {
@@ -1569,12 +1572,20 @@ pub(super) mod tests {
         let other = || update(json!({"x": 1}));
         type Widgets = Vec<(&'static str, WidgetChange)>;
         type Ids = &'static [&'static str];
-        type Row = (&'static str, Widgets, Widgets, Ids, Ids);
-        let cases: [Row; 7] = [
+        type Row = (&'static str, Widgets, Widgets, Ids, Ids, Ids);
+        let link = || {
+            let ends = json!({"source": ["IPY_MODEL_a", "value"],
+                "target": ["IPY_MODEL_b", "value"]});
+            open("LinkModel", ends)
+        };
+        // The file, the cell's changes, what replaced outputs showed, what is
+        // shown, and what is left.
+        let cases: [Row; 13] = [
             (
                 "a box keeps its child when another key is set",
                 vec![("v", boxed(&["a"])), ("a", slider(1))],
                 vec![("v", other())],
+                &[],
                 &[],
                 &["a", "v"],
             ),
@@ -1586,6 +1597,7 @@ pub(super) mod tests {
                     ("b", slider(2)),
                 ],
                 vec![("v", children(&["b"]))],
+                &[],
                 &[],
                 &["b", "v"],
             ),
@@ -1599,6 +1611,7 @@ pub(super) mod tests {
                 ],
                 vec![("v", children(&["b"]))],
                 &[],
+                &[],
                 &["b", "s", "v"],
             ),
             (
@@ -1606,12 +1619,14 @@ pub(super) mod tests {
                 vec![("v", boxed(&["a"])), ("w", boxed(&[])), ("a", slider(1))],
                 vec![("v", children(&[])), ("w", children(&["a"]))],
                 &[],
+                &[],
                 &["a", "v", "w"],
             ),
             (
                 "a changed child that is let go takes its own",
                 vec![("v", boxed(&["c"])), ("c", boxed(&["k"])), ("k", slider(1))],
                 vec![("v", children(&[])), ("c", other())],
+                &[],
                 &[],
                 &["v"],
             ),
@@ -1621,6 +1636,7 @@ pub(super) mod tests {
                 vec![("v", other())],
                 &["v"],
                 &[],
+                &[],
             ),
             (
                 "a closed box's children go",
@@ -1628,22 +1644,82 @@ pub(super) mod tests {
                 vec![("v", closed())],
                 &[],
                 &[],
+                &[],
+            ),
+            (
+                "a child let go that an output shows stays",
+                vec![("v", boxed(&["a"])), ("a", slider(1))],
+                vec![("v", children(&[]))],
+                &[],
+                &["a"],
+                &["a", "v"],
+            ),
+            (
+                "boxes that name each other stay when other keys are set",
+                vec![("v", boxed(&["c"])), ("c", boxed(&["v"]))],
+                vec![("v", other()), ("c", other())],
+                &[],
+                &[],
+                &["c", "v"],
+            ),
+            (
+                "a replaced box that takes a child holds it no longer",
+                vec![("v", boxed(&["a"])), ("w", boxed(&[])), ("a", slider(1))],
+                vec![("v", children(&[])), ("w", children(&["a"]))],
+                &["w"],
+                &[],
+                &["v"],
+            ),
+            (
+                "a link stays with its ends, one shown and one moved",
+                vec![
+                    ("v", boxed(&["a", "b"])),
+                    ("w", boxed(&[])),
+                    ("a", slider(1)),
+                    ("b", slider(2)),
+                    ("l", link()),
+                ],
+                vec![("v", children(&[])), ("w", children(&["a"]))],
+                &[],
+                &["b"],
+                &["a", "b", "l", "v", "w"],
+            ),
+            (
+                "a link doesn't keep a child let go",
+                vec![
+                    ("v", boxed(&["a", "b"])),
+                    ("a", slider(1)),
+                    ("b", slider(2)),
+                    ("l", link()),
+                ],
+                vec![("v", children(&["b"]))],
+                &[],
+                &[],
+                &["b", "v"],
+            ),
+            (
+                "a child let go stays in a box the cell didn't change",
+                vec![("v", boxed(&["a"])), ("w", boxed(&["a"])), ("a", slider(1))],
+                vec![("v", closed())],
+                &[],
+                &[],
+                &["a", "w"],
             ),
         ];
-        for (name, now, cell, replaced, left) in cases {
+        for (name, now, cell, replaced, shown, left) in cases {
             let now: Vec<(&str, Value)> = now.iter().map(|(id, w)| (*id, entry(w))).collect();
             let now = file(&now);
             let cell: WidgetChanges = cell
                 .into_iter()
                 .map(|(id, c)| (id.to_string(), c))
                 .collect();
-            let replaced = ids(replaced);
+            let (replaced, shown) = (ids(replaced), ids(shown));
             let run = Run {
                 doc: P,
                 current: Some(&now),
                 changes: &cell,
-                shown: &[],
-                added: &[],
+                shown: &shown,
+                added: &shown,
                 replaced: &replaced,
             };
             let next = run.merge(&mut Heard::default());
