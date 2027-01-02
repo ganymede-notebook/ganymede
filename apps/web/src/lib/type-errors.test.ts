@@ -88,6 +88,7 @@ function fakeKernel(
     supportsSubshells: options.subshells ?? false,
     statusChanged: undefined as unknown as Signal<object, string>,
     disposed: undefined as unknown as Signal<object, void>,
+    iopubMessage: undefined as unknown as Signal<object, unknown>,
     infoReads: 0,
     get info() {
       kernel.infoReads++;
@@ -123,7 +124,28 @@ function fakeKernel(
   };
   kernel.statusChanged = new Signal(kernel);
   kernel.disposed = new Signal(kernel);
+  kernel.iopubMessage = new Signal(kernel);
+  /** An iopub message answering the request `parent`. */
+  const iopub = (msgType: string, parent: string, content: object = {}) =>
+    kernel.iopubMessage.emit({
+      header: { msg_type: msgType },
+      parent_header: { msg_id: parent },
+      content,
+    });
+  const idle = (parent: string) => iopub('status', parent, { execution_state: 'idle' });
+  let runs = 0;
   return {
+    idle,
+    /** A cell starts on the kernel; returns its request's msg_id. */
+    execute(msgId = `run-${++runs}`) {
+      iopub('execute_input', msgId);
+      return msgId;
+    },
+    /** A cell runs to the end, sent by this page or another client. */
+    ran(msgId = `run-${++runs}`) {
+      iopub('execute_input', msgId);
+      idle(msgId);
+    },
     kernel,
     comms,
     resolveInfo: () => resolveInfo(),
@@ -926,6 +948,187 @@ describe('attachTypeErrors', () => {
     await pause();
     k.answer([error(16, 17)]);
     expect(marks()).toHaveLength(1);
+  });
+});
+
+describe('after a cell finishes (#1675)', () => {
+  /** A checked first cell with one mark. */
+  async function markedCell() {
+    const k = fakeKernel();
+    start(k);
+    await settle();
+    setSource(0, 'rows.rows');
+    await pause();
+    k.answer([error(0, 4, "Cannot find name 'rows'.", 2304)]);
+    expect(marks()).toHaveLength(1);
+    return { k, sent: () => k.comms.at(-1)!.sent.length };
+  }
+
+  it('checks a marked cell again, keeping the mark until the answer', async () => {
+    const { k, sent } = await markedCell();
+    const before = sent();
+    k.ran();
+    await pause();
+    expect(sent()).toBe(before + 1);
+    expect(k.comms[0]!.sent.at(-1)).toMatchObject({ code: 'rows.rows' });
+    expect(marks()).toHaveLength(1);
+    k.answer([]);
+    expect(marks()).toEqual([]);
+  });
+
+  it('keeps the mark of an error that is still there', async () => {
+    const { k, sent } = await markedCell();
+    const before = sent();
+    k.ran();
+    await pause();
+    expect(sent()).toBe(before + 1);
+    k.answer([error(5, 9, 'still wrong')]);
+    expect(marks().map(m => m.message)).toEqual(['still wrong']);
+  });
+
+  it('waits for the cell’s idle, and takes a run of another client', async () => {
+    const { k, sent } = await markedCell();
+    const before = sent();
+    // A msg_id this page never sent.
+    const other = k.execute('another-client_7');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent()).toBe(before);
+    k.idle(other);
+    await pause();
+    expect(sent()).toBe(before + 1);
+  });
+
+  it('asks nothing after a silent request or a comm message', async () => {
+    const { k, sent } = await markedCell();
+    const before = sent();
+    // A silent execute and a comm message go idle with no execute_input.
+    k.idle('silent');
+    k.idle('comm-msg');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent()).toBe(before);
+  });
+
+  it('asks only about the marked cell, not one without marks', async () => {
+    const { k, sent } = await markedCell();
+    notebook.model!.sharedModel.insertCell(1, { cell_type: 'code', source: '' });
+    setSource(1, 'const fine = 1');
+    await pause();
+    k.answer([]);
+    const before = sent();
+    k.ran();
+    await pause();
+    expect(k.comms[0]!.sent.slice(before).map(s => s.code)).toEqual(['rows.rows']);
+  });
+
+  it('asks nothing when no cell has a mark or a check on its way', async () => {
+    const { k, sent } = await markedCell();
+    append(0, ';');
+    await pause();
+    k.answer([]);
+    const before = sent();
+    k.ran();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent()).toBe(before);
+  });
+
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])(
+    'asks again about a check in flight, whose old answer arrives %s the new request',
+    async (_, early) => {
+      const k = fakeKernel();
+      start(k);
+      await settle();
+      setSource(0, 'rows.rows');
+      await pause();
+      const old = k.comms[0]!.sent.at(-1)!.request;
+      const before = k.comms[0]!.sent.length;
+      k.ran();
+      if (early) k.answer([error(0, 4, 'old')], old);
+      await pause();
+      expect(k.comms[0]!.sent.length).toBe(before + 1);
+      const next = k.comms[0]!.sent.at(-1)!.request;
+      expect(next).toBeGreaterThan(old);
+      k.answer([], next);
+      if (!early) k.answer([error(0, 4, 'old')], old);
+      expect(marks()).toEqual([]);
+    },
+  );
+
+  it('sends one check for several runs inside the delay', async () => {
+    const { k, sent } = await markedCell();
+    const before = sent();
+    for (let i = 0; i < 3; i++) {
+      k.ran();
+      await vi.advanceTimersByTimeAsync(TYPE_ERRORS_DELAY_MS - 1);
+    }
+    expect(sent()).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent()).toBe(before + 1);
+  });
+
+  it('starts the retries over for the cells it asks again', async () => {
+    const { k, sent } = await markedCell();
+    append(0, ';');
+    await pause();
+    for (let i = 0; i <= TYPE_ERRORS_RETRIES; i++) {
+      k.answer(null);
+      await vi.advanceTimersByTimeAsync(8000);
+    }
+    k.ran();
+    await pause();
+    const before = sent();
+    k.answer(null);
+    await vi.advanceTimersByTimeAsync(TYPE_ERRORS_RETRY_MS);
+    expect(sent()).toBe(before + 1);
+  });
+
+  it('sends nothing once disposed', async () => {
+    const { k, sent } = await markedCell();
+    const before = sent();
+    attached.dispose();
+    k.ran();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent()).toBe(before);
+  });
+
+  it('ignores the old kernel after a kernel change', async () => {
+    const { k } = await markedCell();
+    const second = fakeKernel();
+    session.session = { kernel: second.kernel };
+    session.kernelChanged.emit({});
+    await settle();
+    await pause();
+    second.answer([error(0, 4)]);
+    const before = second.comms[0]!.sent.length;
+    k.ran();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(second.comms[0]!.sent).toHaveLength(before);
+  });
+
+  it('forgets a cell that was running at a restart', async () => {
+    const { k } = await markedCell();
+    const open = k.execute();
+    k.setStatus('restarting');
+    k.setStatus('idle');
+    await settle();
+    await pause();
+    k.answer([error(0, 4)]);
+    const before = k.comms[1]!.sent.length;
+    k.idle(open);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(k.comms[1]!.sent).toHaveLength(before);
+  });
+
+  it('sends nothing with the switch off', async () => {
+    const { k, sent } = await markedCell();
+    setTypeErrorsEnabled(false);
+    const before = sent();
+    k.ran();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent()).toBe(before);
+    expect(k.comms).toHaveLength(1);
   });
 });
 

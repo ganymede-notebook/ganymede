@@ -13,9 +13,12 @@
  *   kernel is back. A new kernel starts afresh.
  * - A counter (`epoch`) is bumped whenever the comm is dropped, so an open
  *   still waiting on the kernel's info or its subshell gives up.
+ * - `onRan` hears of cells finishing on the kernel, whether or not the comm
+ *   is open and whoever ran them: every client gets a cell's `execute_input`
+ *   and then its `idle` on iopub.
  */
 import type { ISessionContext } from '@jupyterlab/apputils';
-import type { Kernel } from '@jupyterlab/services';
+import type { Kernel, KernelMessage } from '@jupyterlab/services';
 import type { IDisposable } from '@lumino/disposable';
 
 /** The kernel languages cdp-kernel's language service serves. */
@@ -37,6 +40,11 @@ export type KernelCommOptions = {
   onOpened?(): void;
   /** The comm was dropped, for whatever reason (also when there was none yet); what hangs on it goes. */
   onClosed?(): void;
+  /**
+   * A cell finished on this kernel, whoever ran it. A silent execute
+   * request publishes no `execute_input`, so it doesn't count.
+   */
+  onRan?(): void;
 };
 
 export interface KernelComm extends IDisposable {
@@ -60,6 +68,8 @@ export function attachKernelComm(session: ISessionContext, options: KernelCommOp
   let epoch = 0;
   let opening = -1;
   let disposed = false;
+  /** The requests of the cells running now, by msg_id (for `onRan`). */
+  const running = new Set<string>();
   const enabled = () => options.enabled?.() ?? true;
 
   /** Drop the comm and what hangs on it. */
@@ -152,15 +162,38 @@ export function attachKernelComm(session: ISessionContext, options: KernelCommOp
   const onStatus = (k: Kernel.IKernelConnection, status: Kernel.Status) => {
     if (k !== kernel) return;
     if (RESET.has(status)) {
+      // What was running never finishes.
+      running.clear();
       stop();
       closed = false;
     } else {
       void open();
     }
   };
+  const onIopub = (k: Kernel.IKernelConnection, msg: KernelMessage.IIOPubMessage) => {
+    if (k !== kernel) return;
+    const parent = (msg.parent_header as { msg_id?: string }).msg_id;
+    if (!parent) return;
+    const type = msg.header.msg_type;
+    if (type === 'execute_input') {
+      running.add(parent);
+    } else if (
+      type === 'status' &&
+      (msg.content as { execution_state?: string }).execution_state === 'idle' &&
+      running.delete(parent)
+    ) {
+      options.onRan?.();
+    }
+  };
+  /** Stop listening to the kernel's iopub, and forget what was running on it. */
+  const unwatchRuns = () => {
+    if (options.onRan) kernel?.iopubMessage.disconnect(onIopub);
+    running.clear();
+  };
   const onDisposed = (k: Kernel.IKernelConnection) => {
     if (k !== kernel) return;
     stop();
+    unwatchRuns();
     kernel = null;
   };
 
@@ -170,10 +203,12 @@ export function attachKernelComm(session: ISessionContext, options: KernelCommOp
     stop();
     kernel?.statusChanged.disconnect(onStatus);
     kernel?.disposed.disconnect(onDisposed);
+    unwatchRuns();
     kernel = next;
     closed = false;
     kernel?.statusChanged.connect(onStatus);
     kernel?.disposed.connect(onDisposed);
+    if (options.onRan) kernel?.iopubMessage.connect(onIopub);
     void open();
   };
 
@@ -210,6 +245,7 @@ export function attachKernelComm(session: ISessionContext, options: KernelCommOp
       stop();
       kernel?.statusChanged.disconnect(onStatus);
       kernel?.disposed.disconnect(onDisposed);
+      unwatchRuns();
       kernel = null;
       session.kernelChanged.disconnect(setKernel);
       session.sessionChanged.disconnect(setKernel);

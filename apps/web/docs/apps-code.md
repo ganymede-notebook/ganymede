@@ -20,6 +20,15 @@ TypeScript error number (`TS2322`). Each cell is checked with what the
 cells that ran declared, so a name an earlier cell declares is not an
 error, nor is importing a package no cell has run yet.
 
+When a cell finishes, whoever ran it, the cells with marks are checked
+again, so a name that a cell run later declares, `--out` of a `%%bash` or
+`%%sql` cell included, loses its mark.
+
+> [!NOTE]
+> **Unreleased.** Cells are checked again after a run only in a build of
+> `main` (HEAD). In the latest release a mark stays until you edit its
+> cell.
+
 cdp-kernel's kernels answer: Node, Deno and Bun, and the in-app kernel
 and the kernel in the browser, with
 [the TypeScript the app ships](#typescript-in-the-in-app-kernel). Other

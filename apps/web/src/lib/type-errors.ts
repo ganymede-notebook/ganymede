@@ -5,6 +5,12 @@
  * for frontends"). Each answer becomes CodeMirror lint marks on that cell,
  * with the message and `TS<code>` on hover.
  *
+ * A cell is checked after an edit to it. A cell that finishes, whoever ran
+ * it, can declare a name another cell uses, so the cells with marks, or a
+ * check on its way, are checked again (#1675). Their marks stay until the
+ * new answer. Cells without marks are not, so that a run costs no more in a
+ * long notebook.
+ *
  * Only code cells of a TypeScript or JavaScript kernel are checked. A
  * kernel that doesn't answer the comm closes it, and nothing is shown for
  * that kernel: other languages, and a cdp-kernel started with
@@ -282,6 +288,7 @@ export function attachTypeErrors(
     enabled: typeErrorsEnabled,
     onMessage: data => receive(data as Answer),
     onOpened: checkActive,
+    onRan: () => recheck(),
     // The comm went: what waits on it, and the marks, go too.
     onClosed: () => {
       for (const timer of timers.values()) clearTimeout(timer);
@@ -311,6 +318,14 @@ export function attachTypeErrors(
       id,
       setTimeout(() => check(id), wait),
     );
+  }
+
+  /** A cell finished: ask again about what its names may have changed. */
+  function recheck() {
+    for (const id of new Set([...marked, ...latest.keys()])) {
+      unknown.delete(id);
+      schedule(id);
+    }
   }
 
   const onSwitch = () => link.refresh();

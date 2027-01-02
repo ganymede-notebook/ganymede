@@ -32,6 +32,7 @@ export function fakeLanguageKernel(target: string, options: FakeOptions = {}) {
     supportsSubshells: options.subshells ?? false,
     statusChanged: undefined as unknown as Signal<object, string>,
     disposed: undefined as unknown as Signal<object, void>,
+    iopubMessage: undefined as unknown as Signal<object, unknown>,
     info: Promise.resolve({ language_info: { name: options.language ?? 'typescript' } }),
     createComm(name: string) {
       if (name !== target) throw new Error(`unexpected target ${name}`);
@@ -66,10 +67,19 @@ export function fakeLanguageKernel(target: string, options: FakeOptions = {}) {
   };
   kernel.statusChanged = new Signal(kernel);
   kernel.disposed = new Signal(kernel);
+  kernel.iopubMessage = new Signal(kernel);
   return {
     kernel,
     comms,
     settleSubshell: () => settleSubshell(),
+    /** An iopub message answering the request `parent`. */
+    iopub(msgType: string, parent: string, content: Record<string, unknown> = {}) {
+      kernel.iopubMessage.emit({
+        header: { msg_type: msgType },
+        parent_header: { msg_id: parent },
+        content,
+      });
+    },
     setStatus(next: string) {
       kernel.status = next;
       kernel.statusChanged.emit(next);

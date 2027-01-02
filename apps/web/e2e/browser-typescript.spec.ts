@@ -4,6 +4,7 @@
 // language features work in the in-browser backend, as in the apps' in-app
 // kernel. Needs no server, only the production build.
 import { expect, test } from '@playwright/test';
+import { serveDuckdb } from './duckdb-route';
 import {
   outputs,
   useThisBrowser,
@@ -74,4 +75,47 @@ test('type errors and typed completion from TypeScript the app serves', async ({
   await page.keyboard.type('u.');
   await page.keyboard.press('Tab');
   await expect(page.locator('.jp-Completer').getByText('radius')).toBeVisible({ timeout: 30_000 });
+});
+
+test.describe('after a run (#1675)', () => {
+  // WebKit ignores routes once the service worker has the page, and this one
+  // routes DuckDB.
+  test.use({ serviceWorkers: 'block' });
+
+  test('a mark on a name goes once the cell that declares it has run', async ({ page }) => {
+    test.setTimeout(240_000);
+    await serveDuckdb(page);
+    await page.goto('/');
+    await useThisBrowser(page);
+    await expect(page.getByRole('button', { name: /This browser/ })).toBeVisible({
+      timeout: 60_000,
+    });
+    await page.getByRole('button', { name: 'New Notebook' }).first().click();
+    await expect(page.locator('.jp-Cell').first()).toBeVisible({ timeout: 60_000 });
+    await waitForReady(page);
+
+    // A second cell that uses `rows`, which the first will declare.
+    const first = page.locator('.jp-Cell .cm-content').first();
+    await first.click();
+    await page.keyboard.press('Shift+Enter');
+    const second = page.locator('.jp-Cell').nth(1);
+    await second.locator('.cm-content').click();
+    await page.keyboard.insertText('rows.rows.map((r) => r);\nconst bad: number = rows;');
+    const mark = (name: RegExp) => second.locator('.cm-lintRange-error', { hasText: name });
+    // TS2304 on both uses of `rows`, and so TS7006 on `r`.
+    await expect(mark(/^rows$/)).toHaveCount(2, { timeout: 60_000 });
+    await expect(mark(/^r$/)).toHaveCount(1);
+    await expect(mark(/^bad$/)).toHaveCount(0);
+
+    await first.click();
+    await page.keyboard.insertText('%%sql --out rows\nselect 1 as n');
+    await page.keyboard.press('Shift+Enter');
+
+    // `rows` is a SqlResult now, not `any`: TS2322 on `bad` says so.
+    await expect(mark(/^bad$/)).toHaveCount(1, { timeout: 60_000 });
+    await expect(mark(/^rows$/)).toHaveCount(0);
+    await expect(mark(/^r$/)).toHaveCount(0);
+    await mark(/^bad$/).hover();
+    await expect(page.getByText(/SqlResult.* is not assignable to type 'number'/)).toBeVisible();
+  });
 });

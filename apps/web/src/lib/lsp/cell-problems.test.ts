@@ -563,6 +563,7 @@ describe('attachCellProblems', () => {
         }),
     } as Record<string, unknown>;
     kernel.statusChanged = new Signal(kernel);
+    kernel.iopubMessage = new Signal(kernel);
     kernel.disposed = new Signal(kernel);
     const session = { session: { kernel } as { kernel: unknown } | null };
     const kernelChanged = new Signal<object, unknown>(session);
