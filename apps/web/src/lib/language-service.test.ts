@@ -519,6 +519,31 @@ describe('loaded: until TypeScript is in', () => {
     }
   });
 
+  it('is false when it isn’t wanted by the time a good probe is answered', async () => {
+    const k = start()!;
+    await settle();
+    let wanted = true;
+    const got = watch(() => wanted);
+    await settle();
+    wanted = false;
+    k.reply({ signature: SIG });
+    await settle();
+    expect(got.value).toBe(false);
+  });
+
+  it('is false when the service is disposed by the time a good probe is answered', async () => {
+    let answerProbe!: (reply: object) => void;
+    start({ complete: () => new Promise(resolve => (answerProbe = resolve)) });
+    await settle();
+    const got = watch(always, 'completion');
+    await settle();
+    service.dispose();
+    const types = [{ text: 'loaded', type: 'instance', start: 35, end: 35 }];
+    answerProbe({ content: { status: 'ok', metadata: { _jupyter_types_experimental: types } } });
+    await settle();
+    expect(got.value).toBe(false);
+  });
+
   it('waits for a comm that is still opening', async () => {
     has = true;
     const k = start({ answer, subshells: true, deferSubshell: true })!;

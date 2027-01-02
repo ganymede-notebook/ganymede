@@ -448,6 +448,43 @@ describe('signature help while TypeScript loads', () => {
     expect(requests(k)).toHaveLength(2);
   });
 
+  it('asks no more once the cell is deleted while it waits', async () => {
+    const k = await waitingFor();
+    NotebookActions.deleteCells(notebook);
+    await advance(5000);
+    expect(requests(k)).toHaveLength(2);
+  });
+
+  it('is no longer wanted once what it asks is disposed', async () => {
+    let wanted: (() => boolean) | undefined;
+    const asks = {
+      signature: async () => null,
+      loaded: (w: () => boolean) => {
+        wanted = w;
+        return new Promise<boolean>(() => {});
+      },
+      hover: async () => null,
+      can: () => false,
+      goToDefinition: async () => {},
+      rename: async () => {},
+      isDisposed: false,
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const v = new EditorView({ parent: host, extensions: [editorLanguageExtension(asks)] });
+    v.dispatch({
+      changes: { from: 0, insert: '(' },
+      selection: { anchor: 1 },
+      userEvent: 'input.type',
+    });
+    await settle();
+    expect(wanted!()).toBe(true);
+    asks.isDisposed = true;
+    expect(wanted!()).toBe(false);
+    v.destroy();
+    host.remove();
+  });
+
   it('takes null as final where nothing says when it has loaded (a text file)', async () => {
     const signature = vi.fn(async () => null);
     const host = document.createElement('div');

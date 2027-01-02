@@ -876,7 +876,7 @@ describe('Tab while the kernel loads TypeScript', () => {
   const tick = () => new Promise(r => setTimeout(r, 20));
 
   /** Attach with `languageLoaded`, the cursor after `x.`, once the completer is wired. */
-  async function attach(source = 'x.', options = true) {
+  async function attach(source = 'x.', options = true, canEdit?: () => boolean) {
     editing.dispose();
     languageLoaded = vi.fn(() => new Promise<boolean>(resolve => (loaded = resolve)));
     const session = {
@@ -892,7 +892,7 @@ describe('Tab while the kernel loads TypeScript', () => {
       session,
       notebook.rendermime,
       commands,
-      options ? { languageLoaded } : {},
+      options ? { languageLoaded, canEdit } : {},
     );
     const lines = source.split('\n');
     notebook.activeCell!.editor!.setCursorPosition({
@@ -1006,6 +1006,23 @@ describe('Tab while the kernel loads TypeScript', () => {
     expect(asked()).toBe(2);
     loaded(true);
     await vi.waitFor(() => expect(asked()).toBe(3));
+  });
+
+  it('is over after a second Tab once the notebook can’t be edited', async () => {
+    let first!: () => void;
+    kernel.requestComplete.mockReset().mockImplementation(async () => names());
+    kernel.requestComplete.mockImplementationOnce(
+      () => new Promise(resolve => (first = () => resolve(reply()))),
+    );
+    let editable = true;
+    await attach('x.', true, () => editable);
+    await tab();
+    await vi.waitFor(() => expect(asked()).toBe(1));
+    editable = false;
+    await tab();
+    first();
+    await tick();
+    expect(languageLoaded).not.toHaveBeenCalled();
   });
 
   it('asks no more when there is no language service', async () => {
