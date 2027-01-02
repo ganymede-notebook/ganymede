@@ -44,6 +44,19 @@ async function where<T>(method: string, use: () => Promise<T>): Promise<T | stri
 }
 ```
 
+Some calls ask you first. This one also says so when the answer was no.
+
+```ts no-run
+async function asking<T>(method: string, use: () => Promise<T>): Promise<T | string> {
+  try {
+    return await where(method, use);
+  } catch (e) {
+    if ((e as { code?: string }).code === "denied") return `${method} was not allowed.`;
+    throw e;
+  }
+}
+```
+
 ## Clipboard
 
 Copy text from a cell, then read it back. On iPhone and iPad, reading can
@@ -154,6 +167,14 @@ if (Array.isArray(photos) && photos[0]) {
 } else photos;
 ```
 
+Or take one now. The first call asks whether this notebook may use the camera; a
+Mac has none here.
+
+```ts no-run
+const shot = await asking("camera.capture", () => device.camera.capture());
+shot instanceof Uint8Array ? ganymede.image(shot) : shot;
+```
+
 ## Text and codes in a picture
 
 The device reads the text in a picture itself: nothing leaves it. Pick a
@@ -220,20 +241,9 @@ if (Array.isArray(cafes)) {
 
 ## Calls that ask first
 
-Location, notifications, the calendar and secrets are yours to give. The
-first call asks you, for this notebook only, and **Settings › Device** lists
-your answers. This helper also says so when the answer was no.
-
-```ts no-run
-async function asking<T>(method: string, use: () => Promise<T>): Promise<T | string> {
-  try {
-    return await where(method, use);
-  } catch (e) {
-    if ((e as { code?: string }).code === "denied") return `${method} was not allowed.`;
-    throw e;
-  }
-}
-```
+Location, notifications, the calendar, reminders, motion and secrets are yours
+to give, as the camera was. The first call asks you, for this notebook only, and
+**Settings › Device** lists your answers.
 
 Where you are, to the nearest block, and what is there:
 
@@ -262,6 +272,67 @@ const week = await asking("calendar.events", () =>
   device.calendar.events({ start: new Date(), end: new Date(Date.now() + 7 * 86_400_000) }));
 Array.isArray(week) ? ganymede.table(week, { title: "The next 7 days", columns: ["start", "end", "title"] }) : week;
 ```
+
+A reminder in your default list, due tomorrow:
+
+```ts no-run
+await asking("reminders.add", async () => {
+  const day = new Date(Date.now() + 86_400_000);
+  const due = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  await device.reminders.add({ title: "Look at Jupiter's moons", due });
+  return "Added. It is in the Reminders app.";
+});
+```
+
+The motion sensors of an iPhone or iPad. Run the cell and shake the device for
+five seconds:
+
+```ts no-run
+const shakes = await asking("motion.watch", async () => {
+  const samples: { second: number; g: number }[] = [];
+  for await (const { userAcceleration: a } of device.motion.watch({ interval: 0.05 })) {
+    samples.push({ second: samples.length * 0.05, g: Math.hypot(a.x, a.y, a.z) });
+    if (samples.length === 100) break;
+  }
+  return samples;
+});
+Array.isArray(shakes)
+  ? ganymede.chart({
+      title: "How hard you shook it (g)",
+      width: 480,
+      height: 180,
+      data: { values: shakes },
+      mark: "line",
+      encoding: { x: { field: "second", type: "quantitative", title: "Seconds" }, y: { field: "g", type: "quantitative", title: null } },
+    })
+  : shakes;
+```
+
+## A widget for the Home Screen
+
+A cell can publish a few lines and a small chart to a widget on the Home Screen,
+the Lock Screen or the Mac's desktop. It needs no permission, but it is off until
+you turn on **Settings › Device › Notebook Widgets**. This feature is experimental.
+
+```ts no-run
+await where("widget.update", async () => {
+  try {
+    await device.widget.update("moon", {
+      title: "Ganymede",
+      rows: [{ label: "Orbit", value: 7.2, unit: "days" }, { label: "Radius", value: 2634, unit: "km" }],
+      tint: "orange",
+      sparkline: Array.from({ length: 40 }, (_, i) => Math.sin(i / 3)),
+    });
+    return "Published.";
+  } catch (e) {
+    if ((e as { code?: string }).code !== "unavailable") throw e;
+    return "Turn on Settings › Device › Notebook Widgets, then run this cell again.";
+  }
+});
+```
+
+Then add the Ganymede widget as you would any other, and choose this notebook and
+`moon` when you edit it.
 
 ## Secrets
 

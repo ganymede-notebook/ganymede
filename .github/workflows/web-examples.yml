@@ -20,6 +20,8 @@ on:
       - apps/web/scripts/examples-kernels.mjs
       - apps/web/scripts/ganymede-run.mjs
       - apps/web/scripts/run-example-python.py
+      # The Python example uses this tree's client.
+      - clients/python/src/**
       # The probe package, checked on the same kernels (#1329).
       - apps/web/scripts/probe-kernels.mjs
       - apps/web/packages/probe/**
@@ -39,6 +41,8 @@ on:
       - apps/web/scripts/examples-kernels.mjs
       - apps/web/scripts/ganymede-run.mjs
       - apps/web/scripts/run-example-python.py
+      # The Python example uses this tree's client.
+      - clients/python/src/**
       # The probe package, checked on the same kernels (#1329).
       - apps/web/scripts/probe-kernels.mjs
       - apps/web/packages/probe/**

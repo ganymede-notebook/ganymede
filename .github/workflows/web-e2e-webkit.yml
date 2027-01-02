@@ -33,7 +33,7 @@ concurrency:
 jobs:
   web-e2e-webkit:
     runs-on: ${{ inputs.runner || (github.event.schedule == '47 9 * * 0' && 'macos-latest' || 'ubuntu-latest') }}
-    timeout-minutes: 85
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: apps/web
@@ -91,20 +91,20 @@ jobs:
       # interrupt specs. On Linux (dispatched, 52311363633, 2026-12-28) the
       # suite took 40.6 min, 12 of them one spec timing out six times. If runs
       # pass ~50 min, split the Pyodide specs into their own job rather than
-      # raising the budget again. The job limit is 25 min above it: setup
+      # raising the budget again. The job limit is 30 min above it: setup
       # (~1.5 min measured on macOS; 4.5 min on Linux, of which the CLI build
       # is 3.5, and up to 5 more if apt is slow) plus the network step below
-      # (its own server start and two tests with a 180 s timeout, each twice
-      # with the CI retry; its global timeout stops it at 10 min), with ~5 min
+      # (its own server start and three tests with a 180 s timeout, each twice
+      # with the CI retry; its global timeout stops it at 15 min), with ~5 min
       # to spare (#1432, #1335, #1398).
       # The suite runs offline: only the next step sets E2E_NETWORK, so an
-      # esm.sh or cdn.plot.ly outage shows on that step alone and the suite's
+      # esm.sh, cdn.plot.ly or Hugging Face outage shows on that step alone and the suite's
       # results and artifacts are kept (#1432).
       - id: suite
-        run: npm run e2e:webkit -- --global-timeout=3600000 --grep-invert "07 UI Frameworks|the 3D plot example"
+        run: npm run e2e:webkit -- --global-timeout=3600000 --grep-invert "07 UI Frameworks|the 3D plot example|the model example"
       # 07 UI Frameworks loads React, Preact and Lit from esm.sh, and the 3D
-      # plot example loads plotly.js from cdn.plot.ly, so they need the
-      # network. They run even when the suite failed, with its own output
+      # plot example loads plotly.js from cdn.plot.ly, and the model example
+      # loads Transformers.js and a 23 MB model, so they need the network. They run even when the suite failed, with its own output
       # folder and the list reporter so the suite's failure artifacts and
       # HTML report are kept. On a dispatched run (a PR's WebKit proof of
       # its own specs) a failure here doesn't fail the run; the nightly keeps
@@ -112,7 +112,7 @@ jobs:
       - id: network
         continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
         if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
-        run: npm run e2e:webkit -- --global-timeout=600000 -g "07 UI Frameworks|the 3D plot example" --output=test-results-network --reporter=list
+        run: npm run e2e:webkit -- --global-timeout=900000 -g "07 UI Frameworks|the 3D plot example|the model example" --output=test-results-network --reporter=list
         env:
           E2E_NETWORK: '1'
       - if: ${{ failure() || steps.network.outcome == 'failure' }}

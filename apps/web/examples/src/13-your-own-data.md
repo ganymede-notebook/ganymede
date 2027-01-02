@@ -235,7 +235,7 @@ if (file) {
 The apps read a file into memory: up to 8 MB for CSV and TSV, 16 MB for JSON and
 64 MB for Parquet. For a larger one, run the notebook on a server's kernel, or
 query a Parquet file by its URL, which reads only the parts a query needs.
-**04 DuckDB** shows how.
+**04 SQL with DuckDB** shows how.
 
 Opening a data file from the sidebar shows it as a table. **New Notebook from
 File** there starts a notebook with a cell that loads it.

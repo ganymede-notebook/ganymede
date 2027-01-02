@@ -6,7 +6,7 @@ iPhone, also with no connection. It is the real Python, built for the web by
 ipywidgets.
 
 A notebook has one kernel, which sets its language. This one asks for
-**Python (Pyodide)**; the kernel's name in the toolbar is also the menu to
+the app's own Python, **Python (Pyodide)**; the kernel's name in the toolbar is also the menu to
 change it.
 
 ```py

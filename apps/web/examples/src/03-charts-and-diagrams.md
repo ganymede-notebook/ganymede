@@ -326,7 +326,7 @@ const dot = (source: string) => ganymede.svg`${graphviz.dot(source)}`;
 dot(`digraph {
   rankdir=LR; bgcolor="transparent";
   node [shape=box, style="rounded,filled", fillcolor="#eef3f8", color="#4f7cac", fontname="Helvetica"];
-  edge [color="#888888", fontname="Helvetica", fontsize=10];
+  edge [color="#888888", fontcolor="#888888", fontname="Helvetica", fontsize=10];
   cell [label="Code cell"]; kernel [label="TypeScript kernel"]; worker [label="Web Worker"];
   cdn [label="esm.sh", shape=cylinder]; output [label="Output"];
   cell -> kernel [label="execute"]; kernel -> worker [label="run"];
@@ -371,7 +371,7 @@ const xTicks = x.ticks(utcMonth.every(2)!).map(t =>
 const yTicks = y.ticks(5).map(t =>
   `<g transform="translate(${M.left},${y(t)})"><line x2="${W - M.left - M.right}" stroke="#8884"/><text x="-6" dy="4" text-anchor="end">${t}°</text></g>`);
 
-ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="system-ui" font-size="11" style="color:#888">
+ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="system-ui" font-size="11" fill="currentColor" style="color:#888">
   ${yTicks.join("")}${xTicks.join("")}
   <path d="${band}" fill="#e3974a" fill-opacity="0.3"/>
   <path d="${highs}" fill="none" stroke="#e3974a" stroke-width="1.5"/>

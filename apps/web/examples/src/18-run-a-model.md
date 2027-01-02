@@ -79,8 +79,8 @@ const finder = await ganymede.controls.interact(
 ## See what it sees
 
 Each row is a note and each column a question. The stronger the color, the closer
-the two are. The best match is right each time here, and the second best shows how sure
-to be: a closeness of 0.2 is often chance.
+the two are. The best match fits each time here, and the second best shows how sure to
+be: a closeness of 0.2 is often chance.
 
 ```ts
 import * as Plot from "npm:@observablehq/plot@0.6";
