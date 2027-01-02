@@ -491,6 +491,24 @@ enum AgentEmbeddedCode {
         var word = 0..<0
         var beforeWord: UInt16 = 0
         func at(_ i: Int) -> UInt16 { i < units.count ? units[i] : 0 }
+        /// Where the regex that starts at `start` has its closing `/`, or its
+        /// line or the text ends first.
+        func regexEnd(_ start: Int) -> Int {
+            var end = start + 1
+            var inClass = false
+            while end < units.count, units[end] != 0x0A, inClass || units[end] != 0x2F {
+                if units[end] == 0x5C { end += 1 }
+                else if units[end] == 0x5B { inClass = true }
+                else if units[end] == 0x5D { inClass = false }
+                end += 1
+            }
+            return end
+        }
+        /// Whether that is a `/` of its own, not a closing tag's (`</p>`).
+        func closes(_ start: Int) -> Bool {
+            let end = regexEnd(start)
+            return at(end) == 0x2F && units[end - 1] != 0x3C
+        }
         while index < units.count {
             let unit = units[index]
             if case let .string(quote, count, holes)? = stack.last {
@@ -543,16 +561,8 @@ enum AgentEmbeddedCode {
                // It can be a name (`of / 2`) or JSX text too, so a `/` must close it.
                || isName(significant) && beforeWord != 0x2E && beforeWord != 0x23 // . #
                && beforeRegex.contains(String(decoding: units[word], as: UTF16.self))
-               && units[(index + 1)...].prefix(while: { $0 != 0x0A }).contains(0x2F) {
-                index += 1
-                var inClass = false
-                while index < units.count, units[index] != 0x0A, inClass || units[index] != 0x2F {
-                    if units[index] == 0x5C { index += 1 }
-                    else if units[index] == 0x5B { inClass = true }
-                    else if units[index] == 0x5D { inClass = false }
-                    index += 1
-                }
-                index += 1
+               && closes(index) {
+                index = regexEnd(index) + 1
                 significant = 0x2F
                 continue
             }

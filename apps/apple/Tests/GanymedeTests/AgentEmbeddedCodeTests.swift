@@ -250,18 +250,29 @@ final class AgentEmbeddedCodeTests: XCTestCase {
     }
 
     func testASlashAfterAnotherWordDivides() {
-        // Read as a regex, the `/` would take the template's opening quote.
+        // Read as a regex, which the last `/` would close, the first would
+        // take the template's opening quote.
         for code in [
             "q = a.in / 2;", "q = a?.of / 2;", "q = a.\n  in / 2;", "q = this.#new / 2;", "q = $return / 2;",
             "q = returned / 2;", "q = myCase / 2;", "q = éin / 2;", "q = re turn / 2;", "q = i/**/n / 2;",
-            "q = typeof \"a\" / 2;", "q = of / 2;",
+            "q = typeof \"a\" / 2;",
         ] {
-            XCTAssertEqual(color("p", after: "<", code + " const r = html`<p>x"), palette.tag.color, code)
+            XCTAssertEqual(color("p", after: "<", code + " const r = html`<p>x / y"), palette.tag.color, code)
+        }
+        // A name that is also a keyword, with no `/` that could close a regex.
+        for code in [
+            "q = of / 2; const r = html`<p>x", "q = of / 2; const r = html`<b>x</b> <p>y",
+            "q = of / 2; const r = html`<p>x\\/y",
+        ] {
+            XCTAssertEqual(color("p", after: "<", code), palette.tag.color, code)
         }
     }
 
     func testASlashAfterAWordInJSXTextOpensNoRegex() {
-        for code in ["const a = <b>Sign in / {html`<p>x", "const a = <b>Sign in / {html`<p>x\n// a/b"] {
+        for code in [
+            "const a = <b>Sign in / {html`<p>x", "const a = <b>Sign in / {html`<p>x\n// a/b",
+            "const a = <b>Sign in / {html`<i>x</i>`} {html`<p>y",
+        ] {
             XCTAssertEqual(color("p", after: "<", code, .tsx), palette.tag.color, code)
         }
     }
