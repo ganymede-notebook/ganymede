@@ -10,7 +10,7 @@ also promised monthly averages over a chart of daily values.
   and a map. Penguin measurements join the Seattle weather, since bars and
   histograms need categories.
 - The map counts airports in hexagons. One dot per airport would save about
-  3,300 marks in the notebook; the hexagons keep the output to 156 KB. In all
+  3,400 marks in the notebook; the hexagons keep the output to 156 KB. In all
   the notebook grew from 290 KB to about 750 KB, most of it the map and the two
   scatter plots.
 - d3 moved to the end, for the chart no library has.

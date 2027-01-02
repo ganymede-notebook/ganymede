@@ -64,7 +64,7 @@ ganymede.chart({
   },
   layer: [
     { mark: "bar" },
-    { mark: { type: "text", align: "left", dx: 4 }, encoding: { text: { aggregate: "mean", field: "mass", format: ",.0f" } } },
+    { mark: { type: "text", align: "left", dx: 4, color: "currentColor" }, encoding: { text: { aggregate: "mean", field: "mass", format: ",.0f" } } },
   ],
 });
 ```
@@ -257,7 +257,7 @@ const explorer = await ganymede.controls.interact(
 
 ## A map
 
-Plot also draws maps. This one puts about 3,300 US airports in hexagons: the
+Plot also draws maps. This one puts about 3,400 US airports in hexagons: the
 larger the hexagon, the more airports. The states come from a TopoJSON file,
 which `topojson-client` turns into shapes.
 

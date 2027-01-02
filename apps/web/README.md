@@ -163,8 +163,9 @@ were saved with their outputs, marked trusted.
 
 > [!NOTE]
 > **Unreleased.** 10 Explore an API, 11 Math and 12 Parameters and Results,
-> and the SQL cells and controls in the others, are available only from a
-> build of `main` (HEAD), not in the latest release.
+> the SQL cells and controls in the others, and the reworked 03 Charts and
+> Diagrams are available only from a build of `main` (HEAD), not in the
+> latest release.
 
 | Notebook                  | What it shows                                                              |
 | :------------------------ | :------------------------------------------------------------------------- |
