@@ -135,3 +135,49 @@ test('the overlay fits a phone-width window and its filter works', async ({ page
   await overlay.getByRole('button', { name: 'Done' }).click();
   await expect(overlay).toHaveCount(0);
 });
+
+test('the editing view’s search stays in view over the list, in a window and in Settings (#1681)', async ({
+  page,
+}) => {
+  await openWithToken(page);
+  await openNotebook(page, FIXTURE);
+  await toolbarMenu(page, 'More', 'Keyboard Shortcuts');
+  const sheet = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
+  await sheet.getByRole('button', { name: 'Customize…' }).click();
+  const field = page.getByRole('searchbox', { name: 'Search shortcuts' });
+  await expect(field).toBeFocused();
+
+  // Settings › Shortcuts in the apps is the same view as a whole page.
+  for (const where of ['sheet', 'settings']) {
+    if (where === 'settings') await page.goto('/?view=shortcuts');
+    for (const size of [
+      { width: 900, height: 600 },
+      { width: 390, height: 700 },
+    ]) {
+      await page.setViewportSize(size);
+      const last = page.locator('.shortcut-row').last();
+      await page.locator('.shortcuts-list').evaluate(list => (list.scrollTop = 0));
+      await expect(last).not.toBeInViewport();
+      await last.scrollIntoViewIfNeeded();
+      // Not 1: the row's bottom edge can fall on a fraction of a pixel.
+      await expect(last).toBeInViewport({ ratio: 0.9 });
+      await expect(field).toBeInViewport({ ratio: 0.9 });
+    }
+    await field.fill('interrupt');
+    await expect(page.locator('.shortcut-row')).toHaveCount(1);
+    await expect(
+      page.getByRole('button', { name: 'Add a shortcut to Interrupt Kernel' }),
+    ).toBeInViewport();
+  }
+});
+
+test('the search field is large enough on a touch screen that iOS doesn’t zoom (#1681)', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await page.goto('/?view=shortcuts');
+  const field = page.getByRole('searchbox', { name: 'Search shortcuts' });
+  await expect(field).toHaveCSS('font-size', '16px');
+  await context.close();
+});
