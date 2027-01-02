@@ -11,10 +11,12 @@ use crate::spellings::Piece;
 ///   The link's text, between two OSC 8 sequences, stays.
 /// - `ESC`, intermediate bytes in `0x20..=0x2F`, then one final byte in
 ///   `0x30..=0x7E`, such as `ESC ( B`.
-/// - Any other `ESC x` pair. A lone `ESC` at the end is dropped.
+/// - Any other `ESC x` pair. A lone `ESC` is dropped.
 ///
-/// An unterminated CSI or OSC sequence runs to the end of the text.
-/// Intermediate bytes with no final byte after them go alone.
+/// A character outside `0x20..=0x7E`, such as a newline or another `ESC`,
+/// isn't part of `ESC x` or of a CSI: one ends there, and the character is
+/// read as it stands. An unterminated CSI or OSC sequence runs to the end of
+/// the text. Intermediate bytes with no final byte after them go alone.
 pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     out.extend(visible(s).map(|(_, _, c)| c));
@@ -37,6 +39,25 @@ pub(crate) fn shown(s: &str, moves: bool) -> impl Iterator<Item = Piece> + Clone
     read(s, true, moves)
 }
 
+/// [`shown`] without moves if `one_line`, [`visible`] if not, and where
+/// moves would break its text, as byte offsets into that text.
+pub(crate) fn mixed(
+    s: &str,
+    one_line: bool,
+) -> (impl Iterator<Item = Piece> + Clone + '_, Vec<usize>) {
+    let mut at = 0;
+    let mut breaks = Vec::new();
+    for (_, len, c) in read(s, one_line, true) {
+        // A move is the only empty piece.
+        if len == 0 {
+            breaks.push(at);
+        } else {
+            at += c.len_utf8();
+        }
+    }
+    (read(s, one_line, false), breaks)
+}
+
 /// With `one_line`, an OSC runs to its terminator only if that is before
 /// the next newline; without, it always does, or to the end of `s`.
 fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + Clone + '_ {
@@ -48,19 +69,22 @@ fn read(s: &str, one_line: bool, moves: bool) -> impl Iterator<Item = Piece> + C
         if c != '\u{1b}' {
             return Some((at, c.len_utf8(), c));
         }
-        match chars.next().map(|(_, c)| c) {
+        // What a sequence is made of. Anything else is read as it stands.
+        let printable = |&(_, c): &(usize, char)| (' '..='~').contains(&c);
+        match chars.next_if(printable).map(|(_, c)| c) {
             Some('[') => {
                 let mut space = false;
-                for (_, c) in chars.by_ref() {
+                while let Some((_, c)) = chars.next_if(printable) {
                     if ('\u{40}'..='\u{7e}').contains(&c) {
                         let moved = matches!(
                             c,
-                            'A'..='J' | 'L' | 'M' | 'S'..='V' | 'Y' | 'Z' | '`'
+                            'A'..='J' | 'L' | 'M' | 'S'..='V' | 'Y' | 'Z' | '^' | '`'
                                 | 'a' | 'd'..='f' | 'h' | 'j'..='l' | 'r' | 's' | 'u'
                         )
-                        // `CSI n SP P`, `Q` and `R` go to another page;
-                        // `CSI P` deletes characters.
-                        || (space && matches!(c, 'P'..='R'));
+                        // With a space, `@` scrolls left and `P`, `Q` and
+                        // `R` go to another page; without, `@` and `P`
+                        // insert and delete characters.
+                        || (space && matches!(c, '@' | 'P'..='R'));
                         if moves && moved {
                             return Some((at, 0, '\n'));
                         }
@@ -172,5 +196,19 @@ mod tests {
         assert_eq!(strip_ansi("x\u{1b}[31"), "x");
         assert_eq!(strip_ansi("x\u{1b}]8;;http://a"), "x");
         assert_eq!(strip_ansi("a\u{1b}cb"), "ab");
+    }
+
+    #[test]
+    fn a_character_no_sequence_holds_is_kept() {
+        for (text, want) in [
+            ("a\u{1b}\nb", "a\nb"),
+            ("a\u{1b}\u{1b}[31mb", "ab"),
+            ("a\u{1b}éb", "aéb"),
+            ("a\u{1b}[3\nmain", "a\nmain"),
+            ("a\u{1b}[3\u{1b}[1mb", "ab"),
+            ("a\u{1b}[3éb", "aéb"),
+        ] {
+            assert_eq!(strip_ansi(text), want, "{text:?}");
+        }
     }
 }
