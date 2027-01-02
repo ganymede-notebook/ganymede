@@ -2,14 +2,32 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { Contents, KernelSpec } from '@jupyterlab/services';
-import { addExamples, copyExamples, exampleNames, examplesKernel, prepare } from './examples';
+import {
+  addExamples,
+  copyExamples,
+  exampleNames,
+  examplesKernel,
+  prepare,
+  pythonKernel,
+} from './examples';
+import {
+  agentNames,
+  classifyProvenance,
+  isJournalNotebook,
+  requestAnswer,
+  requestState,
+  revisionsOf,
+  sourceOf,
+} from './journal';
 import { DATA_FILES, NOTEBOOKS } from './example-notebooks';
 // The script that builds the notebooks from examples/src (#414).
 // @ts-expect-error: a plain .mjs script, with no types.
 import * as script from '../../scripts/examples.mjs';
 
 const {
+  buildNotebook,
   guides,
+  languageOf,
   notebookName,
   parseGuide,
   parseSource,
@@ -20,6 +38,7 @@ const {
 } = script;
 
 type Cell = {
+  id: string;
   cell_type: string;
   source: string | string[];
   metadata: Record<string, unknown>;
@@ -50,7 +69,9 @@ describe('the example notebooks', () => {
     for (const { stem, cells } of all) {
       const read = cells
         .filter(c => c.cell_type === 'code')
-        .flatMap(c => [...c.source.matchAll(/(?:\bfrom |\bload\("\w+", )['"]([\w-]+\.\w+)['"]/g)])
+        .flatMap(c => [
+          ...c.source.matchAll(/(?:\bfrom |\bload\("\w+", |\bread_csv\()['"]([\w-]+\.\w+)['"]/g),
+        ])
         .map(m => m[1]);
       for (const name of read) expect(Object.keys(DATA_FILES), stem).toContain(name);
     }
@@ -116,7 +137,9 @@ describe('the example notebooks', () => {
       const name = notebookName(stem, cells);
       const nb = read(name);
       expect(nb.nbformat).toBe(4);
-      expect(nb.metadata.kernelspec.name).toBe('cdp-browser');
+      expect(nb.metadata.kernelspec.name).toBe(
+        languageOf(cells) === 'python' ? 'python' : 'cdp-browser',
+      );
       cells.forEach((cell, i) => {
         if (cell.cell_type !== 'code') return;
         const saved = nb.cells[i];
@@ -194,6 +217,44 @@ describe('a source', () => {
   });
 });
 
+describe('the journal example', () => {
+  const { cells } = read('16 A Journal with an Agent.ipynb');
+
+  it('opens as a journal, with a request answered by an agent and a revised answer', () => {
+    expect(isJournalNotebook({}, cells)).toBe(true);
+    const requests = cells.filter(c => requestState(c, agentNames(cells)));
+    expect(requests.map(c => requestState(c))).toEqual(['answered']);
+    const answer = cells.find(c => c.id === requestAnswer(requests[0]))!;
+    expect(classifyProvenance(answer).kind).toBe('note');
+    expect(String(sourceOf(answer))).toMatch(/^\*\*No\./);
+    expect(cells.map(c => revisionsOf(c).length).filter(Boolean)).toEqual([2]);
+  });
+
+  it('has cell metadata only where its source gives some', () => {
+    const [a, b] = parseSource(
+      'A\n\n<!-- cell {"agent": {"by": "x"}} -->\n\nB\n\n<!-- cell -->\n\nC',
+    );
+    expect([a.ganymede, b.ganymede]).toEqual([undefined, { agent: { by: 'x' } }]);
+    const [code, after] = parseSource('<!-- cell {"agent": {}} -->\n\n```ts\n1\n```\n\nA person.');
+    expect([code.ganymede, after.ganymede]).toEqual([{ agent: {} }, undefined]);
+  });
+});
+
+describe('a Python source', () => {
+  it('makes a Python notebook of its py cells', () => {
+    const cells = parseSource('# P\n\n```py\n1 + 1\n```\n\n```py no-run\n%pip install x\n```');
+    expect(cells.map((c: { run?: boolean }) => c.run)).toEqual([undefined, true, false]);
+    expect(buildNotebook('20-p', cells).metadata).toMatchObject({
+      kernelspec: { name: 'python', language: 'python' },
+      language_info: { name: 'python' },
+    });
+  });
+
+  it('has no other cells', () => {
+    expect(() => parseSource('```py\n1\n```\n\n```ts\n1\n```')).toThrow(/one kernel/);
+  });
+});
+
 const spec = (name: string, language = 'typescript') => ({
   name,
   display_name: name.toUpperCase(),
@@ -220,18 +281,48 @@ describe('examplesKernel', () => {
   });
 });
 
+describe('pythonKernel', () => {
+  const own = { name: 'python', display_name: 'Python (Pyodide)', language: 'python' };
+  const specs = (...names: string[]) =>
+    ({
+      default: 'python3',
+      kernelspecs: {
+        'cdp-browser': spec('cdp-browser'),
+        ...Object.fromEntries(names.map(n => [n, spec(n, 'python')])),
+      },
+    }) as KernelSpec.ISpecModels;
+
+  it("asks for the app's Python, which has the packages, before the default one", () => {
+    expect(pythonKernel(own, specs('conda', 'python3', 'python')).name).toBe('python');
+  });
+
+  it('else another Python kernel, the default first, and never a TypeScript one', () => {
+    expect(pythonKernel(own, specs('conda', 'python3')).name).toBe('python3');
+    expect(pythonKernel(own, specs('conda')).name).toBe('conda');
+    expect(pythonKernel(own, specs())).toEqual(own);
+    expect(pythonKernel(own, null)).toEqual(own);
+    expect(pythonKernel(own, { ...specs('conda'), default: 'cdp-browser' }).name).toBe('conda');
+    const named = { ...specs('conda').kernelspecs, python: spec('python', 'typescript') };
+    expect(pythonKernel(own, { default: '', kernelspecs: named }).name).toBe('conda');
+  });
+});
+
 describe('prepare', () => {
   it('marks code cells trusted and sets the kernel', () => {
     const text = JSON.stringify({
-      metadata: { kernelspec: { name: 'cdp-browser' } },
+      metadata: { kernelspec: { name: 'cdp-browser', language: 'typescript' } },
       cells: [
         { cell_type: 'markdown', metadata: {} },
         { cell_type: 'code', metadata: { tags: ['x'] } },
       ],
     });
-    const kernelspec = { name: 'cdp-node', display_name: 'Node', language: 'typescript' };
-    const nb = prepare(text, kernelspec);
-    expect(nb.metadata.kernelspec).toEqual(kernelspec);
+    const specs = { default: '', kernelspecs: { 'cdp-node': spec('cdp-node') } };
+    const nb = prepare(text, specs as unknown as KernelSpec.ISpecModels);
+    expect(nb.metadata.kernelspec).toEqual({
+      name: 'cdp-node',
+      display_name: 'CDP-NODE',
+      language: 'typescript',
+    });
     expect(nb.cells[0].metadata).toEqual({});
     expect(nb.cells[1].metadata).toEqual({ tags: ['x'], trusted: true });
   });
@@ -278,6 +369,19 @@ describe('copyExamples', () => {
     expect(
       nb.cells.filter(cell => cell.cell_type === 'code').every(cell => cell.metadata.trusted),
     ).toBe(true);
+  });
+
+  it("asks for kernels the backend has, each in its notebook's language", async () => {
+    const c = contents();
+    const specs = {
+      default: 'cdp-node',
+      kernelspecs: { 'cdp-node': spec('cdp-node'), python3: spec('python3', 'python') },
+    } as KernelSpec.ISpecModels;
+    await copyExamples(c as unknown as Contents.IManager, '', specs);
+    const kernel = (name: string) =>
+      (c.files.get(`Examples/${name}.ipynb`) as Notebook).metadata.kernelspec.name;
+    expect(kernel('01 Start Here')).toBe('cdp-node');
+    expect(kernel('15 Python')).toBe('python3');
   });
 
   it('copies the data files the notebooks read beside them', async () => {

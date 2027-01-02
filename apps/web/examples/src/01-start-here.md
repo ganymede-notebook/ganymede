@@ -1,8 +1,9 @@
 # Start Here
 
-These notebooks show what a TypeScript notebook in Ganymede can do. Each
-one runs on the TypeScript kernel the app runs itself, so they need no
-server, only a network connection for the ones that load packages or data.
+These notebooks show what a notebook in Ganymede can do. They are in
+TypeScript, except **15 Python**. The app runs both kernels itself, so they
+need no server, only a network connection for the ones that load packages or
+data.
 
 They were saved with their outputs, so you can read them before running
 anything. Select a code cell and press **Shift-Enter** to run it, or use
@@ -23,6 +24,9 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | 11 Math | TeX, symbolic math, 3D surfaces, and controls to try values |
 | 12 Parameters and Results | A notebook that takes values in and gives named results |
 | 13 Your Own Data | Reading a file of yours, fixing it, charting it, Excel |
+| 14 From Question to Answer | One question worked through: data, checks, charts, conclusion |
+| 15 Python | Python in the app, with pandas and Matplotlib |
+| 16 A Journal with an Agent | A question an agent worked through, in the journal view |
 
 ## Cells keep their state
 

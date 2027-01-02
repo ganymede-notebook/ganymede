@@ -40,6 +40,7 @@ mod svg;
 pub mod tailscale;
 pub mod update;
 pub mod watch;
+mod widget_state;
 pub mod write_observer;
 pub mod ws;
 

@@ -5,10 +5,14 @@
  *
  * Each source is Markdown: a ```ts fence is a code cell, everything between
  * fences a Markdown cell. A line `<!-- cell -->` splits Markdown into two
- * cells. A fence written ```ts no-run is kept without outputs (a cell that
- * needs the app, such as one that calls `device`); one written ```ts error
- * is meant to fail, to show an error. A ```sql fence is a SQL cell: its first
- * line is `%%sql`, with any options.
+ * cells; `<!-- cell {...} -->` also gives the next cell that JSON as its
+ * `metadata.ganymede`, for a journal (an agent's `agent`, a `request` whose
+ * `answer` is how many cells further on the answer is). A fence written
+ * ```ts no-run is kept without outputs (a cell that needs the app, such as one
+ * that calls `device`); one written ```ts error is meant to fail, to show an
+ * error. A ```sql fence is a SQL cell: its first line is `%%sql`, with any
+ * options. A ```py fence is a Python cell, and makes the notebook a Python
+ * one: it has no ```ts or ```sql cells.
  *
  *   node scripts/examples.mjs           # sources to notebooks, keeping outputs
  *                                       # of cells whose source is unchanged
@@ -27,11 +31,22 @@
  *
  * `--run` runs each notebook top to bottom on cdp-kernel's browser kernel, the
  * one the apps run, in headless Chromium, with network access, and saves what
- * each cell showed.
+ * each cell showed. A Python notebook runs on ipykernel instead, through `uv`,
+ * with the package versions of the apps' own Python (Pyodide).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,25 +73,42 @@ export const filesOf = cells =>
     ),
   );
 
-/** The kernelspec the notebooks ask for: the app's in-page kernel. */
-const KERNELSPEC = {
-  name: 'cdp-browser',
-  display_name: 'TypeScript (cdp-kernel)',
-  language: 'typescript',
+/** What the notebooks ask for, by language: the app's in-page kernels. */
+const METADATA = {
+  typescript: {
+    kernelspec: {
+      name: 'cdp-browser',
+      display_name: 'TypeScript (cdp-kernel)',
+      language: 'typescript',
+    },
+    language_info: { name: 'typescript', file_extension: '.ts', mimetype: 'text/typescript' },
+  },
+  python: {
+    kernelspec: { name: 'python', display_name: 'Python (Pyodide)', language: 'python' },
+    language_info: { name: 'python', file_extension: '.py', mimetype: 'text/x-python' },
+  },
 };
+
+/** The language of a notebook with `cells`, as `parseSource` gives them. */
+export const languageOf = cells => (cells.some(c => c.python) ? 'python' : 'typescript');
 
 /** A source's cells, as `{ cell_type, source, run }`. */
 export function parseSource(text) {
   const cells = [];
   let markdown = [];
+  let ganymede;
+  const push = cell => {
+    cells.push(ganymede ? { ...cell, ganymede } : cell);
+    ganymede = undefined;
+  };
   const flush = () => {
     const source = markdown.join('\n').trim();
-    if (source) cells.push({ cell_type: 'markdown', source });
+    if (source) push({ cell_type: 'markdown', source });
     markdown = [];
   };
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   for (let i = 0; i < lines.length; i++) {
-    const open = /^```(ts|sql)(?: (no-run|error))?\s*$/.exec(lines[i]);
+    const open = /^```(ts|sql|py)(?: (no-run|error))?\s*$/.exec(lines[i]);
     if (open) {
       const [, lang, mode] = open;
       flush();
@@ -85,19 +117,25 @@ export function parseSource(text) {
       if (i >= lines.length) throw new Error(`A \`\`\`${lang} fence is not closed.`);
       if (lang === 'sql' && !/^%%sql(\s|$)/.test(code[0] ?? ''))
         throw new Error('A ```sql fence starts with a %%sql line.');
-      cells.push({
+      push({
         cell_type: 'code',
         source: code.join('\n'),
         run: mode !== 'no-run',
         error: mode === 'error',
+        ...(lang === 'py' && { python: true }),
       });
-    } else if (lines[i].trim() === '<!-- cell -->') {
+    } else if (/^<!-- cell( \{.*\})? -->$/.test(lines[i].trim())) {
       flush();
+      const json = lines[i].trim().slice('<!-- cell'.length, -'-->'.length);
+      ganymede = json.trim() ? JSON.parse(json) : undefined;
     } else {
       markdown.push(lines[i]);
     }
   }
   flush();
+  const code = cells.filter(c => c.cell_type === 'code');
+  if (languageOf(cells) === 'python' && !code.every(c => c.python))
+    throw new Error('A notebook has one kernel: ```py cells and others are in one source.');
   return cells;
 }
 
@@ -120,6 +158,15 @@ const multiline = s => s.split(/(?<=\n)/);
 
 const cellId = (stem, i) => `${stem.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${i + 1}`;
 
+/** Cell `i`'s `metadata.ganymede`, with a request's ids as the server writes them. */
+function cellMetadata(stem, { ganymede }, i) {
+  if (!ganymede) return {};
+  const { request, ...rest } = ganymede;
+  if (!request) return { ganymede };
+  const ids = { answer: cellId(stem, i + request.answer), id: cellId(stem, i) };
+  return { ganymede: { ...rest, request: { ...request, ...ids } } };
+}
+
 /** The notebook for `stem`'s cells, with `outputs[i]` for each code cell. */
 export function buildNotebook(stem, cells, outputs = [], widgets) {
   let count = 0;
@@ -127,15 +174,14 @@ export function buildNotebook(stem, cells, outputs = [], widgets) {
     nbformat: 4,
     nbformat_minor: 5,
     metadata: {
-      kernelspec: KERNELSPEC,
-      language_info: { name: 'typescript', file_extension: '.ts', mimetype: 'text/typescript' },
+      ...METADATA[languageOf(cells)],
       ...(widgets ? { widgets } : {}),
     },
     cells: cells.map((c, i) => {
       const base = {
         id: cellId(stem, i),
         cell_type: c.cell_type,
-        metadata: {},
+        metadata: cellMetadata(stem, c, i),
         source: multiline(c.source),
       };
       if (c.cell_type !== 'code') return base;
@@ -428,7 +474,80 @@ export function toOutputs(messages, displays, widgetMessage = () => {}) {
   return outputs;
 }
 
-async function runAll(selected) {
+/** Package versions of the apps' Python, for a Python notebook's outputs to match. */
+function pythonPackages() {
+  const lock = createRequire(import.meta.url).resolve('pyodide/pyodide-lock.json');
+  const { info, packages } = JSON.parse(readFileSync(lock, 'utf8'));
+  return {
+    python: info.python,
+    packages: ['numpy', 'pandas', 'matplotlib'].map(name => `${name}==${packages[name].version}`),
+  };
+}
+
+/** Runs a Python notebook's cells on ipykernel; the outputs of each, by its index in `cells`. */
+function runPython(cells) {
+  const { python, packages } = pythonPackages();
+  const dir = mkdtempSync(join(tmpdir(), 'example-'));
+  try {
+    for (const [name, text] of Object.entries(filesOf(cells))) writeFileSync(join(dir, name), text);
+    const ran = cells.flatMap((c, i) => (c.cell_type === 'code' && c.run ? [i] : []));
+    const client = resolve(root, '../../clients/python');
+    const withAll = [client, 'ipykernel==7.4.0', 'nbclient==0.11.0', ...packages].flatMap(p => [
+      '--with',
+      p,
+    ]);
+    const script = join(root, 'scripts/run-example-python.py');
+    const res = spawnSync('uv', ['run', '--python', python, ...withAll, 'python', script], {
+      cwd: dir,
+      encoding: 'utf8',
+      input: JSON.stringify(ran.map(i => cells[i].source)),
+      maxBuffer: 2 ** 28,
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    if (res.error) throw new Error(`A Python example needs uv: ${res.error.message}`);
+    if (res.status !== 0) throw new Error(`run-example-python.py exited with ${res.status}.`);
+    const outputs = [];
+    JSON.parse(res.stdout).forEach((o, n) => (outputs[ran[n]] = o));
+    return outputs;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Says how the cell went, and fails the run if that isn't what its fence asks for. */
+function report(c, outputs) {
+  const err = outputs.find(o => o.output_type === 'error');
+  const first = c.source.split('\n')[0];
+  console.log(
+    `  ${!err === !c.error ? '✓' : '✗'} ${first}${err ? `\n    ${err.ename}: ${err.evalue}` : ''}`,
+  );
+  if (!err !== !c.error) process.exitCode = 1;
+}
+
+/** Saves a notebook that ran. */
+function save(one, outputs, widgets) {
+  const nb = buildNotebook(one.stem, one.cells, outputs, widgets);
+  // execute_result counts follow the cells that ran.
+  for (const cell of nb.cells) {
+    for (const o of cell.outputs ?? [])
+      if (o.output_type === 'execute_result') o.execution_count = cell.execution_count;
+  }
+  mkdirSync(dirname(pathOf(one)), { recursive: true });
+  writeFileSync(pathOf(one), serialize(nb));
+}
+
+async function runAll(all) {
+  for (const one of all.filter(s => languageOf(s.cells) === 'python')) {
+    console.log(one.stem);
+    const outputs = runPython(one.cells);
+    one.cells.forEach((c, i) => outputs[i] && report(c, outputs[i]));
+    save(one, outputs);
+  }
+  const selected = all.filter(s => languageOf(s.cells) !== 'python');
+  if (selected.length) await runInBrowser(selected);
+}
+
+async function runInBrowser(selected) {
   const { chromium } = await import('@playwright/test');
   const server = await serve();
   const url = `http://127.0.0.1:${server.address().port}/`;
@@ -480,21 +599,9 @@ async function runAll(selected) {
         }
         // The docs site runs each widget from its state as of this cell.
         snapshotViews(views, widgets, c);
-        const err = outputs[i].find(o => o.output_type === 'error');
-        const first = c.source.split('\n')[0];
-        console.log(
-          `  ${!err === !c.error ? '✓' : '✗'} ${first}${err ? `\n    ${err.ename}: ${err.evalue}` : ''}`,
-        );
-        if (!err !== !c.error) process.exitCode = 1;
+        report(c, outputs[i]);
       }
-      // execute_result counts follow the cells that ran.
-      const nb = buildNotebook(stem, cells, outputs, widgets.metadata());
-      for (const cell of nb.cells) {
-        for (const o of cell.outputs ?? [])
-          if (o.output_type === 'execute_result') o.execution_count = cell.execution_count;
-      }
-      mkdirSync(dirname(pathOf(one)), { recursive: true });
-      writeFileSync(pathOf(one), serialize(nb));
+      save(one, outputs, widgets.metadata());
       await page.close();
     }
   } finally {

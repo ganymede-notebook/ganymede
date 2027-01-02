@@ -6,8 +6,11 @@ first use (`src/lib/example-notebooks.ts`).
 
 Edit the sources in [`src/`](src/), not the notebooks. A source is
 Markdown: each ` ```ts ` fence is a code cell and the text between fences
-is a Markdown cell (`<!-- cell -->` splits one in two). A ` ```sql ` fence is
-a SQL cell, and its first line is `%%sql`. A fence written
+is a Markdown cell (`<!-- cell -->` splits one in two; `<!-- cell {...} -->`
+also sets the next cell's `metadata.ganymede`, as an agent's journal has it). A ` ```sql ` fence is
+a SQL cell, and its first line is `%%sql`. A ` ```py ` fence is a Python
+cell, and makes the notebook a Python one: a source has either those or the
+other two. A fence written
 ` ```ts no-run ` is saved without outputs, for cells that need the app,
 such as `device` calls; ` ```ts error ` is meant to fail. The first
 heading names the notebook: `01-start-here.md` with `# Start Here` is
@@ -25,6 +28,11 @@ run, in headless Chromium through Playwright, with network access. Set
 `CHROMIUM` to a Chromium binary if Playwright's own isn't installed. A
 cell that fails, unless its fence says `error`, is saved with its error,
 the rest still run, and the script exits with an error.
+
+A Python notebook runs on ipykernel instead, through
+[`uv`](https://docs.astral.sh/uv/), with the Python, NumPy, pandas and
+Matplotlib versions of the apps' own Python (Pyodide).
+`e2e/examples.spec.ts` runs it on that one.
 
 `node scripts/examples.mjs` without `--run` rebuilds the notebooks from
 the sources, keeping the outputs of the cells whose source is unchanged.
@@ -45,7 +53,7 @@ the kernel runs in.
 
 ## Other kernels
 
-The examples also run on cdp-kernel's Node, Deno and Bun kernels, the
+The TypeScript examples also run on cdp-kernel's Node, Deno and Bun kernels, the
 ones Ganymede starts outside the apps (#558). Where the browser and those
 runtimes differ, a cell picks its way at run time: DuckDB uses its
 WebAssembly build in the apps and its native build, `@duckdb/node-api`,
@@ -74,6 +82,7 @@ examples depend on public APIs and CDNs.
 
 ## Kernelspec
 
-The notebooks ask for the `cdp-browser` kernel; the app asks for a
-TypeScript kernel the backend has when it copies them, and marks every
-code cell trusted so a server signs them.
+The notebooks ask for the apps' own kernels: `cdp-browser`, or `python`
+(Pyodide) for a Python one. When the app copies them it asks for a kernel in
+the same language that the backend has, its own first, and marks every code
+cell trusted so a server signs them.

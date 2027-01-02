@@ -1,5 +1,5 @@
 /**
- * The example notebooks (#414): TypeScript notebooks in `examples/`, saved
+ * The example notebooks (#414): the notebooks in `examples/`, saved
  * with their outputs by `scripts/examples.mjs`, that Open Examples copies
  * into a new folder through the contents API. The notebooks load as their
  * own chunk (`example-notebooks.ts`), on first use.
@@ -26,7 +26,7 @@ type Notebook = {
 };
 
 /**
- * The kernel the examples ask for: the one the app runs itself when the
+ * The kernel the TypeScript examples ask for: the one the app runs itself when the
  * backend lists it, since only that one has `device`; else a TypeScript
  * kernel as for the sample.
  */
@@ -37,12 +37,33 @@ export function examplesKernel(specs?: KernelSpec.ISpecModels | null) {
 }
 
 /**
- * `text` as the copy to save: asking for `kernelspec`, and with every code
- * cell marked trusted, so a server signs it on save and the outputs, which
- * the app made, render without Trust Notebook.
+ * The kernel a Python example asks for: the app's own Python (Pyodide), which
+ * has the packages it imports, when the backend lists it; else another Python
+ * kernel, or the one the notebook names.
  */
-export function prepare(text: string, kernelspec: ReturnType<typeof examplesKernel>): Notebook {
+export function pythonKernel(
+  own: ReturnType<typeof examplesKernel>,
+  specs?: KernelSpec.ISpecModels | null,
+) {
+  const all = Object.values(specs?.kernelspecs ?? {}).flatMap(k => (k ? [k] : []));
+  const isPython = (k: KernelSpec.ISpecModel) => k.language.toLowerCase() === 'python';
+  const pick =
+    all.find(k => isPython(k) && k.name === own.name) ??
+    all.find(k => isPython(k) && k.name === specs?.default) ??
+    all.find(isPython) ??
+    own;
+  return { name: pick.name, display_name: pick.display_name, language: pick.language };
+}
+
+/**
+ * `text` as the copy to save: asking for a kernel in its language that the
+ * backend has, and with every code cell marked trusted, so a server signs it
+ * on save and the outputs, which the app made, render without Trust Notebook.
+ */
+export function prepare(text: string, specs?: KernelSpec.ISpecModels | null): Notebook {
   const nb = JSON.parse(text) as Notebook;
+  const own = nb.metadata.kernelspec as ReturnType<typeof examplesKernel>;
+  const kernelspec = own.language === 'python' ? pythonKernel(own, specs) : examplesKernel(specs);
   nb.metadata = { ...nb.metadata, kernelspec };
   for (const cell of nb.cells) {
     if (cell.cell_type === 'code') cell.metadata = { ...cell.metadata, trusted: true };
@@ -94,7 +115,6 @@ async function copyInto(
   const { DATA_FILES, NOTEBOOKS } = await import('./example-notebooks');
   const names = exampleNames(NOTEBOOKS);
   if (!names.length) throw new Error('This build has no example notebooks.');
-  const kernelspec = examplesKernel(specs);
   // A new folder, then its name: both the server and the browser's storage
   // create one this way.
   const made = await contents.newUntitled({ type: 'directory', path: dir });
@@ -110,7 +130,7 @@ async function copyInto(
     await contents.save(`${folder}/${name}`, {
       type: 'notebook',
       format: 'json',
-      content: prepare(NOTEBOOKS[name], kernelspec),
+      content: prepare(NOTEBOOKS[name], specs),
     });
   }
   for (const [name, content] of Object.entries(DATA_FILES)) {
