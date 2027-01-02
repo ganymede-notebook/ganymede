@@ -241,9 +241,9 @@ if (Array.isArray(cafes)) {
 
 ## Calls that ask first
 
-Location, notifications, the calendar and secrets are yours to give. The
-first call asks you, for this notebook only, and **Settings › Device** lists
-your answers.
+Location, notifications, the calendar, reminders, motion and secrets are yours
+to give, as the camera was. The first call asks you, for this notebook only, and
+**Settings › Device** lists your answers.
 
 Where you are, to the nearest block, and what is there:
 

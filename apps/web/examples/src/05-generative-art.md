@@ -13,7 +13,7 @@ Change `4` to another angle and run the cell again.
 const squares = Array.from({ length: 30 }, (_, i) =>
   `<rect x="-100" y="-100" width="200" height="200" transform="rotate(${i * 4}) scale(${(0.93 ** i).toFixed(3)})"/>`);
 ganymede.svg`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="-145 -145 290 290">
-  <g fill="none" stroke="#2a9d8f" stroke-width="1.2" vector-effect="non-scaling-stroke">${squares.join("")}</g>
+  <g fill="none" stroke="#2a9d8f" stroke-width="1.6">${squares.join("")}</g>
 </svg>`;
 ```
 
