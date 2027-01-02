@@ -42,14 +42,17 @@ before the code runs; here you would get `NaN`.
 ## Complete a name, look one up
 
 Type a dot at the end of the line and press **Tab** to list what a trip has. Pick
-one and run the cell.
+one and run the cell. The first list can take a moment; if none shows, press **Tab**
+again.
 
 ```ts no-run
 trips[0]
 ```
 
 Type `(` after the name below. The function's signature shows over the cursor,
-with the argument you are on marked and the comment written above it.
+with the argument you are on marked and the comment written above it. Finish the
+call with `trips[0], 1)` and run it. The first time, the signature may show only as
+you type on.
 
 ```ts no-run
 speed
@@ -61,8 +64,9 @@ For a closer look, put the cursor in any name and press **Shift-Tab**.
 
 With the cursor in `speed` below, press **F12**, or ⌘-click it, to jump to where it
 is declared. Press **F2** to rename it: its declaration and every use change, in all
-the cells. ⌘Z takes it back, one cell at a time. Both are also in the Command Palette,
-which has no need of a function key.
+the cells. Then run the first cell again, so the kernel knows the new name; until you
+do, the other cells mark it as a mistake. To take a rename back, rename it again.
+Both are also in the Command Palette, which has no need of a function key.
 
 ```ts
 const fastest = trips.reduce((a, b) => (speed(b) > speed(a) ? b : a));
@@ -85,13 +89,13 @@ const places = trips.filter(t => t.hours < 3).map(t => t.to);
 places.join(", ");
 ```
 
-**Show Variables**, in the ⋯ menu, lists everything the notebook has defined, with its
-value now. Click one to look inside it.
+**Show Variables**, in the ⋯ menu, lists the notebook's variables with their values
+now. Click one to look inside it. The **ƒ** button adds the functions.
 
 ## HTML and CSS inside code
 
-Text in an `html` template is colored as HTML, with its styles as CSS. In it, type
-`ul>li*3` and press **Tab** to write out a list.
+Text in an `html` template is colored as HTML, with its styles as CSS. On a new line
+after `</style>`, type `ul>li*3` and press **Tab** to write out a list.
 
 ```ts
 ganymede.html`<style>
@@ -135,5 +139,6 @@ variables, and a notice offers **Restart & Run All**.
 
 - **⇧⌘P** opens the Command Palette, with every command.
 - **⌥⌘/** lists the keyboard shortcuts.
-- **API Reference**, in the Help menu or the Reference tab, has everything `ganymede`
-  and `device` offer, and works offline.
+- **API Reference** has everything `ganymede` and `device` offer, and works offline.
+  It is in the Help menu or the Reference tab, and in a browser under the sidebar's
+  file list.
