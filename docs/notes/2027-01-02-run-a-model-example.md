@@ -1,0 +1,16 @@
+## 2027-01-02, an example that runs a model (#1659)
+
+**18 Run a Model** searches a dozen notes by meaning with Transformers.js 4 and
+`all-MiniLM-L6-v2`, a 23 MB model that runs in the kernel.
+
+- A sentiment model is three times larger and shows less: search by meaning
+  is something a reader can use on notes of their own.
+- The model matches whole questions well and single topics badly ("home
+  repairs" found the dentist). The example asks whole questions and says so.
+- Also tried: `gte-small` scores everything between 0.75 and 0.87, which is hard
+  to read, and `bge-small-en` was no better on these notes.
+- The notebook doesn't free the model in a cell: after Run All, the search box
+  would stop working.
+- Hugging Face answered 429 (too many requests) once from a shared address.
+  The kernel checks run a failed example again after a wait.
+- Not tried in the Mac, iPad or iPhone app.

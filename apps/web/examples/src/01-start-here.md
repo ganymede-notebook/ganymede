@@ -28,6 +28,7 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | 15 Python | Python in the app, with pandas and Matplotlib |
 | 16 A Journal with an Agent | A question an agent worked through, in the journal view |
 | 17 Writing Code in a Cell | What the editor does: mistakes, completion, rename |
+| 18 Run a Model | A small model on your own device: search notes by meaning |
 
 ## Cells keep their state
 
