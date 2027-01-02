@@ -69,15 +69,12 @@ test('signature help, Escape keeping edit mode, F12 definition and F2 rename acr
   await page.keyboard.press('Shift+Enter');
   await waitForIdle(page);
 
-  // Type a call in the second cell; retry once TS finishes cold-starting if the first `(` arrives early.
+  // Type a call in the second cell, once: if TypeScript is still loading, the
+  // signature shows when it has (#1668).
   await second.locator('.cm-content').click();
   const tooltip = page.locator('.cm-signature-help');
-  await expect(async () => {
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.press('Backspace');
-    await page.keyboard.type('add(1');
-    await expect(tooltip).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
+  await page.keyboard.type('add(1');
+  await expect(tooltip).toBeVisible({ timeout: 30_000 });
 
   await expect(tooltip.locator('.cm-signature-label')).toContainText(
     'add(a: number, b: number): number',

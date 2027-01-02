@@ -42,8 +42,7 @@ before the code runs; here you would get `NaN`.
 ## Complete a name, look one up
 
 Type a dot at the end of the line and press **Tab** to list what a trip has. Pick
-one and run the cell. The first list can take a moment; if none shows, press **Tab**
-again.
+one and run the cell.
 
 ```ts no-run
 trips[0]
@@ -51,8 +50,7 @@ trips[0]
 
 Type `(` after the name below. The function's signature shows over the cursor,
 with the argument you are on marked and the comment written above it. Finish the
-call with `trips[0], 1)` and run it. The first time, the signature may show only as
-you type on.
+call with `trips[0], 1)` and run it.
 
 ```ts no-run
 speed

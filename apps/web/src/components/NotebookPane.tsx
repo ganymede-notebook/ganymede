@@ -1135,9 +1135,13 @@ export function NotebookPane({
       );
       // Attached below, once there is a saver to name the document.
       const lsp: { servers?: ReturnType<typeof attachLanguageServers> } = {};
+      // Attached below too.
+      const kernelService: { features?: LanguageFeatures } = {};
       const editing = attachEditing(notebook, session, rendermime, commands, {
         servers: () => lsp.servers,
         notify: message => setNotice({ kind: 'failed', message, actions: [] }),
+        languageLoaded: wanted =>
+          kernelService.features?.service.loaded(wanted, 'completion') ?? Promise.resolve(false),
         // The toolbar's ⋯ opens the same cell menu the touch controls do (#852).
         onCellMenu: (cell, anchor) => setMenu({ cell, anchor }),
         canEdit: () => !cantEditNow(),
@@ -1207,6 +1211,7 @@ export function NotebookPane({
         () => lsp.servers?.backend(),
         () => !cantEditNow(),
       );
+      kernelService.features = language;
       const outputLabels = attachOutputLabels(notebook, {
         runs: runStatus,
         onExpandOutput: request => openExpandedOutputRef.current(request),

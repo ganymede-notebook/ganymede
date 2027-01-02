@@ -200,7 +200,22 @@ press a key or click. Other languages ask
 [a language server](#with-a-language-server). A kernel that can't tell yet (TypeScript is
 still loading, or the kernel's own time budget for the request ran out)
 shows no signature and moves nowhere; a rename then says the service
-can't tell. A kernel that doesn't answer at all within 10 seconds is
+can't tell.
+
+A signature you asked for while TypeScript was loading shows once it has
+loaded, unless you moved the cursor or dismissed it; you can type on
+meanwhile. Tab is the same: when the kernel had no names, or answered too
+late to be listed, the app asks once more when TypeScript has loaded and
+opens the list, unless a list has shown, or you have edited, moved the
+cursor or left the cell. The app waits about 30 seconds. If TypeScript
+takes longer, type the `(` again or the next `,`, or press Tab again.
+
+> [!NOTE]
+> **Unreleased.** The app waits for TypeScript only in a build of `main`
+> (HEAD). In the latest release, type the `(` again or the next `,`, or
+> press Tab again.
+
+A kernel that doesn't answer at all within 10 seconds is
 treated as not answering: the request is dropped, and a rename does
 nothing, with no notice. If a cell changes
 while the kernel is answering, the answer is dropped, so a rename never
