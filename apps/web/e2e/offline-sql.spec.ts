@@ -197,17 +197,24 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
     timeout: 60_000,
   });
 
-  // A new kernel that writes a file of that name reads its own, not the folder's.
+  // A new kernel: a file a query wrote is read however often it is loaded, not
+  // the folder's.
+  const rerun = async (code: string, shows: string) => {
+    await cell.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(code);
+    await page.keyboard.press('Shift+Enter');
+    await expect(cell.locator('.jp-OutputArea-output').first()).toContainText(shows, {
+      timeout: 60_000,
+    });
+    await waitForReady(page);
+  };
   await toolbarMenu(page, 'More run actions', 'Restart Kernel');
   await waitForReady(page);
-  await cell.locator('.cm-content').click();
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.insertText("%%sql\ncopy (select 'fresh' as made) to 'runs.csv'");
-  await page.keyboard.press('Shift+Enter');
-  await waitForReady(page);
-  await cell.locator('.cm-content').click();
-  await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.insertText("%%sql\nselect * from 'runs.csv'");
-  await page.keyboard.press('Shift+Enter');
-  await expect(cell.locator('.jp-OutputArea-output')).toContainText('fresh', { timeout: 60_000 });
+  const load = (n: number) =>
+    `await ganymede.sql.load("t", "runs.csv");\n"load ${n}: " + Object.values((await ganymede.sql\`select * from t limit 1\`).rows[0]).slice(1)`;
+  await rerun("%%sql\ncopy (select 1 as n, 'fresh' as made) to 'runs.csv'", 'Count');
+  await rerun(load(1), 'load 1: fresh');
+  await rerun(load(2), 'load 2: fresh');
+  await rerun("%%sql\nselect made || '!' as made from 'runs.csv'", 'fresh!');
 });

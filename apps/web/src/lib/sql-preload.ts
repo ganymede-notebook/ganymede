@@ -129,7 +129,10 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
   if (!origSql || !commApi) return;
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  /** Files from the folder that DuckDB has. A `load` reads them again. */
   const registered = new Set<string>();
+  /** Files a query wrote (`copy ... to 'a.csv'`). They are only in DuckDB: the folder's never replaces one. */
+  const written = new Set<string>();
   const rawFragments = new WeakMap<object, string>();
 
   let comm: PreloadComm | null = null;
@@ -275,12 +278,11 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     for (let i = 0; i < names.length; i++) {
       const name = names[i];
       const bytes = buffers[i];
-      if (!name || !bytes) continue;
-      // A file a query wrote (`copy ... to 'a.csv'`) is only in DuckDB: keep it.
+      if (!name || !bytes || written.has(name)) continue;
       if (!registered.has(name)) {
         const held = (await bindings.globFiles?.(name)) ?? [];
         if (held.some(f => f.fileName === name)) {
-          registered.add(name);
+          written.add(name);
           continue;
         }
       }
@@ -316,7 +318,7 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
   ): Promise<T> => {
     const signal = jupyter.signal;
     const files = ensureFiles(
-      payload.op === 'sql' ? { ...payload, loaded: [...registered] } : payload,
+      payload.op === 'sql' ? { ...payload, loaded: [...registered, ...written] } : payload,
     );
     if (signal && !signal.aborted) {
       let stopped!: () => void;
@@ -391,6 +393,7 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
       await origSql.close();
     } finally {
       registered.clear();
+      written.clear();
     }
   };
 

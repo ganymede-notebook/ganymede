@@ -17,7 +17,10 @@ mixed units, repeated rows, missing times, and one name spelled two ways.
 - A query that waits for its file reads the cell's signal before the wait.
   Without that, a cell stopped while DuckDB loads ran its statements later.
   And a file that a query wrote (`copy ... to`) exists only in DuckDB, so one
-  of that name in the folder no longer replaces it.
+  of that name in the folder no longer replaces it, however often it is
+  loaded. A file that came from the folder is read again by each `load`.
+- In duckdb-wasm, `copy ... to` a file it already has reports success and
+  leaves the old content (#1653).
 - DuckDB is the only way the apps' TypeScript kernel reads a file beside the
   notebook without a picker. Arquero and ExcelJS take their data from a
   query's rows or a picked file.

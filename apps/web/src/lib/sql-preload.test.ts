@@ -367,6 +367,58 @@ describe('installSqlFiles preload', () => {
     expect(registerFileBuffer.mock.calls.map(([name]) => name as string)).toEqual(['in.csv']);
   });
 
+  /** The kernel side over a folder that holds `folder`, and a DuckDB that holds `held`. */
+  function withFolder(folder: Record<string, string>, held: Record<string, string> = {}) {
+    const fake = fakeSql();
+    const comms = fakeComms((_announce, fe) => {
+      const seen = comms.sentToFrontend;
+      // Answers each request as the app does.
+      const answered = seen.push.bind(seen);
+      seen.push = (...sent) => {
+        const n = answered(...sent);
+        for (const { data } of sent) {
+          const loaded = (data.loaded ?? []) as string[];
+          const asked = data.op === 'read' ? [data.path as string] : Object.keys(folder);
+          const names = asked.filter(
+            f =>
+              f in folder &&
+              !loaded.includes(f) &&
+              (data.op === 'read' || `${data.sql}`.includes(f)),
+          );
+          const buffers = names.map(f => new TextEncoder().encode(folder[f]));
+          queueMicrotask(() => fe.sendFromFrontend({ id: data.id, names }, buffers));
+        }
+        return n;
+      };
+    });
+    const bindings = {
+      registerFileBuffer: async (name: string, bytes: Uint8Array) => {
+        held[name] = new TextDecoder().decode(bytes);
+      },
+      globFiles: async (path: string) => (path in held ? [{ fileName: path }] : []),
+    };
+    fake.sql.connection = vi.fn(async () => ({ bindings }));
+    const jupyter: SqlPreloadJupyter = { sql: fake.sql, comm: comms.api };
+    installSqlFiles(jupyter);
+    return { sql: jupyter.sql!, folder, held };
+  }
+
+  it('keeps a file a query wrote however often it is loaded', async () => {
+    const { sql, held } = withFolder({ 'runs.csv': 'folder' }, { 'runs.csv': 'written' });
+    await sql.load('t', 'runs.csv');
+    await sql.load('t', 'runs.csv');
+    await sql.query("select * from 'runs.csv'");
+    expect(held['runs.csv']).toBe('written');
+  });
+
+  it('reads a file of the folder again on the next load', async () => {
+    const { sql, folder, held } = withFolder({ 'runs.csv': 'before' });
+    await sql.load('t', 'runs.csv');
+    folder['runs.csv'] = 'after';
+    await sql.load('t', 'runs.csv');
+    expect(held['runs.csv']).toBe('after');
+  });
+
   it('rejects on server error without running DuckDB, and lets skip or timeout fall through', async () => {
     const fake = fakeSql();
     let channel: PairedFrontend | undefined;
