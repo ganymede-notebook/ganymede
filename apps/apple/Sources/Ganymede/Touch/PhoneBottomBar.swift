@@ -155,6 +155,8 @@ struct PhoneBottomBar: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(ThemeColor(.accentFill), in: Capsule())
+                // The label sets its own colors, so it dims itself (#1637).
+                .opacity(barState.canOpenRunMenu ? 1 : 0.45)
         } primaryAction: {
             if barState.canRun {
                 page.run("run")

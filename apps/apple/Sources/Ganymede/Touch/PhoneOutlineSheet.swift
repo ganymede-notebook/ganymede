@@ -56,6 +56,8 @@ struct PhoneOutlineSheet: View {
                         Capsule()
                             .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
                     )
+                    // The label sets its own colors, so it dims itself (#1637).
+                    .opacity(sheetState.canRunMenu ? 1 : 0.45)
                 }
                 .disabled(!sheetState.canRunMenu)
                 .accessibilityLabel("Run all menu")

@@ -119,7 +119,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
             if showsNotebookControls, IPadLayout.showsStandaloneRunPill(width: width) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        if page.state.editsCells { page.run("run") }
+                        page.run("run")
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "play.fill")
@@ -135,7 +135,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
                     .fixedSize()
                     .accessibilityLabel("Run Cell")
                     .accessibilityIdentifier("run-button")
-                    .disabled(!page.state.hasNotebook)
+                    .disabled(!page.state.editsCells)
                 }
                 .sharedBackgroundVisibility(.hidden)
 
@@ -148,7 +148,7 @@ struct IPadRedesignedToolbar: ToolbarContent {
                     }
                     .accessibilityLabel("Run Cell Menu")
                     .accessibilityIdentifier("run-menu")
-                    .disabled(!page.state.hasNotebook)
+                    .disabled(!page.state.notebookTakesCommands)
 
                     Button {
                         page.run("interrupt")

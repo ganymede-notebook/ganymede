@@ -345,7 +345,7 @@ struct PhoneBottomBarState: Equatable {
             canStepPrevious: state.editsCells && state.previousCellIndex != nil,
             canStepNext: state.editsCells && state.nextCellIndex != nil,
             canRun: state.editsCells,
-            canOpenRunMenu: state.hasNotebook,
+            canOpenRunMenu: state.notebookTakesCommands,
             showsInterrupt: state.isBusy,
             journalSectionEyebrow: journalSectionEyebrow,
             journalSectionTitle: journalSectionTitle,
@@ -399,7 +399,7 @@ struct PhoneOutlineSheetState: Equatable {
         return PhoneOutlineSheetState(
             summaryText: state.outlineSummary,
             rows: rows,
-            canRunMenu: state.hasNotebook,
+            canRunMenu: state.notebookTakesCommands,
             canInsertCells: state.editsCells,
             emptyMessage: state.hasNotebook ? "No headings in this notebook" : "No notebook open"
         )

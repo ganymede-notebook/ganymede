@@ -584,6 +584,12 @@ struct PageState: Decodable, Equatable {
     /// A notebook is open: what the notebook menus and toolbar act on.
     var hasNotebook: Bool { path != nil && !showsData }
 
+    /// Whether the notebook takes the page's notebook commands, such as Run:
+    /// the page drops them until it has opened (#1637). A nil `notebookOpen`
+    /// is a page older than the field and counts as open, unlike in
+    /// `notebookHasOpened`.
+    var notebookTakesCommands: Bool { hasNotebook && notebookOpen != false }
+
     /// Whether the open notebook has unsaved edits or an unconfirmed save
     /// that can be saved (#808, #1030).
     var canSave: Bool { hasNotebook && readOnly != true && (dirty || saveUnconfirmed == true) }
@@ -591,9 +597,10 @@ struct PageState: Decodable, Equatable {
     /// File > Rename… has something to name: the notebook (when writable), or the console (#735, #839).
     var canRename: Bool { (hasNotebook && readOnly != true) || console != nil }
 
-    /// Whether the notebook's cells can be edited or run: not while the
-    /// journal shows (#184, #724) or another server owns the notebook (#839).
-    var editsCells: Bool { hasNotebook && journal != true && readOnly != true }
+    /// Whether the notebook's cells can be edited or run: not until it has
+    /// opened (#1637), nor while the journal shows (#184, #724) or another
+    /// server owns the notebook (#839).
+    var editsCells: Bool { notebookTakesCommands && journal != true && readOnly != true }
 
     /// Whether the notebook at `path` has opened (#1211), which a page that
     /// has just set `path` may not have yet. A command held for the notebook
@@ -606,9 +613,11 @@ struct PageState: Decodable, Equatable {
     /// notebook edits cells, and its kernel runs TypeScript, the language
     /// every bundled example is written in (JavaScript kernels can't parse
     /// their type annotations). A page that hasn't said its language yet
-    /// takes none.
+    /// takes none. A notebook still opening can: the Insert is held until it
+    /// has opened (`PageModel.commandWhenNotebookOpens`), so this asks for
+    /// less than `editsCells`.
     var takesReferenceExample: Bool {
-        guard editsCells else { return false }
+        guard hasNotebook, journal != true, readOnly != true else { return false }
         return Self.isReferenceExampleLanguage(kernelLanguage)
     }
 
