@@ -1,0 +1,15 @@
+## 2027-01-02, widget state after server runs: small gaps (#1661)
+
+- A cell's change to a widget takes out only what that widget named before and
+  no longer does, not everything it names: setting another key of a box no
+  output shows keeps its children. What a changed widget that stays still
+  reaches is kept, for a child that shares a style or grandchild with one let
+  go, or moved to another box. Replaced outputs still take everything.
+- Entries handed to another kernel count toward its 64 MiB at once: older ones
+  are dropped, never the ones just handed over.
+- Taking the last entry out, by a run or a tool, removes the state object when
+  only `state` and the version are in it, and `metadata.widgets` when nothing
+  else is, also where an app wrote it: the app writes none for a notebook with
+  no widgets. So the server no longer tracks whether it made the object.
+- An e2e test covers an open app: a click while an agent runs a cell that
+  changes the same widget and shows another stays in the file.

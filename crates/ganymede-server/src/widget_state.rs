@@ -350,16 +350,13 @@ pub(crate) struct Run<'a> {
 impl Run<'_> {
     /// What `metadata.widgets` should be: `None` to leave it, `Some(None)`
     /// to remove it. `heard` is the kernel's, this cell's changes included.
-    /// `created` says whether the server made the state object, which it
-    /// then removes once it holds nothing.
-    pub(crate) fn merge(&self, heard: &mut Heard, created: &mut bool) -> Option<Option<Value>> {
+    pub(crate) fn merge(&self, heard: &mut Heard) -> Option<Option<Value>> {
         let mut widgets = match self.current {
             None => Map::new(),
             Some(Value::Object(m)) => m.clone(),
             // Not ours to repair.
             Some(_) => return None,
         };
-        let had_object = widgets.contains_key(MIME);
         let mut object = match widgets.get(MIME) {
             None => json!({"state": {}, "version_major": 2, "version_minor": 0}),
             Some(o) => o.clone(),
@@ -394,15 +391,32 @@ impl Run<'_> {
             referenced(from, all.chain(self.changes.keys()), entry)
         };
         let shown = find(self.shown, &next);
-        // What replaced outputs showed, and what the widgets the cell
-        // closed or changed held.
-        let mut had = self.replaced.to_vec();
+        // What replaced outputs showed goes, and what a widget the cell
+        // changed or closed named before and no longer does: not all it
+        // names, or a change to a box no output shows would take its
+        // children. What a changed widget that stays still reaches is kept:
+        // one let go may share something with one it names, or have moved to
+        // another box.
+        let mut let_go = Vec::new();
         for id in self.changes.keys() {
-            if let Some(state) = file.get(id).and_then(|e| Entry::Saved(e).state()) {
-                refs_in(state, &mut had);
-            }
+            let now = named(next.get(id));
+            let before = named(file.get(id)).into_iter();
+            let_go.extend(before.filter(|r| !now.contains(r)));
         }
-        let gone = find(&had, &file).difference(&shown).cloned().collect();
+        let mut gone: BTreeSet<String> = find(self.replaced, &file)
+            .difference(&shown)
+            .cloned()
+            .collect();
+        let dropped = find(&let_go, &file);
+        let staying: Vec<String> = self
+            .changes
+            .keys()
+            .filter(|&id| next.contains_key(id) && !gone.contains(id) && !dropped.contains(id))
+            .cloned()
+            .collect();
+        let reached = find(&staying, &next);
+        let dropped = dropped.difference(&shown);
+        gone.extend(dropped.filter(|&id| !reached.contains(id)).cloned());
         let added = find(self.added, &next);
         for id in added {
             if next.contains_key(&id) {
@@ -418,19 +432,41 @@ impl Run<'_> {
         if same_map(&next, &file) {
             return None;
         }
-        let empty = next.is_empty();
         if let Value::Object(o) = &mut object {
             o.insert("state".into(), Value::Object(next));
         }
-        *created |= !had_object;
-        if empty && *created {
-            widgets.remove(MIME);
-            *created = false;
-        } else {
-            widgets.insert(MIME.into(), object);
-        }
-        Some((!widgets.is_empty()).then_some(Value::Object(widgets)))
+        widgets.insert(MIME.into(), object);
+        Some(without_empty_state(widgets))
     }
+}
+
+/// `widgets` as to be saved after a change to its entries: without the state
+/// object when it holds no entry and nothing but its version, as an app
+/// writes none for a notebook with no widgets; `None` when nothing else is
+/// in `widgets`.
+fn without_empty_state(mut widgets: Map<String, Value>) -> Option<Value> {
+    let bare = widgets
+        .get(MIME)
+        .and_then(Value::as_object)
+        .is_some_and(|o| {
+            o.iter().all(|(k, v)| match k.as_str() {
+                "state" => v.as_object().is_some_and(Map::is_empty),
+                k => k == "version_major" || k == "version_minor",
+            })
+        });
+    if bare {
+        widgets.remove(MIME);
+    }
+    (!widgets.is_empty()).then_some(Value::Object(widgets))
+}
+
+/// The widget ids the saved entry `entry` names.
+fn named(entry: Option<&Value>) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(state) = entry.and_then(|e| Entry::Saved(e).state()) {
+        refs_in(state, &mut ids);
+    }
+    ids
 }
 
 /// Take `gone` out of `state`, the entries of the room `doc`,
@@ -590,6 +626,7 @@ pub(crate) fn hand_over(kernels: &KernelManager, path: &str, own: &Arc<Known>, i
         session: None,
     };
     others.running.retain(|(_, k)| !Arc::ptr_eq(k, own));
+    let (mut moved, mut received) = (BTreeSet::new(), Vec::new());
     for id in removed {
         let Some(to) = others.holder(std::slice::from_ref(id)) else {
             continue;
@@ -598,7 +635,14 @@ pub(crate) fn hand_over(kernels: &KernelManager, path: &str, own: &Arc<Known>, i
         if let Some(Kept { held, size, .. }) = kept {
             let mut heard = to.lock().expect("known widgets");
             heard.keep(id, held, size);
+            moved.insert(id.as_str());
+            received.push(to);
         }
+    }
+    // Only now, so that none goes before it has its entry.
+    for to in received {
+        let mut heard = to.lock().expect("known widgets");
+        heard.trim(|id| moved.contains(id));
     }
 }
 
@@ -636,19 +680,20 @@ pub(crate) fn forget_dropped(
     let mut heard = known.lock().expect("known widgets");
     let doc = txn.doc().guid().to_string();
     if let Some(next) = without(&current, dropped, &kept, &doc, &mut heard) {
-        schema::set_widgets(txn, roots, Some(next));
+        schema::set_widgets(txn, roots, next);
     }
 }
 
 /// `widgets` without the entries that `dropped` refers to and `kept`
-/// doesn't, which go to `heard`; `None` when that is all of them still.
+/// doesn't, which go to `heard`; `None` when that is all of them still, and
+/// `Some(None)` when `widgets` is to be removed.
 fn without(
     widgets: &Value,
     dropped: &[String],
     kept: &[String],
     doc: &str,
     heard: &mut Heard,
-) -> Option<Value> {
+) -> Option<Option<Value>> {
     let state = entries(Some(widgets))?;
     let find = |shown| referenced(shown, state.keys(), |id| state.get(id).map(Entry::Saved));
     let kept = find(kept);
@@ -656,10 +701,10 @@ fn without(
     if gone.is_empty() {
         return None;
     }
-    let mut next = widgets.clone();
+    let mut next = widgets.as_object()?.clone();
     let left = next.get_mut(MIME)?.get_mut("state")?.as_object_mut()?;
     remove(left, gone, BTreeSet::new(), doc, heard);
-    Some(next)
+    Some(without_empty_state(next))
 }
 
 /// Apply a cell's changes to an entry of the file.
@@ -1036,7 +1081,7 @@ pub(super) mod tests {
                 "what replaced outputs showed goes, whoever wrote it",
                 one(7),
                 vec![],
-                Some(Some(file(&[]))),
+                Some(None),
             ),
             replaced("unless something shows it", one(7), vec!["a"], None),
             case(
@@ -1053,7 +1098,7 @@ pub(super) mod tests {
                 changes([("a", closed())]),
                 changes([]),
                 vec!["a"],
-                Some(Some(file(&[]))),
+                Some(None),
             ),
             case(
                 "an entry no output showed before or shows now is the app's",
@@ -1129,7 +1174,7 @@ pub(super) mod tests {
                 added: &shown,
                 replaced: &replaced,
             };
-            assert_eq!(run.merge(&mut heard, &mut false), c.want, "{}", c.name);
+            assert_eq!(run.merge(&mut heard), c.want, "{}", c.name);
         }
     }
 
@@ -1159,19 +1204,19 @@ pub(super) mod tests {
                 added: &shown,
                 replaced: &[],
             };
-            run.merge(&mut heard, &mut false).map(Option::unwrap)
+            run.merge(&mut heard)
         };
         // The app wrote, then the kernel changed it: the kernel's.
         assert_eq!(
             end(vec![(&start, value(5)), (&app, value(100))], &app),
-            Some(file(&[("a", s(100))]))
+            Some(Some(file(&[("a", s(100))])))
         );
         // The kernel changed it, then the app wrote: the app's.
         assert_eq!(end(vec![(&start, value(5))], &app), None);
         // A close after the app's write.
         assert_eq!(
             end(vec![(&app, changes([("a", closed())]))], &app),
-            Some(file(&[]))
+            Some(None)
         );
         // A close before it.
         assert_eq!(end(vec![(&start, changes([("a", closed())]))], &app), None);
@@ -1179,7 +1224,7 @@ pub(super) mod tests {
         let gone = file(&[]);
         assert_eq!(
             end(vec![(&gone, value(100))], &gone),
-            Some(file(&[("a", s(100))]))
+            Some(Some(file(&[("a", s(100))])))
         );
     }
 
@@ -1283,6 +1328,7 @@ pub(super) mod tests {
         let left = |dropped: &[&str], kept: &[&str]| {
             let mut heard = Heard::default();
             without(&widgets, &ids(dropped), &ids(kept), P, &mut heard).map(|w| {
+                let w = w.unwrap();
                 let mut left: Vec<String> = entries(Some(&w)).unwrap().keys().cloned().collect();
                 left.sort();
                 // What went is kept, as it was.
@@ -1346,14 +1392,14 @@ pub(super) mod tests {
             added: &shown,
             replaced: &[],
         };
-        let next = run.merge(&mut heard, &mut false).unwrap().unwrap();
+        let next = run.merge(&mut heard).unwrap().unwrap();
         let want = file(&[("b", entry(&slider(2))), ("v", entry(&boxed("b")))]);
         assert_eq!(next, want);
         assert_eq!(removed(&heard)["v"], &entry(&boxed("b")));
     }
 
     /// What [`Heard::size`] should be.
-    fn measured(heard: &Heard) -> usize {
+    pub(super) fn measured(heard: &Heard) -> usize {
         let of = |k: &Kept| match &k.held {
             Held::Known(w) => change_size(w),
             Held::Removed(e) => entry_size(e),
@@ -1365,7 +1411,7 @@ pub(super) mod tests {
         open("M", json!({ "v": "x".repeat(len) }))
     }
 
-    fn held(heard: &Heard) -> Vec<&str> {
+    pub(super) fn held(heard: &Heard) -> Vec<&str> {
         heard.ids().map(String::as_str).collect()
     }
 
@@ -1477,7 +1523,7 @@ pub(super) mod tests {
                 added: &shown,
                 replaced: &replaced,
             };
-            let next = run.merge(&mut heard(known), &mut false).unwrap().unwrap();
+            let next = run.merge(&mut heard(known)).unwrap().unwrap();
             let mut left: Vec<&String> = entries(Some(&next)).unwrap().keys().collect();
             left.sort();
             let mut want = vec!["b", new_box];
@@ -1507,40 +1553,130 @@ pub(super) mod tests {
             replaced: &[],
         };
         let mut heard = Heard::default();
-        let next = run.merge(&mut heard, &mut false);
+        let next = run.merge(&mut heard);
         assert_eq!(next, Some(Some(file(&[("b", entry(&slider(2)))]))));
         assert_eq!(removed(&heard).into_keys().collect::<Vec<_>>(), ["l"]);
     }
 
+    /// Each widget is a box of children, or a slider with none.
     #[test]
-    fn a_state_the_server_made_goes_once_empty() {
-        let mut heard = heard(changes([("a", slider(1))]));
-        let none = changes([]);
-        let mut created = false;
-        let a = ids(&["a"]);
-        let made = Run {
-            doc: P,
-            current: None,
-            changes: &none,
-            shown: &a,
-            added: &a,
-            replaced: &[],
+    fn a_change_takes_only_what_it_lets_go() {
+        let boxed = |children: &[&str]| {
+            let children: Vec<String> = children.iter().map(|c| format!("IPY_MODEL_{c}")).collect();
+            open("VBoxModel", json!({ "children": children }))
+        };
+        let children = |of: &[&str]| update(json!({ "children": boxed(of).state["children"] }));
+        let other = || update(json!({"x": 1}));
+        type Widgets = Vec<(&'static str, WidgetChange)>;
+        type Ids = &'static [&'static str];
+        type Row = (&'static str, Widgets, Widgets, Ids, Ids);
+        let cases: [Row; 7] = [
+            (
+                "a box keeps its child when another key is set",
+                vec![("v", boxed(&["a"])), ("a", slider(1))],
+                vec![("v", other())],
+                &[],
+                &["a", "v"],
+            ),
+            (
+                "only the child let go goes",
+                vec![
+                    ("v", boxed(&["a", "b"])),
+                    ("a", slider(1)),
+                    ("b", slider(2)),
+                ],
+                vec![("v", children(&["b"]))],
+                &[],
+                &["b", "v"],
+            ),
+            (
+                "what it shares with one still named stays",
+                vec![
+                    ("v", boxed(&["a", "b"])),
+                    ("a", boxed(&["s"])),
+                    ("b", boxed(&["s"])),
+                    ("s", slider(1)),
+                ],
+                vec![("v", children(&["b"]))],
+                &[],
+                &["b", "s", "v"],
+            ),
+            (
+                "a child moved to another box stays",
+                vec![("v", boxed(&["a"])), ("w", boxed(&[])), ("a", slider(1))],
+                vec![("v", children(&[])), ("w", children(&["a"]))],
+                &[],
+                &["a", "v", "w"],
+            ),
+            (
+                "a changed child that is let go takes its own",
+                vec![("v", boxed(&["c"])), ("c", boxed(&["k"])), ("k", slider(1))],
+                vec![("v", children(&[])), ("c", other())],
+                &[],
+                &["v"],
+            ),
+            (
+                "a replaced box that changed goes with its children",
+                vec![("v", boxed(&["a"])), ("a", slider(1))],
+                vec![("v", other())],
+                &["v"],
+                &[],
+            ),
+            (
+                "a closed box's children go",
+                vec![("v", boxed(&["a"])), ("a", slider(1))],
+                vec![("v", closed())],
+                &[],
+                &[],
+            ),
+        ];
+        for (name, now, cell, replaced, left) in cases {
+            let now: Vec<(&str, Value)> = now.iter().map(|(id, w)| (*id, entry(w))).collect();
+            let now = file(&now);
+            let cell: WidgetChanges = cell
+                .into_iter()
+                .map(|(id, c)| (id.to_string(), c))
+                .collect();
+            let replaced = ids(replaced);
+            let run = Run {
+                doc: P,
+                current: Some(&now),
+                changes: &cell,
+                shown: &[],
+                added: &[],
+                replaced: &replaced,
+            };
+            let next = run.merge(&mut Heard::default());
+            // `None` leaves the file as it was.
+            let next = next.unwrap_or_else(|| Some(now.clone()));
+            let mut found: Vec<&String> = entries(next.as_ref())
+                .into_iter()
+                .flatten()
+                .map(|(id, _)| id)
+                .collect();
+            found.sort();
+            assert_eq!(found, left, "{name}");
         }
-        .merge(&mut heard, &mut created)
-        .unwrap()
-        .unwrap();
-        assert!(created);
-        let gone = Run {
-            doc: P,
-            current: Some(&made),
-            changes: &none,
-            shown: &[],
-            added: &[],
-            replaced: &a,
-        }
-        .merge(&mut heard, &mut created);
-        assert_eq!(gone, Some(None));
-        assert!(!created);
+    }
+
+    /// Taking the last entry takes the state object, and `metadata.widgets`,
+    /// unless they hold something else.
+    #[test]
+    fn a_state_left_empty_goes() {
+        let a = entry(&slider(1));
+        let take = |widgets: &Value| {
+            without(widgets, &ids(&["a"]), &[], P, &mut Heard::default()).unwrap()
+        };
+        let alone = file(&[("a", a.clone())]);
+        assert_eq!(take(&alone), None);
+        let mut beside = alone.clone();
+        beside["other"] = json!(1);
+        assert_eq!(take(&beside), Some(json!({"other": 1})));
+        let mut extra = alone;
+        extra[MIME]["extra"] = json!(2);
+        let mut want = file(&[]);
+        want[MIME]["extra"] = json!(2);
+        assert_eq!(take(&extra), Some(want));
     }
 
     #[test]
@@ -1888,7 +2024,7 @@ mod run_tests {
         let close = format!("comm_close {}", json!({"comm_id": "a"}));
         let s = slider_then(&[waiting(), WAIT.into(), close]).await;
         s.run_while("c1", s.app_sets("a", 42)).await;
-        // The state object was the server's, so it goes too.
+        // The state object goes with its last entry, though an app wrote it.
         assert_eq!(s.widgets().await, None);
     }
 
@@ -2087,7 +2223,7 @@ mod run_tests {
         )
         .await
         .unwrap();
-        assert_eq!(s.ids().await, Vec::<String>::new());
+        assert_eq!(s.widgets().await, None);
         assert!(s.run("c1").await);
         assert_eq!(s.state_of("a").await["value"], 42);
     }
@@ -2144,7 +2280,7 @@ mod run_tests {
             for cmd in cmds {
                 s.room(cmd).await;
             }
-            assert_eq!(s.ids().await, Vec::<String>::new());
+            assert_eq!(s.widgets().await, None);
             // Once: what is written after stays.
             s.room(Cmd::With(Box::new(move |room| {
                 room.edit(|txn, roots| schema::set_widgets(txn, roots, before))
@@ -2279,7 +2415,7 @@ mod run_tests {
         let saved = s.entry_of("a").await;
         assert_eq!(saved["state"].get("value"), None);
         s.room(clear(&s, "c0")).await;
-        assert_eq!(s.ids().await, Vec::<String>::new());
+        assert_eq!(s.widgets().await, None);
         assert!(s.run("c1").await);
         assert_eq!(s.entry_of("a").await, saved);
         // Removed again, then changed by the kernel.
@@ -2295,7 +2431,7 @@ mod run_tests {
         s.app_sets("a", 42).await;
         s.run_while("c1", async {
             s.room(clear(&s, "c0")).await;
-            assert_eq!(s.ids().await, Vec::<String>::new());
+            assert_eq!(s.widgets().await, None);
         })
         .await;
         assert_eq!(s.state_of("a").await["value"], 5);
@@ -2349,6 +2485,35 @@ mod run_tests {
         assert_eq!(s.entry_of("a").await, saved);
     }
 
+    /// A cell that only sets a key on a box no output shows leaves it its
+    /// child.
+    #[tokio::test]
+    async fn a_change_to_a_box_nothing_shows_keeps_its_child() {
+        let s = Server::new(&[
+            script(&[open("a", 1), boxed("v", &["a"]), show("v")]),
+            script(&[set("v", "x", 1)]),
+        ])
+        .await;
+        assert!(s.run("c0").await);
+        s.room(Cmd::With(Box::new(|room| {
+            room.edit(|txn, roots| assert!(crate::room_ops::delete(txn, roots, "c0")))
+                .1
+        })))
+        .await;
+        assert!(s.run("c1").await);
+        assert_eq!(s.sorted_ids().await, ["a", "v"]);
+        assert_eq!(s.state_of("v").await["x"], 1);
+    }
+
+    /// A tool that clears the only output with a widget leaves no saved
+    /// state behind, also where an app wrote it.
+    #[tokio::test]
+    async fn a_clear_of_the_last_widget_leaves_no_widgets_key() {
+        let s = Server::with(saved_slider()).await;
+        s.room(clear(&s, "c0")).await;
+        assert_eq!(s.widgets().await, None);
+    }
+
     /// With no kernel to keep it, what a run replaced waits for the next
     /// cell that has one.
     #[tokio::test]
@@ -2372,7 +2537,7 @@ mod run_tests {
         .await;
         assert_eq!(s.ids().await, ["a"]);
         s.room(done(None)).await;
-        assert_eq!(s.ids().await, Vec::<String>::new());
+        assert_eq!(s.widgets().await, None);
     }
 
     /// An entry only an app ever heard of comes back with no widget message.
@@ -2389,7 +2554,7 @@ mod run_tests {
             session: Some(kernel.process_state()),
         };
         s.room(clear_for(kernels, "c0")).await;
-        assert_eq!(s.ids().await, Vec::<String>::new());
+        assert_eq!(s.widgets().await, None);
         // All at once, so that nothing counts as replaced.
         s.room(Cmd::Exec(RoomCmd::Done {
             cell_id: "c0".into(),
@@ -2551,6 +2716,31 @@ mod run_tests {
         assert_eq!(s.state_of("a").await["value"], 42);
     }
 
+    /// The kernel that takes what a run removed drops older ones to stay in
+    /// its limit, never what it was just given.
+    #[tokio::test]
+    async fn the_limit_applies_to_what_is_handed_over() {
+        let both = script(&[open("a", 1), open("b", 2), show("a"), show("b")]);
+        let mut s = Server::new(&[script(&[open("old", 3)]), both, "x".into()]).await;
+        assert!(s.run("c0").await);
+        assert!(s.run("c1").await);
+        let first = super::known_of(&s.fake.state.kernels, &s.kernel).unwrap();
+        first.lock().unwrap().limit = 1;
+        s.kernel = s
+            .fake
+            .state
+            .kernels
+            .start(Some("fake"), None)
+            .await
+            .unwrap()
+            .id;
+        s.room(edit("c1", script(&["hello".into()]))).await;
+        assert!(s.run("c1").await);
+        let heard = first.lock().unwrap();
+        assert_eq!(super::tests::held(&heard), ["a", "b"]);
+        assert_eq!(heard.size, super::tests::measured(&heard));
+    }
+
     /// With no kernel that holds it, what a run removes stays with its own.
     #[tokio::test]
     async fn a_removed_entry_no_kernel_holds_stays_with_the_run() {
@@ -2632,7 +2822,7 @@ mod run_tests {
     async fn a_removed_entry_has_the_running_cells_change() {
         for sent in [false, true] {
             let s = cleared_while_running(&[], sent, None).await;
-            assert_eq!(s.ids().await, Vec::<String>::new());
+            assert_eq!(s.widgets().await, None);
             assert!(s.run("c2").await);
             assert_eq!(s.state_of("a").await["value"], 5, "{sent}");
         }
@@ -2654,7 +2844,7 @@ mod run_tests {
                 s.room(clear(&s, "c0")).await;
             })
             .await;
-            assert_eq!(s.ids().await, Vec::<String>::new(), "{sent}");
+            assert_eq!(s.widgets().await, None, "{sent}");
         }
     }
 
