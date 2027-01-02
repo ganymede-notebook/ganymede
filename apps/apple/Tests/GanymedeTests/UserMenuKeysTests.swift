@@ -238,6 +238,51 @@ final class UserMenuKeysTests: XCTestCase {
         XCTAssertEqual(pageKeys.keys, before)
     }
 
+    /// The tooltips read the shared store, which is the one the handlers, which
+    /// name none, write to (#1684).
+    func testThePagesKeysReachTheStoreTheTooltipsRead() {
+        let before = PageKeyStore.shared.keys
+        // Every id, so that one with no key before gets none again.
+        defer {
+            PageKeyStore.shared.apply(
+                Dictionary(uniqueKeysWithValues: PageKeyStore.ids.map { ($0, before[$0] ?? "") }))
+        }
+        let body: [String: Any] = ["id": "page-command-keys", "keys": ["palette:trust": "F7"]]
+        XCTAssertTrue(UserMenuKeys.receive(body, isMainFrame: true))
+        XCTAssertEqual(PageKeyStore.shared.keys["palette:trust"], "F7")
+    }
+
+    func testAKeysMessageIsNoCommand() {
+        XCTAssertTrue(UserMenuKeys.isKeysMessage("app-command-keys"))
+        XCTAssertTrue(UserMenuKeys.isKeysMessage("page-command-keys"))
+        XCTAssertFalse(UserMenuKeys.isKeysMessage("toggle-zen"))
+    }
+
+    /// The buttons whose file this target leaves out take their tooltips from
+    /// `PageTooltip` and the shared store, each its own (#1684). Run's are in
+    /// `IPadChromeTests`.
+    func testTheTrustAndAccessButtonsFollowThePagesKeys() throws {
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent() // GanymedeTests
+                .deletingLastPathComponent() // Tests
+                .deletingLastPathComponent() // apple
+                .appendingPathComponent("Sources/Ganymede/NativeChrome.swift"),
+            encoding: .utf8
+        )
+        .components(separatedBy: "\n")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .joined(separator: "\n")
+        for text in [
+            ".help(PageTooltip.trust.help(keys: PageKeyStore.shared.keys))\n"
+                + ".accessibilityIdentifier(\"trust-button\")",
+            ".accessibilityIdentifier(\"access-button\")\n"
+                + ".help(PageTooltip.access(wanted).help(keys: PageKeyStore.shared.keys))",
+        ] {
+            XCTAssertTrue(source.contains(text), "NativeChrome.swift needs `\(text)`")
+        }
+    }
+
     /// Each page tooltip with its command's key, a changed key, and none (#1684).
     func testEachPageTooltipNamesTheKeyItsCommandHasNow() {
         let tooltips: [(PageTooltip, String, String)] = [

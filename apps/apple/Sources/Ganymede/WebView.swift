@@ -1491,7 +1491,7 @@ extension WebViewCoordinator {
               let id = body["id"] as? String, !id.isEmpty
         else { return }
         // A keys message that wasn't one (keys that aren't a map) is no command.
-        if id == UserMenuKeys.messageID || id == UserMenuKeys.pageMessageID { return }
+        if UserMenuKeys.isKeysMessage(id) { return }
         // The page lost the hardware keyboard with a focused field it removed
         // (#1170): WebKit resigns the web view then, and focusing a div in
         // the page doesn't bring it back. Not a command for the app's chrome.

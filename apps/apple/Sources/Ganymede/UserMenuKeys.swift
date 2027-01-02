@@ -17,6 +17,12 @@ enum UserMenuKeys {
     /// (`PageKeyStore`, #1684).
     static let pageMessageID = "page-command-keys"
 
+    /// Whether `id` is one of the two messages that carry keys, which are
+    /// never commands, even when `receive` refuses what they hold.
+    static func isKeysMessage(_ id: String) -> Bool {
+        id == messageID || id == pageMessageID
+    }
+
     /// The names Lumino gives the keys that aren't one character.
     private static let namedKeys: [(name: String, key: KeyEquivalent)] = [
         ("Enter", .return),
