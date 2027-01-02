@@ -6,7 +6,8 @@
  * before running.
  *
  * It also runs `copy ... to` through a name DuckDB doesn't have yet, as
- * duckdb-wasm doesn't replace a file it holds (#1653).
+ * duckdb-wasm doesn't replace a file it holds (#1653). The connection object is
+ * never changed: what is run on it directly is DuckDB's own.
  *
  * Self-contained with zero runtime dependencies outside the worker's own
  * `jupyter` namespace so Rollup bundles it as one standalone chunk.
@@ -62,21 +63,9 @@ interface BindingsLike {
   dropFile?(name: string): Promise<unknown>;
 }
 
-/** DuckDB's `send` and `query`. */
-type Run = (text: string, ...rest: unknown[]) => Promise<unknown>;
-
 interface ConnectionLike {
   bindings?: BindingsLike;
-  send?: Run;
-  query?: Run;
-  prepare?: Run;
-  cancelSent?(): Promise<unknown>;
-}
-
-/** What `prepare` gives. */
-interface PreparedLike {
-  query?: Run;
-  send?: Run;
+  query?(text: string): Promise<unknown>;
 }
 
 export interface SqlPreloadJupyter {
@@ -120,9 +109,12 @@ const SQL_SPACE = /\s/;
 const SQL_WORD = /[\w$\u0080-\uffff]/;
 /** The tag that opens and closes a `$tag$ ... $tag$` string. */
 const SQL_DOLLAR = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
-/** With one of these, a `copy` writes several files or reports their names: it runs as written. */
+/**
+ * With one of these a `copy` runs as written: it writes several files or reports
+ * their names, or (`use_tmp_file`) may write into a file the person registered.
+ */
 const COPY_AS_WRITTEN =
-  /^"?(partition(_by)?|per_thread_output|file_size_bytes|row_groups_per_file|return_files|return_stats)"?$/i;
+  /^"?(partition(_by)?|per_thread_output|file_size_bytes|row_groups_per_file|return_files|return_stats|use_tmp_file)"?$/i;
 /** A bare or double-quoted name, as a part of `name.ext`. */
 const SQL_NAME = /^([A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*|"(?:""|[^"])+")$/;
 
@@ -132,21 +124,20 @@ interface Database {
   registered: Set<string>;
   /** Files a query wrote (`copy ... to 'a.csv'`). They are only in DuckDB: the folder's never replaces one. */
   written: Set<string>;
-  /** Temporary files of `copy` that DuckDB wouldn't drop yet (a canceled one's). */
-  leftovers: Set<string>;
-  /** The last of the registrations, copies and the statements behind them. */
+  /** The last of the registrations and copies, which take turns. */
   queue: Promise<unknown>;
-  /** Copies and the statements behind them, queued or running: a new statement goes after. */
-  ahead: number;
+  /** Settles when the copies sent so far have, while there are any. */
+  copying: Promise<unknown> | null;
 }
 
 const newDatabase = (): Database => ({
   registered: new Set(),
   written: new Set(),
-  leftovers: new Set(),
   queue: Promise.resolve(),
-  ahead: 0,
+  copying: null,
 });
+
+const noop = () => {};
 
 interface SqlToken {
   text: string;
@@ -233,8 +224,11 @@ function copyTokens(sql: string): SqlToken[] | null {
   return tokens;
 }
 
-/** The file that `sql` copies to, when it is one `copy ... to` a file that we can rewrite. */
-function copyTarget(sql: string): Copy | undefined {
+/**
+ * The file that `sql` copies to, when it is one `copy ... to` a file that we can
+ * rewrite. `bound` gives the string bound to the `?` at a position, if one is.
+ */
+function copyTarget(sql: string, bound: (at: number) => string | undefined): Copy | undefined {
   const tokens = copyTokens(sql);
   const words = tokens?.map(t => t.text.toLowerCase()) ?? [];
   // `copy from database a to b` names no file.
@@ -245,9 +239,11 @@ function copyTarget(sql: string): Copy | undefined {
     else if (words[i] === ')') depth--;
     else if (depth === 0 && words[i] === 'to') {
       const { text, start } = tokens[i + 1]!;
-      let target: string;
+      let target: string | undefined;
       let last = i + 1;
-      if (text[0] === "'") {
+      if (text === '?') {
+        target = bound(start);
+      } else if (text[0] === "'") {
         target = text.slice(1, -1).replaceAll("''", "'");
       } else if (SQL_NAME.test(text) && !/^std(in|out)$/i.test(text)) {
         if (words[i + 2] === '.' && SQL_NAME.test(tokens[i + 3]?.text ?? '')) last = i + 3;
@@ -267,6 +263,65 @@ function copyTarget(sql: string): Copy | undefined {
     }
   }
   return undefined;
+}
+
+/** Changes an error's message where it is, so that it stays what it was thrown as. */
+function reword(err: unknown, change: (message: string) => string): void {
+  if (!(err instanceof Error)) return;
+  const { message, stack } = err;
+  const next = change(message);
+  // A DOMException's can't be set, and never names a file.
+  if (next === message) return;
+  err.message = next;
+  if (stack) err.stack = stack.replace(message, () => next);
+}
+
+async function holds(bindings: BindingsLike, name: string): Promise<boolean> {
+  // The name is taken as a pattern too, so others may come with it.
+  return ((await bindings.globFiles?.(name)) ?? []).some(f => f.fileName === name);
+}
+
+/**
+ * DuckDB keeps blocks of a file it has read, and reads them for new content of
+ * that name too: a parquet file then fails or hangs. Off and on empties them.
+ * Where DuckDB refuses (`lock_configuration`), it is left as it is.
+ */
+async function resetCache(conn: ConnectionLike): Promise<void> {
+  try {
+    const rows = (await conn.query!(
+      "select current_setting('enable_external_file_cache') as v",
+    )) as {
+      toArray?(): { v?: unknown }[];
+    };
+    if (rows.toArray?.()[0]?.v === false) return;
+    await conn.query!('set enable_external_file_cache = false');
+    await conn.query!('set enable_external_file_cache = true');
+  } catch {
+    // The person's statement still stands.
+  }
+}
+
+/** Drops a copy's temporary file, if DuckDB has it. Never throws. */
+async function discard(conn: ConnectionLike, name: string): Promise<void> {
+  const bindings = conn.bindings!;
+  try {
+    if (!(await holds(bindings, name))) return;
+    try {
+      await bindings.dropFile!(name);
+    } catch {
+      // A canceled copy's file is in use until the connection's next query.
+      await conn.query!('select 1');
+      await bindings.dropFile!(name);
+    }
+  } catch {
+    // It stays in DuckDB; the copy's own result is what the person gets.
+  }
+}
+
+/** A statement with its `copy` writing to `temp`, to be given `target`'s name. */
+interface Rewrite extends SqlStatement {
+  target: string;
+  temp: string;
 }
 
 function isLocalCandidate(path: string): boolean {
@@ -303,210 +358,8 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let db = newDatabase();
-  const rawFragments = new WeakMap<object, string>();
-  const wrappedConnections = new WeakSet<ConnectionLike>();
-  /**
-   * Connections to empty DuckDB's file cache on: 'stale' after a file's content
-   * was replaced, 'off' while we still have to turn the cache back on.
-   */
-  const cache = new WeakMap<ConnectionLike, 'stale' | 'off'>();
-  const replaced = (conn: ConnectionLike) => {
-    if (!cache.has(conn)) cache.set(conn, 'stale');
-  };
   let copies = 0;
-  let cancels = 0;
-
-  /**
-   * Registrations, copies and what is sent behind a copy, one at a time: a name is checked and then written,
-   * and another in between would take the file for a query's own (#1657). One
-   * that `close` leaves unsettled holds up only its own database's.
-   */
-  const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
-    const turns = db;
-    const result = turns.queue.then(run);
-    turns.queue = result.catch(() => {
-      // The caller of this turn has the error; the next one still runs.
-    });
-    return result;
-  };
-
-  const holds = async (bindings: BindingsLike, name: string): Promise<boolean> =>
-    ((await bindings.globFiles?.(name)) ?? []).some(f => f.fileName === name);
-
-  /** Drops a temporary file if DuckDB has it. Never throws: the copy's own result stands. */
-  const discard = async (
-    bindings: BindingsLike,
-    name: string,
-    { leftovers }: Database,
-  ): Promise<void> => {
-    try {
-      if (await holds(bindings, name)) await bindings.dropFile!(name);
-      leftovers.delete(name);
-    } catch {
-      // DuckDB still has it open. The next statement tries again.
-      leftovers.add(name);
-    }
-  };
-
-  /**
-   * A `copy` that writes to a temporary name, then gives its bytes the target's.
-   * duckdb-wasm writes a `copy` over a file it holds under another name and then
-   * loses it, and leaves what a failed `copy` wrote (#1653).
-   */
-  const runCopy = async (
-    conn: ConnectionLike,
-    bindings: BindingsLike,
-    run: Run,
-    text: string,
-    { target, start, end }: Copy,
-    rest: unknown[],
-    files: Database,
-  ): Promise<unknown> => {
-    const slash = target.lastIndexOf('/') + 1;
-    // The target's ending says the format, so the temporary name keeps it.
-    const temp = `${target.slice(0, slash)}__ganymede_copy_${++copies}_${target.slice(slash)}`;
-    const quoted = `'${temp.replaceAll("'", "''")}'`;
-    try {
-      let result: unknown;
-      try {
-        result = await run(text.slice(0, start) + quoted + text.slice(end), ...rest);
-      } catch (err) {
-        if (!(err instanceof Error) || !err.message.includes(temp)) throw err;
-        // The person never named the temporary file.
-        throw new Error(err.message.replaceAll(temp, target), { cause: err });
-      }
-      // No file: `write_empty_file false` and no rows, so the target stays.
-      if (await holds(bindings, temp)) {
-        await bindings.registerFileBuffer!(target, await bindings.copyFileToBuffer!(temp));
-        replaced(conn);
-        files.written.add(target);
-      }
-      return result;
-    } finally {
-      await discard(bindings, temp, files);
-    }
-  };
-
-  /**
-   * DuckDB keeps blocks of a file it has read, and reads them for new content of
-   * that name too: a parquet file then fails or hangs. Off and on empties them.
-   * Before the next statement, not after the one that replaced the file: a query
-   * here would end that one's streamed result. Never throws: where DuckDB
-   * refuses (`lock_configuration`), the person's statement still runs.
-   */
-  const forgetCached = async (conn: ConnectionLike, query: Run): Promise<void> => {
-    const state = cache.get(conn);
-    if (!state) return;
-    try {
-      if (state === 'stale') {
-        const rows = (await query("select current_setting('enable_external_file_cache') as v")) as {
-          toArray?(): { v?: unknown }[];
-        };
-        if (rows.toArray?.()[0]?.v === false) {
-          cache.delete(conn);
-          return;
-        }
-        await query('set enable_external_file_cache = false');
-        cache.set(conn, 'off');
-      }
-      await query('set enable_external_file_cache = true');
-      cache.delete(conn);
-    } catch {
-      // A cache we turned off stays 'off', to be tried again. A DuckDB that
-      // won't turn it off, or has no such setting, is left alone.
-      if (cache.get(conn) === 'stale') cache.delete(conn);
-    }
-  };
-
-  /**
-   * What is due before a statement: dropping what a canceled copy left, and
-   * emptying the file cache. A cancel since `before` stops the statement.
-   */
-  const ready = async (
-    conn: ConnectionLike,
-    query: Run,
-    before: number,
-    files: Database,
-  ): Promise<void> => {
-    if (files.leftovers.size) {
-      // DuckDB holds a canceled copy's file until the connection's next query.
-      await query('select 1').catch(() => {
-        // Only there to let go of the file; the drop below may still work.
-      });
-      for (const name of files.leftovers) await discard(conn.bindings!, name, files);
-    }
-    await forgetCached(conn, query);
-    if (cancels !== before) throw new DOMException('The query was interrupted', 'AbortError');
-  };
-
-  /**
-   * `run`, one of the connection's methods, after what is due: the copies sent
-   * before it, then `ready`. With nothing due it runs at once. With `bindings`,
-   * its first argument is SQL, and a `copy ... to` is made to replace its file.
-   * A turn calls only DuckDB's own methods, so it never waits on itself.
-   */
-  const inOrder =
-    (conn: ConnectionLike, run: Run, query: Run, bindings?: BindingsLike): Run =>
-    async (...args) => {
-      // Read now: after a `close`, this statement has no say in the next database.
-      const files = db;
-      const [text, ...rest] = args;
-      const copy = bindings && typeof text === 'string' ? copyTarget(text) : undefined;
-      if (!copy && !files.ahead && !files.leftovers.size && !cache.has(conn)) return run(...args);
-      // A cancel while this waits its turn has no query to stop yet.
-      const before = cancels;
-      files.ahead++;
-      try {
-        return await inTurn(async () => {
-          await ready(conn, query, before, files);
-          return copy
-            ? runCopy(conn, bindings!, run, text as string, copy, rest, files)
-            : run(...args);
-        });
-      } finally {
-        files.ahead--;
-      }
-    };
-
-  /** DuckDB's connection, with its `copy` fixed. The same object, changed once. */
-  const connection = async (): Promise<unknown> => {
-    const conn = (await origSql.connection()) as ConnectionLike | null | undefined;
-    if (conn && !wrappedConnections.has(conn)) {
-      wrappedConnections.add(conn);
-      const { bindings, send, query, prepare, cancelSent } = conn;
-      if (query) {
-        const plain = query.bind(conn);
-        const fixes =
-          bindings?.globFiles &&
-          bindings.registerFileBuffer &&
-          bindings.copyFileToBuffer &&
-          bindings.dropFile
-            ? bindings
-            : undefined;
-        if (send) conn.send = inOrder(conn, send.bind(conn), plain, fixes);
-        conn.query = inOrder(conn, plain, plain, fixes);
-        if (prepare) {
-          // A prepared statement reads the cache too, when made and when run.
-          const make = inOrder(conn, prepare.bind(conn), plain);
-          conn.prepare = async (...args) => {
-            const statement = (await make(...args)) as PreparedLike;
-            for (const key of ['query', 'send'] as const) {
-              const run = statement[key]?.bind(statement);
-              if (run) statement[key] = inOrder(conn, run, plain);
-            }
-            return statement;
-          };
-        }
-      }
-      if (cancelSent) {
-        conn.cancelSent = () => {
-          cancels++;
-          return cancelSent.call(conn);
-        };
-      }
-    }
-    return conn;
-  };
+  const rawFragments = new WeakMap<object, string>();
 
   let comm: PreloadComm | null = null;
   let nextId = 0;
@@ -639,17 +492,31 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     });
   };
 
+  /**
+   * Registrations and copies, one at a time: a name is checked and then written,
+   * and another in between would take the file for a query's own (#1657). One
+   * that `close` leaves unsettled holds up only its own database's.
+   */
+  const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
+    const turns = db;
+    const result = turns.queue.then(run);
+    turns.queue = result.catch(noop);
+    return result;
+  };
+
   const registerBuffers = async (
     names: readonly string[],
     buffers: readonly Uint8Array[],
   ): Promise<void> => {
     if (names.length === 0) return;
-    const conn = (await connection()) as ConnectionLike | null | undefined;
+    // The database's that `conn` is on: after a `close`, nothing more is registered.
+    const files = db;
+    const conn = (await origSql.connection()) as ConnectionLike | null | undefined;
     const bindings = conn?.bindings;
     const register = bindings?.registerFileBuffer;
     if (!bindings || typeof register !== 'function') return;
-    // The database's that `conn` is on, whatever `close` does from here.
-    const { registered, written } = db;
+    const { registered, written } = files;
+    let again = false;
     for (let i = 0; i < names.length; i++) {
       const name = names[i];
       const bytes = buffers[i];
@@ -658,6 +525,7 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
         written.add(name);
         continue;
       }
+      if (db !== files) return;
       // registerFileBuffer transfers the underlying ArrayBuffer to DuckDB's worker.
       const owned =
         bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
@@ -665,9 +533,10 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
           : bytes.slice();
       await register.call(bindings, name, owned);
       // Read before, maybe, and changed in the folder since.
-      if (registered.has(name)) replaced(conn);
+      again ||= registered.has(name);
       registered.add(name);
     }
+    if (again && db === files) await resetCache(conn);
   };
 
   const ensureFiles = async (
@@ -682,33 +551,20 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     await inTurn(() => registerBuffers(names, buffers));
   };
 
-  /** The wait for `copy` to be fixed on the connection, while there is one. */
-  let hooking: Promise<unknown> | null = null;
-
-  /**
-   * `files`, and the connection if a copy is waiting for it: a statement sent
-   * after that copy waits as long, so it doesn't get ahead.
-   */
-  const withHook = (files: Promise<unknown> | null): Promise<unknown> | null => {
-    if (!hooking) return files;
-    return files ? Promise.all([files, hooking]) : hooking;
-  };
-
-  /** What a query's text needs before it runs: its files, and `copy` fixed. */
-  const prepare = (sql: string): Promise<unknown> | null => {
-    const files = SQL_DATA_EXT.test(sql)
+  const filesFor = (sql: string): Promise<void> | null =>
+    SQL_DATA_EXT.test(sql)
       ? ensureFiles({ op: 'sql', sql, loaded: [...db.registered, ...db.written] })
       : null;
-    if (SQL_COPY.test(sql)) {
-      hooking ??= connection().finally(() => {
-        hooking = null;
-      });
-    }
-    return withHook(files);
+
+  /** `files`, and any copy sent before: a statement doesn't get ahead of one. */
+  const after = (files: Promise<unknown> | null): Promise<unknown> | null => {
+    const { copying } = db;
+    if (!copying) return files;
+    return files ? Promise.all([files, copying]) : copying;
   };
 
   /**
-   * `run`, once `files` are there. The running cell's signal is read before
+   * `run`, once the files are there. The running cell's signal is read before
    * the wait, which can be long (DuckDB's first load): a cell stopped while it
    * waits must not run its query later, in another cell's time.
    */
@@ -746,19 +602,145 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     return out;
   };
 
+  /**
+   * The statement with its `copy` writing to a temporary name, if it is one we
+   * rewrite: the name is in one of `strings`, or is a value of its own.
+   */
+  const rewrite = (strings: readonly string[], values: readonly unknown[]): Rewrite | undefined => {
+    const text = sqlTextFor(strings, values);
+    if (!SQL_COPY.test(text)) return undefined;
+    // Where each bound value's `?` is in the text, and each string.
+    const bound = new Map<number, number>();
+    const starts: number[] = [];
+    let at = 0;
+    strings.forEach((part, i) => {
+      starts.push(at);
+      at += (part ?? '').length;
+      if (i < values.length) {
+        const value = values[i];
+        const raw = value && typeof value === 'object' ? rawFragments.get(value) : undefined;
+        if (raw === undefined) bound.set(at, i);
+        at += (raw ?? '?').length;
+      }
+    });
+    const valueAt = (position: number): string | undefined => {
+      const value = values[bound.get(position) ?? -1];
+      return typeof value === 'string' ? value : undefined;
+    };
+    const copy = copyTarget(text, valueAt);
+    if (!copy) return undefined;
+    const { target, start, end } = copy;
+    const slash = target.lastIndexOf('/') + 1;
+    // The target's ending says the format, so the temporary name keeps it.
+    const temp = `${target.slice(0, slash)}__ganymede_copy_${++copies}_${target.slice(slash)}`;
+    const index = starts.findIndex(
+      (from, i) => start >= from && end <= from + (strings[i] ?? '').length,
+    );
+    if (index < 0) {
+      // A value of its own, bound in place of the name.
+      const value = bound.get(start);
+      if (value === undefined || end !== start + 1) return undefined;
+      return { target, temp, strings, values: values.map((v, i) => (i === value ? temp : v)) };
+    }
+    const from = starts[index]!;
+    const part = strings[index]!;
+    const replaced = [...strings];
+    replaced[index] =
+      `${part.slice(0, start - from)}'${temp.replaceAll("'", "''")}'${part.slice(end - from)}`;
+    return { target, temp, strings: Object.assign(replaced, { raw: replaced }), values };
+  };
+
+  /**
+   * One rewritten `copy`, in its turn: `run` it, then give the temporary file's
+   * bytes the target's name. duckdb-wasm writes a `copy` over a file it holds
+   * under another name and then loses it, and leaves what a failed `copy` wrote
+   * (#1653).
+   */
+  const runCopy = (
+    { target, temp }: Rewrite,
+    signal: AbortSignal | undefined,
+    run: () => Promise<unknown>,
+  ): Promise<unknown> =>
+    inTurn(async () => {
+      if (signal?.aborted) throw abortReason(signal);
+      const files = db;
+      // Asked for just before `run`, so both are on one database.
+      const opening = origSql.connection() as Promise<ConnectionLike>;
+      opening.catch(noop);
+      try {
+        const result = await run();
+        const conn = await opening;
+        const bindings = conn.bindings!;
+        // No file: `write_empty_file false` and no rows, so the target stays.
+        if (await holds(bindings, temp)) {
+          const bytes = await bindings.copyFileToBuffer!(temp);
+          if (db === files) {
+            await bindings.registerFileBuffer!(target, bytes);
+            files.written.add(target);
+            files.registered.delete(target);
+            if (db === files) await resetCache(conn);
+          }
+        }
+        return result;
+      } catch (err) {
+        // The person never named the temporary file.
+        reword(err, message => message.replaceAll(temp, target));
+        throw err;
+      } finally {
+        const conn = await opening.catch(noop);
+        if (conn && db === files) await discard(conn, temp);
+      }
+    });
+
+  /**
+   * `run`, which copies, once its `files` are there and the copies sent before it
+   * are done. What is sent from now on waits for it.
+   */
+  const asCopy = (
+    files: Promise<unknown> | null,
+    run: () => Promise<unknown>,
+  ): Promise<unknown> => {
+    const at = db;
+    const earlier = at.copying;
+    const wait = after(files);
+    const result = wait ? withFiles(wait, run) : run();
+    const done: Promise<unknown> = Promise.allSettled([earlier, result]).then(() => {
+      if (at.copying === done) at.copying = null;
+    });
+    at.copying = done;
+    return result;
+  };
+
+  /** A tagged or a `query` statement, through `run`. */
+  const statement = (
+    strings: readonly string[],
+    values: readonly unknown[],
+    run: (to: SqlStatement) => Promise<unknown>,
+  ): Promise<unknown> => {
+    const files = filesFor(sqlTextFor(strings, values));
+    const copy = rewrite(strings, values);
+    if (copy) {
+      const signal = jupyter.signal;
+      return asCopy(files, () => runCopy(copy, signal, () => run(copy)));
+    }
+    const wait = after(files);
+    const plain = () => run({ strings, values });
+    return wait ? withFiles(wait, plain) : plain();
+  };
+
   const wrapped = ((strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
     if (!Array.isArray(strings) || !Array.isArray(strings.raw)) {
       return origSql(strings, ...values);
     }
-    const files = prepare(sqlTextFor(strings, values));
-    if (!files) return origSql(strings, ...values);
-    return withFiles(files, () => origSql(strings, ...values));
+    return statement(strings, values, to =>
+      origSql(to.strings as TemplateStringsArray, ...to.values),
+    );
   }) as PreloadSql;
 
   wrapped.query = (text: string, params?: unknown[]): Promise<unknown> => {
-    const files = typeof text === 'string' ? prepare(text) : null;
-    if (!files) return origSql.query(text, params);
-    return withFiles(files, () => origSql.query(text, params));
+    if (typeof text !== 'string') return origSql.query(text, params);
+    // Its `?` are the text's own: `params` stay as they are.
+    return statement([text], [], to => origSql.query(to.strings[0]!, params));
   };
 
   wrapped.raw = (text: string): unknown => {
@@ -773,8 +755,8 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
       name !== '' &&
       typeof source === 'string' &&
       isLocalCandidate(source);
-    const files = withHook(local ? ensureFiles({ op: 'read', path: source }) : null);
-    if (files) return withFiles(files, () => origSql.load(name, source));
+    const wait = after(local ? ensureFiles({ op: 'read', path: source }) : null);
+    if (wait) return withFiles(wait, () => origSql.load(name, source));
     await origSql.load(name, source);
   };
 
@@ -785,18 +767,42 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     await closing;
   };
 
-  wrapped.connection = connection;
+  wrapped.connection = () => origSql.connection();
 
   jupyter.sql = wrapped;
 
   const cells = options.cells;
   const runCell = cells?.sqlCell;
   if (cells && runCell) {
-    cells.sqlCell = async statements => {
-      const text = statements.map(s => sqlTextFor(s.strings, s.values)).join(';\n');
-      const files = prepare(text);
-      if (!files) return runCell(statements);
-      return withFiles(files, () => runCell(statements));
+    cells.sqlCell = statements => {
+      const files = filesFor(statements.map(s => sqlTextFor(s.strings, s.values)).join(';\n'));
+      const rewrites = statements.map(s => rewrite(s.strings, s.values));
+      if (!rewrites.some(Boolean)) {
+        const wait = after(files);
+        return wait ? withFiles(wait, () => runCell(statements)) : runCell(statements);
+      }
+      // One at a time, so that each copy can be finished before what follows it.
+      const signal = jupyter.signal;
+      return asCopy(files, async () => {
+        let result: unknown;
+        for (const [i, statement] of statements.entries()) {
+          if (signal?.aborted) throw abortReason(signal);
+          const copy = rewrites[i];
+          const run = () =>
+            runCell([copy ? { strings: copy.strings, values: copy.values } : statement]);
+          try {
+            result = await (copy ? runCopy(copy, signal, run) : run());
+          } catch (err) {
+            // As cdp-kernel says which statement of a cell failed.
+            if (statements.length > 1 && !signal?.aborted) {
+              reword(err, message => `statement ${i + 1} of ${statements.length}: ${message}`);
+            }
+            throw err;
+          }
+        }
+        if (signal?.aborted) throw abortReason(signal);
+        return result;
+      });
     };
   }
 }
