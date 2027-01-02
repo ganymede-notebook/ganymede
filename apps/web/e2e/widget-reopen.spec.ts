@@ -12,10 +12,11 @@ import {
   toolbarMenu,
   waitForIdle,
 } from './helpers';
+import { McpClient } from './mcp-client';
 
 const FILE = 'Widget Reopen.ipynb';
 const OTHER = 'Widget Reopen Other.ipynb';
-/** Files the reconnect test and the kernel signal each other with. */
+/** Files a test and the kernel signal each other with. */
 const GO = join(ROOT_DIR, 'widget-reopen-go');
 const ACK = join(ROOT_DIR, 'widget-reopen-ack');
 
@@ -262,6 +263,64 @@ async function serverSaved(page: Page, mark: string) {
   await page.keyboard.type(mark);
   await expect.poll(() => readFileSync(join(ROOT_DIR, OTHER), 'utf8')).toContain(mark);
 }
+
+test('a click while an agent runs another cell stays in the saved file', async ({ page }) => {
+  await openWithToken(page);
+  await openNotebook(page, FILE);
+  await page.locator('.jp-CodeCell .cm-content').first().click();
+  await page.keyboard.press('Shift+Enter');
+  const first = page
+    .locator('.gn-AnyWidget iframe')
+    .first()
+    .contentFrame()
+    .getByRole('button', { name: /^count is/ });
+  await expect(first).toHaveText('count is 0', { timeout: 60_000 });
+  await waitForIdle(page);
+  await expect.poll(savedCount).toBe(0);
+
+  // Changes the page's widget, the key a click changes too, shows a second one, then holds the cell.
+  const source = `const fs = await import("node:fs");
+counter.set({ count: 5, tick: 1 });
+const second = jupyter.widget({ esm: "export default { render() {} };", state: { other: 2 } });
+await jupyter.display(second);
+fs.writeFileSync(${JSON.stringify(ACK)}, "");
+while (!fs.existsSync(${JSON.stringify(GO)})) await new Promise(done => setTimeout(done, 100));`;
+  const agent = await new McpClient('claude-code').connect();
+  try {
+    await agent.call('notebook_open', { path: FILE });
+    const run = agent.call('cell_run', { path: FILE, source });
+    // Fails with what the run says, should it end before it waits.
+    let ended: string | undefined;
+    void run.then(
+      r => (ended = r.text),
+      e => (ended = String(e)),
+    );
+    await expect.poll(() => ended ?? existsSync(ACK), { timeout: 60_000 }).toBe(true);
+
+    await expect(first).toHaveText('count is 5');
+    await first.click();
+    await expect(first).toHaveText('count is 6');
+    await expect.poll(savedCount).toBe(6);
+    writeFileSync(GO, '');
+    const ran = await run;
+    expect(ran.isError, ran.text).toBe(false);
+  } finally {
+    writeFileSync(GO, '');
+    await agent.close();
+  }
+  // The run has been saved once its cell has its count.
+  const agentCell = () =>
+    (JSON.parse(file()).cells as { source: string[]; execution_count: number | null }[]).find(c =>
+      c.source.join('').includes('tick: 1'),
+    );
+  await expect.poll(() => agentCell()?.execution_count).toEqual(expect.any(Number));
+  const state = Object.values(
+    JSON.parse(file()).metadata.widgets['application/vnd.jupyter.widget-state+json']
+      .state as Record<string, { state: Record<string, unknown> }>,
+  ).map(m => m.state);
+  expect(state).toContainEqual(expect.objectContaining({ count: 6, tick: 1 }));
+  expect(state).toContainEqual(expect.objectContaining({ other: 2 }));
+});
 
 test('opening and closing without touching a widget leaves the file as it was', async ({
   page,

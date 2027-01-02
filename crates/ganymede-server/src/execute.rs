@@ -315,8 +315,6 @@ struct Widgets {
     /// The widgets that outputs replaced by runs showed, since the last
     /// save.
     replaced: Vec<String>,
-    /// The server made the saved state object.
-    created: bool,
 }
 
 /// `metadata.widgets` as JSON.
@@ -379,7 +377,7 @@ impl Widgets {
             added: &added,
             replaced: &replaced,
         };
-        if let Some(value) = run.merge(&mut heard, &mut self.created) {
+        if let Some(value) = run.merge(&mut heard) {
             schema::set_widgets(txn, roots, value);
         }
         drop(heard);
@@ -1773,7 +1771,8 @@ mod request_tests {
         let known = Arc::<widget_state::Known>::default();
         let widgets = |value: i64| {
             json!({"application/vnd.jupyter.widget-state+json":
-                {"state": {"w": {"model_name": "M", "state": {"v": value}}}}})
+                {"state": {"w": {"model_name": "M", "state": {"v": value}}},
+                "version_major": 2, "version_minor": 0}})
         };
         room.edit(|txn, roots| schema::set_widgets(txn, roots, Some(widgets(1))));
         let change = ganymede_exec::WidgetChange {
