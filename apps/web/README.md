@@ -163,10 +163,10 @@ kernels and were saved with their outputs, marked trusted.
 
 > [!NOTE]
 > **Unreleased.** 10 Explore an API, 11 Math, 12 Parameters and Results,
-> 13 Your Own Data, 14 From Question to Answer, 15 Python and 16 A Journal
-> with an Agent, the SQL cells and controls in the others, and the reworked
-> 03 Charts and Diagrams are available only from a build of `main` (HEAD),
-> not in the latest release.
+> 13 Your Own Data, 14 From Question to Answer, 15 Python, 16 A Journal
+> with an Agent, 17 Writing Code in a Cell and 18 Run a Model, the SQL cells
+> and controls in the others, and the reworked 03 Charts and Diagrams are
+> available only from a build of `main` (HEAD), not in the latest release.
 
 | Notebook                   | What it shows                                                              |
 | :------------------------- | :------------------------------------------------------------------------- |
@@ -186,6 +186,8 @@ kernels and were saved with their outputs, marked trusted.
 | 14 From Question to Answer | Cherry blossom since 812: a question, its data, charts, a conclusion       |
 | 15 Python                  | The app's own Python: pandas, Matplotlib, controls, more packages          |
 | 16 A Journal with an Agent | An agent's work in the journal view, with a request and its answer         |
+| 17 Writing Code in a Cell  | Type errors, completion, rename, HTML in code, when a cell fails           |
+| 18 Run a Model             | A small language model on your device: search notes by meaning             |
 
 They load packages from esm.sh and data from public sites, so they need
 a network connection. [examples/README.md](examples/README.md) says how
