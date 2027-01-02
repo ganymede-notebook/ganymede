@@ -150,7 +150,12 @@ enum AgentSQLHighlight {
                 continue
             case 0x24: // $tag$…$tag$
                 while isWord(at(index)) { index += 1 }
-                guard at(index) == 0x24 else { continue }
+                guard at(index) == 0x24 else {
+                    // As lang-sql, which takes no token here: only the `$` is
+                    // passed over.
+                    index = start + 1
+                    continue
+                }
                 let tag = Array(units[(start + 1)..<index])
                 index += 1
                 while index < units.count {

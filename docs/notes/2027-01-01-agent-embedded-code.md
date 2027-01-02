@@ -38,8 +38,9 @@ about 200 samples:
 - `:` in an embedded JSON or TypeScript script is uncolored, and so are the
   tags in a `text/typescript-jsx` one.
 - A CSS string still open is a string to the apps, and a value to the web.
-- After `${mixin};` at the start of a template the web's parser misreads the
-  next rule; the apps color it.
+- After a mixin at the start of a template (`${mixin}` or `${mixin};` on its
+  own line) the web's parser misreads the next rule or declaration; the apps
+  color it.
 - A `"` or `'` left open with more code after its line stays as the host
   colors it. The web colors the rest of the line.
 - A raw Python string with `\"` in HTML attributes is recovered differently

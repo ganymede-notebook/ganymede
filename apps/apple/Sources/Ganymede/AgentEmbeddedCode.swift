@@ -716,7 +716,7 @@ enum AgentEmbeddedCode {
     /// `text` as the grammar can read it: empty declarations and braces in
     /// strings blanked, and what is still open at the end closed. Nothing
     /// moves, and a string is colored whole.
-    private static func cssSource(_ text: String) -> String {
+    static func cssSource(_ text: String) -> String {
         var units = Array(text.utf16)
         var braces = 0
         var parens = 0
@@ -791,7 +791,9 @@ enum AgentEmbeddedCode {
         if comment { result += "*/" }
         if quote != 0 { result += String(decoding: [quote], as: UTF16.self) }
         // Blocks left open would make errors of the rules before them.
-        return result + String(repeating: ")", count: max(0, parens)) + String(repeating: "}", count: max(0, braces))
+        // No more than the host closes: a long row of `{` gains nothing by it.
+        return result + String(repeating: ")", count: min(max(0, parens), maxClosers))
+            + String(repeating: "}", count: min(max(0, braces), maxClosers))
     }
 
     /// CSS's spans. A `style` attribute is a list of declarations, which the

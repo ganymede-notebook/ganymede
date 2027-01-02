@@ -39,6 +39,8 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         XCTAssertEqual(color("const", code), palette.keyword.color)
         // A hole's plain parts don't take the template's color.
         XCTAssertNil(color("(1", code))
+        // Nor an SQL string's around it.
+        XCTAssertNil(color("(x", "sql`select 'a ${f(x)} b' from t`"))
     }
 
     func testAMixinAloneOnItsLineHasNoStandIn() {
@@ -86,6 +88,12 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         XCTAssertEqual(color("len", adjacent, .python), palette.builtin.color)
     }
 
+    func testCapitalStringPrefixes() {
+        // Of a doubled brace, the first is the host's, as in any f-string.
+        XCTAssertEqual(color("{{", "HTML(F'<p>{{x}} {y}</p>')", .python), palette.string.color)
+        XCTAssertEqual(color("p", after: "<", "HTML(FR\"<p>{x", .python), palette.tag.color)
+    }
+
     func testOtherPythonStringsStayStrings() {
         for code in [
             "response.css(\"p > a\")", "display.css(\"p { a: b }\")", "HTML(data=\"<p>x</p>\")",
@@ -121,6 +129,11 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         XCTAssertEqual(color("true", json), palette.keyword.color)
         let typed = "html`<script type=\"text/plain\">let z</script>`"
         XCTAssertNil(color("let", typed))
+        XCTAssertNil(color("let", "html`<style type=\"text/less\">let {}</style>`"))
+        // `lang="ts"` is TypeScript, and `text/jsx` is JavaScript.
+        let ts = "html`<script lang=\"ts\">interface A {}</script>`"
+        XCTAssertEqual(color("interface", ts), palette.keyword.color)
+        XCTAssertEqual(color("let", "html`<script type=\"text/jsx\">let x</script>`"), palette.keyword.color)
     }
 
     func testHTMLTokens() {
@@ -150,6 +163,8 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         XCTAssertEqual(color("z", code), palette.variable.color)
         XCTAssertEqual(color("select", "x.sql.query?.(/* c */ `select 1`)"), palette.keyword.color)
         XCTAssertEqual(color("select", "x.db.query(`select 1 /* sql */`)"), palette.string.color)
+        // Only the first argument.
+        XCTAssertEqual(color("select", "x.sql.query(a, `select 1`)"), palette.string.color)
         // With type arguments, the call is on the `await`.
         for query in [
             "await jupyter.sql.query<{ n: number }>(`select 1`)", "const r = await sql.query<Row>(`select 1`);",
@@ -157,6 +172,13 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         ] {
             XCTAssertEqual(color("select", query), palette.keyword.color, query)
         }
+    }
+
+    func testADollarThatOpensNoStringHidesNothing() {
+        let code = "sql`select * from t where a = $1 limit $limit`"
+        XCTAssertEqual(color("1", code), palette.number.color)
+        XCTAssertEqual(color("limit", code), palette.keyword.color)
+        XCTAssertEqual(color("limit", after: "$", code), palette.keyword.color)
     }
 
     func testALongTypeArgument() {
@@ -200,6 +222,12 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         for code in ["const e = <b>x</b>; const p = html`<div>a", "const e = <a b={c}/>; const p = html`<div>a"] {
             XCTAssertEqual(color("div", code, .tsx), palette.tag.color, code)
         }
+    }
+
+    func testOpenCSSBlocksAreClosedUpToTheLimit() {
+        let open = String(repeating: "a{", count: AgentEmbeddedCode.maxClosers + 10)
+        XCTAssertEqual(
+            AgentEmbeddedCode.cssSource(open).utf16.count, open.utf16.count + AgentEmbeddedCode.maxClosers)
     }
 
     func testTextOpenManyLevelsDeepIsLeftToTheHost() {
@@ -468,8 +496,8 @@ final class AgentEmbeddedCodeTests: XCTestCase {
               "bracket }", "string `"]),
             // A selector list on the next line.
             // Unlike the web: a hole's first character keeps the host's color.
-            (.typescript, "css`\n${s}\n, p { margin: 0 }`",
-             ["string `", "bracket ${", "bracket }", "tag p", "bracket {", "property margin:", "number 0",
+            (.typescript, "css`@media print {\n${s}\n, p }`",
+             ["string `", "keyword+b @media", "keyword+b print", "bracket {", "bracket ${", "bracket }", "tag p",
               "bracket }", "string `"]),
             // A selector before its block.
             // Unlike the web: a hole's first character keeps the host's color.
@@ -521,6 +549,26 @@ final class AgentEmbeddedCodeTests: XCTestCase {
             (.typescript, "css`a { color: red }\n@media (max-width: 6",
              ["string `", "tag a", "bracket {", "property color:", "atom red", "bracket }", "keyword+b @media",
               "property max-width:", "number 6"]),
+            // A mixin at the template's start.
+            // Unlike the web: the web reads the declaration after the mixin as a selector.
+            (.typescript, "css`${s}\n  color: red;`",
+             ["string `", "bracket ${", "bracket }", "property color:", "atom red", "string `"]),
+            // `!important`.
+            (.typescript, "css`a { color: red !important }`",
+             ["string `", "tag a", "bracket {", "property color:", "atom red", "keyword+b !important", "bracket }",
+              "string `"]),
+            // An attribute selector.
+            (.typescript, "css`a[href=x] { margin: 0 }`",
+             ["string `", "tag a", "bracket [", "attribute href", "operator+b =", "atom x", "bracket ]", "bracket {",
+              "property margin:", "number 0", "bracket }", "string `"]),
+            // A nesting selector.
+            (.typescript, "css`a { &:hover { color: red } }`",
+             ["string `", "tag a", "bracket {", "operator+b &", "property :", "bracket {", "property color:",
+              "atom red", "bracket }", "bracket }", "string `"]),
+            // SQL strings with a prefix, and a negative exponent.
+            (.typescript, "sql`select N'a', _latin1'b', 1e-3`",
+             ["string `", "keyword+b select", "string N'a'", "property ,", "string _latin1'b'", "property ,",
+              "number 1e-3", "string `"]),
     ]
 
     // MARK: - Helpers
@@ -556,7 +604,6 @@ final class AgentEmbeddedCodeTests: XCTestCase {
         }
         return result
     }
-
 
     /// The color of the first `needle` after the first `after` in `code`.
     private func color(
