@@ -14,6 +14,9 @@ it now, in the web page and the Mac app.
   command id and fixed key, and views pass it the person's keys in their
   body, so a table test covers the views the test target leaves out. The
   tabs take theirs from `TabShortcutResolver.label`, as the overview does.
+- A tab's tooltip is on its select button, not the whole tab: a `.help` on
+  a container replaces the help of the buttons inside it for accessibility,
+  which hid the ×'s.
 - No key where it would do something else: Fill (⇧⌘↩ fills the area with
   the keyboard), an inactive tab's × and an inactive cell's Collapse Code.
 - Mac folded strips: Sidebar, the notebook and a shown Terminal Panel name

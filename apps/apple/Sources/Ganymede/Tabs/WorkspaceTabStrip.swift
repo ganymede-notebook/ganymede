@@ -526,6 +526,8 @@ struct TabChipView: View {
         }
     }
 
+    private var sidePadding: CGFloat { metrics.length(isSelected ? 18 : 12) }
+
     private var bottomInset: CGFloat {
         if isSelected { return 0 }
         switch tab.kind {
@@ -551,17 +553,33 @@ struct TabChipView: View {
                         kernelMark(kind: kernelKind, label: kernelLabel)
                     }
                 }
+                // The button fills the chip up to the ×, so its tooltip
+                // does too.
+                .padding(.leading, sidePadding)
+                .padding(.trailing, canClose && hovering ? 0 : sidePadding)
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Here and not on the chip, whose help would replace the ×'s.
+            .help(UserMenuKeys.help(tab.toolTip, keys: shortcut))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier("workspace-tab")
 
             if canClose && hovering {
-                closeButton
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: metrics.closeSymbolSize, weight: .bold))
+                        .foregroundStyle(titleColor.opacity(0.75))
+                        .frame(width: metrics.length(14), height: metrics.length(14))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(MacTooltip.closeTab(active: isSelected).help(user: UserMenuKeyStore.shared.keys))
+                .accessibilityLabel("Close \(tab.title)")
+                .padding(.trailing, sidePadding)
             }
         }
-        .padding(.horizontal, metrics.length(isSelected ? 18 : 12))
         .frame(width: allocatedWidth, height: chipHeight, alignment: .leading)
         .background(tabBackground)
         .contentShape(Rectangle())
@@ -576,7 +594,6 @@ struct TabChipView: View {
             .onEnded { _ in onDragEnded() }
         )
         .onHover { hovering = $0 }
-        .help(UserMenuKeys.help(tab.toolTip, keys: shortcut))
         .contextMenu {
             if canMoveToNewWindow {
                 Button("Move Tab to New Window", action: onMoveToNewWindow)
@@ -587,21 +604,6 @@ struct TabChipView: View {
                 Button("Close Other Tabs", action: onCloseOthers)
             }
         }
-    }
-
-    /// The tab's ×. Not private, so a test can read its tooltip: inside the
-    /// chip, accessibility gives the chip's own help for it.
-    var closeButton: some View {
-        Button(action: onClose) {
-            Image(systemName: "xmark")
-                .font(.system(size: metrics.closeSymbolSize, weight: .bold))
-                .foregroundStyle(titleColor.opacity(0.75))
-                .frame(width: metrics.length(14), height: metrics.length(14))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(MacTooltip.closeTab(active: isSelected).help(user: UserMenuKeyStore.shared.keys))
-        .accessibilityLabel("Close \(tab.title)")
     }
 
     private var titleFont: Font {

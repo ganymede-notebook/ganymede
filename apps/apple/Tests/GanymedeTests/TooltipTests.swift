@@ -34,9 +34,11 @@ final class TooltipTests: XCTestCase {
         XCTAssertTrue(expected.isSubset(of: shown), "\(shown)")
     }
 
-    /// Close's key closes the active tab, so only its × names it.
+    /// Close's key closes the active tab, so only its × names it. Read from
+    /// the whole tab: a tooltip on the tab itself would replace the ×'s.
     func testOnlyTheActiveTabsCloseNamesItsKey() {
         for (isSelected, help) in [(true, "Close tab (⌘W)"), (false, "Close tab")] {
+            let expected: Set<String> = ["a.ipynb", help]
             let chip = TabChipView(
                 tab: WorkspaceTabDescriptor(id: UUID(), kind: .notebook, title: "A", toolTip: "a.ipynb"),
                 isSelected: isSelected,
@@ -51,10 +53,11 @@ final class TooltipTests: XCTestCase {
                 onCloseOthers: {},
                 onMoveToNewWindow: {},
                 onDragChanged: {},
-                onDragEnded: {}
+                onDragEnded: {},
+                hovering: true
             )
-            let shown = helps(of: chip.closeButton, width: 300) { $0.contains(help) }
-            XCTAssertTrue(shown.contains(help), "\(shown)")
+            let shown = helps(of: chip, width: 300) { expected.isSubset(of: $0) }
+            XCTAssertTrue(expected.isSubset(of: shown), "\(shown)")
         }
     }
 
