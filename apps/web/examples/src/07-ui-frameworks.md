@@ -1,6 +1,25 @@
 # UI Frameworks
 
-A cell can build its output with a UI framework, in two ways:
+This notebook is for people who already build web pages with React, Preact or Lit,
+or want to start. For a slider or a menu, `ganymede.controls` is less work: see
+**06 Widgets**.
+
+## A small component
+
+Cells understand JSX: the kernel compiles it to `React.createElement` calls, so
+import `React`. Here, a component turned into HTML.
+
+```ts
+import React from "npm:react@19.3.1";
+import { renderToStaticMarkup } from "npm:react-dom@19.3.1/server";
+
+const Badge = ({ label, color }: { label: string; color: string }) => (
+  <span style={{ background: color, color: "white", borderRadius: 12, padding: "3px 10px", marginRight: 6 }}>{label}</span>
+);
+ganymede.html`${renderToStaticMarkup(<><Badge label="Io" color="#b3541e" /><Badge label="Europa" color="#2b6a8f" /></>)}`;
+```
+
+## Two ways to use a framework
 
 - **Render in the kernel.** The cell renders components to an HTML string
   and shows it. The output is static, and works in any notebook viewer.
@@ -15,13 +34,9 @@ To have a component talk back to the kernel, use a widget (see **06 Widgets**).
 
 ## React, rendered in the kernel
 
-`react-dom/server` renders components to HTML. Cells understand JSX: the
-kernel compiles it to `React.createElement` calls, so import `React`.
+The same again with data: a card for each moon, from a list.
 
 ```ts
-import React from "npm:react@19.3.1";
-import { renderToStaticMarkup } from "npm:react-dom@19.3.1/server";
-
 type Moon = { name: string; radiusKm: number; orbitDays: number };
 const moons: Moon[] = [
   { name: "Io", radiusKm: 1821.6, orbitDays: 1.769 },

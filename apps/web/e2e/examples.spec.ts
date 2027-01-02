@@ -103,9 +103,10 @@ test('07 UI Frameworks: the React table sorts, the Preact counter counts, the Li
   // Saved outputs, trusted: no Trust Notebook, and a frame for each.
   await expect(page.getByTitle('Trust Notebook')).toHaveCount(0);
   const frames = page.locator('[data-mime-type="text/html"] iframe');
-  await expect(frames).toHaveCount(4, { timeout: 60_000 });
+  await expect(frames).toHaveCount(5, { timeout: 60_000 });
 
-  const react = frames.nth(1).contentFrame();
+  // After the two that the kernel rendered: the small component and the cards.
+  const react = frames.nth(2).contentFrame();
   const firstRow = react.locator('tbody tr').first();
   await expect(firstRow).toContainText('Io', { timeout: 90_000 });
   await react.getByRole('button', { name: 'Radius', exact: true }).click();
@@ -113,7 +114,7 @@ test('07 UI Frameworks: the React table sorts, the Preact counter counts, the Li
   await react.getByRole('button', { name: 'Name', exact: true }).click();
   await expect(firstRow).toContainText('Callisto');
 
-  const preact = frames.nth(2).contentFrame();
+  const preact = frames.nth(3).contentFrame();
   const count = preact.locator('strong');
   await expect(count).toHaveText('4', { timeout: 90_000 });
   await preact.getByRole('button', { name: '+' }).click();
@@ -123,12 +124,50 @@ test('07 UI Frameworks: the React table sorts, the Preact counter counts, the Li
   await expect(count).toHaveText('5');
 
   // The Lit moon goes around: its small circle changes place over time.
-  const lit = frames.nth(3).contentFrame();
+  const lit = frames.nth(4).contentFrame();
   const moon = lit.locator('moon-phase').locator('circle').nth(2);
   await expect(moon).toBeAttached({ timeout: 90_000 });
   const at = () => moon.evaluate(el => `${el.getAttribute('cx')},${el.getAttribute('cy')}`);
   const start = await at();
   await expect.poll(at, { timeout: 15_000 }).not.toBe(start);
+});
+
+// The library comes from a CDN and the model (23 MB) from Hugging Face, so this
+// runs where the 07 test does.
+test('the model example loads its model in this browser and searches by meaning', async ({
+  page,
+}) => {
+  test.skip(process.env.E2E_NETWORK !== '1', 'needs the network (Hugging Face); set E2E_NETWORK=1');
+  test.setTimeout(180_000);
+  await openExample(page, '18 Run a Model');
+  await toolbarMenu(page, 'More run actions', 'Clear All Outputs');
+  await expect(outputs(page)).toHaveCount(0);
+
+  const cells = page.locator('.jp-CodeCell');
+  const finder = cells.filter({ hasText: 'interact(' });
+  const count = (await cells.allInnerTexts()).findIndex(t => t.includes('interact(')) + 1;
+  // Hugging Face answers 429 at times to an address many people share, such as
+  // a CI runner's: load again after a pause.
+  await expect(async () => {
+    await cells.first().click();
+    await page.keyboard.press('Shift+Enter');
+    await expect(cells.first().getByText(/^.?384 numbers, starting/)).toBeVisible({
+      timeout: 40_000,
+    });
+  }).toPass({ timeout: 130_000, intervals: [5_000] });
+  for (let i = 1; i < count; i++) {
+    await cells.nth(i).click();
+    await page.keyboard.press('Shift+Enter');
+  }
+  const question = finder
+    .locator('.gn-AnyWidget iframe')
+    .contentFrame()
+    .getByRole('textbox', { name: 'Find' });
+  await expect(question).toBeVisible({ timeout: 30_000 });
+  await question.fill('What can I make for dinner?');
+  await question.press('Enter');
+  const best = finder.locator('tbody tr').first();
+  await expect(best).toContainText('Soup for a cold evening', { timeout: 30_000 });
 });
 
 test('08 Device runs top to bottom in the browser with no cell failing', async ({ page }) => {

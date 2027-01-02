@@ -8,6 +8,8 @@ const nb = (cells) => ({ metadata: { language_info: { name: "typescript" } }, ce
 
 test("slugOf", () => {
   assert.equal(slugOf("03 Charts and Diagrams.ipynb"), "03-charts-and-diagrams");
+  // Renamed, at the address it had.
+  assert.equal(slugOf("04 SQL with DuckDB.ipynb"), "04-duckdb");
 });
 
 test("Markdown cells are kept from Vue, and the source note follows the title", () => {

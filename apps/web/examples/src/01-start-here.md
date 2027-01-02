@@ -9,26 +9,40 @@ They were saved with their outputs, so you can read them before running
 anything. Select a code cell and press **Shift-Enter** to run it, or use
 **Run All**. Change anything: these are your copies.
 
-| Notebook | What it shows |
-| :--- | :--- |
-| 01 Start Here | Cells, state, and the kinds of output a cell can show |
-| 02 Web APIs | `fetch` from public APIs, tables, progress that updates in place |
-| 03 Charts and Diagrams | Bars, histograms, scatter plots, lines and maps with `ganymede.chart`; 3D, diagrams, d3 |
-| 04 DuckDB | SQL cells over files and the notebook's own data, results as tables and charts |
-| 05 Generative Art | Seeded randomness, canvas and SVG, animation, controls |
-| 06 Widgets | Ready-made controls, and views of your own that talk to the kernel |
-| 07 UI Frameworks | React, Preact and Lit components as output |
-| 08 Device | The `device` API: clipboard, dialogs, files, maps, text in pictures, secrets |
-| 09 Document an API | A guide to a public API: calls, checks and a form |
-| 10 Explore an API | Finding out how an API behaves, then its data in SQL and a chart |
-| 11 Math | TeX, symbolic math, 3D surfaces, and controls to try values |
-| 12 Parameters and Results | A notebook that takes values in and gives named results |
-| 13 Your Own Data | Reading a file of yours, fixing it, charting it, Excel |
-| 14 From Question to Answer | One question worked through: data, checks, charts, conclusion |
-| 15 Python | Python in the app, with pandas and Matplotlib |
-| 16 A Journal with an Agent | A question an agent worked through, in the journal view |
-| 17 Writing Code in a Cell | What the editor does: mistakes, completion, rename |
-| 18 Run a Model | A small model on your own device: search notes by meaning |
+New to notebooks? Read this one, then **13 Your Own Data** and **17 Writing Code in a
+Cell**.
+
+**Work with data**
+
+- **13 Your Own Data**: reading a file of yours, fixing it, charting it, Excel.
+- **04 SQL with DuckDB**: SQL cells over files and the notebook's own data, results as tables and charts.
+- **14 From Question to Answer**: one question worked through: data, checks, charts, conclusion.
+- **10 Explore an API**: finding out how an API behaves, then its data in SQL and a chart.
+- **02 Web APIs**: `fetch` from public APIs, tables, a map, progress that updates in place.
+
+**Draw and explain**
+
+- **03 Charts and Diagrams**: bars, histograms, scatter plots, lines and maps with `ganymede.chart`; 3D, diagrams, d3.
+- **11 Math**: TeX, symbolic math, 3D surfaces, and controls to try values.
+- **05 Generative Art**: seeded randomness, canvas and SVG, 3D, animation, controls.
+
+**Make it interactive**
+
+- **06 Widgets**: ready-made controls, and views of your own that talk to the kernel.
+- **07 UI Frameworks**: React, Preact and Lit components as output.
+
+**Use the device and the app**
+
+- **17 Writing Code in a Cell**: what the editor does: mistakes, completion, rename.
+- **08 Device**: the `device` API: clipboard, dialogs, files, camera, maps, reminders, widgets, secrets.
+- **15 Python**: Python in the app, with pandas and Matplotlib.
+- **18 Run a Model**: a small model on your own device: search notes by meaning.
+
+**Write it down, pass it on**
+
+- **16 A Journal with an Agent**: a question an agent worked through, in the journal view.
+- **09 Document an API**: a guide to a public API: calls, checks and a form.
+- **12 Parameters and Results**: a notebook that takes values in and gives named results.
 
 ## Cells keep their state
 
@@ -54,6 +68,26 @@ const largest = (list: Moon[]): Moon => list.reduce((a, b) => (b.radiusKm > a.ra
 await new Promise(resolve => setTimeout(resolve, 200));
 console.log(`The largest moon is ${largest(moons).name}.`);
 ```
+
+## Controls
+
+A control in the output runs code in the kernel when you move it.
+`interact` shows the controls, then what the function returns, and calls it
+again on each change. Run the cell, then drag the slider.
+
+```ts
+function moonPhase(lit: number) {
+  const bulge = (60 * Math.abs(1 - 2 * lit)).toFixed(1);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="-70 -70 140 140">
+    <circle r="60" fill="#3a4256"/>
+    <path d="M0,-60 A60,60 0 0 1 0,60 A${bulge},60 0 0 ${lit > 0.5 ? 1 : 0} 0,-60" fill="#f0e6c8"/>
+  </svg>`;
+}
+const lit = ganymede.controls.slider({ label: "Lit", min: 0, max: 1, step: 0.01, value: 0.7 });
+const phase = await ganymede.controls.interact(({ lit }) => ganymede.svg`${moonPhase(lit)}`, { lit });
+```
+
+**06 Widgets** has the other controls.
 
 ## Rich output
 
@@ -101,49 +135,6 @@ ganymede.html`<details open>
 </details>`;
 ```
 
-A plain object shows as text. To pick the output type yourself, display a
-MIME bundle with `raw: true`; JSON shows as a tree you can fold.
-
-```ts
-await ganymede.display({ "application/json": { moons }, "text/plain": JSON.stringify(moons) }, { raw: true });
-```
-
-Your own classes can choose how they show. Give one a method named
-`[ganymede.$display]` that returns a MIME bundle.
-
-```ts
-class Phase {
-  lit: number;
-  constructor(lit: number) {
-    this.lit = lit;
-  }
-  [ganymede.$display]() {
-    const bulge = (60 * Math.abs(1 - 2 * this.lit)).toFixed(1);
-    return {
-      "image/svg+xml": `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="-70 -70 140 140">
-        <circle r="60" fill="#3a4256"/>
-        <path d="M0,-60 A60,60 0 0 1 0,60 A${bulge},60 0 0 ${this.lit > 0.5 ? 1 : 0} 0,-60" fill="#f0e6c8"/>
-      </svg>`,
-      "text/plain": `A moon, ${Math.round(this.lit * 100)}% lit`,
-    };
-  }
-}
-new Phase(0.7);
-```
-
-## Controls
-
-A control in the output runs code in the kernel when you move it.
-`interact` shows the controls, then what the function returns, and calls it
-again on each change. Run the cell, then drag the slider.
-
-```ts
-const lit = ganymede.controls.slider({ label: "Lit", min: 0, max: 1, step: 0.01, value: 0.25 });
-const phase = await ganymede.controls.interact(({ lit }) => new Phase(lit), { lit });
-```
-
-**06 Widgets** has the other controls.
-
 ## Output that updates
 
 `ganymede.display` shows output while the cell is still running. Give it a
@@ -170,7 +161,9 @@ JSON.parse("{ not json");
 ## Packages
 
 `import` loads packages from npm through the esm.sh CDN on first use; pin
-a version with `npm:name@version`.
+a version with `npm:name@version`. A cell has no page around it, so a library
+that needs one (`document`, `window`) doesn't run in a cell. Put it in a script in
+`ganymede.html` instead, as **07 UI Frameworks** does.
 
 ```ts
 import { formatDistanceToNow } from "npm:date-fns@4";
@@ -178,9 +171,37 @@ const discovered = new Date("1610-01-07");
 `Ganymede was discovered ${formatDistanceToNow(discovered)} ago.`;
 ```
 
+## Choose how a value shows
+
+A plain object shows as text. To pick the output type yourself, display a
+MIME bundle with `raw: true`; JSON shows as a tree you can fold.
+
+```ts
+await ganymede.display({ "application/json": { moons }, "text/plain": JSON.stringify(moons) }, { raw: true });
+```
+
+Your own classes can choose how they show. Give one a method named
+`[ganymede.$display]` that returns a MIME bundle.
+
+```ts
+class Phase {
+  lit: number;
+  constructor(lit: number) {
+    this.lit = lit;
+  }
+  [ganymede.$display]() {
+    return {
+      "image/svg+xml": moonPhase(this.lit),
+      "text/plain": `A moon, ${Math.round(this.lit * 100)}% lit`,
+    };
+  }
+}
+new Phase(0.25);
+```
+
 ## Where to go next
 
-Open **02 Web APIs** in the sidebar. The
+Open **13 Your Own Data** in the sidebar, or any other from the list above. The
 [cdp-kernel docs](https://github.com/ganymede-notebook/cdp-kernel/blob/main/docs/ganymede-api.md)
 describe everything `ganymede` offers. Older notebooks call it `jupyter`,
 and a kernel before cdp-kernel 0.21.0 knows only that name.

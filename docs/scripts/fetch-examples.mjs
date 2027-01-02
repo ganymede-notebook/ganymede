@@ -196,8 +196,12 @@ export function onceEach(markdown) {
   return markdown.replace(/^<style>\n\.(nb-css-\w+) \{\n[\s\S]*?\n<\/style>\n\n/gm, (style, name) => (seen.has(name) ? "" : (seen.add(name), style)));
 }
 
+/** Notebooks that were renamed and keep the address their page had. */
+const KEPT_SLUGS = { "04 SQL with DuckDB.ipynb": "04-duckdb" };
+
 /** "01 Start Here.ipynb" -> "01-start-here". */
 export function slugOf(file) {
+  if (Object.hasOwn(KEPT_SLUGS, file)) return KEPT_SLUGS[file];
   return file
     .replace(/\.ipynb$/, "")
     .toLowerCase()
