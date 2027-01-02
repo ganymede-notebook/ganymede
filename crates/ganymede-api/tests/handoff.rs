@@ -308,13 +308,29 @@ mod unix {
             self.m.get(id).unwrap().session().pid().unwrap()
         }
 
-        /// Run a cell and return the reply's status and what it streamed.
+        /// Run a cell and return the reply's status and what it streamed, once
+        /// the kernel's model is idle again. The session has the cell's reply
+        /// and statuses first; another task applies them to the model, then
+        /// passes them to clients.
         async fn run(&self, id: &str, code: &str) -> (String, String) {
             let session = self.m.get(id).unwrap().session();
+            let mut client = self.m.connect_client(id).unwrap();
             let done = session
                 .execute(ExecuteRequest::new(code), LIMIT)
                 .await
                 .unwrap();
+            loop {
+                let (_, m) = tokio::time::timeout(LIMIT, client.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if m.msg_type() == "status"
+                    && m.parent_id() == done.reply.parent_id()
+                    && m.content["execution_state"] == "idle"
+                {
+                    break;
+                }
+            }
             let text = done
                 .outputs
                 .iter()
