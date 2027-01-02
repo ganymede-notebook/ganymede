@@ -583,11 +583,11 @@ impl<'a> Page<'a> {
                     Value::Object(cells) => cells.get(name),
                     _ => None,
                 };
-                let (text, null) = match value {
+                let (mut text, null) = match value {
                     None => (String::new(), false),
                     Some(Value::Null) => ("null".to_owned(), true),
-                    Some(Value::String(s)) => (s.clone(), false),
-                    Some(v) => (v.to_string(), false),
+                    Some(Value::String(s)) => (self.r(s).into_owned(), false),
+                    Some(v) => (self.redacted_json(v), false),
                 };
                 let mut classes = Vec::new();
                 if numeric(kind) {
@@ -601,7 +601,6 @@ impl<'a> Page<'a> {
                 } else {
                     format!(" class=\"{}\"", classes.join(" "))
                 };
-                let mut text = self.r(&text).into_owned();
                 if text.chars().nth(TABLE_CELL).is_some() {
                     let (cut, _) = text.char_indices().nth(TABLE_CELL - 1).unwrap_or_default();
                     text.truncate(cut);
@@ -2208,6 +2207,41 @@ mod tests {
         assert!(page.contains("<p class=\"table-rows\">100 of 12,345 rows</p>"));
         assert!(!page.contains("fallback"));
         assert!(!page.contains("/home/me"));
+    }
+
+    /// JSON doubles a backslash, so a nested value's Windows path is
+    /// redacted before it is quoted.
+    #[test]
+    fn a_nested_table_value_is_redacted_before_it_is_json() {
+        let n = nb(
+            json!([{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": "x",
+            "outputs": [{"output_type": "display_data", "metadata": {},
+                "data": {
+                    "application/vnd.dataresource+json": {
+                        "schema": {"fields": [{"name": "v", "type": "object"}, {"name": "n", "type": "integer"}]},
+                        "data": [
+                            {"v": {"C:\\Users\\tom\\k": ["C:\\Users\\tom\\v"]}, "n": 41},
+                            {"v": "C:\\Users\\tom", "n": 1}
+                        ]
+                    }
+                }}]}]),
+        );
+        let opts = HtmlOptions {
+            redact: vec![
+                ("C:\\Users\\tom".into(), "~".into()),
+                ("41".into(), "[n]".into()),
+            ],
+            ..HtmlOptions::default()
+        };
+        let page = html(&n, &opts);
+        assert!(
+            page.contains(
+                r#"<td>{&quot;~\\k&quot;:[&quot;~\\v&quot;]}</td><td class="num">[n]</td>"#
+            ),
+            "{page}"
+        );
+        assert!(page.contains("<td>~</td>"), "{page}");
+        assert!(!page.contains("Users"), "{page}");
     }
 
     #[test]
