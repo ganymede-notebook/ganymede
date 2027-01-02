@@ -115,16 +115,16 @@ const LOCAL_EXT = /\.(csv|tsv|json|parquet)$/i;
 const SQL_DATA_EXT = /\.(csv|tsv|json|parquet)\b/i;
 const SQL_COPY = /\bcopy\b/i;
 
-/** Comments, strings, quoted names, words and single characters, as DuckDB reads them. */
-const SQL_TOKEN =
-  /(\s+|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|([eE]'(?:\\[\s\S]|''|[^'\\])*'?|'(?:''|[^'])*'?|"(?:""|[^"])*"?|(\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$)[\s\S]*?(?:\3|$))|([\p{L}\p{N}_$]+)|([\s\S])/gu;
+/** One character of whitespace, and of a word. */
+const SQL_SPACE = /\s/;
+const SQL_WORD = /[\w$\u0080-\uffff]/;
+/** The tag that opens and closes a `$tag$ ... $tag$` string. */
+const SQL_DOLLAR = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
 /** With one of these, a `copy` writes several files or reports their names: it runs as written. */
 const COPY_AS_WRITTEN =
   /^"?(partition(_by)?|per_thread_output|file_size_bytes|row_groups_per_file|return_files|return_stats)"?$/i;
-/** What may follow a `copy`'s target: its options, in either of DuckDB's syntaxes. */
-const COPY_OPTIONS = /^(\(|with|binary|oids|freeze|delimiter|null|csv|header|quote|escape|force)$/i;
 /** A bare or double-quoted name, as a part of `name.ext`. */
-const SQL_NAME = /^([\p{L}_][\p{L}\p{N}_$]*|"(?:""|[^"])+")$/u;
+const SQL_NAME = /^([A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*|"(?:""|[^"])+")$/;
 
 /** One database's files and turns. `close` starts another. */
 interface Database {
@@ -134,8 +134,10 @@ interface Database {
   written: Set<string>;
   /** Temporary files of `copy` that DuckDB wouldn't drop yet (a canceled one's). */
   leftovers: Set<string>;
-  /** The last of the registrations and copies. */
+  /** The last of the registrations, copies and the statements behind them. */
   queue: Promise<unknown>;
+  /** Copies and the statements behind them, queued or running: a new statement goes after. */
+  ahead: number;
 }
 
 const newDatabase = (): Database => ({
@@ -143,6 +145,7 @@ const newDatabase = (): Database => ({
   written: new Set(),
   leftovers: new Set(),
   queue: Promise.resolve(),
+  ahead: 0,
 });
 
 interface SqlToken {
@@ -150,17 +153,92 @@ interface SqlToken {
   start: number;
 }
 
-/** One statement of a text, and the file it copies to, if it is a `copy ... to` a file. */
-interface Statement {
-  text: string;
-  copy?: { target: string; start: number; end: number };
+/** The file a `copy` writes, and where its name is in the text. */
+interface Copy {
+  target: string;
+  start: number;
+  end: number;
 }
 
-/** The file a `copy` statement writes, and where its name is in the statement. */
-function copyTarget(tokens: readonly SqlToken[]): Statement['copy'] {
-  const words = tokens.map(t => t.text.toLowerCase());
+/** Where a comment that starts at `i` ends: `i` if none starts there, -1 if it doesn't end. */
+function commentEnd(sql: string, i: number): number {
+  if (sql.startsWith('--', i)) {
+    while (i < sql.length && sql[i] !== '\n' && sql[i] !== '\r') i++;
+    return i;
+  }
+  if (!sql.startsWith('/*', i)) return i;
+  // They nest.
+  for (let depth = 0; i < sql.length; i++) {
+    if (sql.startsWith('/*', i)) {
+      depth++;
+      i++;
+    } else if (sql.startsWith('*/', i)) {
+      i++;
+      if (--depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Where the token that starts at `i` ends, or -1 if it is a string or name that doesn't. */
+function tokenEnd(sql: string, i: number): number {
+  const escapes = (sql[i] === 'e' || sql[i] === 'E') && sql[i + 1] === "'";
+  const open = escapes ? i + 1 : i;
+  const quote = sql[open];
+  if (quote === "'" || quote === '"') {
+    for (let j = open + 1; j < sql.length; j++) {
+      if (escapes && sql[j] === '\\') j++;
+      else if (sql[j] === quote) {
+        if (sql[j + 1] !== quote) return j + 1;
+        j++;
+      }
+    }
+    return -1;
+  }
+  SQL_DOLLAR.lastIndex = i;
+  const tag = SQL_DOLLAR.exec(sql)?.[0];
+  if (tag) {
+    const close = sql.indexOf(tag, i + tag.length);
+    return close < 0 ? -1 : close + tag.length;
+  }
+  let end = i + 1;
+  if (SQL_WORD.test(sql[i]!)) while (end < sql.length && SQL_WORD.test(sql[end]!)) end++;
+  return end;
+}
+
+/**
+ * The tokens of `sql` when it is one statement that begins with `copy`, as
+ * DuckDB reads it. Anything else gives null, at its first word where it can.
+ */
+function copyTokens(sql: string): SqlToken[] | null {
+  const tokens: SqlToken[] = [];
+  let ended = false;
+  for (let i = 0; i < sql.length;) {
+    if (SQL_SPACE.test(sql[i]!)) {
+      i++;
+      continue;
+    }
+    let end = commentEnd(sql, i);
+    if (end === i) {
+      end = tokenEnd(sql, i);
+      const text = sql.slice(i, end);
+      if (!tokens.length && text.toLowerCase() !== 'copy') return null;
+      if (text === ';') ended = true;
+      else if (ended) return null;
+      else tokens.push({ text, start: i });
+    }
+    if (end < 0) return null;
+    i = end;
+  }
+  return tokens;
+}
+
+/** The file that `sql` copies to, when it is one `copy ... to` a file that we can rewrite. */
+function copyTarget(sql: string): Copy | undefined {
+  const tokens = copyTokens(sql);
+  const words = tokens?.map(t => t.text.toLowerCase()) ?? [];
   // `copy from database a to b` names no file.
-  if (words[0] !== 'copy' || words[1] === 'from') return undefined;
+  if (!tokens || words[1] === 'from') return undefined;
   let depth = 0;
   for (let i = 1; i < tokens.length - 1; i++) {
     if (words[i] === '(') depth++;
@@ -169,7 +247,7 @@ function copyTarget(tokens: readonly SqlToken[]): Statement['copy'] {
       const { text, start } = tokens[i + 1]!;
       let target: string;
       let last = i + 1;
-      if (text.length > 1 && text[0] === "'" && text.endsWith("'")) {
+      if (text[0] === "'") {
         target = text.slice(1, -1).replaceAll("''", "'");
       } else if (SQL_NAME.test(text) && !/^std(in|out)$/i.test(text)) {
         if (words[i + 2] === '.' && SQL_NAME.test(tokens[i + 3]?.text ?? '')) last = i + 3;
@@ -179,8 +257,9 @@ function copyTarget(tokens: readonly SqlToken[]): Statement['copy'] {
       } else {
         return undefined;
       }
-      const next = tokens[last + 1]?.text;
-      if (next !== undefined && !COPY_OPTIONS.test(next)) return undefined;
+      // Options in parentheses or after `with`. Anything else may be part of the target.
+      const next = words[last + 1];
+      if (next !== undefined && next !== '(' && next !== 'with') return undefined;
       // Not a URL, nor a name that DuckDB or `globFiles` reads as another.
       if (!target || /^[a-z][a-z0-9+.-]+:|^~|\\/i.test(target)) return undefined;
       if (words.slice(last + 1).some(w => COPY_AS_WRITTEN.test(w))) return undefined;
@@ -188,29 +267,6 @@ function copyTarget(tokens: readonly SqlToken[]): Statement['copy'] {
     }
   }
   return undefined;
-}
-
-/** The statements of `sql`, or null when none of them copies to a file. */
-function copyStatements(sql: string): Statement[] | null {
-  if (!SQL_COPY.test(sql)) return null;
-  const statements: Statement[] = [];
-  let tokens: SqlToken[] = [];
-  let from = 0;
-  const end = (to: number) => {
-    if (tokens.length) {
-      const inner = tokens.map(t => ({ text: t.text, start: t.start - from }));
-      statements.push({ text: sql.slice(from, to), copy: copyTarget(inner) });
-    }
-    tokens = [];
-    from = to + 1;
-  };
-  for (const match of sql.matchAll(SQL_TOKEN)) {
-    if (match[1] !== undefined) continue;
-    if (match[0] === ';') end(match.index);
-    else tokens.push({ text: match[0], start: match.index });
-  }
-  end(sql.length);
-  return statements.some(s => s.copy) ? statements : null;
 }
 
 function isLocalCandidate(path: string): boolean {
@@ -261,7 +317,7 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
   let cancels = 0;
 
   /**
-   * Registrations and copies, one at a time: a name is checked and then written,
+   * Registrations, copies and what is sent behind a copy, one at a time: a name is checked and then written,
    * and another in between would take the file for a query's own (#1657). One
    * that `close` leaves unsettled holds up only its own database's.
    */
@@ -301,11 +357,11 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     conn: ConnectionLike,
     bindings: BindingsLike,
     run: Run,
-    { text, copy }: Statement,
+    text: string,
+    { target, start, end }: Copy,
     rest: unknown[],
     files: Database,
   ): Promise<unknown> => {
-    const { target, start, end } = copy!;
     const slash = target.lastIndexOf('/') + 1;
     // The target's ending says the format, so the temporary name keeps it.
     const temp = `${target.slice(0, slash)}__ganymede_copy_${++copies}_${target.slice(slash)}`;
@@ -383,68 +439,60 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     if (cancels !== before) throw new DOMException('The query was interrupted', 'AbortError');
   };
 
-  /** `run`, after what is due. With nothing due, no extra call. */
-  const behind =
-    (conn: ConnectionLike, run: Run, query: Run): Run =>
+  /**
+   * `run`, one of the connection's methods, after what is due: the copies sent
+   * before it, then `ready`. With nothing due it runs at once. With `bindings`,
+   * its first argument is SQL, and a `copy ... to` is made to replace its file.
+   * A turn calls only DuckDB's own methods, so it never waits on itself.
+   */
+  const inOrder =
+    (conn: ConnectionLike, run: Run, query: Run, bindings?: BindingsLike): Run =>
     async (...args) => {
-      if (db.leftovers.size || cache.has(conn)) await ready(conn, query, cancels, db);
-      return run(...args);
-    };
-
-  /** `run` (DuckDB's `send` or `query`), with each `copy ... to` made to replace its file. */
-  const copying = (conn: ConnectionLike, run: Run, query: Run, drain: boolean): Run => {
-    const plain = behind(conn, run, query);
-    return async (text, ...rest) => {
-      const bindings = conn.bindings;
-      const statements =
-        typeof text === 'string' &&
-        bindings?.globFiles &&
-        bindings.registerFileBuffer &&
-        bindings.copyFileToBuffer &&
-        bindings.dropFile
-          ? copyStatements(text)
-          : null;
-      if (!statements) return plain(text, ...rest);
+      // Read now: after a `close`, this statement has no say in the next database.
+      const files = db;
+      const [text, ...rest] = args;
+      const copy = bindings && typeof text === 'string' ? copyTarget(text) : undefined;
+      if (!copy && !files.ahead && !files.leftovers.size && !cache.has(conn)) return run(...args);
       // A cancel while this waits its turn has no query to stop yet.
       const before = cancels;
-      // Read now: after a `close`, these statements have no say in the next database.
-      const files = db;
-      return inTurn(async () => {
-        let result: unknown;
-        for (const [i, statement] of statements.entries()) {
+      files.ahead++;
+      try {
+        return await inTurn(async () => {
           await ready(conn, query, before, files);
-          result = statement.copy
-            ? await runCopy(conn, bindings!, run, statement, rest, files)
-            : await run(statement.text, ...rest);
-          // A streamed result fails only when read, and the next statement ends it.
-          if (drain && i < statements.length - 1) {
-            const reader = (result as AsyncIterable<unknown>)[Symbol.asyncIterator]();
-            while (!(await reader.next()).done);
-          }
-        }
-        return result;
-      });
+          return copy
+            ? runCopy(conn, bindings!, run, text as string, copy, rest, files)
+            : run(...args);
+        });
+      } finally {
+        files.ahead--;
+      }
     };
-  };
 
   /** DuckDB's connection, with its `copy` fixed. The same object, changed once. */
   const connection = async (): Promise<unknown> => {
     const conn = (await origSql.connection()) as ConnectionLike | null | undefined;
     if (conn && !wrappedConnections.has(conn)) {
       wrappedConnections.add(conn);
-      const { send, query, prepare, cancelSent } = conn;
+      const { bindings, send, query, prepare, cancelSent } = conn;
       if (query) {
         const plain = query.bind(conn);
-        if (send) conn.send = copying(conn, send.bind(conn), plain, true);
-        conn.query = copying(conn, plain, plain, false);
+        const fixes =
+          bindings?.globFiles &&
+          bindings.registerFileBuffer &&
+          bindings.copyFileToBuffer &&
+          bindings.dropFile
+            ? bindings
+            : undefined;
+        if (send) conn.send = inOrder(conn, send.bind(conn), plain, fixes);
+        conn.query = inOrder(conn, plain, plain, fixes);
         if (prepare) {
           // A prepared statement reads the cache too, when made and when run.
-          const make = behind(conn, prepare.bind(conn), plain);
+          const make = inOrder(conn, prepare.bind(conn), plain);
           conn.prepare = async (...args) => {
             const statement = (await make(...args)) as PreparedLike;
             for (const key of ['query', 'send'] as const) {
               const run = statement[key]?.bind(statement);
-              if (run) statement[key] = behind(conn, run, plain);
+              if (run) statement[key] = inOrder(conn, run, plain);
             }
             return statement;
           };
@@ -634,13 +682,29 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
     await inTurn(() => registerBuffers(names, buffers));
   };
 
+  /** The wait for `copy` to be fixed on the connection, while there is one. */
+  let hooking: Promise<unknown> | null = null;
+
+  /**
+   * `files`, and the connection if a copy is waiting for it: a statement sent
+   * after that copy waits as long, so it doesn't get ahead.
+   */
+  const withHook = (files: Promise<unknown> | null): Promise<unknown> | null => {
+    if (!hooking) return files;
+    return files ? Promise.all([files, hooking]) : hooking;
+  };
+
   /** What a query's text needs before it runs: its files, and `copy` fixed. */
   const prepare = (sql: string): Promise<unknown> | null => {
     const files = SQL_DATA_EXT.test(sql)
       ? ensureFiles({ op: 'sql', sql, loaded: [...db.registered, ...db.written] })
       : null;
-    if (!SQL_COPY.test(sql)) return files;
-    return files ? files.then(connection) : connection();
+    if (SQL_COPY.test(sql)) {
+      hooking ??= connection().finally(() => {
+        hooking = null;
+      });
+    }
+    return withHook(files);
   };
 
   /**
@@ -704,23 +768,21 @@ export function installSqlFiles(jupyter: SqlPreloadJupyter, options: InstallOpti
   };
 
   wrapped.load = async (name: string, source: unknown): Promise<void> => {
-    if (
+    const local =
       typeof name === 'string' &&
       name !== '' &&
       typeof source === 'string' &&
-      isLocalCandidate(source)
-    ) {
-      return withFiles(ensureFiles({ op: 'read', path: source }), () => origSql.load(name, source));
-    }
+      isLocalCandidate(source);
+    const files = withHook(local ? ensureFiles({ op: 'read', path: source }) : null);
+    if (files) return withFiles(files, () => origSql.load(name, source));
     await origSql.load(name, source);
   };
 
   wrapped.close = async (): Promise<void> => {
-    try {
-      await origSql.close();
-    } finally {
-      db = newDatabase();
-    }
+    // At once: what is sent before this settles is already for the next database.
+    const closing = origSql.close();
+    db = newDatabase();
+    await closing;
   };
 
   wrapped.connection = connection;

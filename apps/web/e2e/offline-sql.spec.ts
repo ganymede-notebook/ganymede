@@ -178,6 +178,18 @@ test('a fresh page opened offline runs a TypeScript cell and asks for no DuckDB'
   expect(await cached(page)).toBe(0);
 });
 
+/** Replaces the cell's code, runs it, and waits for its first output to show `shows`. */
+const rerunner = (page: Page, cell: Locator) => async (code: string, shows: string) => {
+  await cell.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText(code);
+  await page.keyboard.press('Shift+Enter');
+  await expect(cell.locator('.jp-OutputArea-output').first()).toContainText(shows, {
+    timeout: 60_000,
+  });
+  await waitForReady(page);
+};
+
 test('a SQL cell reads a file beside the notebook: the Your Own Data example', async ({ page }) => {
   test.setTimeout(180_000);
   await online(page);
@@ -199,16 +211,7 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
 
   // A new kernel: a file a query wrote is read however often it is loaded, not
   // the folder's.
-  const rerun = async (code: string, shows: string) => {
-    await cell.locator('.cm-content').click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.insertText(code);
-    await page.keyboard.press('Shift+Enter');
-    await expect(cell.locator('.jp-OutputArea-output').first()).toContainText(shows, {
-      timeout: 60_000,
-    });
-    await waitForReady(page);
-  };
+  const rerun = rerunner(page, cell);
   await toolbarMenu(page, 'More run actions', 'Restart Kernel');
   await waitForReady(page);
   const load = (n: number) =>
@@ -220,21 +223,16 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
 
   // A copy replaces a file DuckDB has, in the same cell and in a later one
   // (#1653): the one written above, and the folder's, read first.
-  // DuckDB fetches its parquet extension from extensions.duckdb.org.
-  const formats = process.env.E2E_NETWORK === '1' ? ['csv', 'parquet'] : ['csv'];
-  for (const format of formats) {
-    const file = `twice.${format}`;
-    await rerun(
-      `%%sql\ncopy (select 'one' as v) to '${file}';\ncopy (select 'two' as v) to '${file}';\n` +
-        `select v || '-${format}' as v from '${file}'`,
-      `two-${format}`,
-    );
-    await rerun(
-      `%%sql\ncopy (select 'three' as v) to '${file}';\n` +
-        `copy (select v || '-again' as v from '${file}') to '${file}';\nselect * from '${file}'`,
-      'three-again',
-    );
-  }
+  await rerun(
+    "%%sql\ncopy (select 'one' as v) to 'twice.csv';\ncopy (select 'two' as v) to 'twice.csv';\n" +
+      "select v || '-csv' as v from 'twice.csv'",
+    'two-csv',
+  );
+  await rerun(
+    "%%sql\ncopy (select 'three' as v) to 'twice.csv';\n" +
+      "copy (select v || '-again' as v from 'twice.csv') to 'twice.csv';\nselect * from 'twice.csv'",
+    'three-again',
+  );
   await toolbarMenu(page, 'More run actions', 'Restart Kernel');
   await waitForReady(page);
   await rerun("%%sql\nselect count(*) || ' counted' as n from 'runs.csv'", 'counted');
@@ -248,4 +246,31 @@ test('a SQL cell reads a file beside the notebook: the Your Own Data example', a
   await waitForReady(page);
   await rerun("%%sql\ncopy (select error('no good')) to 'runs.csv'", 'no good');
   await rerun("%%sql\nselect * from 'runs.csv' limit 20", '2026-');
+});
+
+test('copying over a parquet file in SQL', async ({ page }) => {
+  test.skip(
+    process.env.E2E_NETWORK !== '1',
+    'needs the network (extensions.duckdb.org); set E2E_NETWORK=1',
+  );
+  test.setTimeout(180_000);
+  await online(page);
+  await openApp(page, true);
+  await newNotebook(page);
+  const rerun = rerunner(page, page.locator('.jp-CodeCell:visible').first());
+  await rerun(
+    "%%sql\ncopy (select 'one' as v) to 'twice.parquet';\nselect v || '-read' as v from 'twice.parquet'",
+    'one-read',
+  );
+  // Read above, so DuckDB has blocks of the file cached: they mustn't answer for
+  // the new content.
+  await rerun(
+    "%%sql\ncopy (select 'second' as v) to 'twice.parquet';\nselect v || '-read' as v from 'twice.parquet'",
+    'second-read',
+  );
+  await rerun(
+    "%%sql\ncopy (select v || '-again' as v from 'twice.parquet') to 'twice.parquet';\n" +
+      "select * from 'twice.parquet'",
+    'second-again',
+  );
 });

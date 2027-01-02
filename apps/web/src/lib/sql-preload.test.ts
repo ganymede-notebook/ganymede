@@ -3,6 +3,7 @@ import { filePaths } from './duckdb-console';
 import { SQL_FILES_ANNOUNCE, SQL_FILES_CALLS } from './sql-files-protocol';
 import {
   installSqlFiles,
+  type SqlCellHost,
   type PreloadComm,
   type PreloadCommApi,
   type PreloadCommMessage,
@@ -479,6 +480,8 @@ describe('installSqlFiles preload', () => {
  */
 function duckFiles(held: Map<string, string>) {
   const ran: string[] = [];
+  /** What `send` and `query` were called with. */
+  const calls: unknown[][] = [];
   /** Names `dropFile` refuses, as DuckDB does while it has one open. */
   const busy = new Set<string>();
   /** Names `dropFile` refuses until the next `select 1`, as a canceled copy's. */
@@ -491,7 +494,12 @@ function duckFiles(held: Map<string, string>) {
   const cached = { on: true };
   const execute = (sql: string): string[] => {
     ran.push(sql);
-    const code = sql.replace(/--[^\n]*|\/\*.*?\*\//gs, ' ');
+    let code = sql.replace(/--[^\r\n]*/g, ' ');
+    // Innermost first: block comments nest.
+    for (let last = ''; last !== code;) {
+      last = code;
+      code = code.replace(/\/\*(?:(?!\/\*|\*\/).)*\*\//gs, ' ');
+    }
     const copy =
       /^\s*copy\s*(?:\((.*?)\)|\w+)\s*to\s*('(?:[^']|'')*'|(?:"[^"]*"|\w+)(?:\.(?:"[^"]*"|\w+))?)/is.exec(
         code,
@@ -531,7 +539,8 @@ function duckFiles(held: Map<string, string>) {
   };
   const conn = {
     bindings,
-    send: async (text: string, _stream?: boolean) => {
+    send: async (text: string, ...rest: unknown[]) => {
+      calls.push([text, ...rest]);
       // As DuckDB's, a streamed result can fail only when read.
       const lazy = text.includes('fails_when_read');
       const rows = lazy ? [] : execute(text);
@@ -540,22 +549,26 @@ function duckFiles(held: Map<string, string>) {
         yield* rows;
       })();
     },
-    query: async (text: string): Promise<unknown> => {
+    query: async (text: string, ...rest: unknown[]): Promise<unknown> => {
+      calls.push([text, ...rest]);
+      if (refused.has(text)) {
+        ran.push(text);
+        throw new Error('the configuration has been locked');
+      }
       if (text === 'select 1') pinned.clear();
       if (!/enable_external_file_cache/.test(text)) return execute(text);
       ran.push(text);
-      if (refused.has(text)) throw new Error('the configuration has been locked');
       if (text.startsWith('select')) await hooks.reading?.();
       else cached.on = text.endsWith('true');
       return { toArray: () => [{ v: cached.on }] };
     },
     prepare: async (text: string) => ({
-      query: async () => execute(text),
-      send: async () => execute(text),
+      query: async (...params: unknown[]) => (calls.push(params), execute(text)),
+      send: async (...params: unknown[]) => (calls.push(params), execute(text)),
     }),
     cancelSent: async () => true,
   };
-  return { conn, bindings, ran, busy, pinned, refused, hooks, cached };
+  return { conn, bindings, ran, calls, busy, pinned, refused, hooks, cached };
 }
 
 /**
@@ -566,8 +579,13 @@ function duckFiles(held: Map<string, string>) {
 function kernel(folder: Record<string, string> = {}, files: Record<string, string> = {}) {
   const held = new Map(Object.entries(files));
   let duck = duckFiles(held);
+  const state = { failOpen: false };
   let opened = false;
   const open = async () => {
+    if (state.failOpen) {
+      state.failOpen = false;
+      throw new Error('no DuckDB');
+    }
     opened = true;
     return duck.conn;
   };
@@ -590,6 +608,8 @@ function kernel(folder: Record<string, string> = {}, files: Record<string, strin
       held.clear();
       duck = duckFiles(held);
     }
+    // The old database is gone at once; the promise settles later.
+    await new Promise(resolve => setTimeout(resolve, 5));
   };
   sql.connection = open;
 
@@ -611,9 +631,16 @@ function kernel(folder: Record<string, string> = {}, files: Record<string, strin
     };
   });
   const jupyter: SqlPreloadJupyter = { sql, comm: comms.api };
-  installSqlFiles(jupyter);
+  const cells = {
+    sqlCell: async (statements: readonly { strings: readonly string[] }[]) => {
+      for (const { strings } of statements) await run(strings.join(''));
+    },
+  };
+  installSqlFiles(jupyter, { cells });
   return {
     sql: jupyter.sql!,
+    cells: cells as SqlCellHost,
+    state,
     folder,
     held,
     requests,
@@ -685,16 +712,13 @@ describe('installSqlFiles preload: copy ... to (#1653)', () => {
     ['copy (v) to "z.csv"', 'z.csv'],
     ['copy (v) to outfile', 'outfile'],
     ['copy t to res.csv', 'res.csv'],
-    ['copy t to "Res" . "CSV" header', 'Res.CSV'],
+    ['copy t to "Res" . "CSV" (header)', 'Res.CSV'],
+    ['copy t to é.csv', 'é.csv'],
     ['copy (v) to res.csv with (header)', 'res.csv'],
+    ["copy t to 'z.csv' WITH csv header", 'z.csv'],
     ["copy (v) to 'it''s.csv'", "it's.csv"],
-    ["-- a; 'comment'\ncopy (v) to './z.csv'", './z.csv'],
     // Names `globFiles` takes as patterns still match themselves.
     ["copy (v) to 'd*/z[1].csv'", 'd*/z[1].csv'],
-    // A `to` or `;` that isn't the statement's.
-    ["copy (select 1 as to) to 'z.csv'", 'z.csv'],
-    ["copy (select E'a\\'; to x') to 'z.csv'", 'z.csv'],
-    ["copy (select $$it's; to x$$) to 'z.csv'", 'z.csv'],
   ])('replaces the target of %j', async (statement, target) => {
     const { sql, held, duck } = kernel({}, { [target]: 'old' });
     await sql.query(statement);
@@ -703,43 +727,105 @@ describe('installSqlFiles preload: copy ... to (#1653)', () => {
     expect(duck.ran).toHaveLength(1);
   });
 
-  it('reads the statements of a text with comments and strings as DuckDB does', async () => {
+  /** `statement` as DuckDB gets it: its last `'z.csv'` swapped for the temporary name. */
+  const rewritten = (statement: string) => {
+    const at = statement.lastIndexOf("'z.csv'");
+    return `${statement.slice(0, at)}'__ganymede_copy_1_z.csv'${statement.slice(at + 7)}`;
+  };
+
+  it.each([
+    "-- a; 'comment'\ncopy (v) to 'z.csv'",
+    " /* a /* ; */ copy (x) to 'no.csv' */ copy (v) to 'z.csv'",
+    "copy (v /* /* ) to 'no.csv' */ */) to 'z.csv'",
+    "copy (v) to 'z.csv' /* a /* b */ ; select 1 */",
+    "copy (v) to 'z.csv';",
+    "copy (v) to 'z.csv' ; ; -- done; select 1",
+    "copy (v) -- ; to 'no.csv'\rto 'z.csv'",
+    // A `to`, `)` or `;` that isn't the statement's.
+    "copy (select 1 as to) to 'z.csv'",
+    "copy (select ') to ''no.csv'';') to 'z.csv'",
+    "copy (select E'a\\'; to x') to 'z.csv'",
+    "copy (select e'a'';\\\\') to 'z.csv'",
+    'copy (select 1 as "a"") to x;") to \'z.csv\'',
+    "copy (select $$it's; to x$$) to 'z.csv'",
+    "copy (select $q$ $$) to 'no.csv'; $q$) to 'z.csv'",
+    "copy (select 1 as a$$) to 'z.csv'",
+    "copy (select $1) to 'z.csv'",
+  ])('reads %j as DuckDB does', async statement => {
     const { sql, duck } = kernel();
-    await sql.query(
-      "select 'copy (x) to ''no.csv'';' /* ; copy (y) to 'no.csv' */;\n" +
-        "copy (v) -- ; to 'no.csv'\n to 'yes.csv'",
-    );
-    expect(duck.ran).toHaveLength(2);
-    expect(duck.ran[1]).toContain("-- ; to 'no.csv'\n to '__ganymede_copy_1_yes.csv'");
+    await sql.query(statement).catch(() => {
+      // The stand-in can't run all of these; what reaches it is the point.
+    });
+    expect(duck.ran).toEqual([rewritten(statement)]);
   });
 
-  it('runs each statement of a text in turn, so that a later one reads the new file', async () => {
-    const { sql } = kernel({}, { 'z.csv': 'old' });
-    await expect(sql.query("copy (new) to 'z.csv'; select * from 'z.csv'")).resolves.toEqual([
-      'new',
-    ]);
-    // A later statement that fails doesn't undo the copy before it.
-    await expect(sql.query("copy (newer) to 'z.csv'; select * from 'no.csv'")).rejects.toThrow(
-      'No files found',
-    );
-    await expect(sql.query("select * from 'z.csv'")).resolves.toEqual(['newer']);
+  it('writes the temporary file in the folder of the target', async () => {
+    const { sql, duck } = kernel();
+    await sql.query("copy (v) to 'd/z.csv'");
+    expect(duck.ran).toEqual(["copy (v) to 'd/__ganymede_copy_1_z.csv'"]);
+  });
+
+  // The first statement of the database, so that only it can have the copy fixed.
+  it.each([
+    ['the tag', (k: ReturnType<typeof kernel>) => k.sql`copy (v) to 'out.txt'`],
+    [
+      'a %%sql cell',
+      (k: ReturnType<typeof kernel>) =>
+        k.cells.sqlCell!([{ strings: ["copy (v) to 'out.txt'"], values: [] }]),
+    ],
+  ])('replaces the file of a copy run through %s', async (_, copy) => {
+    const k = kernel();
+    await copy(k);
+    expect(k.duck.ran).toEqual(["copy (v) to '__ganymede_copy_1_out.txt'"]);
+  });
+
+  it("leaves a prepared statement's values alone", async () => {
+    const { sql, duck } = kernel();
+    const conn = (await sql.connection()) as Conn;
+    const statement = await conn.prepare('select ?');
+    await statement.query("copy (v) to 'z.csv'");
+    expect(duck.calls.at(-1)).toEqual(["copy (v) to 'z.csv'"]);
+  });
+
+  type Conn = ReturnType<typeof duckFiles>['conn'];
+
+  it('rewrites a copy with a 12 MB string in it', async () => {
+    const { sql, duck } = kernel();
+    const statement = `copy (select '${'x '.repeat(6_000_000)}' as a) to 'z.csv'`;
+    await sql.query(statement);
+    expect(duck.ran[0] === rewritten(statement)).toBe(true);
   });
 
   it.each([
     "select 'copy (x) to y' as t",
+    'alter table copy rename to u',
     'create table copy_of as select 1',
     "copy t from 'in.csv'",
     'copy from database memory to other',
+    // Only one statement is rewritten.
+    "select 1; copy (v) to 'z.csv'",
+    "copy (v) to 'z.csv'; select 1",
+    "copy (v) to 'z.csv' (header); select 1",
+    'copy t to a.',
+    "copy (v) to 'z.csv'; copy (w) to 'y.csv'",
+    // Something doesn't end.
+    "copy (v) to 'z.csv",
+    'copy (v) to "z.csv',
+    "copy (v) to 'z.csv' /* open",
+    "copy (v) to 'z.csv' /* a /* b */",
+    "copy (v) to 'z.csv' (delimiter E'\\')",
+    "copy (v) to 'z.csv' (null $q$)",
     "copy (v) to 'https://example.com/z.csv'",
     "copy (v) to 'out' (format csv, partition_by (x))",
+    'copy (v) to \'out\' (format csv, "partition_by" x)',
+    'copy t to out.csv with partition by (x)',
     "copy (v) to 'out' (per_thread_output)",
     "copy (v) to 'out.csv' (file_size_bytes 10)",
     "copy (v) to 'out.parquet' (row_groups_per_file 1)",
     "copy (v) to 'out.csv' (return_files)",
     "copy (v) to 'out.csv' (return_stats)",
-    'copy t to out.csv header partition by (x)',
     'copy t to a.b.csv',
-    "copy t to 'z.csv' nonsense",
+    "copy t to 'z.csv' csv header",
     'copy (v) to stdout',
     'copy (v) to STDIN',
     "copy (v) to ''",
@@ -819,31 +905,18 @@ describe('installSqlFiles preload: copy ... to (#1653)', () => {
     expect(duck.ran).toEqual([]);
   });
 
-  it('fails a text at a statement that fails only when read', async () => {
-    const { sql, held } = kernel();
-    await expect(sql.query("select fails_when_read; copy (v) to 'z.csv'")).rejects.toThrow(
-      'failed while read',
-    );
-    expect([...held.keys()]).toEqual([]);
-  });
-
   it('leaves the target when a copy rightly writes no file', async () => {
-    const { sql, held } = kernel({}, { 'z.csv': 'old' });
+    const k = kernel({}, { 'z.csv': 'old' });
+    const { sql, held } = k;
     for (const target of ['z.csv', 'new.csv']) {
       await expect(
         sql.query(`copy (select 1 where false) to '${target}' (write_empty_file false)`),
       ).resolves.toEqual(['Count']);
     }
     expect([...held]).toEqual([['z.csv', 'old']]);
+    // There was no temporary file to drop.
+    expect(k.duck.bindings.dropFile).not.toHaveBeenCalled();
   });
-
-  it('empties the file cache between the statements of one text', async () => {
-    const { sql, duck } = kernel();
-    await sql.query("copy (new) to 'z.parquet'; select * from 'z.parquet'");
-    expect(duck.ran.slice(-3)).toEqual([OFF, ON, " select * from 'z.parquet'"]);
-  });
-
-  type Conn = ReturnType<typeof duckFiles>['conn'];
 
   it('empties the file cache before a prepared statement is made or run', async () => {
     const { sql, duck } = kernel();
@@ -903,6 +976,17 @@ describe('installSqlFiles preload: copy ... to (#1653)', () => {
     expect([...held.keys()]).toEqual(['__ganymede_copy_1_z.csv']);
     await sql.query('select 2');
     expect([...held.keys()]).toEqual([]);
+    // Dropped: nothing more is due before the statements after.
+    await sql.query('select 3');
+    expect(duck.ran.filter(s => s === 'select 1')).toHaveLength(1);
+  });
+
+  it("runs the statement when the query that lets go of a copy's file fails", async () => {
+    const { sql, duck } = kernel();
+    duck.pinned.add('__ganymede_copy_1_z.csv');
+    await expect(sql.query("copy (error()) to 'z.csv'")).rejects.toThrow('writing z.csv');
+    duck.refused.add('select 1');
+    await expect(sql.query('select 2')).resolves.toEqual([]);
   });
 
   /** A promise and what settles it. */
@@ -910,6 +994,21 @@ describe('installSqlFiles preload: copy ... to (#1653)', () => {
     let open!: () => void;
     return { opened: new Promise<void>(resolve => (open = resolve)), open: () => open() };
   };
+
+  it('takes a load and a copy at once after a close that is not awaited', async () => {
+    const { sql, held, duck, read } = kernel({ 'runs.csv': 'folder' });
+    const hung = vi.fn(() => new Promise<never>(() => {}));
+    duck.bindings.copyFileToBuffer = hung;
+    sql.query("copy (v) to 'z.csv'").catch(() => {
+      // Never settles.
+    });
+    await vi.waitFor(() => expect(hung).toHaveBeenCalled());
+    const closing = sql.close();
+    await Promise.all([sql.load('t', 'runs.csv'), sql.query("copy (new) to 'y.csv'")]);
+    await closing;
+    expect(held.get('runs.csv')).toBe('folder');
+    expect(await read('y.csv')).toEqual(['new']);
+  });
 
   it.each(['copyFileToBuffer', 'registerFileBuffer'] as const)(
     'takes new copies and files after close, when %s never settles',
@@ -974,11 +1073,132 @@ describe('installSqlFiles preload: copy ... to (#1653)', () => {
     expect(requests.at(-1)!.loaded).toContain('runs.csv');
   });
 
-  it('leaves a DuckDB that lacks a method as it was', async () => {
+  it.each(['globFiles', 'registerFileBuffer', 'copyFileToBuffer', 'dropFile'] as const)(
+    'leaves a DuckDB that lacks %s as it was',
+    async method => {
+      const { sql, duck } = kernel();
+      Reflect.deleteProperty(duck.bindings, method);
+      await sql.query("copy (v) to 'z.csv'");
+      expect(duck.ran).toEqual(["copy (v) to 'z.csv'"]);
+    },
+  );
+
+  it('passes the stream flag on, whether a statement waits or not', async () => {
     const { sql, duck } = kernel();
-    Reflect.deleteProperty(duck.bindings, 'dropFile');
-    await sql.query("copy (v) to 'z.csv'");
-    expect(duck.ran).toEqual(["copy (v) to 'z.csv'"]);
+    const conn = (await sql.connection()) as Conn;
+    await conn.send('select 0', true);
+    await Promise.all([conn.send("copy (v) to 'z.csv'", true), conn.send('select 2', true)]);
+    expect(duck.calls.filter(c => !String(c[0]).includes('file_cache'))).toEqual([
+      ['select 0', true],
+      ["copy (v) to '__ganymede_copy_1_z.csv'", true],
+      ['select 2', true],
+    ]);
+  });
+
+  it('sends a statement straight on when no copy is ahead', async () => {
+    const { sql, duck } = kernel();
+    const conn = (await sql.connection()) as Conn;
+    await conn.query("copy (v) to 'z.csv'");
+    await conn.query('select 1');
+    const globFiles = vi.spyOn(duck.bindings, 'globFiles');
+    const sent = conn.send('select 2', true);
+    // Not a turn later: DuckDB has it already.
+    expect(duck.calls.at(-1)).toEqual(['select 2', true]);
+    await sent;
+    expect(globFiles).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a new file', {}],
+    ['a file DuckDB has', { 'z.csv': 'old' }],
+  ])('keeps statements behind a copy sent before them: %s', async (_, files) => {
+    const read = "select * from 'z.csv'";
+    const both = kernel({}, files);
+    await expect(
+      Promise.all([both.sql.query("copy (new) to 'z.csv'"), both.sql.query(read)]),
+    ).resolves.toEqual([['Count'], ['new']]);
+
+    const { sql } = kernel({}, files);
+    const conn = (await sql.connection()) as Conn;
+    const copy = conn.query("copy (new) to 'z.csv'");
+    const first = conn.query(read);
+    // Nor does a later copy get ahead of the read that waits.
+    const later = conn.query("copy (newer) to 'z.csv'");
+    await copy;
+    const last = conn.query(read);
+    await expect(Promise.all([first, later, last])).resolves.toEqual([
+      ['new'],
+      ['Count'],
+      ['newer'],
+    ]);
+  });
+
+  it('keeps a prepared statement behind a copy sent before it', async () => {
+    const { sql } = kernel({}, { 'z.csv': 'old' });
+    const conn = (await sql.connection()) as Conn;
+    const statement = await conn.prepare("select * from 'z.csv'");
+    await expect(
+      Promise.all([
+        conn.query("copy (new) to 'z.csv'"),
+        statement.query(),
+        conn.query("copy (newer) to 'z.csv'"),
+        conn.prepare('select 1').then(() => statement.send()),
+      ]),
+    ).resolves.toEqual([['Count'], ['new'], ['Count'], ['newer']]);
+  });
+
+  it.each([
+    ['a query', (sql: PreloadSql) => sql.query('select 2'), 'select 2'],
+    [
+      'a load',
+      (sql: PreloadSql) => sql.load('t', 'https://example.com/a'),
+      "create table t as select * from 'https://example.com/a'",
+    ],
+  ])('keeps %s behind a copy that waits for the connection', async (_, next, ran) => {
+    const { sql, duck } = kernel();
+    // The stand-in has no file of that URL.
+    await Promise.allSettled([sql.query("copy (v) to 'out.txt'"), next(sql)]);
+    expect(duck.ran.filter(s => !s.includes('file_cache'))).toEqual([
+      "copy (v) to '__ganymede_copy_1_out.txt'",
+      ran,
+    ]);
+  });
+
+  it('asks for the connection again after it failed', async () => {
+    const k = kernel();
+    k.state.failOpen = true;
+    await expect(k.sql.query("copy (v) to 'z.csv'")).rejects.toThrow('no DuckDB');
+    await k.sql.query('select 2');
+    expect(k.duck.ran).toEqual(['select 2']);
+  });
+
+  it('stops a statement canceled while it waits for a copy', async () => {
+    const { sql, duck } = kernel();
+    const conn = (await sql.connection()) as Conn;
+    const { opened, open } = gate();
+    const read = duck.bindings.copyFileToBuffer;
+    duck.bindings.copyFileToBuffer = async name => {
+      await opened;
+      return read(name);
+    };
+    const copy = conn.query("copy (v) to 'z.csv'");
+    const next = conn.query('select 2');
+    next.catch(() => {
+      // Asserted below.
+    });
+    await vi.waitFor(() => expect(duck.ran).toHaveLength(1));
+    await conn.cancelSent();
+    open();
+    await copy;
+    await expect(next).rejects.toThrow('interrupted');
+    expect(duck.ran).not.toContain('select 2');
+  });
+
+  it('names a file only a query wrote as one DuckDB has', async () => {
+    const { sql, requests } = kernel();
+    await sql.query("copy (new) to 'x.csv'");
+    await sql.query("select * from 'x.csv'");
+    expect(requests.at(-1)!.loaded).toContain('x.csv');
   });
 });
 
