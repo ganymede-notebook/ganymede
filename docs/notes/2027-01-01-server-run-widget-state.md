@@ -13,15 +13,20 @@ in their saved copy.
   differs from how the room last saw it was written by someone: what the cell
   changed before that is dropped, what it changes after applies. A change not
   yet sent (up to about a second) counts as coming after.
-- A shown widget the file lacks is written from what is known, also if it was
-  removed while the cell ran.
-- Removed entries: those that outputs a run replaced, or MCP or the host API
-  dropped or deleted, showed and nothing shows now, whoever wrote them; and
-  those no output shows that have no state the kernel didn't give them (an app
-  leaves out defaults). Links with an end among the removed go too.
-- What is removed is kept, as the file had it, with what is known of the
-  kernel's widgets. Showing the widget again saves the same values. A closed
-  widget stays forgotten.
+- An app leaves out keys at their defaults, `_model_name` among them, so its
+  entry can't be merged with what runs heard. The server keeps what it takes
+  out of a file as it was, applies later kernel changes to it, and puts it back
+  when the widget is shown again. A shown widget with no such entry is written
+  from what runs heard.
+- An entry is removed when outputs that showed it are replaced by a run, or
+  dropped or deleted by MCP or the host API, and nothing shows it now; or when
+  the kernel closes the widget. Links with a removed end go too. Entries an
+  app's own edit orphans are the app's to drop.
+- What the replaced outputs showed is read from the entries as they were before
+  the cell's changes, what is shown from the entries after them, so closing a
+  box also drops its old children.
+- MCP clears and deletes use the session's kernel, else the one that last ran
+  the notebook (`POST /api/kernels/{id}/execute` needs no session).
 - Dropped values may be private, so they leave the file. A cell marked to drop
   its outputs saves no widget state. An app that has the notebook open still
   holds the widget and can save it again.

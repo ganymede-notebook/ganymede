@@ -1441,7 +1441,7 @@ impl Notebooks {
         self.can_edit()?;
         let path = self.path(a.path)?;
         let id = a.id.clone();
-        let known = self.known_widgets(&path);
+        let known = crate::widget_state::known_of_notebook(&self.state, &path);
         let found = self
             .own_edit(
                 &path,
@@ -3272,12 +3272,6 @@ impl Notebooks {
             .map(|s| (s.kernel.id, s.kernel.name))
     }
 
-    /// What is known of the widgets of `path`'s running kernel.
-    fn known_widgets(&self, path: &str) -> Option<Arc<crate::widget_state::Known>> {
-        let (kernel_id, _) = self.running_kernel(path)?;
-        crate::widget_state::known_of(&self.state.kernels, &kernel_id)
-    }
-
     /// The default kernel a `.ganymede.toml` sets for API directory
     /// `dir`, when the contents are a local directory.
     fn folder_kernel(&self, dir: &str) -> Result<Option<folder::FolderKernel>, McpError> {
@@ -3495,7 +3489,7 @@ impl Notebooks {
         // place, and taking a source in would hide someone else's edit.
         // The cleared runs are this connection's own, though.
         let cleared = ids.clone();
-        let known = self.known_widgets(path);
+        let known = crate::widget_state::known_of_notebook(&self.state, path);
         let found = self
             .own_edit(path, Vec::new(), marks::Aspect::Source, None, move |room| {
                 room.edit(|txn, roots| {

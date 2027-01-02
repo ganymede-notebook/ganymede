@@ -17991,3 +17991,48 @@ async fn mcp_a_widget_shown_again_after_a_drop_keeps_its_values() {
         assert_eq!(state["a"]["state"]["value"], 42, "{tool}");
     }
 }
+
+/// `POST /api/kernels/{id}/execute` needs no session: an MCP delete keeps
+/// what it removes with the kernel that last ran the notebook.
+#[tokio::test]
+async fn mcp_a_kernel_with_no_session_keeps_what_a_delete_removes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.ipynb");
+    let mut nb = widget_notebook(false);
+    nb["metadata"]["widgets"][WIDGET_STATE]["state"]["a"]["state"]["value"] = json!(42);
+    nb["cells"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"cell_type": "code", "id": "c2",
+        "source": showing("a"), "metadata": {}, "outputs": [], "execution_count": null}));
+    std::fs::write(&file, nb.to_string()).unwrap();
+    let app = mcp_app(dir.path());
+    let (_, kernel) = call(&app, "POST", "/api/kernels", Some(json!({})), Some(TOKEN)).await;
+    let url = format!("/api/kernels/{}/execute", kernel["id"].as_str().unwrap());
+    let (_, session) = call(
+        &app,
+        "PUT",
+        "/api/collaboration/session/t.ipynb",
+        Some(json!({"format": "json", "type": "notebook"})),
+        Some(TOKEN),
+    )
+    .await;
+    let document = format!("json:notebook:{}", session["fileId"].as_str().unwrap());
+    let run = |cell: &str| {
+        let body = json!({"document_id": document, "cells": [{"cell_id": cell}], "wait": 30});
+        let (app, url) = (app.clone(), url.clone());
+        async move { call(&app, "POST", &url, Some(body), Some(TOKEN)).await.0 }
+    };
+    assert_eq!(run("c1").await, StatusCode::OK);
+    let sid = mcp_connect(&app, "agent").await;
+    // No `notebook_open`, which would give the notebook a session.
+    let args = json!({"path": "t.ipynb", "id": "c0"});
+    let out = mcp_text(&mcp_tool(&app, &sid, "cell_delete", args).await);
+    assert!(out.contains("Deleted"), "{out}");
+    saved_widget_ids(&file, &["b", "z"]).await;
+    assert_eq!(run("c2").await, StatusCode::OK);
+    saved_widget_ids(&file, &["a", "b", "z"]).await;
+    let nb: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let state = &nb["metadata"]["widgets"][WIDGET_STATE]["state"];
+    assert_eq!(state["a"]["state"]["value"], 42);
+}

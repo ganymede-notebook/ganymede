@@ -56,8 +56,9 @@
 //! `metadata.widgets` as each cell ends, however it ends, in the same edit
 //! as its outputs (`widget_state` has the rules, which keep what an open
 //! app wrote). A running cell passes its widget changes to the room about
-//! once a second, so the room knows which came before an app's write. What runs heard of each widget is kept with the kernel's
-//! process, not the room, so a room opened later has it too.
+//! once a second, so the room knows which came before an app's write. What
+//! runs heard of each widget, and the entries removed, are kept with the
+//! kernel's process, not the room, so a room opened later has them too.
 
 use crate::collab::{send_to_notebook_room, Cmd};
 use crate::restart::Running;
@@ -244,6 +245,16 @@ pub(crate) struct CellWidgets {
     known: Option<Arc<widget_state::Known>>,
 }
 
+impl CellWidgets {
+    /// No changes, on the kernel keeping `known`.
+    pub(crate) fn on(known: Option<Arc<widget_state::Known>>) -> Self {
+        CellWidgets {
+            known,
+            ..Default::default()
+        }
+    }
+}
+
 impl RoomCmd {
     /// The cell whose outputs this replaces with a run's, if it does. Not
     /// an `Append`, which keeps what the cell holds, nor a display update,
@@ -332,26 +343,31 @@ impl Widgets {
 
     /// Bring `metadata.widgets` up to date after a cell ran, whose outputs
     /// the document has by now, and end its turn. Nothing to do, and
-    /// nothing read, when no widget is involved.
+    /// nothing read, when no widget is involved. With no kernel (a cell not
+    /// run), what was replaced waits for the next cell that has one.
     fn save(&mut self, txn: &mut TransactionMut, roots: &Roots, cell: CellWidgets) {
         let turn = self.turn.take();
+        let Some(known) = cell.known else {
+            return;
+        };
         let replaced = std::mem::take(&mut self.replaced);
-        let known = cell.known.unwrap_or_default();
-        let mut known = known.lock().expect("known widgets");
-        if turn.is_none() && cell.changes.is_empty() && replaced.is_empty() && known.is_empty() {
+        let mut heard = known.lock().expect("known widgets");
+        if turn.is_none() && cell.changes.is_empty() && replaced.is_empty() && heard.is_empty() {
             return;
         }
         let current = saved_widgets(txn, roots);
         let mut turn = turn.unwrap_or_else(|| widget_state::Turn::new(current.as_ref()));
         turn.arrive(current.as_ref(), cell.changes);
-        let shown = schema::kept_widget_view_ids(txn, roots);
+        let shown = schema::widget_view_ids(txn, roots);
+        let added = schema::kept_widget_view_ids(txn, roots);
         let run = widget_state::Run {
             current: current.as_ref(),
             changes: &turn.pending,
             shown: &shown,
+            added: &added,
             replaced: &replaced,
         };
-        if let Some(value) = run.merge(&mut known, &mut self.created) {
+        if let Some(value) = run.merge(&mut heard, &mut self.created) {
             schema::set_widgets(txn, roots, value);
         }
     }
@@ -771,8 +787,7 @@ async fn run_worker(room: mpsc::UnboundedSender<Cmd>, mut rx: mpsc::UnboundedRec
         let mut changed = Vec::new();
         for (cell_id, guard) in batch.cells {
             if stopped {
-                let known = widget_state::known_of(&batch.kernels, &batch.kernel_id);
-                done(&room, cell_id, known);
+                done(&room, cell_id);
                 continue;
             }
             let run = runs.entry(batch.kernel_id.clone()).or_insert_with(Run::new);
@@ -835,10 +850,7 @@ fn not_code_end(
     guarded: bool,
     known: Option<Arc<widget_state::Known>>,
 ) -> CellEnd {
-    let widgets = CellWidgets {
-        known,
-        ..Default::default()
-    };
+    let widgets = CellWidgets::on(known);
     send_done(room, cell_id, None, None, None, guarded, widgets, None);
     if guarded {
         CellEnd::Changed
@@ -854,16 +866,17 @@ fn hash_if_ran(count: Option<i64>, ran_hash: String) -> Option<String> {
 }
 
 /// A cell that was skipped or could not run: no outputs, no count.
-fn done(
-    room: &mpsc::UnboundedSender<Cmd>,
-    cell_id: String,
-    known: Option<Arc<widget_state::Known>>,
-) {
-    let widgets = CellWidgets {
-        known,
-        ..Default::default()
-    };
-    send_done(room, cell_id, None, None, None, false, widgets, None);
+fn done(room: &mpsc::UnboundedSender<Cmd>, cell_id: String) {
+    send_done(
+        room,
+        cell_id,
+        None,
+        None,
+        None,
+        false,
+        Default::default(),
+        None,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -937,7 +950,7 @@ impl Run {
             Ok(k) => k,
             Err(e) => {
                 tracing::warn!(kernel = %kernel_id, "cannot run cell {cell_id}: {}", e.message);
-                done(room, cell_id, None);
+                done(room, cell_id);
                 return CellEnd::Failed;
             }
         };
@@ -956,10 +969,7 @@ impl Run {
                 None,
                 None,
                 true,
-                CellWidgets {
-                    known: widget_state::known_of(kernels, kernel_id),
-                    ..Default::default()
-                },
+                CellWidgets::on(widget_state::known_of(kernels, kernel_id)),
                 None,
             );
             return CellEnd::Changed;

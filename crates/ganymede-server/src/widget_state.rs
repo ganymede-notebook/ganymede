@@ -1,14 +1,15 @@
 //! What a room run writes into a notebook's `metadata.widgets` (#1631), so
 //! the widgets its outputs show can be drawn with no kernel.
 //!
-//! An open app writes that state too, and knows what the server doesn't:
-//! a person's clicks and sliders. So the server changes an entry it finds in
-//! the file only with what the running cell changed since someone else last
-//! wrote it. It removes the entries that outputs it replaced or dropped
-//! showed and nothing shows now, and those that say only what the kernel
-//! did. What it removes it keeps, as the file had it, so showing the widget
-//! again saves the same values.
+//! An open app writes that state too, and knows what the server doesn't: a
+//! person's clicks and sliders. It also leaves out the keys that hold their
+//! defaults, so its entries are kept and put back as they are, never merged
+//! with what the server heard. The server changes an entry in the file only
+//! with what the running cell changed since someone else last wrote it, and
+//! removes one only when a run replaced, or a tool dropped, the outputs that
+//! showed it, or the kernel closed the widget.
 
+use crate::AppState;
 use ganymede_api::KernelManager;
 use ganymede_documents::schema::{self, Roots};
 use ganymede_documents::yrs::TransactionMut;
@@ -19,20 +20,76 @@ use std::sync::{Arc, Mutex};
 
 const MIME: &str = "application/vnd.jupyter.widget-state+json";
 
-/// Every widget runs have heard of from one kernel process: comm id to its
-/// whole state and buffers.
-pub(crate) type Known = Mutex<WidgetChanges>;
+/// What the server keeps about the widgets of one kernel process.
+#[derive(Debug, Default)]
+pub(crate) struct Heard {
+    /// Every widget runs have heard of: comm id to its whole state and
+    /// buffers.
+    known: WidgetChanges,
+    /// Entries the server took out of a file, as the file had them, with
+    /// what runs have heard since.
+    removed: BTreeMap<String, Value>,
+}
+
+impl Heard {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.known.is_empty() && self.removed.is_empty()
+    }
+
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        self.removed.keys().chain(self.known.keys())
+    }
+
+    /// What is kept of a widget: the entry taken out of a file, else what
+    /// was heard of it.
+    fn entry(&self, id: &str) -> Option<Entry<'_>> {
+        let heard = || {
+            let w = self.known.get(id)?;
+            w.state
+                .contains_key("_model_name")
+                .then_some(Entry::Heard(w))
+        };
+        self.removed.get(id).map(Entry::Saved).or_else(heard)
+    }
+}
+
+pub(crate) type Known = Mutex<Heard>;
 
 /// Add a change to what is known. A closed widget is forgotten.
 pub(crate) fn remember(known: &Known, id: &str, change: &WidgetChange) {
-    let mut known = known.lock().expect("known widgets");
+    let mut heard = known.lock().expect("known widgets");
     if change.closed {
-        known.remove(id);
-    } else {
-        known
-            .entry(id.to_string())
-            .or_default()
-            .then(change.clone());
+        heard.known.remove(id);
+        heard.removed.remove(id);
+        return;
+    }
+    if let Some(entry) = heard.removed.get_mut(id) {
+        apply(entry, change);
+    }
+    let known = heard.known.entry(id.to_string()).or_default();
+    known.then(change.clone());
+}
+
+/// A widget, as a saved entry or as heard.
+#[derive(Clone, Copy)]
+enum Entry<'a> {
+    Saved(&'a Value),
+    Heard(&'a WidgetChange),
+}
+
+impl<'a> Entry<'a> {
+    fn model_name(self) -> Option<&'a str> {
+        match self {
+            Entry::Saved(e) => e.get("model_name")?.as_str(),
+            Entry::Heard(w) => w.state.get("_model_name")?.as_str(),
+        }
+    }
+
+    fn state(self) -> Option<&'a Map<String, Value>> {
+        match self {
+            Entry::Saved(e) => e.get("state")?.as_object(),
+            Entry::Heard(w) => Some(&w.state),
+        }
     }
 }
 
@@ -59,24 +116,15 @@ impl Turn {
     }
 
     /// Changes `new` from the cell, with `metadata.widgets` as it is now:
-    /// an entry written since it was last seen was written after what the
-    /// cell had changed so far, which is dropped.
+    /// an entry written with other content since it was last seen was
+    /// written after what the cell had changed so far, which is dropped. An
+    /// entry that went is no newer value.
     pub(crate) fn arrive(&mut self, current: Option<&Value>, new: WidgetChanges) {
-        let none = Map::new();
-        let now = entries(current).unwrap_or(&none);
-        let written: Vec<String> = self
-            .before
-            .keys()
-            .chain(now.keys().filter(|id| !self.before.contains_key(*id)))
-            .filter(|id| !same_entry(self.before.get(*id), now.get(*id)))
-            .cloned()
-            .collect();
-        for id in written {
-            self.pending.remove(&id);
-            match now.get(&id) {
-                Some(e) => self.before.insert(id.clone(), e.clone()),
-                None => self.before.remove(&id),
-            };
+        for (id, entry) in entries(current).into_iter().flatten() {
+            if !same_entry(self.before.get(id), Some(entry)) {
+                self.pending.remove(id);
+                self.before.insert(id.clone(), entry.clone());
+            }
         }
         for (id, change) in new {
             self.pending.entry(id).or_default().then(change);
@@ -90,23 +138,21 @@ pub(crate) struct Run<'a> {
     pub current: Option<&'a Value>,
     /// The cell's changes to apply to the file's entries ([`Turn::pending`]).
     pub changes: &'a WidgetChanges,
-    /// The widgets the notebook's outputs show now.
+    /// The widgets the notebook's outputs show now: these stay.
     pub shown: &'a [String],
+    /// Those of [`Run::shown`] to write state for: not the ones only cells
+    /// marked to drop their outputs show.
+    pub added: &'a [String],
     /// The widgets that outputs replaced by runs showed.
     pub replaced: &'a [String],
 }
 
 impl Run<'_> {
     /// What `metadata.widgets` should be: `None` to leave it, `Some(None)`
-    /// to remove it. `known` is what is known of the kernel's widgets, this
-    /// cell's changes included; removed entries are added to it. `created`
-    /// says whether the server made the state object, which it then removes
-    /// once it holds nothing.
-    pub(crate) fn merge(
-        &self,
-        known: &mut WidgetChanges,
-        created: &mut bool,
-    ) -> Option<Option<Value>> {
+    /// to remove it. `heard` is the kernel's, this cell's changes included.
+    /// `created` says whether the server made the state object, which it
+    /// then removes once it holds nothing.
+    pub(crate) fn merge(&self, heard: &mut Heard, created: &mut bool) -> Option<Option<Value>> {
         let mut widgets = match self.current {
             None => Map::new(),
             Some(Value::Object(m)) => m.clone(),
@@ -133,31 +179,37 @@ impl Run<'_> {
                 apply(entry, change);
             }
         }
-        // What each widget would say: the file's entry, else the kernel's.
-        let entry = |id: &str| {
-            next.get(id)
-                .cloned()
-                .or_else(|| known.get(id).and_then(whole))
+        // What the replaced outputs showed, as things were before the cell
+        // changed them; what is shown, as they are now.
+        let find = |from: &[String], entries: &Map<String, Value>| {
+            let entry = |id: &str| {
+                let saved = entries.get(id).map(Entry::Saved);
+                saved.or_else(|| heard.entry(id))
+            };
+            referenced(from, entries.keys().chain(heard.ids()), entry)
         };
-        let find = |from| referenced(from, known.keys().chain(next.keys()), entry);
-        let shown = find(self.shown);
-        let mut gone: BTreeSet<String> = find(self.replaced).difference(&shown).cloned().collect();
-        gone.extend(
-            known
-                .iter()
-                .filter(|(id, w)| {
-                    !shown.contains(*id) && next.get(*id).is_some_and(|e| still_says(e, w))
-                })
-                .map(|(id, _)| id.clone()),
-        );
-        for id in &shown {
-            if !next.contains_key(id) {
-                if let Some(w) = known.get(id).and_then(whole) {
-                    next.insert(id.clone(), w);
+        let shown = find(self.shown, &next);
+        let gone = find(self.replaced, &file)
+            .difference(&shown)
+            .cloned()
+            .collect();
+        let added = find(self.added, &next);
+        for id in added {
+            if next.contains_key(&id) {
+                continue;
+            }
+            if let Some(mut entry) = heard.removed.remove(&id) {
+                // It went while the cell ran, before the cell's changes
+                // could be applied to it.
+                if let Some(change) = self.changes.get(&id) {
+                    apply(&mut entry, change);
                 }
+                next.insert(id, entry);
+            } else if let Some(entry) = heard.known.get(&id).and_then(whole) {
+                next.insert(id, entry);
             }
         }
-        remove(&mut next, gone, closed, known);
+        remove(&mut next, gone, closed, heard);
 
         if same_map(&next, &file) {
             return None;
@@ -177,21 +229,21 @@ impl Run<'_> {
     }
 }
 
-/// Take `gone` out of `state`, keeping in `known` what the file said of each,
-/// over what the kernel did. Links with an end among them or among `closed`
-/// (widgets already taken out for good) go the same way.
+/// Take `gone` out of `state`, keeping each entry in `heard` as it is. Links
+/// with an end among them or among `closed` (widgets already taken out for
+/// good) go the same way.
 fn remove(
     state: &mut Map<String, Value>,
     mut gone: BTreeSet<String>,
     closed: BTreeSet<String>,
-    known: &mut WidgetChanges,
+    heard: &mut Heard,
 ) {
     let links: Vec<String> = state
         .iter()
         .filter(|(_, e)| {
-            link_ends(e).is_some_and(|ends| {
+            link_ends(Entry::Saved(e)).is_some_and(|ends| {
                 ends.iter()
-                    .any(|end| gone.contains(end) || closed.contains(end))
+                    .any(|&end| gone.contains(end) || closed.contains(end))
             })
         })
         .map(|(id, _)| id.clone())
@@ -199,42 +251,21 @@ fn remove(
     gone.extend(links);
     for id in gone {
         if let Some(entry) = state.remove(&id) {
-            known.entry(id).or_default().then(said(&entry));
+            heard.removed.insert(id, entry);
         }
     }
 }
 
-/// An entry of the file as a change: its state keys and its buffers.
-fn said(entry: &Value) -> WidgetChange {
-    let state = entry.get("state").and_then(Value::as_object).cloned();
-    let state = state.unwrap_or_default();
-    let buffers: BTreeMap<String, Value> = buffers(entry)
-        .into_iter()
-        .map(|b| (buffer_path(b), b.clone()))
-        .collect();
-    let keys = buffers
-        .values()
-        .filter_map(buffer_key)
-        .chain(state.keys().map(String::as_str))
-        .map(str::to_string)
-        .collect();
-    WidgetChange {
-        keys,
-        state,
-        buffers,
-        ..Default::default()
-    }
-}
-
 /// The two widgets a link's (`jslink`, `jsdlink`) entry joins.
-fn link_ends(entry: &Value) -> Option<[String; 2]> {
-    let name = entry.get("model_name")?.as_str()?;
+fn link_ends(entry: Entry<'_>) -> Option<[&str; 2]> {
+    let name = entry.model_name()?;
     if name != "LinkModel" && name != "DirectionalLinkModel" {
         return None;
     }
+    let state = entry.state()?;
     let end = |key: &str| {
-        let end = entry.get("state")?.get(key)?.get(0)?;
-        end.as_str()?.strip_prefix("IPY_MODEL_").map(str::to_string)
+        let end = state.get(key)?.get(0)?;
+        end.as_str()?.strip_prefix("IPY_MODEL_")
     };
     Some([end("source")?, end("target")?])
 }
@@ -265,22 +296,29 @@ fn buffers(entry: &Value) -> Vec<&Value> {
     found
 }
 
-/// Whether an entry of the file says nothing the kernel didn't: each of its
-/// state keys as the server knows it, and the same buffers. An app leaves
-/// out the keys that hold their defaults.
-fn still_says(entry: &Value, known: &WidgetChange) -> bool {
-    let Some(state) = entry.get("state").and_then(Value::as_object) else {
-        return false;
-    };
-    let mine: Vec<&Value> = known.buffers.values().collect();
-    known.state.contains_key("_model_name")
-        && state.iter().all(|(k, v)| same(Some(v), known.state.get(k)))
-        && buffers(entry) == mine
-}
-
-/// What is known of the widgets of the kernel `kernel_id`, if it runs.
+/// What is kept about the widgets of the kernel `kernel_id`, if it runs.
 pub(crate) fn known_of(kernels: &KernelManager, kernel_id: &str) -> Option<Arc<Known>> {
     Some(kernels.get(kernel_id).ok()?.process_state())
+}
+
+/// [`known_of`] the notebook's session kernel, else of the running kernel
+/// that last ran something for it: `POST /api/kernels/{id}/execute` needs no
+/// session.
+pub(crate) fn known_of_notebook(state: &AppState, path: &str) -> Option<Arc<Known>> {
+    let sessions = state.sessions.list();
+    if let Some(session) = sessions.into_iter().find(|s| s.path == path) {
+        return known_of(&state.kernels, &session.kernel.id);
+    }
+    let last = state.kernels.list().into_iter().filter_map(|model| {
+        let kernel = state.kernels.get(&model.id).ok()?;
+        let runs = kernel.executions(usize::MAX);
+        let run = runs
+            .into_iter()
+            .find(|e| e.notebook.as_deref() == Some(path))?;
+        Some((run.started_at, kernel))
+    });
+    let (_, kernel) = last.max_by(|a, b| a.0.cmp(&b.0))?;
+    Some(kernel.process_state())
 }
 
 /// Take out of `metadata.widgets` what only the outputs just dropped
@@ -301,22 +339,22 @@ pub(crate) fn forget_dropped(
     };
     let kept = schema::widget_view_ids(txn, roots);
     let none = Known::default();
-    let mut known = known.unwrap_or(&none).lock().expect("known widgets");
-    if let Some(next) = without(&current, dropped, &kept, &mut known) {
+    let mut heard = known.unwrap_or(&none).lock().expect("known widgets");
+    if let Some(next) = without(&current, dropped, &kept, &mut heard) {
         schema::set_widgets(txn, roots, Some(next));
     }
 }
 
 /// `widgets` without the entries that `dropped` refers to and `kept`
-/// doesn't, which go to `known`; `None` when that is all of them still.
+/// doesn't, which go to `heard`; `None` when that is all of them still.
 fn without(
     widgets: &Value,
     dropped: &[String],
     kept: &[String],
-    known: &mut WidgetChanges,
+    heard: &mut Heard,
 ) -> Option<Value> {
     let state = entries(Some(widgets))?;
-    let find = |shown| referenced(shown, state.keys(), |id| state.get(id).cloned());
+    let find = |shown| referenced(shown, state.keys(), |id| state.get(id).map(Entry::Saved));
     let kept = find(kept);
     let gone: BTreeSet<String> = find(dropped).difference(&kept).cloned().collect();
     if gone.is_empty() {
@@ -324,7 +362,7 @@ fn without(
     }
     let mut next = widgets.clone();
     let left = next.get_mut(MIME)?.get_mut("state")?.as_object_mut()?;
-    remove(left, gone, BTreeSet::new(), known);
+    remove(left, gone, BTreeSet::new(), heard);
     Some(next)
 }
 
@@ -365,14 +403,13 @@ fn apply(entry: &mut Value, change: &WidgetChange) {
 fn referenced<'a>(
     shown: &[String],
     all: impl Iterator<Item = &'a String>,
-    entry: impl Fn(&str) -> Option<Value>,
+    entry: impl Fn(&str) -> Option<Entry<'a>>,
 ) -> BTreeSet<String> {
     let mut queue: Vec<String> = shown.to_vec();
     let mut found = BTreeSet::new();
-    // A link (`jslink`, `jsdlink`) has no view and no widget names it: it
-    // is found by its ends.
-    let links: Vec<(&String, [String; 2])> = all
-        .filter_map(|id| Some((id, link_ends(&entry(id)?)?)))
+    // A link has no view and no widget names it: it is found by its ends.
+    let links: Vec<(&String, [&str; 2])> = all
+        .filter_map(|id| Some((id, link_ends(entry(id)?)?)))
         .collect();
     loop {
         while let Some(id) = queue.pop() {
@@ -380,14 +417,18 @@ fn referenced<'a>(
                 continue;
             }
             if let Some(w) = entry(&id) {
-                refs(&w, &mut queue);
+                if let Some(state) = w.state() {
+                    refs_in(state, &mut queue);
+                }
                 found.insert(id);
             }
         }
         queue.extend(
             links
                 .iter()
-                .filter(|(id, ends)| !found.contains(*id) && ends.iter().all(|e| found.contains(e)))
+                .filter(|(id, ends)| {
+                    !found.contains(*id) && ends.iter().all(|&e| found.contains(e))
+                })
                 .map(|(id, _)| (*id).clone()),
         );
         if queue.is_empty() {
@@ -396,8 +437,15 @@ fn referenced<'a>(
     }
 }
 
-/// The widget ids a saved entry names: `"IPY_MODEL_<id>"` strings, and the
+/// The widget ids a saved state names: `"IPY_MODEL_<id>"` strings, and the
 /// `model_id` of the views an Output widget holds.
+fn refs_in(object: &Map<String, Value>, out: &mut Vec<String>) {
+    if let Some(Value::String(id)) = object.get("model_id") {
+        out.push(id.clone());
+    }
+    object.values().for_each(|v| refs(v, out));
+}
+
 fn refs(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::String(s) => {
@@ -406,12 +454,7 @@ fn refs(v: &Value, out: &mut Vec<String>) {
             }
         }
         Value::Array(a) => a.iter().for_each(|v| refs(v, out)),
-        Value::Object(m) => {
-            if let Some(Value::String(id)) = m.get("model_id") {
-                out.push(id.clone());
-            }
-            m.values().for_each(|v| refs(v, out));
-        }
+        Value::Object(m) => refs_in(m, out),
         _ => {}
     }
 }
@@ -514,6 +557,17 @@ pub(super) mod tests {
         shown: Vec<&'static str>,
         replaced: Vec<&'static str>,
         want: Option<Option<Value>>,
+    }
+
+    fn heard(known: WidgetChanges) -> Heard {
+        Heard {
+            known,
+            ..Default::default()
+        }
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
@@ -682,16 +736,8 @@ pub(super) mod tests {
                 Some(Some(file(&[]))),
             ),
             case(
-                "one no output shows goes if it says what the server has",
+                "an entry no output showed before or shows now is the app's",
                 one(1),
-                changes([]),
-                changes([("a", slider(1))]),
-                vec![],
-                Some(Some(file(&[]))),
-            ),
-            case(
-                "and stays if an app wrote it",
-                one(7),
                 changes([]),
                 changes([("a", slider(1))]),
                 vec![],
@@ -724,17 +770,6 @@ pub(super) mod tests {
                 None,
             ),
             case(
-                "a float a client turned into an integer is the same",
-                Some(file(&[(
-                    "a",
-                    entry(&open("FloatSliderModel", json!({"value": 1}))),
-                )])),
-                changes([]),
-                changes([("a", open("FloatSliderModel", json!({"value": 1.0})))]),
-                vec![],
-                Some(Some(file(&[]))),
-            ),
-            case(
                 "a directional link between two kept widgets is kept",
                 None,
                 changes([]),
@@ -757,22 +792,6 @@ pub(super) mod tests {
                 vec!["a"],
                 Some(one(1)),
             ),
-            case(
-                "one no output shows goes though an app left defaults out",
-                one(1),
-                changes([]),
-                changes([("a", open("IntSliderModel", json!({"value": 1, "max": 100})))]),
-                vec![],
-                Some(Some(file(&[]))),
-            ),
-            case(
-                "and stays if one of the values left differs",
-                one(7),
-                changes([]),
-                changes([("a", open("IntSliderModel", json!({"value": 1, "max": 100})))]),
-                vec![],
-                None,
-            ),
         ];
         for c in cases {
             let shown: Vec<String> = c.shown.iter().map(|s| s.to_string()).collect();
@@ -785,10 +804,11 @@ pub(super) mod tests {
                 current: c.current.as_ref(),
                 changes: &turn.pending,
                 shown: &shown,
+                added: &shown,
                 replaced: &replaced,
             };
-            let mut known = c.known.clone();
-            assert_eq!(run.merge(&mut known, &mut false), c.want, "{}", c.name);
+            let mut heard = heard(c.known.clone());
+            assert_eq!(run.merge(&mut heard, &mut false), c.want, "{}", c.name);
         }
     }
 
@@ -814,9 +834,11 @@ pub(super) mod tests {
                 current: Some(last),
                 changes: &turn.pending,
                 shown: &shown,
+                added: &shown,
                 replaced: &[],
             };
-            run.merge(&mut known, &mut false).map(Option::unwrap)
+            let mut heard = heard(known);
+            run.merge(&mut heard, &mut false).map(Option::unwrap)
         };
         // The app wrote, then the kernel changed it: the kernel's.
         assert_eq!(
@@ -857,6 +879,19 @@ pub(super) mod tests {
         assert!(turn.pending.contains_key("a"));
     }
 
+    /// Numbers compare by value, in lists too.
+    #[test]
+    fn an_entry_written_with_the_same_content_drops_nothing() {
+        let with = |v: Value| file(&[("a", entry(&open("M", json!({ "value": v }))))]);
+        let mut turn = Turn::new(Some(&with(json!([1.0, {"x": 2.0}]))));
+        let change = changes([("a", update(json!({"value": []})))]);
+        turn.arrive(Some(&with(json!([1.0, {"x": 2.0}]))), change);
+        turn.arrive(Some(&with(json!([1, {"x": 2}]))), WidgetChanges::new());
+        assert!(turn.pending.contains_key("a"));
+        turn.arrive(Some(&with(json!([1, {"x": 3}]))), WidgetChanges::new());
+        assert!(turn.pending.is_empty());
+    }
+
     #[test]
     fn dropped_outputs_take_what_only_they_showed() {
         let boxed = entry(&open("VBoxModel", json!({"children": ["IPY_MODEL_a"]})));
@@ -871,14 +906,16 @@ pub(super) mod tests {
             ("l", link),
             ("z", entry(&slider(3))),
         ]);
-        let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let left = |dropped: &[&str], kept: &[&str]| {
-            let mut known = WidgetChanges::new();
-            without(&widgets, &ids(dropped), &ids(kept), &mut known).map(|w| {
+            let mut heard = Heard::default();
+            without(&widgets, &ids(dropped), &ids(kept), &mut heard).map(|w| {
                 let mut left: Vec<String> = entries(Some(&w)).unwrap().keys().cloned().collect();
                 left.sort();
-                // What went is kept as the file had it.
-                let mut all: Vec<String> = known.keys().chain(&left).cloned().collect();
+                // What went is kept, as it was.
+                for (id, e) in &heard.removed {
+                    assert_eq!(Some(e), entries(Some(&widgets)).unwrap().get(id));
+                }
+                let mut all: Vec<String> = heard.removed.keys().chain(&left).cloned().collect();
                 all.sort();
                 assert_eq!(all, ids(&["a", "b", "l", "v", "z"]));
                 left
@@ -892,36 +929,89 @@ pub(super) mod tests {
         assert_eq!(left(&[], &[]), None);
         // A link goes with either of its ends.
         assert_eq!(left(&["a"], &["b", "z"]), Some(ids(&["b", "v", "z"])));
-        let odd = without(&json!(3), &ids(&["a"]), &[], &mut WidgetChanges::new());
+        let odd = without(&json!(3), &ids(&["a"]), &[], &mut Heard::default());
         assert_eq!(odd, None);
     }
 
     #[test]
-    fn a_removed_entry_is_known_as_the_file_had_it() {
-        let buffer = |data: &str| json!({"data": data, "encoding": "base64", "path": ["x"]});
-        let mut saved = entry(&slider(42));
-        saved["buffers"] = json!([buffer("AQ==")]);
-        let mut known = changes([(
-            "a",
-            open("IntSliderModel", json!({"value": 1, "max": 9, "x": 0})),
-        )]);
-        let mut state = file(&[("a", saved)])[MIME]["state"]
-            .as_object()
-            .unwrap()
-            .clone();
-        remove(
-            &mut state,
-            ["a".to_string()].into(),
-            BTreeSet::new(),
-            &mut known,
+    fn a_change_reaches_a_removed_entry_and_a_close_forgets_it() {
+        let known = Known::default();
+        let mut app = entry(&slider(1));
+        app["state"] = json!({});
+        known.lock().unwrap().removed.insert("a".into(), app);
+        remember(&known, "a", &update(json!({"value": 5})));
+        assert_eq!(
+            known.lock().unwrap().removed["a"]["state"],
+            json!({"value": 5})
         );
-        assert!(state.is_empty());
-        // The file's values and buffers, over what the kernel did.
-        let a = whole(&known["a"]).unwrap();
-        assert_eq!(a["state"]["value"], 42);
-        assert_eq!(a["state"]["max"], 9);
-        assert_eq!(a["state"].get("x"), None);
-        assert_eq!(a["buffers"], json!([buffer("AQ==")]));
+        remember(&known, "a", &closed());
+        assert!(known.lock().unwrap().is_empty());
+    }
+
+    /// A removed entry says what its widget holds, over what was heard,
+    /// and is kept no longer once it is back.
+    #[test]
+    fn a_removed_entry_is_put_back_for_good() {
+        let boxed = |child: &str| {
+            let children = [format!("IPY_MODEL_{child}")];
+            open("VBoxModel", json!({ "children": children }))
+        };
+        let (a, b) = (("a", slider(1)), ("b", slider(2)));
+        let mut heard = heard(changes([("v", boxed("a")), a, b]));
+        heard.removed.insert("v".into(), entry(&boxed("b")));
+        let (empty, shown) = (file(&[]), ids(&["v"]));
+        let run = Run {
+            current: Some(&empty),
+            changes: &changes([]),
+            shown: &shown,
+            added: &shown,
+            replaced: &[],
+        };
+        let next = run.merge(&mut heard, &mut false).unwrap().unwrap();
+        let want = file(&[("b", entry(&slider(2))), ("v", entry(&boxed("b")))]);
+        assert_eq!(next, want);
+        assert!(heard.removed.is_empty());
+    }
+
+    /// A rerun closes the box that held `a` and shows a new one: `a` goes
+    /// with the old box, as it does when the box just lets go of it.
+    #[test]
+    fn what_a_replaced_widget_held_is_found_as_it_was() {
+        let boxed = |child: &str| {
+            let children = [format!("IPY_MODEL_{child}")];
+            open("VBoxModel", json!({ "children": children }))
+        };
+        let now = file(&[("v", entry(&boxed("a"))), ("a", entry(&slider(1)))]);
+        let b = ("b", slider(2));
+        for (cell, new_box) in [
+            (changes([("v", closed()), b.clone()]), "w"),
+            (
+                changes([
+                    ("v", update(json!({"children": ["IPY_MODEL_b"]}))),
+                    b.clone(),
+                ]),
+                "v",
+            ),
+        ] {
+            let mut known = changes([b.clone()]);
+            if new_box == "w" {
+                known.insert("w".into(), boxed("b"));
+            }
+            let (replaced, shown) = (ids(&["v"]), ids(&[new_box]));
+            let run = Run {
+                current: Some(&now),
+                changes: &cell,
+                shown: &shown,
+                added: &shown,
+                replaced: &replaced,
+            };
+            let next = run.merge(&mut heard(known), &mut false).unwrap().unwrap();
+            let mut left: Vec<&String> = entries(Some(&next)).unwrap().keys().collect();
+            left.sort();
+            let mut want = vec!["b", new_box];
+            want.sort();
+            assert_eq!(left, want);
+        }
     }
 
     #[test]
@@ -935,32 +1025,34 @@ pub(super) mod tests {
             ("b", entry(&slider(2))),
             ("l", entry(&link)),
         ]);
-        let mut known = WidgetChanges::new();
         let shown = ["b".to_string()];
         let run = Run {
             current: Some(&now),
             changes: &changes([("a", closed())]),
             shown: &shown,
+            added: &shown,
             replaced: &[],
         };
-        let next = run.merge(&mut known, &mut false);
+        let mut heard = Heard::default();
+        let next = run.merge(&mut heard, &mut false);
         assert_eq!(next, Some(Some(file(&[("b", entry(&slider(2)))]))));
-        assert_eq!(known.keys().collect::<Vec<_>>(), ["l"]);
+        assert_eq!(heard.removed.keys().collect::<Vec<_>>(), ["l"]);
     }
 
     #[test]
     fn a_state_the_server_made_goes_once_empty() {
-        let mut known = changes([("a", slider(1))]);
+        let mut heard = heard(changes([("a", slider(1))]));
         let none = changes([]);
         let mut created = false;
-        let shown = ["a".to_string()];
+        let a = ids(&["a"]);
         let made = Run {
             current: None,
             changes: &none,
-            shown: &shown,
+            shown: &a,
+            added: &a,
             replaced: &[],
         }
-        .merge(&mut known, &mut created)
+        .merge(&mut heard, &mut created)
         .unwrap()
         .unwrap();
         assert!(created);
@@ -968,9 +1060,10 @@ pub(super) mod tests {
             current: Some(&made),
             changes: &none,
             shown: &[],
-            replaced: &[],
+            added: &[],
+            replaced: &a,
         }
-        .merge(&mut known, &mut created);
+        .merge(&mut heard, &mut created);
         assert_eq!(gone, Some(None));
     }
 
@@ -987,13 +1080,6 @@ pub(super) mod tests {
         let mut turned = w.clone();
         turned["buffers"] = json!([buffer("y"), buffer("x")]);
         assert!(same_entry(Some(&w), Some(&turned)));
-        let mut known = open("M", json!({}));
-        for key in ["x", "y"] {
-            known.buffers.insert(format!(r#"["{key}"]"#), buffer(key));
-        }
-        assert!(still_says(&turned, &known));
-        known.buffers.remove(r#"["y"]"#);
-        assert!(!still_says(&turned, &known));
     }
 
     #[test]
@@ -1027,7 +1113,7 @@ pub(super) mod tests {
 mod run_tests {
     use super::MIME;
     use crate::collab::{notebook_room_id, send_to_notebook_room, Cmd};
-    use crate::execute::{RoomCmd, Selector};
+    use crate::execute::{CellWidgets, RoomCmd, Selector};
     use crate::restart::testing::Fake;
     use ganymede_documents::schema;
     use serde_json::{json, Value};
@@ -1077,6 +1163,24 @@ mod run_tests {
             })
             .collect();
         json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+    }
+
+    /// An entry as an app writes it: no `_model_*` keys in the state, and
+    /// none holding their default (`value` 0, `max` 100).
+    fn app_shaped(entry: &mut Value) {
+        let state = entry["state"].as_object_mut().unwrap();
+        state.retain(|k, v| {
+            let default = (k == "value" && *v == 0) || (k == "max" && *v == 100);
+            !k.starts_with("_model") && !default
+        });
+    }
+
+    /// The entry an app saves for a slider at `value`.
+    fn app_slider(value: i64) -> Value {
+        let mut entry = json!({"model_name": "IntSliderModel", "model_module": "c",
+            "model_module_version": "2", "state": {"value": value}});
+        app_shaped(&mut entry);
+        entry
     }
 
     /// The line of a script that holds it until [`Server::go`].
@@ -1191,15 +1295,23 @@ mod run_tests {
             self.widgets_of("nb.ipynb").await
         }
 
-        /// Write widget `id`'s `value`, as an open app does.
+        /// Write the state as an open app does, with widget `id`'s `value`.
         async fn app_sets(&self, id: &str, value: i64) {
             let mut widgets = self.widgets().await.expect("saved state");
             widgets[MIME]["state"][id]["state"]["value"] = json!(value);
+            for entry in widgets[MIME]["state"].as_object_mut().unwrap().values_mut() {
+                app_shaped(entry);
+            }
             self.room(Cmd::With(Box::new(move |room| {
                 room.edit(|txn, roots| schema::set_widgets(txn, roots, Some(widgets)))
                     .1
             })))
             .await;
+        }
+
+        /// Widget `id`'s whole entry.
+        async fn entry_of(&self, id: &str) -> Value {
+            self.widgets().await.expect("saved state")[MIME]["state"][id].clone()
         }
 
         async fn state_of(&self, id: &str) -> Value {
@@ -1489,11 +1601,22 @@ mod run_tests {
     /// A notebook whose cell `c0` shows `a`, saved at 1.
     fn saved_slider() -> Value {
         let mut nb = notebook(&["x".into()]);
-        nb["cells"][0]["outputs"] = json!([{"output_type": "display_data",
-            "data": {VIEW: {"model_id": "a"}}, "metadata": {}}]);
-        nb["metadata"]["widgets"] = json!({MIME: {"version_major": 2, "version_minor": 0,
-            "state": {"a": {"model_name": "M", "state": {"_model_name": "M", "value": 1}}}}});
+        nb["cells"][0]["outputs"] = json!([view("a")]);
+        nb["metadata"]["widgets"] = saved_state(&[("a", app_slider(1))]);
         nb
+    }
+
+    /// An output showing widget `id`.
+    fn view(id: &str) -> Value {
+        json!({"output_type": "display_data", "data": {VIEW: {"model_id": id}}, "metadata": {}})
+    }
+
+    fn saved_state(entries: &[(&str, Value)]) -> Value {
+        let state: serde_json::Map<String, Value> = entries
+            .iter()
+            .map(|(id, e)| (id.to_string(), e.clone()))
+            .collect();
+        json!({MIME: {"version_major": 2, "version_minor": 0, "state": state}})
     }
 
     /// What a run's worker tells the room when `c0` is done.
@@ -1503,7 +1626,7 @@ mod run_tests {
             outputs,
             execution_count: None,
             ran_source_hash: None,
-            widgets: Default::default(),
+            widgets: CellWidgets::on(Some(Default::default())),
             changed: false,
             on_done: None,
         })
@@ -1601,6 +1724,200 @@ mod run_tests {
             assert!(s.run("c1").await);
             assert_eq!(s.state_of("a").await["value"], 42, "{deleted}");
         }
+    }
+
+    /// `forget_dropped` for `cell`'s outputs, as a tool's clear does.
+    fn clear(s: &Server, cell: &'static str) -> Cmd {
+        let kernel = s.fake.state.kernels.get(&s.kernel).unwrap();
+        let known = kernel.process_state::<super::Known>();
+        Cmd::With(Box::new(move |room| {
+            room.edit(|txn, roots| {
+                let cell = schema::find_cell(txn, roots, cell).unwrap();
+                let showed = schema::cell_widget_view_ids(txn, &cell);
+                schema::set_outputs(txn, &cell, Vec::new());
+                super::forget_dropped(txn, roots, &showed, Some(&known));
+            })
+            .1
+        }))
+    }
+
+    /// A widget the server never heard opened, its entry an app's: a batch
+    /// that reruns what shows it keeps it as it is.
+    #[tokio::test]
+    async fn an_apps_entry_outlives_a_batch_that_shows_it_again() {
+        let mut nb = notebook(&["x".into(), script(&[show("a")])]);
+        nb["cells"][1]["outputs"] = json!([view("a")]);
+        nb["metadata"]["widgets"] = saved_state(&[("a", app_slider(42))]);
+        let s = Server::with(nb).await;
+        let end = crate::execute::run_and_wait(
+            &s.fake.state,
+            "nb.ipynb",
+            &s.kernel,
+            vec!["c0".into(), "c1".into()],
+            "test".into(),
+            Duration::from_secs(30),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(end.all_ok);
+        assert_eq!(s.entry_of("a").await, app_slider(42));
+    }
+
+    #[tokio::test]
+    async fn a_default_an_app_left_out_stays_left_out_until_the_kernel_changes_it() {
+        let s = Server::new(&[
+            script(&[open("a", 50), show("a")]),
+            script(&[show("a")]),
+            script(&[set("a", "value", 7)]),
+        ])
+        .await;
+        assert!(s.run("c0").await);
+        s.app_sets("a", 0).await;
+        let saved = s.entry_of("a").await;
+        assert_eq!(saved["state"].get("value"), None);
+        s.room(clear(&s, "c0")).await;
+        assert_eq!(s.ids().await, Vec::<String>::new());
+        assert!(s.run("c1").await);
+        assert_eq!(s.entry_of("a").await, saved);
+        // Removed again, then changed by the kernel.
+        s.room(clear(&s, "c1")).await;
+        assert!(s.run("c2").await);
+        assert!(s.run("c1").await);
+        assert_eq!(s.state_of("a").await["value"], 7);
+    }
+
+    #[tokio::test]
+    async fn an_entry_removed_while_its_cell_runs_keeps_the_cells_change() {
+        let s = slider_then(&[set("a", "value", 5), waiting(), WAIT.into(), show("a")]).await;
+        s.app_sets("a", 42).await;
+        s.run_while("c1", async {
+            s.room(clear(&s, "c0")).await;
+            assert_eq!(s.ids().await, Vec::<String>::new());
+        })
+        .await;
+        assert_eq!(s.state_of("a").await["value"], 5);
+    }
+
+    /// The same when the change was heard before an app last saw the entry:
+    /// the removed entry takes it from the cell's changes.
+    #[tokio::test(start_paused = true)]
+    async fn a_change_sent_before_the_entry_went_is_applied_to_it() {
+        let s = slider_then(&[set("a", "value", 5), waiting(), WAIT.into(), show("a")]).await;
+        s.run_while("c1", async {
+            tokio::time::sleep(Duration::from_secs(2)).await; // allow-sleep: paused clock
+            s.room(clear(&s, "c0")).await;
+        })
+        .await;
+        assert_eq!(s.state_of("a").await["value"], 5);
+    }
+
+    /// A widget still shown by a cell that drops its outputs stays.
+    #[tokio::test]
+    async fn what_a_marked_cell_still_shows_stays() {
+        let mut nb = notebook(&["x".into(), "x".into()]);
+        nb["cells"][0]["metadata"] = json!({"ganymede": {"outputs": "dropped"}});
+        nb["cells"][0]["outputs"] = json!([view("a")]);
+        nb["cells"][1]["outputs"] = json!([view("a")]);
+        nb["metadata"]["widgets"] = saved_state(&[("a", app_slider(42))]);
+        for tool in [false, true] {
+            let s = Server::with(nb.clone()).await;
+            if tool {
+                s.room(clear(&s, "c1")).await;
+            } else {
+                assert!(s.run("c1").await);
+            }
+            assert_eq!(s.entry_of("a").await, app_slider(42), "{tool}");
+        }
+    }
+
+    /// An app deletes a cell: what its outputs showed is the app's to drop,
+    /// also an entry that says what the server heard.
+    #[tokio::test]
+    async fn an_entry_orphaned_by_an_app_is_left_alone() {
+        let s = slider_then(&["hello".into()]).await;
+        s.app_sets("a", 0).await;
+        let saved = s.entry_of("a").await;
+        s.room(Cmd::With(Box::new(|room| {
+            room.edit(|txn, roots| assert!(crate::room_ops::delete(txn, roots, "c0")))
+                .1
+        })))
+        .await;
+        assert!(s.run("c1").await);
+        assert_eq!(s.entry_of("a").await, saved);
+    }
+
+    /// With no kernel to keep it, what a run replaced waits for the next
+    /// cell that has one.
+    #[tokio::test]
+    async fn a_cell_not_run_leaves_the_removal_to_one_that_is() {
+        let s = Server::with(saved_slider()).await;
+        s.room(Cmd::Exec(RoomCmd::Outputs {
+            cell_id: "c0".into(),
+            outputs: Vec::new(),
+            only_if: None,
+        }))
+        .await;
+        s.room(Cmd::Exec(RoomCmd::Done {
+            cell_id: "c0".into(),
+            outputs: None,
+            execution_count: None,
+            ran_source_hash: None,
+            widgets: Default::default(),
+            changed: false,
+            on_done: None,
+        }))
+        .await;
+        assert_eq!(s.ids().await, ["a"]);
+        s.room(done(None)).await;
+        assert_eq!(s.ids().await, Vec::<String>::new());
+    }
+
+    /// An entry only an app ever heard of comes back with no widget message.
+    #[tokio::test]
+    async fn a_removed_entry_returns_though_nothing_was_heard() {
+        let mut nb = notebook(&[script(&[show("a")])]);
+        nb["cells"][0]["outputs"] = json!([view("a")]);
+        nb["metadata"]["widgets"] = saved_state(&[("a", app_slider(42))]);
+        let s = Server::with(nb).await;
+        s.room(clear(&s, "c0")).await;
+        assert_eq!(s.ids().await, Vec::<String>::new());
+        // All at once, so that nothing counts as replaced.
+        let kernel = s.fake.state.kernels.get(&s.kernel).unwrap();
+        s.room(Cmd::Exec(RoomCmd::Done {
+            cell_id: "c0".into(),
+            outputs: Some(vec![view("a")]),
+            execution_count: None,
+            ran_source_hash: None,
+            widgets: CellWidgets::on(Some(kernel.process_state())),
+            changed: false,
+            on_done: None,
+        }))
+        .await;
+        assert_eq!(s.entry_of("a").await, app_slider(42));
+    }
+
+    /// A kernel with no session is found by what it ran.
+    #[tokio::test]
+    async fn the_notebooks_kernel_is_its_sessions_or_the_last_to_run_it() {
+        let mut s = Server::new(&["x".into()]).await;
+        let state = s.fake.state.clone();
+        let of = |kernel: &str| super::known_of(&state.kernels, kernel).unwrap();
+        let found = || super::known_of_notebook(&state, "nb.ipynb");
+        assert!(found().is_none());
+        assert!(s.run("c0").await);
+        let first = s.kernel.clone();
+        assert!(std::sync::Arc::ptr_eq(&found().unwrap(), &of(&first)));
+        s.kernel = state.kernels.start(Some("fake"), None).await.unwrap().id;
+        assert!(s.run("c0").await);
+        assert!(std::sync::Arc::ptr_eq(&found().unwrap(), &of(&s.kernel)));
+        let create = ganymede_api::SessionCreate {
+            path: "nb.ipynb".into(),
+            type_: Some("notebook".into()),
+            ..Default::default()
+        };
+        let session = state.sessions.create(create).await.unwrap().kernel.id;
+        assert!(std::sync::Arc::ptr_eq(&found().unwrap(), &of(&session)));
     }
 
     #[tokio::test]
