@@ -10,7 +10,10 @@
 //! (prints n lines, one stream message each), `progress` (clear with wait
 //! and print, three times, then holds 1.5 s), `comm` (opens
 //! a comm from the kernel side), `result <name> <json>` (a named result,
-//! `application/vnd.ganymede.result+json`); anything else is echoed. Comms: target
+//! `application/vnd.ganymede.result+json`), `script` (each further line is
+//! `wait <path>` (until the file is there), `raise`, or
+//! `<msg_type> <json content>`, published as given: widget comms and their
+//! views, say); anything else is echoed. Comms: target
 //! `echo` sends every message back with its buffers; any other target is
 //! closed at once, as ipykernel does. After an error with
 //! `stop_on_error`, queued `execute_request`s are answered `aborted`.
@@ -513,6 +516,26 @@ impl FakeKernel {
                 }, "metadata": {}}),
             )
             .await;
+        } else if let Some(lines) = code.strip_prefix("script\n") {
+            for line in lines.lines() {
+                let (msg_type, rest) = line.split_once(' ').unwrap_or((line, ""));
+                match msg_type {
+                    "wait" => {
+                        while !std::path::Path::new(rest).exists() {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    }
+                    "raise" => {
+                        status = ReplyStatus::Error;
+                        error = Some(("ScriptError", ""));
+                    }
+                    _ => {
+                        let content: serde_json::Value =
+                            serde_json::from_str(rest).unwrap_or_default();
+                        self.iopub(msg, msg_type, &content).await;
+                    }
+                }
+            }
         } else if code == "comm" {
             let id = uuid::Uuid::new_v4().simple().to_string();
             self.comms.insert(id.clone(), "fake.target".into());

@@ -184,10 +184,7 @@ first.
 > the latest release: Markdown writes widget controls as their labels
 > and saved values, such as `Rate: **0.1**`, then a note that says how to
 > change them, and both Markdown and HTML show a note for a widget with
-> nothing else to show. Controls need the widget state that the apps and
-> `ganymede execute` save: a notebook that only the server ran shows the
-> interactive-widget note instead
-> ([ganymede#1631](https://github.com/ganymede-notebook/ganymede/issues/1631)).
+> nothing else to show, or with no saved state.
 > [Publishing a notebook](mcp.md#publishing-a-notebook) has what HTML
 > shows for controls.
 
