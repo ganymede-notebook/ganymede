@@ -404,11 +404,12 @@ impl Run<'_> {
             let before = named(file.get(id)).into_iter();
             let_go.extend(before.filter(|r| !now.contains(r)));
         }
+        // With what those held before the cell.
         let dropped = find(&let_go, &file);
         // But not what is shown or what another entry that stays names: a
         // widget may be in two boxes, or have moved. A link names its ends
         // but doesn't hold them.
-        let mut staying = self.shown.to_vec();
+        let mut staying: Vec<String> = shown.iter().cloned().collect();
         staying.extend(
             next.iter()
                 .filter(|(id, e)| {
@@ -418,7 +419,11 @@ impl Run<'_> {
                 })
                 .map(|(id, _)| id.clone()),
         );
-        let held = find(&staying, &next);
+        // Only through what the file will still have.
+        let held = referenced(&staying, next.keys(), |id| {
+            let entry = next.get(id).filter(|_| !gone.contains(id));
+            entry.map(Entry::Saved)
+        });
         gone.extend(dropped.difference(&held).cloned());
         let added = find(self.added, &next);
         for id in added {
@@ -1580,7 +1585,7 @@ pub(super) mod tests {
         };
         // The file, the cell's changes, what replaced outputs showed, what is
         // shown, and what is left.
-        let cases: [Row; 13] = [
+        let cases: [Row; 15] = [
             (
                 "a box keeps its child when another key is set",
                 vec![("v", boxed(&["a"])), ("a", slider(1))],
@@ -1669,6 +1674,27 @@ pub(super) mod tests {
                 &["w"],
                 &[],
                 &["v"],
+            ),
+            (
+                "also where a box that stays names that one",
+                vec![
+                    ("v", boxed(&["a"])),
+                    ("w", boxed(&["r"])),
+                    ("r", boxed(&[])),
+                    ("a", slider(1)),
+                ],
+                vec![("v", children(&[])), ("r", children(&["a"]))],
+                &["r"],
+                &[],
+                &["v", "w"],
+            ),
+            (
+                "a child let go stays in a new box that is shown",
+                vec![("v", boxed(&["a"])), ("a", slider(1))],
+                vec![("v", children(&[])), ("n", boxed(&["a"]))],
+                &[],
+                &["n"],
+                &["a", "n", "v"],
             ),
             (
                 "a link stays with its ends, one shown and one moved",

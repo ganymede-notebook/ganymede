@@ -5,7 +5,9 @@
   output shows keeps its children. Of what it let go, what an output shows or
   another entry that stays in the file names is kept: a child in two boxes, or
   moved to another, or a style two children share. A link's ends don't count:
-  it goes with either of them. Replaced outputs still take everything.
+  it goes with either of them. Replaced outputs still take everything. Not
+  handled: a child let go that names its old box takes the box too, as before;
+  ipywidgets' children don't name their parent.
 - Entries handed to another kernel count toward its 64 MiB at once: older ones
   are dropped, never the ones just handed over.
 - Taking the last entry out, by a run or a tool, removes the state object when

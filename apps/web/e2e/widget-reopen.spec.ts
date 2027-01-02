@@ -278,9 +278,9 @@ test('a click while an agent runs another cell stays in the saved file', async (
   await waitForIdle(page);
   await expect.poll(savedCount).toBe(0);
 
-  // Changes the page's widget, shows a second one, then holds the cell.
+  // Changes the page's widget, the key a click changes too, shows a second one, then holds the cell.
   const source = `const fs = await import("node:fs");
-counter.set({ tick: 1 });
+counter.set({ count: 5, tick: 1 });
 const second = jupyter.widget({ esm: "export default { render() {} };", state: { other: 2 } });
 await jupyter.display(second);
 fs.writeFileSync(${JSON.stringify(ACK)}, "");
@@ -297,9 +297,10 @@ while (!fs.existsSync(${JSON.stringify(GO)})) await new Promise(done => setTimeo
     );
     await expect.poll(() => ended ?? existsSync(ACK), { timeout: 60_000 }).toBe(true);
 
+    await expect(first).toHaveText('count is 5');
     await first.click();
-    await expect(first).toHaveText('count is 1');
-    await expect.poll(savedCount).toBe(1);
+    await expect(first).toHaveText('count is 6');
+    await expect.poll(savedCount).toBe(6);
     writeFileSync(GO, '');
     const ran = await run;
     expect(ran.isError, ran.text).toBe(false);
@@ -317,7 +318,7 @@ while (!fs.existsSync(${JSON.stringify(GO)})) await new Promise(done => setTimeo
     JSON.parse(file()).metadata.widgets['application/vnd.jupyter.widget-state+json']
       .state as Record<string, { state: Record<string, unknown> }>,
   ).map(m => m.state);
-  expect(state).toContainEqual(expect.objectContaining({ count: 1, tick: 1 }));
+  expect(state).toContainEqual(expect.objectContaining({ count: 6, tick: 1 }));
   expect(state).toContainEqual(expect.objectContaining({ other: 2 }));
 });
 
