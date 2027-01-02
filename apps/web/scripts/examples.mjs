@@ -42,6 +42,22 @@ const outDir = join(root, 'examples');
 /** Guides that show their outputs, by the name `--run` finds them under. */
 const GUIDES = { 'probe-guide': ['docs/probe.md', 'docs/notebooks/probe.ipynb'] };
 
+/** The data files copied beside the notebooks (`examples/*.csv`), by name. */
+export const dataFiles = () =>
+  Object.fromEntries(
+    readdirSync(outDir)
+      .filter(f => f.endsWith('.csv'))
+      .map(f => [f, readFileSync(join(outDir, f), 'utf8')]),
+  );
+
+/** The data files that `cells` name. */
+export const filesOf = cells =>
+  Object.fromEntries(
+    Object.entries(dataFiles()).filter(([name]) =>
+      cells.some(c => c.cell_type === 'code' && c.source.includes(name)),
+    ),
+  );
+
 /** The kernelspec the notebooks ask for: the app's in-page kernel. */
 const KERNELSPEC = {
   name: 'cdp-browser',
@@ -433,6 +449,14 @@ async function runAll(selected) {
       await page.waitForFunction(() => typeof window.start === 'function');
       await page.evaluate(() => window.start());
       console.log(`${stem}`);
+      // The apps hand a file beside the notebook to DuckDB (src/lib/sql-files.ts); so does this.
+      for (const [name, text] of Object.entries(filesOf(cells))) {
+        const register = `(await ganymede.sql.connection()).bindings.registerFileBuffer(${JSON.stringify(name)}, new TextEncoder().encode(${JSON.stringify(text)}))`;
+        const failed = (
+          await page.evaluate(([code, t]) => window.run(code, t), [`await ${register}`, 120_000])
+        ).find(m => m.msg_type === 'error' || m.msg_type === 'timeout');
+        if (failed) throw new Error(`${stem}: ${name} didn't load. ${failed.content.evalue ?? ''}`);
+      }
       const displays = new Map();
       const widgets = widgetCollector();
       const outputs = [];

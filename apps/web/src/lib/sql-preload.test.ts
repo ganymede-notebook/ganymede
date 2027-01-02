@@ -251,6 +251,174 @@ describe('installSqlFiles preload', () => {
     await q3;
   });
 
+  it('fetches the files a %%sql cell reads, in any of its statements, before it runs', async () => {
+    const fake = fakeSql();
+    let channel: PairedFrontend | undefined;
+    const comms = fakeComms((_announce, fe) => {
+      channel = fe;
+    });
+    const jupyter: SqlPreloadJupyter = { sql: fake.sql, comm: comms.api };
+    const ran = vi.fn(async (_statements: unknown) => 'rows');
+    const cells = { sqlCell: ran as (statements: readonly unknown[]) => Promise<unknown> };
+    installSqlFiles(jupyter, { cells });
+
+    // A cell that names no file goes straight on.
+    await cells.sqlCell([{ strings: ['select ', ''], values: [1] }]);
+    expect(comms.announcements).toHaveLength(0);
+    expect(ran).toHaveBeenCalledTimes(1);
+
+    const statements = [
+      { strings: ['create table t as select 1'], values: [] },
+      { strings: ["select * from 'a.csv' where x > ", ''], values: ["'b.csv'"] },
+    ];
+    const cell = cells.sqlCell(statements);
+    await vi.waitFor(() => expect(comms.sentToFrontend).toHaveLength(1));
+    // A value is a parameter: it names no file.
+    expect(comms.sentToFrontend[0].data).toMatchObject({
+      op: 'sql',
+      sql: "create table t as select 1;\nselect * from 'a.csv' where x > ?",
+    });
+    expect(ran).toHaveBeenCalledTimes(1);
+    channel!.sendFromFrontend({ id: comms.sentToFrontend[0].data.id, names: ['a.csv'] }, [
+      new TextEncoder().encode('x\n1\n'),
+    ]);
+    expect(await cell).toBe('rows');
+    expect(fake.registered.map(r => r.name)).toEqual(['a.csv']);
+    expect(ran).toHaveBeenLastCalledWith(statements);
+
+    // Run again, it asks for what DuckDB doesn't have yet.
+    const again = cells.sqlCell(statements);
+    await vi.waitFor(() => expect(comms.sentToFrontend).toHaveLength(2));
+    expect(comms.sentToFrontend[1].data).toMatchObject({ loaded: ['a.csv'] });
+    channel!.sendFromFrontend({ id: comms.sentToFrontend[1].data.id, skip: true });
+    await again;
+  });
+
+  it('never runs a query stopped while DuckDB loads', async () => {
+    const fake = fakeSql();
+    const comms = fakeComms((_announce, fe) => {
+      channel = fe;
+    });
+    let channel: PairedFrontend | undefined;
+    let loaded!: () => void;
+    fake.sql.connection = vi.fn(async () => {
+      await new Promise<void>(resolve => (loaded = resolve));
+      return { bindings: { registerFileBuffer: vi.fn() } };
+    });
+    const ran = vi.fn(async (_statements: unknown) => undefined);
+    const cells = { sqlCell: ran as (statements: readonly unknown[]) => Promise<unknown> };
+    const jupyter: { -readonly [K in keyof SqlPreloadJupyter]: SqlPreloadJupyter[K] } = {
+      sql: fake.sql,
+      comm: comms.api,
+    };
+    installSqlFiles(jupyter, { cells });
+
+    const starts = [
+      () => cells.sqlCell([{ strings: ["select * from 'a.csv'"], values: [] }]),
+      () => jupyter.sql!`select * from 'a.csv'`,
+      () => jupyter.sql!.query("select * from 'a.csv'"),
+      () => jupyter.sql!.load('a', 'a.csv'),
+    ];
+    for (const [i, start] of starts.entries()) {
+      const stop = new AbortController();
+      jupyter.signal = stop.signal;
+      const query = start();
+      await vi.waitFor(() => expect(comms.sentToFrontend).toHaveLength(i + 1));
+      channel!.sendFromFrontend({ id: comms.sentToFrontend[i].data.id, names: ['a.csv'] }, [
+        new TextEncoder().encode('x\n1\n'),
+      ]);
+      await vi.waitFor(() => expect(fake.sql.connection).toHaveBeenCalledTimes(i + 1));
+      stop.abort(new Error('stopped'));
+      // Another cell runs by now, with a signal of its own.
+      jupyter.signal = new AbortController().signal;
+      await expect(query).rejects.toThrow('stopped');
+      loaded();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await jupyter.sql!.close();
+    }
+    expect(ran).not.toHaveBeenCalled();
+    expect(fake.ranQueries).toEqual([]);
+    expect(fake.loads).toEqual([]);
+  });
+
+  it('keeps a file a query wrote over the one in the folder', async () => {
+    const fake = fakeSql();
+    let channel: PairedFrontend | undefined;
+    const comms = fakeComms((_announce, fe) => {
+      channel = fe;
+    });
+    const registerFileBuffer = vi.fn();
+    fake.sql.connection = vi.fn(async () => ({
+      bindings: {
+        registerFileBuffer,
+        globFiles: async (path: string) => (path === 'out.csv' ? [{ fileName: 'out.csv' }] : []),
+      },
+    }));
+    const jupyter: SqlPreloadJupyter = { sql: fake.sql, comm: comms.api };
+    installSqlFiles(jupyter);
+
+    const query = jupyter.sql!`select * from 'out.csv', 'in.csv'`;
+    await vi.waitFor(() => expect(comms.sentToFrontend).toHaveLength(1));
+    channel!.sendFromFrontend(
+      { id: comms.sentToFrontend[0].data.id, names: ['out.csv', 'in.csv'] },
+      [new TextEncoder().encode('old'), new TextEncoder().encode('x\n1\n')],
+    );
+    await query;
+    expect(registerFileBuffer.mock.calls.map(([name]) => name as string)).toEqual(['in.csv']);
+  });
+
+  /** The kernel side over a folder that holds `folder`, and a DuckDB that holds `held`. */
+  function withFolder(folder: Record<string, string>, held: Record<string, string> = {}) {
+    const fake = fakeSql();
+    const comms = fakeComms((_announce, fe) => {
+      const seen = comms.sentToFrontend;
+      // Answers each request as the app does.
+      const answered = seen.push.bind(seen);
+      seen.push = (...sent) => {
+        const n = answered(...sent);
+        for (const { data } of sent) {
+          const loaded = (data.loaded ?? []) as string[];
+          const asked = data.op === 'read' ? [data.path as string] : Object.keys(folder);
+          const names = asked.filter(
+            f =>
+              f in folder &&
+              !loaded.includes(f) &&
+              (data.op === 'read' || `${data.sql}`.includes(f)),
+          );
+          const buffers = names.map(f => new TextEncoder().encode(folder[f]));
+          queueMicrotask(() => fe.sendFromFrontend({ id: data.id, names }, buffers));
+        }
+        return n;
+      };
+    });
+    const bindings = {
+      registerFileBuffer: async (name: string, bytes: Uint8Array) => {
+        held[name] = new TextDecoder().decode(bytes);
+      },
+      globFiles: async (path: string) => (path in held ? [{ fileName: path }] : []),
+    };
+    fake.sql.connection = vi.fn(async () => ({ bindings }));
+    const jupyter: SqlPreloadJupyter = { sql: fake.sql, comm: comms.api };
+    installSqlFiles(jupyter);
+    return { sql: jupyter.sql!, folder, held };
+  }
+
+  it('keeps a file a query wrote however often it is loaded', async () => {
+    const { sql, held } = withFolder({ 'runs.csv': 'folder' }, { 'runs.csv': 'written' });
+    await sql.load('t', 'runs.csv');
+    await sql.load('t', 'runs.csv');
+    await sql.query("select * from 'runs.csv'");
+    expect(held['runs.csv']).toBe('written');
+  });
+
+  it('reads a file of the folder again on the next load', async () => {
+    const { sql, folder, held } = withFolder({ 'runs.csv': 'before' });
+    await sql.load('t', 'runs.csv');
+    folder['runs.csv'] = 'after';
+    await sql.load('t', 'runs.csv');
+    expect(held['runs.csv']).toBe('after');
+  });
+
   it('rejects on server error without running DuckDB, and lets skip or timeout fall through', async () => {
     const fake = fakeSql();
     let channel: PairedFrontend | undefined;

@@ -19,7 +19,7 @@
  * browser kernel.
  */
 import { parseArgs, run } from './ganymede-run.mjs';
-import { sources } from './examples.mjs';
+import { filesOf, sources } from './examples.mjs';
 
 const { kernels, filter } = parseArgs(
   process.argv.slice(2),
@@ -83,14 +83,15 @@ for (const kernel of kernels) {
     // finished but failed runs again after a wait, up to RETRY_WAITS.length
     // more times. One that timed out or lost its kernel doesn't, so a hang
     // can't multiply the job's time.
+    const files = filesOf(code);
     const sourcesOf = code.map(c => c.source);
-    let results = await run(kernel, sourcesOf);
+    let results = await run(kernel, sourcesOf, files);
     let bad = check(code, results);
     for (const wait of RETRY_WAITS) {
       if (!bad.length || !finished(code, results)) break;
       console.log(`  … ${stem} failed; running it again in ${wait} s`);
       await new Promise(resolve => setTimeout(resolve, wait * 1000));
-      results = await run(kernel, sourcesOf);
+      results = await run(kernel, sourcesOf, files);
       bad = check(code, results);
     }
     console.log(`  ${bad.length ? '✗' : '✓'} ${stem}${bad.length ? `\n${bad.join('\n')}` : ''}`);

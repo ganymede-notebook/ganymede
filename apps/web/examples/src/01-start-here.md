@@ -22,6 +22,7 @@ anything. Select a code cell and press **Shift-Enter** to run it, or use
 | 10 Explore an API | Finding out how an API behaves, then its data in SQL and a chart |
 | 11 Math | TeX, symbolic math, 3D surfaces, and controls to try values |
 | 12 Parameters and Results | A notebook that takes values in and gives named results |
+| 13 Your Own Data | Reading a file of yours, fixing it, charting it, Excel |
 
 ## Cells keep their state
 

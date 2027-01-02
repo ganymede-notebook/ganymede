@@ -84,14 +84,14 @@ export async function copyExamples(
   return copyInto(contents, targetDir, await freePath(contents, targetDir, EXAMPLES_FOLDER), specs);
 }
 
-/** Copies the examples into the new folder `folder` in `dir`; the first notebook's path. */
+/** Copies the examples and their data files into the new folder `folder` in `dir`; the first notebook's path. */
 async function copyInto(
   contents: Contents.IManager,
   dir: string,
   folder: string,
   specs?: KernelSpec.ISpecModels | null,
 ): Promise<string> {
-  const { NOTEBOOKS } = await import('./example-notebooks');
+  const { DATA_FILES, NOTEBOOKS } = await import('./example-notebooks');
   const names = exampleNames(NOTEBOOKS);
   if (!names.length) throw new Error('This build has no example notebooks.');
   const kernelspec = examplesKernel(specs);
@@ -112,6 +112,9 @@ async function copyInto(
       format: 'json',
       content: prepare(NOTEBOOKS[name], kernelspec),
     });
+  }
+  for (const [name, content] of Object.entries(DATA_FILES)) {
+    await contents.save(`${folder}/${name}`, { type: 'file', format: 'text', content });
   }
   return `${folder}/${names[0]}`;
 }

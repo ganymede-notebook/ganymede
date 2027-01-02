@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { Contents, KernelSpec } from '@jupyterlab/services';
 import { addExamples, copyExamples, exampleNames, examplesKernel, prepare } from './examples';
-import { NOTEBOOKS } from './example-notebooks';
+import { DATA_FILES, NOTEBOOKS } from './example-notebooks';
 // The script that builds the notebooks from examples/src (#414).
 // @ts-expect-error: a plain .mjs script, with no types.
 import * as script from '../../scripts/examples.mjs';
@@ -44,6 +44,16 @@ describe('the example notebooks', () => {
   it('are built from every source, in order', () => {
     expect(exampleNames(NOTEBOOKS)).toEqual(all.map(s => notebookName(s.stem, s.cells)));
     expect(exampleNames(NOTEBOOKS)[0]).toBe('01 Start Here.ipynb');
+  });
+
+  it('read only data files that are copied with them', () => {
+    for (const { stem, cells } of all) {
+      const read = cells
+        .filter(c => c.cell_type === 'code')
+        .flatMap(c => [...c.source.matchAll(/(?:\bfrom |\bload\("\w+", )['"]([\w-]+\.\w+)['"]/g)])
+        .map(m => m[1]);
+      for (const name of read) expect(Object.keys(DATA_FILES), stem).toContain(name);
+    }
   });
 
   it('match their sources (node scripts/examples.mjs --run)', () => {
@@ -268,6 +278,19 @@ describe('copyExamples', () => {
     expect(
       nb.cells.filter(cell => cell.cell_type === 'code').every(cell => cell.metadata.trusted),
     ).toBe(true);
+  });
+
+  it('copies the data files the notebooks read beside them', async () => {
+    const c = contents();
+    await copyExamples(c as unknown as Contents.IManager, 'work', null);
+    expect(Object.keys(DATA_FILES)).toContain('runs.csv');
+    for (const [name, text] of Object.entries(DATA_FILES)) {
+      expect(c.files.get(`work/Examples/${name}`), name).toBe(text);
+      expect(c.save).toHaveBeenCalledWith(
+        `work/Examples/${name}`,
+        expect.objectContaining({ type: 'file', format: 'text' }),
+      );
+    }
   });
 
   it('numbers the folder when one is already there', async () => {
