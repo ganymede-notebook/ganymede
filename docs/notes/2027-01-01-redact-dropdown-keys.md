@@ -8,3 +8,9 @@ redacted object, so that two keys redacted to one name both show.
 
 A table output's cell that holds an object or a list had the same leak, in
 its keys and its values, and is written the same way.
+
+The notebook copy a page carries for its Download button kept every object
+key as it was, on any system, so both values were still in the page's
+source. Keys are redacted there too. The copy is a JSON object, where two
+keys can't share a name: one that would become another's gets a number, as
+`~/a (2)`.
